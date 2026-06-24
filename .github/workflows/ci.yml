@@ -1,0 +1,64 @@
+name: ci
+
+on: [push, pull_request]
+
+jobs:
+  # One reusable-workflow call per supported Moodle branch (version.php
+  # $plugin->supported). MOODLE_401_STABLE is the oldest branch the workflow's
+  # matrix supports (and the only one still covering PHP 7.4). The highest branch
+  # runs the full PHP x DB matrix; older branches run PostgreSQL only. PHPUnit and
+  # Behat run on every runtime leg. Update these calls when the supported range changes.
+  ci-502:
+    name: Moodle 5.02
+    uses: moodle-an-hochschulen/moodle-workflows/.github/workflows/moodle-plugin-ci.yml@main
+    with:
+      moodle-core-branch: MOODLE_502_STABLE
+
+  ci-501:
+    name: Moodle 5.01
+    uses: moodle-an-hochschulen/moodle-workflows/.github/workflows/moodle-plugin-ci.yml@main
+    with:
+      moodle-core-branch: MOODLE_501_STABLE
+      one-db-only: true
+
+  ci-500:
+    name: Moodle 5.00
+    uses: moodle-an-hochschulen/moodle-workflows/.github/workflows/moodle-plugin-ci.yml@main
+    with:
+      moodle-core-branch: MOODLE_500_STABLE
+      one-db-only: true
+
+  ci-405:
+    name: Moodle 4.05
+    uses: moodle-an-hochschulen/moodle-workflows/.github/workflows/moodle-plugin-ci.yml@main
+    with:
+      moodle-core-branch: MOODLE_405_STABLE
+      one-db-only: true
+
+  ci-404:
+    name: Moodle 4.04
+    uses: moodle-an-hochschulen/moodle-workflows/.github/workflows/moodle-plugin-ci.yml@main
+    with:
+      moodle-core-branch: MOODLE_404_STABLE
+      one-db-only: true
+
+  ci-403:
+    name: Moodle 4.03
+    uses: moodle-an-hochschulen/moodle-workflows/.github/workflows/moodle-plugin-ci.yml@main
+    with:
+      moodle-core-branch: MOODLE_403_STABLE
+      one-db-only: true
+
+  ci-402:
+    name: Moodle 4.02
+    uses: moodle-an-hochschulen/moodle-workflows/.github/workflows/moodle-plugin-ci.yml@main
+    with:
+      moodle-core-branch: MOODLE_402_STABLE
+      one-db-only: true
+
+  ci-401:
+    name: Moodle 4.01
+    uses: moodle-an-hochschulen/moodle-workflows/.github/workflows/moodle-plugin-ci.yml@main
+    with:
+      moodle-core-branch: MOODLE_401_STABLE
+      one-db-only: true
