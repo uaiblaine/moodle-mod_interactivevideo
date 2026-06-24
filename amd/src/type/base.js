@@ -1166,13 +1166,8 @@ class Base {
 
         const applyProgressSuccess = (res) => {
                     // Update the annotations array.
-                    const annotations = this.annotations.map(x => {
-                        if (x.id == id) {
-                            x.completed = action == 'mark-done';
-                            x.earned = completionDetails.xp || 0;
-                        }
-                        return x;
-                    });
+                    this.applyLocalCompletionState(id, action == 'mark-done', completionDetails.xp || 0);
+                    const annotations = this.annotations;
 
                     renderAnnotationItems(annotations, this.start, this.totaltime);
                     thisItem.earned = completionDetails.xp || 0;
@@ -1196,6 +1191,14 @@ class Base {
                     });
         };
 
+        // Optimistically update the local completion state BEFORE sending the request so that
+        // overlapping/rapid toggles build their completeditems snapshot from fresh state instead
+        // of a stale one. Otherwise a second call that fires before this one's success callback
+        // runs would omit this item, and the server would drop it (leaving an orphan log row).
+        const previousCompleted = thisItem.completed;
+        const previousEarned = thisItem.earned;
+        this.applyLocalCompletionState(id, action == 'mark-done', completionDetails.xp || 0);
+
         return new Promise((resolve) => {
             $.ajax({
                 url: `${M.cfg.wwwroot}/mod/interactivevideo/ajax.php`,
@@ -1205,8 +1208,40 @@ class Base {
                 success: (res) => {
                     applyProgressSuccess(res);
                     resolve();
+                },
+                error: () => {
+                    // Roll back the optimistic update and restore the toggle button so the UI
+                    // reflects the failed request instead of leaving it stuck on a spinner.
+                    this.applyLocalCompletionState(id, previousCompleted, previousEarned);
+                    renderAnnotationItems(this.annotations, this.start, this.totaltime);
+                    const $btn = $(`#message[data-id='${id}'] #completiontoggle`);
+                    if ($btn.length) {
+                        $btn.attr('disabled', false);
+                        $btn.find('i').removeClass('fa-spin bi-arrow-repeat')
+                            .addClass($btn.hasClass('mark-done') ? 'bi-circle' : 'bi-check2');
+                        $btn.find('span').show();
+                    }
+                    resolve();
                 }
             });
+        });
+    }
+
+    /**
+     * Apply the completion state of an annotation to the local in-memory list.
+     *
+     * @param {Number|String} id The annotation id.
+     * @param {Boolean} completed Whether the item is completed.
+     * @param {Number} earned The earned xp for the item.
+     * @returns {void}
+     */
+    applyLocalCompletionState(id, completed, earned) {
+        this.annotations = this.annotations.map(x => {
+            if (x.id == id) {
+                x.completed = completed;
+                x.earned = earned;
+            }
+            return x;
         });
     }
 
