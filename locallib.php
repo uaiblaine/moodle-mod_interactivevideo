@@ -154,21 +154,54 @@ class interactivevideo_util {
             return $SESSION->ivprogress[$interactivevideo];
         }
 
+        return self::get_or_create_completion($interactivevideo, $userid);
+    }
+
+    /**
+     * Get the completion record for a user, creating it if it does not exist yet.
+     *
+     * The create path is serialised with a short lock per (cmid, userid) so two concurrent first-time
+     * requests cannot insert duplicate rows. There is intentionally no UNIQUE index on (cmid, userid)
+     * to avoid a heavy dedupe migration on large sites; reconcile_completion_from_log() merges any
+     * residual duplicates. The common path (the record already exists) takes no lock and adds no cost.
+     *
+     * @param int $interactivevideo The interactive video instance id (completion.cmid).
+     * @param int $userid The user id.
+     * @return stdClass The completion record.
+     */
+    public static function get_or_create_completion($interactivevideo, $userid) {
+        global $DB;
         $record = $DB->get_record('interactivevideo_completion', ['cmid' => $interactivevideo, 'userid' => $userid]);
-        if (!$record) {
-            $record = new stdClass();
-            $record->cmid = $interactivevideo;
-            $record->userid = $userid;
-            $record->timecreated = time();
-            $record->timecompleted = 0;
-            $record->completeditems = '[]';
-            $record->completionpercentage = 0;
-            $record->completiondetails = '[]';
-            $record->id = $DB->insert_record('interactivevideo_completion', $record);
+        if ($record) {
+            return $record;
+        }
+        // Serialise concurrent first-time creation per (cmid, userid) to avoid duplicate rows. The
+        // holder only does a single insert, so contention is sub-second; the 5s ceiling is just a
+        // safety cap. If the lock can't be acquired ($lock === false), we degrade to a best-effort
+        // create — a rare duplicate is then resolved by reconcile_completion_from_log().
+        $lockfactory = \core\lock\lock_config::get_lock_factory('mod_interactivevideo_completion');
+        $lock = $lockfactory->get_lock("completion_{$interactivevideo}_{$userid}", 5);
+        try {
+            // Re-check inside the lock: another request may have created it meanwhile.
+            $record = $DB->get_record('interactivevideo_completion', ['cmid' => $interactivevideo, 'userid' => $userid]);
+            if (!$record) {
+                $record = new stdClass();
+                $record->cmid = $interactivevideo;
+                $record->userid = $userid;
+                $record->timecreated = time();
+                $record->timecompleted = 0;
+                $record->completeditems = '[]';
+                $record->completionpercentage = 0;
+                $record->completiondetails = '[]';
+                $record->id = $DB->insert_record('interactivevideo_completion', $record);
+            }
+        } finally {
+            if ($lock) {
+                $lock->release();
+            }
         }
         return $record;
     }
-
 
     /**
      * Save the progress of an interactive video for a user.
@@ -236,13 +269,39 @@ class interactivevideo_util {
             $SESSION->ivprogress[$interactivevideo] = $progress;
             return $SESSION->ivprogress[$interactivevideo];
         }
-        $record = $DB->get_record('interactivevideo_completion', ['cmid' => $interactivevideo, 'userid' => $userid]);
-        $record->completeditems = $completeditems;
-        $record->timecompleted = $completed ? time() : 0;
-        $record->completionpercentage = round($percentage);
-        $record->xp = $xp;
         $completion = json_decode($completiondetails);
+
+        // Ensure the completion row exists (locked create path) before opening the transaction, so two
+        // concurrent first-time requests cannot create duplicate rows.
+        $record = self::get_or_create_completion($interactivevideo, $userid);
+
+        // Keep the completion update and the log writes atomic so the two tables can never
+        // diverge because of a partial failure.
+        $transaction = $DB->start_delegated_transaction();
+
+        // Merge completeditems server-side instead of overwriting with the client's full snapshot.
+        // Overlapping/stale requests would otherwise drop previously-completed items from the
+        // completion while their interactivevideo_log rows (written per-item below) survive,
+        // leaving log entries with no matching completion. Mirrors the per-item completiondetails
+        // and log handling: remove the toggled id, then re-add it when marking done.
+        $completeditemsarr = json_decode($record->completeditems);
+        if (!is_array($completeditemsarr)) {
+            $completeditemsarr = [];
+        }
+        $toggledid = (string) $completion->id;
+        $completeditemsarr = array_values(array_filter($completeditemsarr, function ($itemid) use ($toggledid) {
+            return (string) $itemid !== $toggledid;
+        }));
+        if ($markdone) {
+            $completeditemsarr[] = $toggledid;
+        }
+        $record->completeditems = json_encode($completeditemsarr);
+
+        $record->timecompleted = $completed ? time() : 0;
         $cdetails = json_decode($record->completiondetails);
+        if (!is_array($cdetails)) {
+            $cdetails = [];
+        }
         // Remove the detail item with the same id.
         $cdetails = array_filter($cdetails, function ($item) use ($completion) {
             $item = json_decode($item);
@@ -253,6 +312,36 @@ class interactivevideo_util {
         }
         $cdetails = array_values($cdetails);
         $record->completiondetails = json_encode($cdetails);
+
+        // Recompute xp and completionpercentage from the server-authoritative state so they stay
+        // consistent with completeditems even when a stale/concurrent request sent mismatched values.
+        // xp is summed from the merged completion details (each completed item carries its earned xp,
+        // honouring any teacher override and excluding soft-deleted entries, via sum_earned_xp). The
+        // gradable-item denominator is taken from the client's own self-consistent (count, percentage)
+        // pair, where percentage = count / gradable * 100, so the gradable count is invariant and
+        // cancels out when rescaling to the authoritative count (no extra query on the common path).
+        $decodeddetails = array_map(function ($entry) {
+            return json_decode($entry);
+        }, $cdetails);
+        $earnedxp = \mod_interactivevideo\report_helper::sum_earned_xp($decodeddetails, $completeditemsarr);
+        $record->xp = (int) round($earnedxp);
+
+        $servercount = count($completeditemsarr);
+        $clientitems = json_decode($completeditems);
+        $clientcount = is_array($clientitems) ? count($clientitems) : 0;
+        if ($servercount === 0) {
+            $record->completionpercentage = 0;
+        } else if ($clientcount > 0 && $percentage > 0 && is_finite((float) $percentage)) {
+            $record->completionpercentage = min(100, (int) round($percentage * $servercount / $clientcount));
+        } else {
+            // Rare fallback (e.g. empty client snapshot): count gradable items once.
+            $gradable = $DB->count_records('interactivevideo_items', [
+                'annotationid' => $interactivevideo,
+                'hascompletion' => 1,
+            ]);
+            $record->completionpercentage = $gradable > 0 ? min(100, (int) round($servercount / $gradable * 100)) : 0;
+        }
+
         $DB->update_record('interactivevideo_completion', $record);
 
         // Add/delete details to interactivevideo_log table.
@@ -289,9 +378,16 @@ class interactivevideo_util {
             }
         }
 
+        $transaction->allow_commit();
+
         // Update grade.
         if ($gradeiteminstance > 0) {
             require_once($CFG->libdir . '/gradelib.php');
+            // Rescale the grade to the server-authoritative xp so the gradebook stays consistent with
+            // the stored xp. grademax/totalxp is invariant, so grade = clientgrade * serverxp / clientxp.
+            if ($xp > 0) {
+                $grade = $grade * $earnedxp / $xp;
+            }
             $gradeitem = new stdClass();
             $gradeitem->userid = $userid;
             $gradeitem->rawgrade = $grade;
@@ -319,6 +415,328 @@ class interactivevideo_util {
         }
 
         return $record;
+    }
+
+    /**
+     * Reconcile interactivevideo_completion records against interactivevideo_log.
+     *
+     * A surviving log row means the item is currently completed (mark-undone deletes the log
+     * row), so any annotation id present in the log for a user/instance must appear in the
+     * matching completion's completeditems. This rebuilds completeditems/completiondetails and
+     * recomputes completionpercentage for records that drifted (e.g. from a historic race where
+     * a stale client snapshot overwrote the completion). It is idempotent.
+     *
+     * @param int $cmidfilter Limit to a single interactive video instance (0 = all).
+     * @param bool $dryrun When true, compute changes without writing them.
+     * @param callable|null $report Optional callback invoked as $report(string $message) per changed record.
+     * @param bool $updatecompletionstate When true, also refresh the core activity completion state
+     *             (course_modules_completion) for affected users with automatic completion tracking.
+     *             This can trigger completion events/notifications, so it is opt-in.
+     * @param bool $backdatecompletion When true (and $updatecompletionstate is on), backdate the activity
+     *             completion timestamp (course_modules_completion.timemodified) to the historical
+     *             completion instant instead of leaving the reconcile run time. Uses the plugin's recorded
+     *             timecompleted, else the latest counted item-completion time. Only the activity row is
+     *             backdated; course-level aggregation and events still use the current time.
+     * @return array Summary keys: scanned, changed, created, addeditems, deduped, stateupdated, backdated.
+     */
+    public static function reconcile_completion_from_log(
+        $cmidfilter = 0,
+        $dryrun = false,
+        ?callable $report = null,
+        $updatecompletionstate = false,
+        $backdatecompletion = false
+    ) {
+        global $DB, $CFG;
+
+        if ($updatecompletionstate) {
+            require_once($CFG->libdir . '/completionlib.php');
+        }
+        $cmcache = [];
+
+        $params = [];
+        $where = '';
+        if ($cmidfilter > 0) {
+            $where = 'WHERE cmid = :cmid';
+            $params['cmid'] = $cmidfilter;
+        }
+
+        $summary = [
+            'scanned' => 0,
+            'changed' => 0,
+            'created' => 0,
+            'addeditems' => 0,
+            'deduped' => 0,
+            'stateupdated' => 0,
+            'backdated' => 0,
+        ];
+
+        // First pass: merge duplicate completion rows for the same (cmid, userid). These can arise from
+        // a concurrent first-time create (there is intentionally no UNIQUE index on (cmid, userid) to
+        // avoid a heavy migration on large sites). Keep the lowest id, union completeditems and
+        // completiondetails, repoint the logs, and delete the extras. On large sites, scope this with
+        // the cmid filter to keep the grouping cheap.
+        $dupers = $DB->get_recordset_sql(
+            "SELECT cmid, userid
+               FROM {interactivevideo_completion}
+               $where
+           GROUP BY cmid, userid
+             HAVING COUNT(*) > 1",
+            $params
+        );
+        $dupes = [];
+        foreach ($dupers as $dupe) {
+            $dupes[] = $dupe;
+        }
+        $dupers->close();
+
+        foreach ($dupes as $dupe) {
+            $rows = $DB->get_records(
+                'interactivevideo_completion',
+                ['cmid' => $dupe->cmid, 'userid' => $dupe->userid],
+                'id ASC'
+            );
+            $keep = array_shift($rows);
+            $items = json_decode($keep->completeditems);
+            $items = is_array($items) ? array_map('strval', $items) : [];
+            $detailstrings = json_decode($keep->completiondetails);
+            $detailstrings = is_array($detailstrings) ? $detailstrings : [];
+            $detailids = [];
+            foreach ($detailstrings as $d) {
+                $dd = json_decode($d);
+                if (isset($dd->id)) {
+                    $detailids[(string) $dd->id] = true;
+                }
+            }
+            $maxpct = (int) $keep->completionpercentage;
+            $maxxp = (int) $keep->xp;
+            $tcompleted = (int) $keep->timecompleted;
+            foreach ($rows as $extra) {
+                $eitems = json_decode($extra->completeditems);
+                if (is_array($eitems)) {
+                    foreach ($eitems as $it) {
+                        $it = (string) $it;
+                        if (!in_array($it, $items, true)) {
+                            $items[] = $it;
+                        }
+                    }
+                }
+                $edetails = json_decode($extra->completiondetails);
+                if (is_array($edetails)) {
+                    foreach ($edetails as $d) {
+                        $dd = json_decode($d);
+                        if (isset($dd->id) && !isset($detailids[(string) $dd->id])) {
+                            $detailstrings[] = $d;
+                            $detailids[(string) $dd->id] = true;
+                        }
+                    }
+                }
+                $maxpct = max($maxpct, (int) $extra->completionpercentage);
+                $maxxp = max($maxxp, (int) $extra->xp);
+                if ($extra->timecompleted > 0) {
+                    $tcompleted = $tcompleted > 0
+                        ? min($tcompleted, (int) $extra->timecompleted)
+                        : (int) $extra->timecompleted;
+                }
+            }
+            if ($report) {
+                $report(sprintf(
+                    '[DEDUPE] cmid=%d userid=%d  merged %d extra row(s) into id=%d',
+                    $dupe->cmid,
+                    $dupe->userid,
+                    count($rows),
+                    $keep->id
+                ));
+            }
+            if (!$dryrun) {
+                $transaction = $DB->start_delegated_transaction();
+                $keep->completeditems = json_encode(array_values($items));
+                $keep->completiondetails = json_encode(array_values($detailstrings));
+                $keep->completionpercentage = $maxpct;
+                $keep->xp = $maxxp;
+                $keep->timecompleted = $tcompleted;
+                $DB->update_record('interactivevideo_completion', $keep);
+                foreach ($rows as $extra) {
+                    $DB->set_field('interactivevideo_log', 'completionid', $keep->id, ['completionid' => $extra->id]);
+                    $DB->delete_records('interactivevideo_completion', ['id' => $extra->id]);
+                }
+                $transaction->allow_commit();
+            }
+            $summary['deduped'] += count($rows);
+        }
+
+        // Second pass: reconcile each completion against the log.
+        $pairs = $DB->get_records_sql(
+            "SELECT DISTINCT userid, cmid
+               FROM {interactivevideo_log}
+               $where
+           ORDER BY cmid, userid",
+            $params
+        );
+
+        foreach ($pairs as $pair) {
+            $summary['scanned']++;
+            $userid = $pair->userid;
+            $cmid = $pair->cmid;
+
+            // A surviving log row implies the item is currently completed. Fetch the latest
+            // timemodified per annotation in a single query (used for synthesised detail timestamps).
+            $logrows = $DB->get_records_sql(
+                "SELECT annotationid, MAX(timemodified) AS timemodified
+                   FROM {interactivevideo_log}
+                  WHERE userid = :userid AND cmid = :cmid
+               GROUP BY annotationid",
+                ['userid' => $userid, 'cmid' => $cmid]
+            );
+            if (empty($logrows)) {
+                continue;
+            }
+            $loggedids = array_keys($logrows);
+
+            $record = $DB->get_record('interactivevideo_completion', ['cmid' => $cmid, 'userid' => $userid]);
+            $createrecord = false;
+            if (!$record) {
+                // Orphaned logs without a completion row: create one so the data is consistent.
+                $record = new stdClass();
+                $record->cmid = $cmid;
+                $record->userid = $userid;
+                $record->timecreated = time();
+                $record->timecompleted = 0;
+                $record->completeditems = '[]';
+                $record->completionpercentage = 0;
+                $record->completiondetails = '[]';
+                $createrecord = true;
+            }
+
+            $completeditems = json_decode($record->completeditems);
+            if (!is_array($completeditems)) {
+                $completeditems = [];
+            }
+            $completedset = array_map('strval', $completeditems);
+
+            $details = json_decode($record->completiondetails);
+            if (!is_array($details)) {
+                $details = [];
+            }
+            // Index existing detail entries by their item id.
+            $detailids = [];
+            foreach ($details as $entry) {
+                $decoded = json_decode($entry);
+                if (isset($decoded->id)) {
+                    $detailids[(string) $decoded->id] = true;
+                }
+            }
+
+            $missing = [];
+            foreach ($loggedids as $logid) {
+                $logid = (string) $logid;
+                if (!in_array($logid, $completedset, true)) {
+                    $completedset[] = $logid;
+                    $missing[] = $logid;
+                }
+                // Ensure a (best-effort) detail entry exists so reports do not break.
+                if (!isset($detailids[$logid])) {
+                    $logtimemodified = isset($logrows[$logid]) ? (int) $logrows[$logid]->timemodified : 0;
+                    $timecompleted = $logtimemodified ? ($logtimemodified * 1000) : (time() * 1000);
+                    $details[] = json_encode([
+                        'id' => (int) $logid,
+                        'hasDetails' => true,
+                        'timecompleted' => $timecompleted,
+                    ]);
+                    $detailids[$logid] = true;
+                }
+            }
+
+            if (empty($missing) && !$createrecord) {
+                continue; // Already consistent.
+            }
+
+            // Recompute the raw completion percentage from gradable items.
+            $gradable = $DB->count_records('interactivevideo_items', ['annotationid' => $cmid, 'hascompletion' => 1]);
+            $percentage = $gradable > 0 ? (int) round((count($completedset) / $gradable) * 100) : 0;
+
+            $record->completeditems = json_encode(array_values($completedset));
+            $record->completiondetails = json_encode(array_values($details));
+            $record->completionpercentage = $percentage;
+
+            if ($report) {
+                $report(sprintf(
+                    '[%s] cmid=%d userid=%d  +%d item(s) [%s]  -> %d%%',
+                    $createrecord ? 'CREATE' : 'UPDATE',
+                    $cmid,
+                    $userid,
+                    count($missing),
+                    implode(',', $missing),
+                    $percentage
+                ));
+            }
+
+            if (!$dryrun) {
+                $transaction = $DB->start_delegated_transaction();
+                if ($createrecord) {
+                    $record->id = $DB->insert_record('interactivevideo_completion', $record);
+                } else {
+                    $DB->update_record('interactivevideo_completion', $record);
+                }
+                // Point any logs with a missing/mismatched completionid at this completion.
+                $DB->execute(
+                    'UPDATE {interactivevideo_log}
+                        SET completionid = :completionid
+                      WHERE userid = :userid AND cmid = :cmid
+                        AND (completionid IS NULL OR completionid <> :completionid2)',
+                    ['completionid' => $record->id, 'userid' => $userid, 'cmid' => $cmid, 'completionid2' => $record->id]
+                );
+                $transaction->allow_commit();
+
+                // Optionally refresh the core activity completion state so course_modules_completion
+                // reflects the rebuilt completeditems. Done after commit (it writes/raises events).
+                if ($updatecompletionstate) {
+                    if (!array_key_exists($cmid, $cmcache)) {
+                        $cmcache[$cmid] = get_coursemodule_from_instance('interactivevideo', $cmid) ?: false;
+                    }
+                    $cm = $cmcache[$cmid];
+                    if ($cm && $cm->completion == COMPLETION_TRACKING_AUTOMATIC) {
+                        $course = (object) ['id' => $cm->course];
+                        $completion = new completion_info($course);
+                        $completion->update_state($cm, null, $userid);
+                        $summary['stateupdated']++;
+
+                        if ($backdatecompletion) {
+                            // Historical completion instant: the plugin's recorded timecompleted, else the
+                            // latest counted item-completion time (completiondetails stores it in ms).
+                            $tcomplete = (int) ($record->timecompleted ?? 0);
+                            if ($tcomplete <= 0) {
+                                foreach ($details as $entry) {
+                                    $decoded = json_decode($entry);
+                                    if (isset($decoded->timecompleted) && $decoded->timecompleted > 0) {
+                                        $tcomplete = max($tcomplete, (int) floor($decoded->timecompleted / 1000));
+                                    }
+                                }
+                            }
+                            // Only move the activity completion date earlier, and only when actually complete.
+                            $cmc = $DB->get_record('course_modules_completion', [
+                                'coursemoduleid' => $cm->id,
+                                'userid' => $userid,
+                            ]);
+                            if (
+                                $cmc && $cmc->completionstate >= COMPLETION_COMPLETE
+                                && $tcomplete > 0 && $tcomplete < $cmc->timemodified
+                            ) {
+                                $DB->set_field('course_modules_completion', 'timemodified', $tcomplete, ['id' => $cmc->id]);
+                                $summary['backdated']++;
+                            }
+                        }
+                    }
+                }
+            }
+
+            if ($createrecord) {
+                $summary['created']++;
+            }
+            $summary['changed']++;
+            $summary['addeditems'] += count($missing);
+        }
+
+        return $summary;
     }
 
     /**
