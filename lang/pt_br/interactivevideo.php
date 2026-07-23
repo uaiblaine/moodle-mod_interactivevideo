@@ -35,6 +35,7 @@ $string['areyousureyouwanttoresetthecompletiondata'] = 'Tem certeza de que desej
 $string['awardpartialpoints'] = 'Conceder pontos parciais';
 $string['backtocourse'] = 'Voltar para a página do curso';
 $string['beforecompletion'] = 'Antes da conclusão';
+$string['cachedef_userprogress'] = 'Definições de cache para o progresso do usuário';
 $string['cancel'] = 'Cancelar';
 $string['changeplaybackspeed'] = 'Velocidade de reprodução';
 $string['clickability'] = 'Clicável';

@@ -123,7 +123,28 @@ class interactivevideo_util {
     }
 
     /**
-     * Get progress data per user.
+     * Get user progress MUC cache store instance.
+     *
+     * @return \cache
+     */
+    public static function get_userprogress_cache() {
+        return \cache::make('mod_interactivevideo', 'userprogress');
+    }
+
+    /**
+     * Invalidate user progress MUC cache for a specific interactive video instance and user.
+     *
+     * @param int $interactivevideo The interactive video instance ID (cmid).
+     * @param int $userid The user ID.
+     * @return void
+     */
+    public static function invalidate_userprogress_cache($interactivevideo, $userid) {
+        $cache = self::get_userprogress_cache();
+        $cache->delete("{$interactivevideo}_{$userid}");
+    }
+
+    /**
+     * Get the progress of an interactive video for a user.
      *
      * @param int $interactivevideo
      * @param int $userid
@@ -154,21 +175,65 @@ class interactivevideo_util {
             return $SESSION->ivprogress[$interactivevideo];
         }
 
-        $record = $DB->get_record('interactivevideo_completion', ['cmid' => $interactivevideo, 'userid' => $userid]);
-        if (!$record) {
-            $record = new stdClass();
-            $record->cmid = $interactivevideo;
-            $record->userid = $userid;
-            $record->timecreated = time();
-            $record->timecompleted = 0;
-            $record->completeditems = '[]';
-            $record->completionpercentage = 0;
-            $record->completiondetails = '[]';
-            $record->id = $DB->insert_record('interactivevideo_completion', $record);
+        $cache = self::get_userprogress_cache();
+        $cachekey = "{$interactivevideo}_{$userid}";
+        $cached = $cache->get($cachekey);
+        if ($cached !== false && is_object($cached)) {
+            return $cached;
+        }
+
+        $record = self::get_or_create_completion($interactivevideo, $userid);
+        if ($record) {
+            $cache->set($cachekey, $record);
         }
         return $record;
     }
 
+    /**
+     * Get the completion record for a user, creating it if it does not exist yet.
+     *
+     * The create path is serialised with a short lock per (cmid, userid) so two concurrent first-time
+     * requests cannot insert duplicate rows. There is intentionally no UNIQUE index on (cmid, userid)
+     * to avoid a heavy dedupe migration on large sites; reconcile_completion_from_log() merges any
+     * residual duplicates. The common path (the record already exists) takes no lock and adds no cost.
+     *
+     * @param int $interactivevideo The interactive video instance id (completion.cmid).
+     * @param int $userid The user id.
+     * @return stdClass The completion record.
+     */
+    public static function get_or_create_completion($interactivevideo, $userid) {
+        global $DB;
+        $record = $DB->get_record('interactivevideo_completion', ['cmid' => $interactivevideo, 'userid' => $userid]);
+        if ($record) {
+            return $record;
+        }
+        // Serialise concurrent first-time creation per (cmid, userid) to avoid duplicate rows. The
+        // holder only does a single insert, so contention is sub-second; the 5s ceiling is just a
+        // safety cap. If the lock can't be acquired ($lock === false), we degrade to a best-effort
+        // create — a rare duplicate is then resolved by reconcile_completion_from_log().
+        $lockfactory = \core\lock\lock_config::get_lock_factory('mod_interactivevideo_completion');
+        $lock = $lockfactory->get_lock("completion_{$interactivevideo}_{$userid}", 5);
+        try {
+            // Re-check inside the lock: another request may have created it meanwhile.
+            $record = $DB->get_record('interactivevideo_completion', ['cmid' => $interactivevideo, 'userid' => $userid]);
+            if (!$record) {
+                $record = new stdClass();
+                $record->cmid = $interactivevideo;
+                $record->userid = $userid;
+                $record->timecreated = time();
+                $record->timecompleted = 0;
+                $record->completeditems = '[]';
+                $record->completionpercentage = 0;
+                $record->completiondetails = '[]';
+                $record->id = $DB->insert_record('interactivevideo_completion', $record);
+            }
+        } finally {
+            if ($lock) {
+                $lock->release();
+            }
+        }
+        return $record;
+    }
 
     /**
      * Save the progress of an interactive video for a user.
@@ -236,89 +301,203 @@ class interactivevideo_util {
             $SESSION->ivprogress[$interactivevideo] = $progress;
             return $SESSION->ivprogress[$interactivevideo];
         }
-        $record = $DB->get_record('interactivevideo_completion', ['cmid' => $interactivevideo, 'userid' => $userid]);
-        $record->completeditems = $completeditems;
-        $record->timecompleted = $completed ? time() : 0;
-        $record->completionpercentage = round($percentage);
-        $record->xp = $xp;
         $completion = json_decode($completiondetails);
-        $cdetails = json_decode($record->completiondetails);
-        // Remove the detail item with the same id.
-        $cdetails = array_filter($cdetails, function ($item) use ($completion) {
-            $item = json_decode($item);
-            return $item->id != $completion->id;
-        });
-        if ($markdone) {
-            $cdetails[] = $completiondetails;
-        }
-        $cdetails = array_values($cdetails);
-        $record->completiondetails = json_encode($cdetails);
-        $DB->update_record('interactivevideo_completion', $record);
 
-        // Add/delete details to interactivevideo_log table.
-        if ($completion->hasDetails) { // We don't want to query the database if there is no details.
-            if (!$markdone) {
-                $DB->delete_records_select('interactivevideo_log', "annotationid = :annotationid AND userid = :userid", [
-                    'annotationid' => $completion->id,
-                    'userid' => $userid,
-                ]);
+        $lockfactory = \core\lock\lock_config::get_lock_factory('mod_interactivevideo_completion');
+        $lock = $lockfactory->get_lock("completion_{$interactivevideo}_{$userid}", 5);
+        if (!$lock) {
+            throw new \moodle_exception('locktimeout', 'mod_interactivevideo');
+        }
+
+        try {
+            // Ensure the completion row exists (locked create path) before opening the transaction, so two
+            // concurrent first-time requests cannot create duplicate rows.
+            $record = self::get_or_create_completion($interactivevideo, $userid);
+
+            // Keep the completion update and the log writes atomic so the two tables can never
+            // diverge because of a partial failure.
+            $transaction = $DB->start_delegated_transaction();
+
+            // Merge completeditems server-side instead of overwriting with the client's full snapshot.
+            // Overlapping/stale requests would otherwise drop previously-completed items from the
+            // completion while their interactivevideo_log rows (written per-item below) survive,
+            // leaving log entries with no matching completion. Mirrors the per-item completiondetails
+            // and log handling: remove the toggled id, then re-add it when marking done.
+            $completeditemsarr = json_decode($record->completeditems);
+            if (!is_array($completeditemsarr)) {
+                $completeditemsarr = [];
+            }
+            $toggledid = (string) $completion->id;
+            $completeditemsarr = array_values(array_filter($completeditemsarr, function ($itemid) use ($toggledid) {
+                return (string) $itemid !== $toggledid;
+            }));
+            if ($markdone) {
+                $completeditemsarr[] = $toggledid;
+            }
+            $record->completeditems = json_encode($completeditemsarr);
+
+            $record->timecompleted = $completed ? time() : 0;
+            $cdetails = json_decode($record->completiondetails);
+            if (!is_array($cdetails)) {
+                $cdetails = [];
+            }
+            // Remove the detail item with the same id.
+            $cdetails = array_filter($cdetails, function ($item) use ($completion) {
+                $item = json_decode($item);
+                return $item->id != $completion->id;
+            });
+            if ($markdone) {
+                $cdetails[] = $completiondetails;
+            }
+            $cdetails = array_values($cdetails);
+            $record->completiondetails = json_encode($cdetails);
+
+            // Recompute xp and completionpercentage from the server-authoritative state so they stay
+            // consistent with completeditems even when a stale/concurrent request sent mismatched values.
+            $decodeddetails = array_map(function ($entry) {
+                return json_decode($entry);
+            }, $cdetails);
+            $earnedxp = \mod_interactivevideo\report_helper::sum_earned_xp($decodeddetails, $completeditemsarr);
+            $record->xp = (int) round($earnedxp);
+
+            $servercount = count($completeditemsarr);
+            $clientitems = json_decode($completeditems);
+            $clientcount = is_array($clientitems) ? count($clientitems) : 0;
+
+            $gradable = $DB->count_records('interactivevideo_items', [
+                'annotationid' => $interactivevideo,
+                'hascompletion' => 1,
+            ]);
+            if ($servercount === 0) {
+                $record->completionpercentage = 0;
+            } else if ($gradable > 0) {
+                $record->completionpercentage = min(100, (int) round($servercount / $gradable * 100));
+            } else if ($clientcount > 0 && $percentage > 0 && is_finite((float) $percentage)) {
+                $record->completionpercentage = min(100, (int) round($percentage * $servercount / $clientcount));
             } else {
-                // Check if the log already exists.
-                $existing = $DB->get_record('interactivevideo_log', [
-                    'annotationid' => $completion->id,
-                    'userid' => $userid,
-                    'completionid' => $record->id,
-                ]);
-                if (!$existing) {
-                    $log = new stdClass();
-                    $log->userid = $userid;
-                    $log->cmid = $interactivevideo;
-                    $log->char1 = $type;
-                    $log->annotationid = $completion->id;
-                    $log->timecreated = time();
-                    $log->text1 = $details;
-                    $log->timemodified = time();
-                    $log->completionid = $record->id;  // Store the completion id.
-                    $DB->insert_record('interactivevideo_log', $log);
+                $record->completionpercentage = 0;
+            }
+
+            $DB->update_record('interactivevideo_completion', $record);
+
+            // Add/delete details to interactivevideo_log table.
+            if ($completion->hasDetails) { // We don't want to query the database if there is no details.
+                if (!$markdone) {
+                    $DB->delete_records_select('interactivevideo_log', "annotationid = :annotationid AND userid = :userid", [
+                        'annotationid' => $completion->id,
+                        'userid' => $userid,
+                    ]);
                 } else {
-                    $existing->text1 = $details;
-                    $existing->timemodified = time();
-                    $existing->completionid = $record->id;  // Store the completion id.
-                    $DB->update_record('interactivevideo_log', $existing);
+                    // Check if the log already exists.
+                    $existing = $DB->get_record('interactivevideo_log', [
+                        'annotationid' => $completion->id,
+                        'userid' => $userid,
+                        'completionid' => $record->id,
+                    ]);
+                    if (!$existing) {
+                        $log = new stdClass();
+                        $log->userid = $userid;
+                        $log->cmid = $interactivevideo;
+                        $log->char1 = $type;
+                        $log->annotationid = $completion->id;
+                        $log->timecreated = time();
+                        $log->text1 = $details;
+                        $log->timemodified = time();
+                        $log->completionid = $record->id;  // Store the completion id.
+                        $DB->insert_record('interactivevideo_log', $log);
+                    } else {
+                        $existing->text1 = $details;
+                        $existing->timemodified = time();
+                        $existing->completionid = $record->id;  // Store the completion id.
+                        $DB->update_record('interactivevideo_log', $existing);
+                    }
                 }
             }
-        }
 
-        // Update grade.
-        if ($gradeiteminstance > 0) {
-            require_once($CFG->libdir . '/gradelib.php');
-            $gradeitem = new stdClass();
-            $gradeitem->userid = $userid;
-            $gradeitem->rawgrade = $grade;
-            if ($grade <= 0) {
-                $gradeitem->rawgrade = null;
+            $transaction->allow_commit();
+
+            // Update grade.
+            if ($gradeiteminstance > 0) {
+                require_once($CFG->libdir . '/gradelib.php');
+                // Rescale the grade to the server-authoritative xp so the gradebook stays consistent with
+                // the stored xp. grademax/totalxp is invariant, so grade = clientgrade * serverxp / clientxp.
+                if ($xp > 0) {
+                    $grade = $grade * $earnedxp / $xp;
+                }
+                $gradeitem = new stdClass();
+                $gradeitem->userid = $userid;
+                $gradeitem->rawgrade = $grade;
+                if ($grade <= 0) {
+                    $gradeitem->rawgrade = null;
+                }
+                grade_update('mod/interactivevideo', $courseid, 'mod', 'interactivevideo', $gradeiteminstance, 0, $gradeitem);
+
+                $record->grade = $grade;
+                $record->gradeiteminstance = $gradeiteminstance;
+                $record->gradeitem = $gradeitem;
             }
-            grade_update('mod/interactivevideo', $courseid, 'mod', 'interactivevideo', $gradeiteminstance, 0, $gradeitem);
 
-            $record->grade = $grade;
-            $record->gradeiteminstance = $gradeiteminstance;
-            $record->gradeitem = $gradeitem;
-        }
+            // Update completion state.
+            if ($updatestate) {
+                $cm = get_coursemodule_from_instance('interactivevideo', $interactivevideo);
+                if ($cm->completion > 1) {
+                    require_once($CFG->libdir . '/completionlib.php');
+                    $course = new stdClass();
+                    $course->id = $courseid;
+                    $completioninfo = new completion_info($course);
+                    $completioninfo->update_state($cm);
+                    $record->overallcomplete = $completioninfo->internal_get_state($cm, $userid, null);
+                }
+            }
 
-        // Update completion state.
-        if ($updatestate) {
-            $cm = get_coursemodule_from_instance('interactivevideo', $interactivevideo);
-            if ($cm->completion > 1) {
-                require_once($CFG->libdir . '/completionlib.php');
-                $course = new stdClass();
-                $course->id = $courseid;
-                $completion = new completion_info($course);
-                $completion->update_state($cm);
-                $record->overallcomplete = $completion->internal_get_state($cm, $userid, null);
+            // Update MUC Redis Cache.
+            $cache = self::get_userprogress_cache();
+            $cache->set("{$interactivevideo}_{$userid}", $record);
+        } finally {
+            if ($lock) {
+                $lock->release();
             }
         }
 
         return $record;
+    }
+
+    /**
+     * Reconcile interactivevideo_completion records against interactivevideo_log.
+     *
+     * A surviving log row means the item is currently completed (mark-undone deletes the log
+     * row), so any annotation id present in the log for a user/instance must appear in the
+     * matching completion's completeditems. This rebuilds completeditems/completiondetails and
+     * recomputes completionpercentage for records that drifted (e.g. from a historic race where
+     * a stale client snapshot overwrote the completion). It is idempotent.
+     *
+     * @param int $cmidfilter Limit to a single interactive video instance (0 = all).
+     * @param bool $dryrun When true, compute changes without writing them.
+     * @param callable|null $report Optional callback invoked as $report(string $message) per changed record.
+     * @param bool $updatecompletionstate When true, also refresh the core activity completion state
+     *             (course_modules_completion) for affected users with automatic completion tracking.
+     *             This can trigger completion events/notifications, so it is opt-in.
+     * @param bool $backdatecompletion When true (and $updatecompletionstate is on), backdate the activity
+     *             completion timestamp (course_modules_completion.timemodified) to the historical
+     *             completion instant instead of leaving the reconcile run time. Uses the plugin's recorded
+     *             timecompleted, else the latest counted item-completion time. Only the activity row is
+     *             backdated; course-level aggregation and events still use the current time.
+     * @return array Summary keys: scanned, changed, created, addeditems, deduped, stateupdated, backdated.
+     */
+    public static function reconcile_completion_from_log(
+        $cmidfilter = 0,
+        $dryrun = false,
+        ?callable $report = null,
+        $updatecompletionstate = false,
+        $backdatecompletion = false
+    ) {
+        return \mod_interactivevideo\completion_reconciler::run(
+            $cmidfilter,
+            $dryrun,
+            $report,
+            $updatecompletionstate,
+            $backdatecompletion
+        );
     }
 
     /**
@@ -1053,6 +1232,10 @@ class interactivevideo_util {
      */
     public static function delete_progress_by_id($contextid, $recordid, $courseid, $cmid) {
         global $DB, $CFG;
+        $rec = $DB->get_record('interactivevideo_completion', ['id' => $recordid], 'cmid, userid');
+        if ($rec) {
+            self::invalidate_userprogress_cache($rec->cmid, $rec->userid);
+        }
         // Delete completion record.
         $DB->delete_records('interactivevideo_completion', ['id' => $recordid]);
         // Delete logs.
@@ -1099,6 +1282,10 @@ class interactivevideo_util {
      */
     public static function delete_progress_by_ids($contextid, $recordids, $courseid, $cmid) {
         global $DB, $CFG;
+        $recs = $DB->get_records_list('interactivevideo_completion', 'id', $recordids, '', 'cmid, userid');
+        foreach ($recs as $rec) {
+            self::invalidate_userprogress_cache($rec->cmid, $rec->userid);
+        }
         // Delete completion record.
         $DB->delete_records_list('interactivevideo_completion', 'id', $recordids);
         // Delete logs.
@@ -1401,6 +1588,7 @@ class interactivevideo_util {
             }, $completiondetails);
             $completion->completiondetails = json_encode(array_values($completiondetails));
             $DB->update_record('interactivevideo_completion', $completion);
+            self::get_userprogress_cache()->set("{$completion->cmid}_{$completion->userid}", $completion);
 
             // Delete associated logs.
             $logs = $DB->get_records('interactivevideo_log', ['userid' => $userid, 'annotationid' => $itemid]);
@@ -1526,6 +1714,7 @@ class interactivevideo_util {
         $record->xp = $earned;
 
         $DB->update_record('interactivevideo_completion', $record);
+        self::get_userprogress_cache()->set("{$record->cmid}_{$record->userid}", $record);
 
         // Recalculate and update the gradebook grade.
         require_once($CFG->libdir . '/gradelib.php');
