@@ -131,6 +131,9 @@ switch ($action) {
         require_capability('mod/interactivevideo:view', $context);
         $id = required_param('id', PARAM_INT);
         $userid = required_param('uid', PARAM_INT);
+        if ($userid != $USER->id && !has_capability('moodle/course:manageactivities', $context)) {
+            $userid = $USER->id;
+        }
         $previewmode = required_param('previewmode', PARAM_BOOL);
         $progress = interactivevideo_util::get_progress($id, $userid, $previewmode);
         echo json_encode($progress);
@@ -139,6 +142,9 @@ switch ($action) {
         require_capability('mod/interactivevideo:view', $context);
         $id = required_param('id', PARAM_INT);
         $userid = required_param('uid', PARAM_INT);
+        if ($userid != $USER->id && !has_capability('moodle/course:manageactivities', $context)) {
+            $userid = $USER->id;
+        }
         $c = required_param('c', PARAM_INT);
         $percentage = required_param('percentage', PARAM_FLOAT);
         $completeditems = required_param('completeditems', PARAM_TEXT);
@@ -284,7 +290,11 @@ switch ($action) {
         require_capability('mod/interactivevideo:view', $context);
         $id = required_param('completionid', PARAM_INT);
         $watchedpoint = required_param('watchedpoint', PARAM_INT);
+        $rec = $DB->get_record('interactivevideo_completion', ['id' => $id], 'cmid, userid');
         $DB->set_field('interactivevideo_completion', 'lastviewed', $watchedpoint, ['id' => $id]);
+        if ($rec) {
+            interactivevideo_util::invalidate_userprogress_cache($rec->cmid, $rec->userid);
+        }
         echo json_encode(['id' => $id, 'watchedpoint' => $watchedpoint]);
         break;
     case 'update_timeended':
@@ -295,6 +305,7 @@ switch ($action) {
         $userid = required_param('userid', PARAM_INT);
         $interactivevideo = required_param('interactivevideo', PARAM_INT);
         $DB->set_field('interactivevideo_completion', 'timeended', time(), ['id' => $id]);
+        interactivevideo_util::invalidate_userprogress_cache($interactivevideo, $userid);
         $overallcomplete = false;
         if ($updatestate) {
             $cm = get_coursemodule_from_instance('interactivevideo', $interactivevideo);

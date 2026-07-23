@@ -67,6 +67,7 @@ $string['bunnystream'] = 'Bunny Stream';
 $string['byauthor'] = 'ដោយ {$a}';
 $string['cachedef_interactivevideo_settings'] = 'កំណត់ត្រាសម្រាប់វីដេអូអន្តរកម្ម';
 $string['cachedef_iv_items_by_cmid'] = 'កំណត់ត្រាសម្រាប់ធាតុវីដេអូតាមវគ្គសិក្សា';
+$string['cachedef_userprogress'] = 'កំណត់ត្រាសម្រាប់វឌ្ឍនភាពរបស់អ្នកប្រើប្រាស់';
 $string['cancel'] = 'បោះបង់';
 $string['canvas'] = 'ផ្ទាំងគំនូរ (Canvas)';
 $string['captions'] = 'ចំណងជើងរង';

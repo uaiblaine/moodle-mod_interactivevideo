@@ -67,6 +67,7 @@ $string['bunnystream'] = 'Bunny Stream';
 $string['byauthor'] = 'by {$a}';
 $string['cachedef_interactivevideo_settings'] = 'Cache definitions for Interactive Video';
 $string['cachedef_iv_items_by_cmid'] = 'Cache definitions for Interactive Video items by course module ID';
+$string['cachedef_userprogress'] = 'Cache definitions for user progress';
 $string['cancel'] = 'Cancel';
 $string['canvas'] = 'Canvas';
 $string['captions'] = 'Captions';
