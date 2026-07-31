@@ -1451,7 +1451,10 @@ class interactivevideo_util {
      * @param int $fromcm
      * @param int $tocm
      * @param array $annotations
-     * @param int $contextid
+     * @param int $contextid Context of the destination activity.
+     * @param int $oldcontextid Context of the source activity, resolved by the caller. Never read from
+     *                          the annotation data, which is caller-supplied and drives the file copy.
+     * @return array The copied annotations.
      */
     public static function import_annotations(
         $fromcourse,
