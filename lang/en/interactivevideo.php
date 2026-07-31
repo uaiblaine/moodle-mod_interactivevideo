@@ -284,6 +284,7 @@ $string['list'] = 'List';
 $string['live'] = 'Live';
 $string['loadvideo'] = 'Load video';
 $string['lock'] = 'Unlocked: click to lock';
+$string['locktimeout'] = 'Your progress could not be saved because another update for this activity is still in progress. Please try again in a moment.';
 $string['manageivfor'] = 'Manage interactive videos for {$a}';
 $string['managevideos'] = 'Manage interactive videos';
 $string['max'] = 'Max.';

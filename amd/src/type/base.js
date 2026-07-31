@@ -1163,7 +1163,6 @@ class Base {
             contextid: thisItem.contextid,
             updatestate: this.completionpercentage > 0 || Object.keys(this.extracompletion).length != 0 ? 1 : 0,
             courseid: this.course,
-            clienttimestamp: Date.now(),
         };
 
         const applyProgressSuccess = (res) => {
@@ -1200,6 +1199,12 @@ class Base {
         const previousEarned = thisItem.earned;
         this.applyLocalCompletionState(id, action == 'mark-done', completionDetails.xp || 0);
 
+        const rollbackProgress = async(message) => {
+            this.applyLocalCompletionState(id, previousCompleted, previousEarned);
+            renderAnnotationItems(this.annotations, this.start, this.totaltime);
+            this.addNotification(message || await getString('servererror', 'core'));
+        };
+
         return new Promise((resolve) => {
             $.ajax({
                 url: `${M.cfg.wwwroot}/mod/interactivevideo/ajax.php`,
@@ -1208,17 +1213,29 @@ class Base {
                 timeout: 10000,
                 data: progressData,
                 success: (res) => {
+                    // The ajax.php endpoint declares AJAX_SCRIPT, so core_renderer_ajax::fatal_error returns
+                    // its error payload with HTTP status 200: reaching this handler is not proof of a save.
+                    const errormessage = this.getAjaxErrorMessage(res);
+                    if (errormessage !== null) {
+                        rollbackProgress(errormessage);
+                        resolve();
+                        return;
+                    }
                     applyProgressSuccess(res);
                     resolve();
                 },
                 error: () => {
                     // Roll back the optimistic update on failure/timeout.
-                    this.applyLocalCompletionState(id, previousCompleted, previousEarned);
-                    renderAnnotationItems(this.annotations, this.start, this.totaltime);
+                    rollbackProgress();
                     resolve();
                 }
             }).always(() => {
-                // Inconditionally restore the toggle button state so UI is never stuck disabled.
+                // Only manual tracking uses the toggle as a control; renderContainer keeps it disabled
+                // for the other tracking modes, where it is a status indicator.
+                if (type != 'manual') {
+                    return;
+                }
+                // Unconditionally restore the toggle button state so UI is never stuck disabled.
                 const $btn = $(`#message[data-id='${id}'] #completiontoggle`);
                 if ($btn.length) {
                     $btn.attr('disabled', false);
@@ -1228,6 +1245,29 @@ class Base {
                 }
             });
         });
+    }
+
+    /**
+     * Extract the error message from an ajax.php response body.
+     *
+     * A Moodle AJAX error is an object carrying error and/or errorcode, returned with HTTP status 200,
+     * so the payload itself is the only way to tell a failure from a successful save.
+     *
+     * @param {String} res The raw response body.
+     * @returns {String|null} The error message, an empty string when the failure carries no usable
+     * message, or null when the response is a valid payload.
+     */
+    getAjaxErrorMessage(res) {
+        let parsed;
+        try {
+            parsed = JSON.parse(res);
+        } catch (e) {
+            return '';
+        }
+        if (parsed && typeof parsed === 'object' && ('error' in parsed || 'errorcode' in parsed)) {
+            return typeof parsed.error === 'string' ? parsed.error : '';
+        }
+        return null;
     }
 
     /**

@@ -137,6 +137,7 @@ $string['last'] = 'Último';
 $string['lastname'] = 'Último nome';
 $string['layer-down'] = 'Mover camada para baixo';
 $string['layer-up'] = 'Mover camada para cima';
+$string['locktimeout'] = 'Não foi possível salvar seu progresso porque outra atualização desta atividade ainda está em andamento. Tente novamente em instantes.';
 $string['maximum'] = 'Máximo {$a}';
 $string['minimum'] = 'Mínimo {$a}';
 $string['minimumcompletionpercentage'] = 'Porcentagem mínima de conclusão:';

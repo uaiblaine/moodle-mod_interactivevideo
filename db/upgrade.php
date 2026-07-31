@@ -308,5 +308,24 @@ function xmldb_interactivevideo_upgrade($oldversion) {
         upgrade_mod_savepoint(true, 2025091802, 'interactivevideo');
     }
 
+    if ($oldversion < 2026073000) {
+        // Every completion read and every write resolves a row by (cmid, userid), and the reconciler
+        // scans both tables by that pair. Only cmid was indexed.
+        $table = new xmldb_table('interactivevideo_completion');
+        $index = new xmldb_index('cmiduserid', XMLDB_INDEX_NOTUNIQUE, ['cmid', 'userid']);
+        if (!$dbman->index_exists($table, $index)) {
+            $dbman->add_index($table, $index);
+        }
+
+        $table = new xmldb_table('interactivevideo_log');
+        $index = new xmldb_index('cmiduserid', XMLDB_INDEX_NOTUNIQUE, ['cmid', 'userid']);
+        if (!$dbman->index_exists($table, $index)) {
+            $dbman->add_index($table, $index);
+        }
+
+        // Interactivevideo savepoint reached.
+        upgrade_mod_savepoint(true, 2026073000, 'interactivevideo');
+    }
+
     return true;
 }

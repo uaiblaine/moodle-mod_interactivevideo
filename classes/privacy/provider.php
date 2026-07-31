@@ -271,21 +271,27 @@ class provider implements
      * @param \context $context The context to delete data for.
      */
     public static function delete_data_for_all_users_in_context(\context $context) {
-        global $DB;
+        global $CFG, $DB;
+        require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
 
         $params = [
             'contextid' => $context->id,
         ];
 
-        $sql = "SELECT ivc.id
+        $sql = "SELECT ivc.id, ivc.cmid, ivc.userid
                 FROM {interactivevideo_completion} ivc
                 JOIN {interactivevideo} iv ON iv.id = ivc.cmid
                 JOIN {course_modules} cm ON cm.instance = iv.id
                 JOIN {context} c ON c.instanceid = cm.id
                 WHERE c.id = :contextid";
-        $completionids = $DB->get_fieldset_sql($sql, $params);
-        if (!empty($completionids)) {
-            $DB->delete_records_list('interactivevideo_completion', 'id', $completionids);
+        $completions = $DB->get_records_sql($sql, $params);
+        if (!empty($completions)) {
+            $DB->delete_records_list('interactivevideo_completion', 'id', array_keys($completions));
+            // Invalidation must follow the delete: purging first leaves a window in which a concurrent
+            // read repopulates the cache from rows that are about to disappear.
+            foreach ($completions as $completion) {
+                \interactivevideo_util::invalidate_userprogress_cache($completion->cmid, $completion->userid);
+            }
         }
 
         $sql = "SELECT ivl.id
@@ -306,7 +312,8 @@ class provider implements
      * @param approved_userlist $userlist The approved user list.
      */
     public static function delete_data_for_users(approved_userlist $userlist) {
-        global $DB;
+        global $CFG, $DB;
+        require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
 
         $context = $userlist->get_context();
         if (!is_a($context, \context_module::class)) {
@@ -316,16 +323,21 @@ class provider implements
         $userids = $userlist->get_userids();
         [$insql, $inparams] = $DB->get_in_or_equal($userids, SQL_PARAMS_NAMED);
 
-        $sql = "SELECT ivc.id
+        $sql = "SELECT ivc.id, ivc.cmid, ivc.userid
                 FROM {interactivevideo_completion} ivc
                 JOIN {interactivevideo} iv ON iv.id = ivc.cmid
                 JOIN {course_modules} cm ON cm.instance = iv.id
                 JOIN {context} c ON c.instanceid = cm.id
                 WHERE ivc.userid $insql AND c.id = :contextid";
         $params = array_merge($inparams, ['contextid' => $context->id]);
-        $completionids = $DB->get_fieldset_sql($sql, $params);
-        if (!empty($completionids)) {
-            $DB->delete_records_list('interactivevideo_completion', 'id', $completionids);
+        $completions = $DB->get_records_sql($sql, $params);
+        if (!empty($completions)) {
+            $DB->delete_records_list('interactivevideo_completion', 'id', array_keys($completions));
+            // Invalidation must follow the delete: purging first leaves a window in which a concurrent
+            // read repopulates the cache from rows that are about to disappear.
+            foreach ($completions as $completion) {
+                \interactivevideo_util::invalidate_userprogress_cache($completion->cmid, $completion->userid);
+            }
         }
 
         $sql = "SELECT ivl.id
@@ -346,7 +358,8 @@ class provider implements
      * @param approved_contextlist $contextlist The approved contextlist.
      */
     public static function delete_data_for_user(approved_contextlist $contextlist) {
-        global $DB;
+        global $CFG, $DB;
+        require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
 
         // Remove contexts different from COURSE_MODULE.
         $contextids = array_reduce($contextlist->get_contexts(), function ($carry, $context) {
@@ -363,16 +376,21 @@ class provider implements
         // Prepare SQL to gather all completed IDs.
         [$insql, $inparams] = $DB->get_in_or_equal($contextids, SQL_PARAMS_NAMED);
         // Delete completion data.
-        $sql = "SELECT ivc.id
+        $sql = "SELECT ivc.id, ivc.cmid, ivc.userid
                 FROM {interactivevideo_completion} ivc
                 JOIN {interactivevideo} iv ON iv.id = ivc.cmid
                 JOIN {course_modules} cm ON cm.instance = iv.id
                 JOIN {context} c ON c.instanceid = cm.id
                 WHERE ivc.userid = :userid AND c.id $insql";
         $params = array_merge($inparams, ['userid' => $userid]);
-        $completionids = $DB->get_fieldset_sql($sql, $params);
-        if (!empty($completionids)) {
-            $DB->delete_records_list('interactivevideo_completion', 'id', $completionids);
+        $completions = $DB->get_records_sql($sql, $params);
+        if (!empty($completions)) {
+            $DB->delete_records_list('interactivevideo_completion', 'id', array_keys($completions));
+            // Invalidation must follow the delete: purging first leaves a window in which a concurrent
+            // read repopulates the cache from rows that are about to disappear.
+            foreach ($completions as $completion) {
+                \interactivevideo_util::invalidate_userprogress_cache($completion->cmid, $completion->userid);
+            }
         }
 
         // Delete log data.
