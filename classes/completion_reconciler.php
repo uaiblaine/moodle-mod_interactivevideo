@@ -51,7 +51,7 @@ class completion_reconciler {
     ) {
         global $DB, $CFG;
 
-        // interactivevideo_util is not autoloaded.
+        // The interactivevideo_util class lives in locallib.php and is not autoloaded.
         require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
 
         if ($updatecompletionstate) {
