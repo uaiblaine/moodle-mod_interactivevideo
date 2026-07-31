@@ -344,11 +344,22 @@ switch ($action) {
         // caller pull files out of any activity on the site, whatever the source id says.
         $requested = json_decode(required_param('annotations', PARAM_RAW), true);
         $requestedids = [];
+        $edits = [];
         foreach ((array) $requested as $entry) {
             $entry = (array) $entry;
-            if (!empty($entry['id'])) {
-                $requestedids[] = (int) $entry['id'];
+            if (empty($entry['id'])) {
+                continue;
             }
+            $itemid = (int) $entry['id'];
+            $requestedids[] = $itemid;
+            // The import modal and the paste flow let the author retitle, re-time and re-score each
+            // interaction before copying, so those three fields are legitimate input and must survive
+            // the re-read. Nothing else from the payload is kept.
+            $edits[$itemid] = [
+                'title' => isset($entry['title']) ? clean_param((string) $entry['title'], PARAM_TEXT) : null,
+                'timestamp' => isset($entry['timestamp']) ? (float) $entry['timestamp'] : null,
+                'xp' => isset($entry['xp']) ? max(0, (int) $entry['xp']) : null,
+            ];
         }
         if (empty($requestedids)) {
             echo json_encode([]);
@@ -368,6 +379,19 @@ switch ($action) {
         });
         [$sourcecm, $sourcecontext] = interactivevideo_util::resolve_instance_context($sourceinstance);
         require_capability('mod/interactivevideo:view', $sourcecontext);
+
+        foreach ($rows as $row) {
+            $edit = $edits[(int) $row->id] ?? [];
+            if (isset($edit['title']) && $edit['title'] !== '') {
+                $row->title = $edit['title'];
+            }
+            if (isset($edit['timestamp'])) {
+                $row->timestamp = $edit['timestamp'];
+            }
+            if (isset($edit['xp'])) {
+                $row->xp = $edit['xp'];
+            }
+        }
 
         $annotations = interactivevideo_util::import_annotations(
             $sourcecm->course,
