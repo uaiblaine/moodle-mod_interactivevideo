@@ -949,6 +949,24 @@ class interactivevideo_util {
     }
 
     /**
+     * Get the content type main classes an installed subplugin may legitimately provide.
+     *
+     * Used as a whitelist wherever a class name arrives with imported data, so a crafted payload
+     * cannot name an arbitrary autoloadable class.
+     *
+     * @return array List of fully qualified class names.
+     */
+    public static function get_contenttype_classes() {
+        $subplugins = explode(',', (string) get_config('mod_interactivevideo', 'enablecontenttypes'));
+        $subplugins[] = 'ivplugin_chapter';
+        $classes = [];
+        foreach (array_filter(array_map('trim', $subplugins)) as $subplugin) {
+            $classes[] = $subplugin . '\\main';
+        }
+        return array_values(array_unique($classes));
+    }
+
+    /**
      * Get all activity types.
      *
      * @param bool $fromview from view.php
@@ -1421,11 +1439,17 @@ class interactivevideo_util {
      * @param array $annotations
      * @param int $contextid
      */
-    public static function import_annotations($fromcourse, $tocourse, $module, $fromcm, $tocm, $annotations, $contextid) {
+    public static function import_annotations(
+        $fromcourse,
+        $tocourse,
+        $module,
+        $fromcm,
+        $tocm,
+        $annotations,
+        $contextid,
+        $oldcontextid
+    ) {
         global $DB, $PAGE;
-        // Get the old context from cmid field.
-        $annotation = (object) $annotations[0];
-        $oldcontextid = $annotation->contextid;
         $PAGE->set_context(context::instance_by_id($contextid));
         $copied = [];
         $idmap = [];
@@ -1442,8 +1466,11 @@ class interactivevideo_util {
             $annotation->id = $DB->insert_record('interactivevideo_items', $annotation);
             $idmap[(int) $annotation->oldid] = (int) $annotation->id;
             $prop = json_decode($annotation->prop);
-            $class = $prop->class;
-            if (class_exists($class)) {
+            // Only ever instantiate a class that an installed content type actually declares. The
+            // property travels with the row, so a free-form class name here would let a caller
+            // construct any autoloadable class in the tree.
+            $class = isset($prop->class) ? (string) $prop->class : '';
+            if ($class !== '' && in_array($class, self::get_contenttype_classes(), true) && class_exists($class)) {
                 $contenttype = new $class($annotation);
                 $annotation = $contenttype->copy($fromcourse, $tocourse, $fromcm, $tocm, $annotation, $oldcontextid);
             }

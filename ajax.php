@@ -46,7 +46,10 @@ switch ($action) {
         if ($context->contextlevel != CONTEXT_MODULE) {
             throw new moodle_exception('invalidcontext');
         }
-        require_capability('mod/interactivevideo:edit', $context);
+        // Learners reach this: the content-bank interaction renders its pass/fail feedback through
+        // here, and that path runs only when the caller is NOT in edit mode. The rendered output goes
+        // back to the requester alone and is never stored.
+        require_capability('mod/interactivevideo:view', $context);
         $text = required_param('text', PARAM_RAW);
         echo interactivevideo_util::format_content($text, 1, $contextid);
         break;
@@ -55,7 +58,12 @@ switch ($action) {
         // module context cannot be required. Accept only contexts in which the caller could plausibly
         // be authoring, and prove they may author there.
         if ($context->contextlevel == CONTEXT_MODULE) {
-            require_capability('mod/interactivevideo:edit', $context);
+            // Several providers resolve their oEmbed metadata server-side from inside the player's
+            // load(), so this sits on the learner playback path and cannot require an authoring
+            // capability. What stops the SSRF is the curl wrapper below, not the capability level.
+            $urlcm = get_coursemodule_from_id('interactivevideo', $context->instanceid, 0, false, MUST_EXIST);
+            require_login($urlcm->course, false, $urlcm);
+            require_capability('mod/interactivevideo:view', $context);
         } else if (in_array($context->contextlevel, [CONTEXT_COURSE, CONTEXT_COURSECAT], true)) {
             require_capability('mod/interactivevideo:addinstance', $context);
         } else {
@@ -78,9 +86,20 @@ switch ($action) {
         $id = required_param('id', PARAM_INT);
         [$cm, $modulecontext] = interactivevideo_util::resolve_instance_context($id);
         require_login($cm->course, false, $cm);
-        require_capability('mod/interactivevideo:edit', $modulecontext);
+        require_capability('mod/interactivevideo:view', $modulecontext);
         $start = required_param('start', PARAM_FLOAT);
         $end = required_param('end', PARAM_FLOAT);
+        if (!has_capability('mod/interactivevideo:edit', $modulecontext)) {
+            // The player backfills the duration on first view, because providers do not always report
+            // it at creation time. A viewer may establish a window that was never set, but may not
+            // change one an author already chose.
+            $current = $DB->get_record('interactivevideo', ['id' => $id], 'id, starttime, endtime', MUST_EXIST);
+            if (!empty($current->endtime) || $end <= 0) {
+                echo json_encode(['id' => $id, 'start' => $current->starttime, 'end' => $current->endtime]);
+                break;
+            }
+            $start = max(0, min($start, $end));
+        }
         $DB->set_field('interactivevideo', 'starttime', $start, ['id' => $id]);
         $DB->set_field('interactivevideo', 'endtime', $end, ['id' => $id]);
         // Purge the course module cache after update action.
@@ -319,21 +338,46 @@ switch ($action) {
         [$cm, $modulecontext] = interactivevideo_util::resolve_instance_context($tocm);
         require_login($cm->course, false, $cm);
         require_capability('mod/interactivevideo:edit', $modulecontext);
-        $fromcm = required_param('fromcm', PARAM_INT);
-        // The caller must also be allowed to read the activity being copied from.
-        [$sourcecm, $sourcecontext] = interactivevideo_util::resolve_instance_context($fromcm);
+
+        // Take only the ids from the request and re-read the rows. The posted bodies carry their own
+        // contextid and item id, and those drive the file copy downstream — trusting them lets a
+        // caller pull files out of any activity on the site, whatever the source id says.
+        $requested = json_decode(required_param('annotations', PARAM_RAW), true);
+        $requestedids = [];
+        foreach ((array) $requested as $entry) {
+            $entry = (array) $entry;
+            if (!empty($entry['id'])) {
+                $requestedids[] = (int) $entry['id'];
+            }
+        }
+        if (empty($requestedids)) {
+            echo json_encode([]);
+            break;
+        }
+        $rows = $DB->get_records_list('interactivevideo_items', 'id', array_unique($requestedids));
+        if (empty($rows)) {
+            echo json_encode([]);
+            break;
+        }
+        // Every row must belong to one source activity, and the caller must be allowed to read it.
+        // annotationid is the instance id; the fromcm parameter is not usable here because its two
+        // callers disagree on whether it holds an instance id or a course module id.
+        $sourceinstance = (int) reset($rows)->annotationid;
+        $rows = array_filter($rows, function ($row) use ($sourceinstance) {
+            return (int) $row->annotationid === $sourceinstance;
+        });
+        [$sourcecm, $sourcecontext] = interactivevideo_util::resolve_instance_context($sourceinstance);
         require_capability('mod/interactivevideo:view', $sourcecontext);
-        $annotations = required_param('annotations', PARAM_RAW);
-        $annotations = json_decode($annotations, true);
-        // The destination course and module come from the resolved target, never from the request.
+
         $annotations = interactivevideo_util::import_annotations(
             $sourcecm->course,
             $cm->course,
             $cm->id,
-            $fromcm,
+            $sourcecm->id,
             $tocm,
-            $annotations,
-            $modulecontext->id
+            array_values($rows),
+            $modulecontext->id,
+            $sourcecontext->id
         );
         echo json_encode($annotations);
         break;
@@ -447,8 +491,11 @@ switch ($action) {
         );
         break;
     case 'download_annotations':
+        // Unlike most 'cmid' params in this file, the interactions editor sends a course module id
+        // here, so this one resolves by course module rather than by instance.
         $cmid = required_param('cmid', PARAM_INT);
-        [$cm, $modulecontext] = interactivevideo_util::resolve_instance_context($cmid);
+        $cm = get_coursemodule_from_id('interactivevideo', $cmid, 0, false, MUST_EXIST);
+        $modulecontext = context_module::instance($cm->id);
         require_login($cm->course, false, $cm);
         require_capability('mod/interactivevideo:edit', $modulecontext);
         $annotations = required_param('annotations', PARAM_TEXT);
