@@ -90,8 +90,11 @@
       <KEYS>
         <KEY NAME="primary" TYPE="primary" FIELDS="id"/>
         <KEY NAME="userid" TYPE="foreign" FIELDS="userid" REFTABLE="user" REFFIELDS="id"/>
-        <KEY NAME="cmid" TYPE="foreign" FIELDS="cmid" REFTABLE="course_modules" REFFIELDS="id"/>
+        <KEY NAME="cmid" TYPE="foreign" FIELDS="cmid" REFTABLE="interactivevideo" REFFIELDS="id" COMMENT="Despite the name, this holds the interactivevideo instance id, not course_modules.id"/>
       </KEYS>
+      <INDEXES>
+        <INDEX NAME="cmiduserid" UNIQUE="false" FIELDS="cmid, userid" COMMENT="Hot lookup: one user's progress in one activity"/>
+      </INDEXES>
     </TABLE>
     <TABLE NAME="interactivevideo_log" COMMENT="Store user data per interaction item">
       <FIELDS>
@@ -122,10 +125,13 @@
       <KEYS>
         <KEY NAME="primary" TYPE="primary" FIELDS="id"/>
         <KEY NAME="userid" TYPE="foreign" FIELDS="userid" REFTABLE="user" REFFIELDS="id"/>
-        <KEY NAME="cmid" TYPE="foreign" FIELDS="cmid" REFTABLE="course_modules" REFFIELDS="id"/>
+        <KEY NAME="cmid" TYPE="foreign" FIELDS="cmid" REFTABLE="interactivevideo" REFFIELDS="id" COMMENT="Despite the name, this holds the interactivevideo instance id, not course_modules.id"/>
         <KEY NAME="annotationid" TYPE="foreign" FIELDS="annotationid" REFTABLE="interactivevideo_items" REFFIELDS="id"/>
         <KEY NAME="completionid" TYPE="foreign" FIELDS="completionid" REFTABLE="interactivevideo_completion" REFFIELDS="id"/>
       </KEYS>
+      <INDEXES>
+        <INDEX NAME="cmiduserid" UNIQUE="false" FIELDS="cmid, userid" COMMENT="Reconciler pair scan and per-user log lookups"/>
+      </INDEXES>
     </TABLE>
     <TABLE NAME="interactivevideo_settings" COMMENT="Default settings per specific course, overriding site defaults.">
       <FIELDS>

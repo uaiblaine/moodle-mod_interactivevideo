@@ -380,7 +380,8 @@ function interactivevideo_update_instance($moduleinstance, $mform = null) {
  * @return bool True if successful, false on failure.
  */
 function interactivevideo_delete_instance($id) {
-    global $DB;
+    global $CFG, $DB;
+    require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
 
     $exists = $DB->get_record('interactivevideo', ['id' => $id]);
     if (!$exists) {
@@ -409,7 +410,20 @@ function interactivevideo_delete_instance($id) {
     $cache->delete($id);
 
     // Delete all the completion records.
+    $completions = $DB->get_recordset('interactivevideo_completion', ['cmid' => $id], '', 'id, cmid, userid');
+    $cachekeys = [];
+    foreach ($completions as $completion) {
+        $cachekeys[] = [$completion->cmid, $completion->userid];
+    }
+    $completions->close();
+
     $DB->delete_records('interactivevideo_completion', ['cmid' => $id]);
+
+    // Invalidation must follow the delete: purging first leaves a window in which a concurrent read
+    // repopulates the cache from rows that are about to disappear.
+    foreach ($cachekeys as $cachekey) {
+        interactivevideo_util::invalidate_userprogress_cache($cachekey[0], $cachekey[1]);
+    }
 
     // Delete all the logs.
     $DB->delete_records('interactivevideo_log', ['cmid' => $id]);
@@ -1169,17 +1183,37 @@ function interactivevideo_get_user_grades($moduleinstance, $userid = 0) {
  * @return array The status.
  */
 function interactivevideo_reset_userdata($data) {
-    global $DB;
+    global $CFG, $DB;
+    require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
     $status = [];
     $resetcompletion = isset($data->reset_completion) && $data->reset_completion;
     $courseid = $data->courseid;
 
     if ($resetcompletion) { // Reset completion and grade since they are related.
+        $completions = $DB->get_recordset_select(
+            'interactivevideo_completion',
+            'cmid IN (SELECT id FROM {interactivevideo} WHERE course = :courseid)',
+            ['courseid' => $courseid],
+            '',
+            'id, cmid, userid'
+        );
+        $cachekeys = [];
+        foreach ($completions as $completion) {
+            $cachekeys[] = [$completion->cmid, $completion->userid];
+        }
+        $completions->close();
+
         $DB->delete_records_select(
             'interactivevideo_completion',
             'cmid IN (SELECT id FROM {interactivevideo} WHERE course = :courseid)',
             ['courseid' => $courseid]
         );
+
+        // Invalidation must follow the delete: purging first leaves a window in which a concurrent read
+        // repopulates the cache from rows that are about to disappear.
+        foreach ($cachekeys as $cachekey) {
+            interactivevideo_util::invalidate_userprogress_cache($cachekey[0], $cachekey[1]);
+        }
 
         // Delete interactivevideo_log.
         $DB->delete_records_select(

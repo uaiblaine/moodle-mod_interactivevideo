@@ -20,429 +20,933 @@ defined('MOODLE_INTERNAL') || die();
 
 global $CFG;
 require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
+require_once($CFG->dirroot . '/course/lib.php');
 
 /**
- * Tests for save_progress() and reconcile_completion_from_log().
+ * Tests for save_progress() and the completion reconciler.
+ *
+ * Every fixture is a real interactivevideo activity with real interactivevideo_items rows: the
+ * saver now refuses any interaction id that is not a gradable interaction of the activity being
+ * written to, so synthetic instance ids cannot exercise it.
  *
  * @package    mod_interactivevideo
- * @copyright  2026 Sokunthearith Makara <sokunthearithmakara@gmail.com>
+ * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  * @covers     \interactivevideo_util::save_progress
+ * @covers     \interactivevideo_util::get_progress
+ * @covers     \interactivevideo_util::get_or_create_completion
+ * @covers     \interactivevideo_util::get_completion_items
+ * @covers     \interactivevideo_util::calculate_completion_percentage
+ * @covers     \interactivevideo_util::set_userprogress_cache
+ * @covers     \interactivevideo_util::invalidate_userprogress_cache
  * @covers     \interactivevideo_util::reconcile_completion_from_log
  * @covers     \mod_interactivevideo\completion_reconciler
  */
 final class save_progress_test extends \advanced_testcase {
     /**
+     * Create a real interactivevideo activity with its course module.
+     *
+     * There is no mod_interactivevideo test generator, so $this->getDataGenerator()->create_module()
+     * cannot be used: get_plugin_generator() throws because tests/generator/lib.php does not exist.
+     * This mirrors what testing_module_generator does (precreate the course module, insert the
+     * instance, point the course module at it) without needing the mod_form/add_instance path.
+     *
+     * @param array $overrides Field values to override on the {interactivevideo} record.
+     * @param \stdClass|null $course Course to add the activity to. A new one is created when null.
+     * @return \stdClass The instance record, plus cmid and courseid.
+     */
+    private function create_video(array $overrides = [], ?\stdClass $course = null): \stdClass {
+        global $DB;
+
+        $course = $course ?? $this->getDataGenerator()->create_course();
+        $moduleid = $DB->get_field('modules', 'id', ['name' => 'interactivevideo'], MUST_EXIST);
+
+        $cmid = $DB->insert_record('course_modules', (object) [
+            'course' => $course->id,
+            'module' => $moduleid,
+            'instance' => 0,
+            'section' => 0,
+            'idnumber' => '',
+            'added' => time(),
+            'visible' => 1,
+            'completion' => 0,
+        ]);
+        course_add_cm_to_section($course->id, $cmid, 0, null, 'interactivevideo');
+
+        $instance = (object) array_merge([
+            'course' => $course->id,
+            'name' => 'Interactive video',
+            'timecreated' => time(),
+            'timemodified' => time(),
+            'intro' => '',
+            'introformat' => FORMAT_HTML,
+            'source' => 'url',
+            'videourl' => 'https://example.com/video.mp4',
+            'type' => 'html5video',
+            'video' => '',
+            'endscreentext' => '',
+            'displayasstartscreen' => 0,
+            'starttime' => 0,
+            'endtime' => 0,
+            'completionpercentage' => 0,
+            'grade' => 0,
+            'displayoptions' => '{}',
+        ], $overrides);
+        $instance->id = $DB->insert_record('interactivevideo', $instance);
+
+        $DB->set_field('course_modules', 'instance', $instance->id, ['id' => $cmid]);
+        \context_module::instance($cmid);
+        rebuild_course_cache($course->id, true);
+
+        $instance->cmid = $cmid;
+        $instance->courseid = $course->id;
+        return $instance;
+    }
+
+    /**
+     * Insert an interaction belonging to an activity.
+     *
+     * annotationid is the interactivevideo INSTANCE id, not course_modules.id.
+     *
+     * @param \stdClass $video The activity as returned by create_video().
+     * @param float $timestamp Position in the video, in seconds.
+     * @param int $xp The configured worth of the interaction.
+     * @param string $type The interaction type.
+     * @param int $hascompletion 1 when the interaction counts towards completion.
+     * @param string $title The interaction title (skip segments store their end time here).
+     * @return int The new interactivevideo_items id.
+     */
+    private function create_item(
+        \stdClass $video,
+        $timestamp,
+        $xp,
+        $type = 'textannotation',
+        $hascompletion = 1,
+        $title = 'Interaction'
+    ): int {
+        global $DB;
+
+        return (int) $DB->insert_record('interactivevideo_items', (object) [
+            'timecreated' => time(),
+            'timemodified' => time(),
+            'courseid' => $video->courseid,
+            'cmid' => $video->cmid,
+            'annotationid' => $video->id,
+            'timestamp' => $timestamp,
+            'title' => $title,
+            'content' => '',
+            'xp' => $xp,
+            'displayoptions' => 'popup',
+            'type' => $type,
+            'hascompletion' => $hascompletion,
+            'completiontracking' => 'manual',
+            'contextid' => \context_module::instance($video->cmid)->id,
+        ]);
+    }
+
+    /**
+     * Toggle one interaction through save_progress().
+     *
+     * @param \stdClass $video The activity as returned by create_video().
+     * @param int $userid The learner.
+     * @param int $itemid The interaction being toggled.
+     * @param bool $markdone True to mark done, false to mark undone.
+     * @param array $detailoverrides Extra keys merged into the completiondetails payload (e.g. xp).
+     * @param array $clientsnapshot The client's completeditems snapshot, which the server ignores.
+     * @param int $clientpercentage The client's percentage, which the server ignores.
+     * @param int $clientxp The client's total xp, which the server ignores.
+     * @param int $clientcompleted The client's completion flag, used only without a threshold.
+     * @return \stdClass The record returned by save_progress().
+     */
+    private function save_item(
+        \stdClass $video,
+        $userid,
+        $itemid,
+        $markdone = true,
+        array $detailoverrides = [],
+        array $clientsnapshot = [],
+        $clientpercentage = 0,
+        $clientxp = 0,
+        $clientcompleted = 0
+    ): \stdClass {
+        $detail = array_merge(['id' => $itemid, 'hasDetails' => true], $detailoverrides);
+
+        return \interactivevideo_util::save_progress(
+            $video->id,
+            $userid,
+            json_encode(array_map('strval', $clientsnapshot)),
+            json_encode($detail),
+            $markdone,
+            'textannotation',
+            'log detail text',
+            $clientcompleted,
+            $clientpercentage,
+            0,
+            0,
+            $clientxp,
+            true,
+            0
+        );
+    }
+
+    /**
+     * Assert that save_progress() refuses a completiondetails payload.
+     *
+     * @param \stdClass $video The activity as returned by create_video().
+     * @param int $userid The learner.
+     * @param string $rawdetails The raw completiondetails string sent by the client.
+     * @param string $message Explanation shown when the payload is wrongly accepted.
+     * @return void
+     */
+    private function assert_save_rejected(\stdClass $video, $userid, $rawdetails, $message): void {
+        try {
+            \interactivevideo_util::save_progress(
+                $video->id,
+                $userid,
+                json_encode([]),
+                $rawdetails,
+                true,
+                'textannotation',
+                '',
+                0,
+                0,
+                0,
+                0,
+                0,
+                false,
+                0
+            );
+        } catch (\Throwable $e) {
+            $this->assertInstanceOf(\invalid_parameter_exception::class, $e, $message);
+            return;
+        }
+        $this->fail($message);
+    }
+
+    /**
+     * Fetch the stored completion record of a learner in an activity.
+     *
+     * @param \stdClass $video The activity as returned by create_video().
+     * @param int $userid The learner.
+     * @return \stdClass The completion record.
+     */
+    private function get_completion(\stdClass $video, $userid): \stdClass {
+        global $DB;
+        return $DB->get_record('interactivevideo_completion', ['cmid' => $video->id, 'userid' => $userid], '*', MUST_EXIST);
+    }
+
+    /**
+     * The stored completeditems as a sorted list of ints.
+     *
+     * @param \stdClass $record A completion record.
+     * @return array
+     */
+    private function completed_ids(\stdClass $record): array {
+        $items = array_map('intval', (array) json_decode($record->completeditems));
+        sort($items);
+        return $items;
+    }
+
+    /**
+     * The stored completiondetails, decoded and keyed by interaction id.
+     *
+     * @param \stdClass $record A completion record.
+     * @return array Map of interaction id => decoded detail object.
+     */
+    private function decode_details(\stdClass $record): array {
+        $decoded = [];
+        foreach ((array) json_decode($record->completiondetails) as $entry) {
+            $detail = json_decode($entry);
+            if (isset($detail->id)) {
+                $decoded[(int) $detail->id] = $detail;
+            }
+        }
+        return $decoded;
+    }
+
+    /**
      * A second save_progress() with a stale completeditems snapshot must not drop the item
      * persisted by the first call (the historic race that orphaned log rows).
+     *
+     * @return void
      */
     public function test_stale_snapshot_does_not_drop_items(): void {
         global $DB;
         $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $one = $this->create_item($video, 10, 5);
+        $two = $this->create_item($video, 20, 7);
         $user = $this->getDataGenerator()->create_user();
         $this->setUser($user);
-        $cmid = 4242; // Arbitrary instance id; passing updatestate false avoids a real course module lookup.
 
-        // First interaction marked done.
-        \interactivevideo_util::save_progress(
-            $cmid,
-            $user->id,
-            json_encode(['10']),
-            json_encode(['id' => 10, 'hasDetails' => true]),
-            true,
-            'textannotation',
-            'details-10',
-            0,
-            50,
-            0,
-            0,
-            0,
-            false,
-            0
-        );
+        $this->save_item($video, $user->id, $one, true, ['xp' => 5], [$one]);
+        // Second interaction marked done, with a STALE snapshot that omits the first one.
+        $this->save_item($video, $user->id, $two, true, ['xp' => 7], [$two]);
 
-        // Second interaction marked done, but with a STALE completeditems snapshot omitting item 10.
-        \interactivevideo_util::save_progress(
-            $cmid,
-            $user->id,
-            json_encode(['20']),
-            json_encode(['id' => 20, 'hasDetails' => true]),
-            true,
-            'textannotation',
-            'details-20',
-            0,
-            50,
-            0,
-            0,
-            0,
-            false,
-            0
-        );
-
-        $record = $DB->get_record('interactivevideo_completion', ['cmid' => $cmid, 'userid' => $user->id]);
-        $this->assertNotEmpty($record);
-        $completeditems = array_map('strval', json_decode($record->completeditems));
-        sort($completeditems);
-        $this->assertEquals(['10', '20'], $completeditems);
+        $record = $this->get_completion($video, $user->id);
+        $this->assertEquals([$one, $two], $this->completed_ids($record));
 
         // No orphan logs: every logged annotation id must be present in completeditems.
-        $loggedids = $DB->get_fieldset_select(
+        $logged = $DB->get_fieldset_select(
             'interactivevideo_log',
             'DISTINCT annotationid',
             'cmid = :cmid AND userid = :userid',
-            ['cmid' => $cmid, 'userid' => $user->id]
+            ['cmid' => $video->id, 'userid' => $user->id]
         );
-        sort($loggedids);
-        $this->assertEquals([10, 20], array_map('intval', $loggedids));
-        foreach ($loggedids as $logid) {
-            $this->assertContains((string) $logid, $completeditems);
-        }
+        $logged = array_map('intval', $logged);
+        sort($logged);
+        $this->assertEquals([$one, $two], $logged);
     }
 
     /**
-     * mark-undone must remove the item from completeditems and delete its log row.
+     * Mark-undone must remove the item from completeditems and delete its log row.
+     *
+     * @return void
      */
     public function test_mark_undone_removes_item_and_log(): void {
         global $DB;
         $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $one = $this->create_item($video, 10, 5);
         $user = $this->getDataGenerator()->create_user();
         $this->setUser($user);
-        $cmid = 4343;
 
-        \interactivevideo_util::save_progress(
-            $cmid,
-            $user->id,
-            json_encode(['10']),
-            json_encode(['id' => 10, 'hasDetails' => true]),
-            true,
-            'textannotation',
-            'details-10',
-            0,
-            100,
-            0,
-            0,
-            0,
-            false,
-            0
-        );
-        \interactivevideo_util::save_progress(
-            $cmid,
-            $user->id,
-            json_encode([]),
-            json_encode(['id' => 10, 'hasDetails' => true]),
-            false,
-            'textannotation',
-            '',
-            0,
-            0,
-            0,
-            0,
-            0,
-            false,
-            0
-        );
+        $this->save_item($video, $user->id, $one, true, ['xp' => 5]);
+        $this->assertTrue($DB->record_exists('interactivevideo_log', [
+            'cmid' => $video->id,
+            'userid' => $user->id,
+            'annotationid' => $one,
+        ]));
 
-        $record = $DB->get_record('interactivevideo_completion', ['cmid' => $cmid, 'userid' => $user->id]);
-        $this->assertEquals([], json_decode($record->completeditems));
-        $logexists = $DB->record_exists(
-            'interactivevideo_log',
-            ['cmid' => $cmid, 'userid' => $user->id, 'annotationid' => 10]
-        );
-        $this->assertFalse($logexists);
+        $this->save_item($video, $user->id, $one, false);
+
+        $record = $this->get_completion($video, $user->id);
+        $this->assertSame([], $this->completed_ids($record));
+        $this->assertSame([], $this->decode_details($record));
+        $this->assertEquals(0, (int) $record->xp);
+        $this->assertEquals(0, (int) $record->completionpercentage);
+        $this->assertFalse($DB->record_exists('interactivevideo_log', [
+            'cmid' => $video->id,
+            'userid' => $user->id,
+            'annotationid' => $one,
+        ]));
     }
 
     /**
      * save_progress() must create the completion record when none exists yet.
+     *
+     * @return void
      */
     public function test_creates_missing_completion(): void {
         global $DB;
         $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $one = $this->create_item($video, 10, 5);
         $user = $this->getDataGenerator()->create_user();
         $this->setUser($user);
-        $cmid = 777;
 
-        $this->assertFalse($DB->record_exists('interactivevideo_completion', ['cmid' => $cmid, 'userid' => $user->id]));
+        $this->assertFalse($DB->record_exists('interactivevideo_completion', [
+            'cmid' => $video->id,
+            'userid' => $user->id,
+        ]));
 
-        \interactivevideo_util::save_progress(
-            $cmid,
-            $user->id,
-            json_encode(['5']),
-            json_encode(['id' => 5, 'hasDetails' => false]),
-            true,
-            'textannotation',
-            '',
-            0,
-            100,
-            0,
-            0,
-            0,
-            false,
-            0
-        );
+        $this->save_item($video, $user->id, $one, true, ['xp' => 5]);
 
-        $record = $DB->get_record('interactivevideo_completion', ['cmid' => $cmid, 'userid' => $user->id]);
-        $this->assertNotEmpty($record);
-        $this->assertEquals(['5'], json_decode($record->completeditems));
+        $record = $this->get_completion($video, $user->id);
+        $this->assertEquals([$one], $this->completed_ids($record));
+        $this->assertEquals(1, $DB->count_records('interactivevideo_completion', [
+            'cmid' => $video->id,
+            'userid' => $user->id,
+        ]));
     }
 
     /**
-     * xp and completionpercentage must be derived server-side from the merged state, ignoring
-     * stale/mismatched client values, without trusting the client's xp param.
+     * xp and completionpercentage are derived server-side from the merged state; the client's
+     * xp and percentage parameters are ignored entirely.
+     *
+     * @return void
      */
-    public function test_recomputes_xp_and_percentage_server_side(): void {
-        global $DB;
+    public function test_xp_and_percentage_are_server_authoritative(): void {
         $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $one = $this->create_item($video, 10, 5);
+        $two = $this->create_item($video, 20, 7);
         $user = $this->getDataGenerator()->create_user();
         $this->setUser($user);
-        $cmid = 5454;
 
-        // Item 10 done, earned xp 5. Client reports count 1 of a 2-item video (50%). The xp param 999
-        // is deliberately bogus and must be ignored in favour of the per-item detail xp.
-        \interactivevideo_util::save_progress(
-            $cmid,
-            $user->id,
-            json_encode(['10']),
-            json_encode(['id' => 10, 'hasDetails' => true, 'xp' => 5]),
-            true,
-            'textannotation',
-            'd10',
-            0,
-            50,
-            0,
-            0,
-            999,
-            false,
-            0
-        );
+        // Client claims 99% and 999 xp on the very first interaction.
+        $this->save_item($video, $user->id, $one, true, ['xp' => 5], [], 99, 999);
+        $record = $this->get_completion($video, $user->id);
+        $this->assertEquals(5, (int) $record->xp);
+        $this->assertEquals(50, (int) $record->completionpercentage);
 
-        // Item 20 done, earned xp 7, but with a STALE snapshot (count 1, 50%) and a bogus xp param.
-        \interactivevideo_util::save_progress(
-            $cmid,
-            $user->id,
-            json_encode(['20']),
-            json_encode(['id' => 20, 'hasDetails' => true, 'xp' => 7]),
-            true,
-            'textannotation',
-            'd20',
-            0,
-            50,
-            0,
-            0,
-            999,
-            false,
-            0
-        );
-
-        $record = $DB->get_record('interactivevideo_completion', ['cmid' => $cmid, 'userid' => $user->id]);
-        // XP is summed from the merged details, not the client param.
+        // Client now under-reports at 3%, still with a bogus xp total.
+        $this->save_item($video, $user->id, $two, true, ['xp' => 7], [], 3, 999);
+        $record = $this->get_completion($video, $user->id);
         $this->assertEquals(12, (int) $record->xp);
-        // Derived gradable denominator is two (count one at fifty percent); authoritative count two gives full.
         $this->assertEquals(100, (int) $record->completionpercentage);
     }
 
     /**
-     * reconcile_completion_from_log() must re-add items present in the log but missing from
-     * the completion.
+     * An interaction id that is not a gradable interaction of this activity must be refused.
+     *
+     * @return void
      */
-    public function test_reconcile_readds_missing_items(): void {
+    public function test_forged_interaction_id_is_rejected(): void {
+        $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $real = $this->create_item($video, 10, 5);
+        $nongradable = $this->create_item($video, 15, 5, 'textannotation', 0);
+        $othervideo = $this->create_video();
+        $foreign = $this->create_item($othervideo, 10, 5);
+        $user = $this->getDataGenerator()->create_user();
+        $this->setUser($user);
+
+        $this->assert_save_rejected(
+            $video,
+            $user->id,
+            json_encode(['id' => $real + 100000, 'hasDetails' => true]),
+            'An interaction id that does not exist must be refused'
+        );
+        $this->assert_save_rejected(
+            $video,
+            $user->id,
+            json_encode(['id' => $nongradable, 'hasDetails' => true]),
+            'An interaction that does not count towards completion must be refused'
+        );
+        $this->assert_save_rejected(
+            $video,
+            $user->id,
+            json_encode(['id' => $foreign, 'hasDetails' => true]),
+            'An interaction belonging to another activity must be refused'
+        );
+
+        // Nothing was written by the rejected calls, and the genuine id still works.
+        $this->save_item($video, $user->id, $real, true, ['xp' => 5]);
+        $this->assertEquals([$real], $this->completed_ids($this->get_completion($video, $user->id)));
+    }
+
+    /**
+     * The xp the client attaches to an interaction is clamped to what the interaction is worth.
+     *
+     * @return void
+     */
+    public function test_item_xp_is_clamped_to_configured_maximum(): void {
+        $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $one = $this->create_item($video, 10, 5);
+        $two = $this->create_item($video, 20, 7);
+        $user = $this->getDataGenerator()->create_user();
+        $this->setUser($user);
+
+        $this->save_item($video, $user->id, $one, true, ['xp' => 500]);
+        $record = $this->get_completion($video, $user->id);
+        $details = $this->decode_details($record);
+        $this->assertEquals(5.0, (float) $details[$one]->xp);
+        $this->assertEquals(5, (int) $record->xp);
+
+        // A negative claim is floored at zero rather than subtracting from the total.
+        $this->save_item($video, $user->id, $two, true, ['xp' => -10]);
+        $record = $this->get_completion($video, $user->id);
+        $details = $this->decode_details($record);
+        $this->assertEquals(0.0, (float) $details[$two]->xp);
+        $this->assertEquals(5, (int) $record->xp);
+    }
+
+    /**
+     * A completiondetails payload that is not an object with a numeric id must be refused.
+     *
+     * @return void
+     */
+    public function test_malformed_completiondetails_is_rejected(): void {
         global $DB;
         $this->resetAfterTest();
-        $user = $this->getDataGenerator()->create_user();
-        $cmid = 999;
 
-        // Completion that only knows about item 10 ...
-        $completion = (object) [
-            'cmid' => $cmid,
+        $video = $this->create_video();
+        $this->create_item($video, 10, 5);
+        $user = $this->getDataGenerator()->create_user();
+        $this->setUser($user);
+
+        $payloads = [
+            'not json at all',
+            '',
+            'null',
+            '123',
+            '"a string"',
+            '[]',
+            '[{"id":1}]',
+            '{"hasDetails":true}',
+            '{"id":null,"hasDetails":true}',
+            '{"id":"abc","hasDetails":true}',
+        ];
+        foreach ($payloads as $payload) {
+            $this->assert_save_rejected(
+                $video,
+                $user->id,
+                $payload,
+                'Malformed completiondetails must be refused: ' . $payload
+            );
+        }
+
+        $this->assertFalse($DB->record_exists('interactivevideo_completion', [
+            'cmid' => $video->id,
+            'userid' => $user->id,
+        ]));
+    }
+
+    /**
+     * The percentage denominator must only count interactions inside the trimmed window, so a
+     * trimmed video can still reach 100%. This is the regression that pinned trimmed videos below
+     * the completion threshold forever.
+     *
+     * @return void
+     */
+    public function test_percentage_denominator_honours_trimmed_video(): void {
+        $this->resetAfterTest();
+
+        $video = $this->create_video(['starttime' => 10, 'endtime' => 60, 'completionpercentage' => 100]);
+        $inwindowone = $this->create_item($video, 20, 10);
+        $inwindowtwo = $this->create_item($video, 40, 10);
+        $beforestart = $this->create_item($video, 5, 10);
+        $afterend = $this->create_item($video, 120, 10);
+        $user = $this->getDataGenerator()->create_user();
+        $this->setUser($user);
+
+        $counted = array_map('intval', array_keys(\interactivevideo_util::get_completion_items($video->id)));
+        sort($counted);
+        $this->assertEquals([$inwindowone, $inwindowtwo], $counted);
+
+        $this->save_item($video, $user->id, $inwindowone, true, ['xp' => 10]);
+        $record = $this->get_completion($video, $user->id);
+        $this->assertEquals(50, (int) $record->completionpercentage);
+        $this->assertEquals(0, (int) $record->timecompleted);
+
+        // The two in-window interactions alone are enough to reach 100%.
+        $this->save_item($video, $user->id, $inwindowtwo, true, ['xp' => 10]);
+        $record = $this->get_completion($video, $user->id);
+        $this->assertEquals(100, (int) $record->completionpercentage);
+        $this->assertGreaterThan(0, (int) $record->timecompleted);
+
+        // Interactions outside the played window are not gradable, so they cannot be toggled.
+        $this->assert_save_rejected(
+            $video,
+            $user->id,
+            json_encode(['id' => $beforestart, 'hasDetails' => true]),
+            'An interaction before the trimmed start must be refused'
+        );
+        $this->assert_save_rejected(
+            $video,
+            $user->id,
+            json_encode(['id' => $afterend, 'hasDetails' => true]),
+            'An interaction after the trimmed end must be refused'
+        );
+    }
+
+    /**
+     * A mark-done whose details carry no xp (reconciler-created or legacy rows) must not reduce
+     * the stored xp.
+     *
+     * @return void
+     */
+    public function test_stored_xp_is_not_reduced_by_details_without_xp(): void {
+        global $DB;
+        $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $one = $this->create_item($video, 10, 10);
+        $two = $this->create_item($video, 20, 6);
+        $user = $this->getDataGenerator()->create_user();
+        $this->setUser($user);
+
+        // A legacy row: the xp is recorded on the completion, but not on the per-interaction detail.
+        $DB->insert_record('interactivevideo_completion', (object) [
+            'cmid' => $video->id,
             'userid' => $user->id,
             'timecreated' => time(),
             'timecompleted' => 0,
-            'completeditems' => json_encode(['10']),
-            'completionpercentage' => 0,
-            'completiondetails' => json_encode([json_encode(['id' => 10, 'hasDetails' => true])]),
+            'xp' => 10,
+            'completeditems' => json_encode([(string) $one]),
+            'completionpercentage' => 50,
+            'completiondetails' => json_encode([json_encode(['id' => $one, 'hasDetails' => true])]),
+        ]);
+
+        // Marking a second interaction done must not wipe what the first one was worth.
+        $this->save_item($video, $user->id, $two, true);
+
+        $record = $this->get_completion($video, $user->id);
+        $this->assertEquals(10, (int) $record->xp);
+        $this->assertEquals(100, (int) $record->completionpercentage);
+    }
+
+    /**
+     * timecompleted is derived from the activity's own threshold, not the client's flag, and the
+     * original instant survives later saves.
+     *
+     * @return void
+     */
+    public function test_timecompleted_is_derived_from_threshold(): void {
+        global $DB;
+        $this->resetAfterTest();
+
+        $video = $this->create_video(['completionpercentage' => 100]);
+        $one = $this->create_item($video, 10, 5);
+        $two = $this->create_item($video, 20, 5);
+        $user = $this->getDataGenerator()->create_user();
+        $this->setUser($user);
+
+        // The client claims the activity is complete while only half the interactions are done.
+        $this->save_item($video, $user->id, $one, true, ['xp' => 5], [], 100, 0, 1);
+        $record = $this->get_completion($video, $user->id);
+        $this->assertEquals(50, (int) $record->completionpercentage);
+        $this->assertEquals(0, (int) $record->timecompleted);
+
+        $this->save_item($video, $user->id, $two, true, ['xp' => 5]);
+        $record = $this->get_completion($video, $user->id);
+        $this->assertGreaterThan(0, (int) $record->timecompleted);
+
+        // Pin the completion instant to a known past value; a later save must preserve it.
+        $DB->set_field('interactivevideo_completion', 'timecompleted', 1234567, ['id' => $record->id]);
+        $this->save_item($video, $user->id, $two, true, ['xp' => 5]);
+        $record = $this->get_completion($video, $user->id);
+        $this->assertEquals(1234567, (int) $record->timecompleted);
+    }
+
+    /**
+     * get_or_create_completion() returns the existing row, or creates exactly one.
+     *
+     * @return void
+     */
+    public function test_get_or_create_completion(): void {
+        global $DB;
+        $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $user = $this->getDataGenerator()->create_user();
+
+        $created = \interactivevideo_util::get_or_create_completion($video->id, $user->id);
+        $this->assertNotEmpty($created->id);
+        $this->assertEquals(1, $DB->count_records('interactivevideo_completion', [
+            'cmid' => $video->id,
+            'userid' => $user->id,
+        ]));
+
+        $again = \interactivevideo_util::get_or_create_completion($video->id, $user->id);
+        $this->assertEquals($created->id, $again->id);
+        $this->assertEquals(1, $DB->count_records('interactivevideo_completion', [
+            'cmid' => $video->id,
+            'userid' => $user->id,
+        ]));
+    }
+
+    /**
+     * The reconciler re-adds items that survive in the log but went missing from the completion,
+     * and running it again changes nothing.
+     *
+     * @return void
+     */
+    public function test_reconciler_readds_missing_items(): void {
+        global $DB;
+        $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $one = $this->create_item($video, 10, 5);
+        $two = $this->create_item($video, 20, 7);
+        $user = $this->getDataGenerator()->create_user();
+
+        // The completion only knows about the first interaction ...
+        $completion = (object) [
+            'cmid' => $video->id,
+            'userid' => $user->id,
+            'timecreated' => time(),
+            'timecompleted' => 0,
+            'xp' => 5,
+            'completeditems' => json_encode([(string) $one]),
+            'completionpercentage' => 50,
+            'completiondetails' => json_encode([json_encode(['id' => $one, 'hasDetails' => true, 'xp' => 5])]),
         ];
         $completion->id = $DB->insert_record('interactivevideo_completion', $completion);
 
-        // ... but the log also carries item 20 (an orphan from the historic race).
+        // ... but the log also carries the second (an orphan from the historic race).
         $DB->insert_record('interactivevideo_log', (object) [
             'userid' => $user->id,
-            'cmid' => $cmid,
-            'annotationid' => 20,
+            'cmid' => $video->id,
+            'annotationid' => $two,
             'completionid' => $completion->id,
             'timecreated' => time(),
             'timemodified' => time(),
         ]);
 
         $summary = \interactivevideo_util::reconcile_completion_from_log(0, false);
+        $this->assertEquals(1, $summary['scanned']);
         $this->assertEquals(1, $summary['changed']);
         $this->assertEquals(1, $summary['addeditems']);
+        $this->assertEquals(0, $summary['created']);
 
-        $record = $DB->get_record('interactivevideo_completion', ['id' => $completion->id]);
-        $items = array_map('strval', json_decode($record->completeditems));
-        sort($items);
-        $this->assertEquals(['10', '20'], $items);
+        $record = $DB->get_record('interactivevideo_completion', ['id' => $completion->id], '*', MUST_EXIST);
+        $this->assertEquals([$one, $two], $this->completed_ids($record));
+        $this->assertEquals(100, (int) $record->completionpercentage);
+        $this->assertEquals(12, (int) $record->xp);
 
-        // Running again is a no-op (idempotent).
-        $summary2 = \interactivevideo_util::reconcile_completion_from_log(0, false);
-        $this->assertEquals(0, $summary2['changed']);
+        // Running again is a no-op.
+        $summary = \interactivevideo_util::reconcile_completion_from_log(0, false);
+        $this->assertEquals(0, $summary['changed']);
+        $this->assertEquals(0, $summary['addeditems']);
     }
 
     /**
-     * get_or_create_completion() returns the existing row, or creates exactly one.
+     * The reconciler merges duplicate completion rows for the same (cmid, userid).
+     *
+     * @return void
      */
-    public function test_get_or_create_completion(): void {
+    public function test_reconciler_merges_duplicate_completions(): void {
         global $DB;
         $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $one = $this->create_item($video, 10, 5);
+        $two = $this->create_item($video, 20, 7);
         $user = $this->getDataGenerator()->create_user();
-        $cmid = 8181;
 
-        $created = \interactivevideo_util::get_or_create_completion($cmid, $user->id);
-        $this->assertNotEmpty($created->id);
-        $this->assertEquals(1, $DB->count_records('interactivevideo_completion', ['cmid' => $cmid, 'userid' => $user->id]));
-
-        $again = \interactivevideo_util::get_or_create_completion($cmid, $user->id);
-        $this->assertEquals($created->id, $again->id);
-        $this->assertEquals(1, $DB->count_records('interactivevideo_completion', ['cmid' => $cmid, 'userid' => $user->id]));
-    }
-
-    /**
-     * reconcile_completion_from_log() merges duplicate completion rows for the same (cmid, userid).
-     */
-    public function test_reconcile_merges_duplicate_completions(): void {
-        global $DB;
-        $this->resetAfterTest();
-        $user = $this->getDataGenerator()->create_user();
-        $cmid = 9090;
-
-        $row1 = (object) [
-            'cmid' => $cmid, 'userid' => $user->id, 'timecreated' => 1000, 'timecompleted' => 1500,
-            'completeditems' => json_encode(['10']), 'completionpercentage' => 50,
-            'completiondetails' => json_encode([json_encode(['id' => 10, 'hasDetails' => true, 'xp' => 5])]), 'xp' => 5,
+        $rowone = (object) [
+            'cmid' => $video->id,
+            'userid' => $user->id,
+            'timecreated' => 1000,
+            'timecompleted' => 1500,
+            'xp' => 5,
+            'completeditems' => json_encode([(string) $one]),
+            'completionpercentage' => 50,
+            'completiondetails' => json_encode([json_encode(['id' => $one, 'hasDetails' => true, 'xp' => 5])]),
         ];
-        $row1->id = $DB->insert_record('interactivevideo_completion', $row1);
-        $row2 = (object) [
-            'cmid' => $cmid, 'userid' => $user->id, 'timecreated' => 2000, 'timecompleted' => 2500,
-            'completeditems' => json_encode(['20']), 'completionpercentage' => 50,
-            'completiondetails' => json_encode([json_encode(['id' => 20, 'hasDetails' => true, 'xp' => 7])]), 'xp' => 7,
-        ];
-        $row2->id = $DB->insert_record('interactivevideo_completion', $row2);
+        $rowone->id = $DB->insert_record('interactivevideo_completion', $rowone);
 
-        // A log pointing at the second (to-be-removed) completion should be repointed.
+        $rowtwo = (object) [
+            'cmid' => $video->id,
+            'userid' => $user->id,
+            'timecreated' => 2000,
+            'timecompleted' => 2500,
+            'xp' => 7,
+            'completeditems' => json_encode([(string) $two]),
+            'completionpercentage' => 50,
+            'completiondetails' => json_encode([json_encode(['id' => $two, 'hasDetails' => true, 'xp' => 7])]),
+        ];
+        $rowtwo->id = $DB->insert_record('interactivevideo_completion', $rowtwo);
+
+        // A log pointing at the row that is about to disappear must be repointed.
         $DB->insert_record('interactivevideo_log', (object) [
-            'userid' => $user->id, 'cmid' => $cmid, 'annotationid' => 20, 'completionid' => $row2->id,
-            'timecreated' => 2400, 'timemodified' => 2400,
+            'userid' => $user->id,
+            'cmid' => $video->id,
+            'annotationid' => $two,
+            'completionid' => $rowtwo->id,
+            'timecreated' => 2400,
+            'timemodified' => 2400,
         ]);
 
         $summary = \interactivevideo_util::reconcile_completion_from_log(0, false);
         $this->assertEquals(1, $summary['deduped']);
 
-        // Only the lowest id survives, with unioned items, max xp and the earliest timecompleted.
-        $rows = $DB->get_records('interactivevideo_completion', ['cmid' => $cmid, 'userid' => $user->id]);
+        $rows = $DB->get_records('interactivevideo_completion', ['cmid' => $video->id, 'userid' => $user->id]);
         $this->assertCount(1, $rows);
         $keep = reset($rows);
-        $this->assertEquals($row1->id, $keep->id);
-        $items = array_map('strval', json_decode($keep->completeditems));
-        sort($items);
-        $this->assertEquals(['10', '20'], $items);
+        $this->assertEquals($rowone->id, $keep->id);
+        $this->assertEquals([$one, $two], $this->completed_ids($keep));
+        // The earliest completion instant, the unioned xp and the recomputed percentage survive.
         $this->assertEquals(1500, (int) $keep->timecompleted);
-        // XP is recalculated from the union of details/items (5 + 7 = 12).
         $this->assertEquals(12, (int) $keep->xp);
-        // The log was repointed to the surviving completion.
-        $logcompletionid = $DB->get_field(
-            'interactivevideo_log',
-            'completionid',
-            ['cmid' => $cmid, 'userid' => $user->id, 'annotationid' => 20]
-        );
-        $this->assertEquals($keep->id, $logcompletionid);
+        $this->assertEquals(100, (int) $keep->completionpercentage);
+
+        $logcompletionid = $DB->get_field('interactivevideo_log', 'completionid', [
+            'cmid' => $video->id,
+            'userid' => $user->id,
+            'annotationid' => $two,
+        ]);
+        $this->assertEquals($keep->id, (int) $logcompletionid);
     }
 
     /**
-     * MUC Redis cache integration in get_progress() and save_progress().
+     * Details created by the reconciler carry the interaction's configured xp, so the next
+     * save_progress() adds to that total instead of zeroing it.
+     *
+     * @return void
      */
-    public function test_userprogress_muc_cache(): void {
-        $this->resetAfterTest();
-        $user = $this->getDataGenerator()->create_user();
-        $this->setUser($user);
-        $cmid = 12345;
-
-        // Get_progress populates cache.
-        $record = \interactivevideo_util::get_progress($cmid, $user->id);
-        $this->assertNotEmpty($record);
-
-        $cache = \interactivevideo_util::get_userprogress_cache();
-        $cached = $cache->get("{$cmid}_{$user->id}");
-        $this->assertNotEmpty($cached);
-        $this->assertEquals($record->id, $cached->id);
-
-        // Save_progress updates cache.
-        \interactivevideo_util::save_progress(
-            $cmid,
-            $user->id,
-            json_encode(['30']),
-            json_encode(['id' => 30, 'hasDetails' => true, 'xp' => 10]),
-            true,
-            'textannotation',
-            'd30',
-            0,
-            100,
-            0,
-            0,
-            10,
-            false,
-            0
-        );
-
-        $cachedafter = $cache->get("{$cmid}_{$user->id}");
-        $this->assertNotEmpty($cachedafter);
-        $this->assertEquals(['30'], json_decode($cachedafter->completeditems));
-        $this->assertEquals(10, (int) $cachedafter->xp);
-    }
-
-    /**
-     * Reconcile recordset scanning must not drop/overwrite users with logs across multiple activities.
-     */
-    public function test_reconcile_multi_activity_recordset_isolation(): void {
+    public function test_reconciler_details_carry_xp(): void {
         global $DB;
         $this->resetAfterTest();
-        $user = $this->getDataGenerator()->create_user();
-        $cmid1 = 1111;
-        $cmid2 = 2222;
 
-        // Log rows in two different activities for the same user.
+        $video = $this->create_video();
+        $one = $this->create_item($video, 10, 10);
+        $two = $this->create_item($video, 20, 6);
+        $user = $this->getDataGenerator()->create_user();
+
+        // Only a log row survives; there is no completion record at all.
         $DB->insert_record('interactivevideo_log', (object) [
-            'userid' => $user->id, 'cmid' => $cmid1, 'annotationid' => 101, 'completionid' => 0,
-            'timecreated' => time(), 'timemodified' => time(),
+            'userid' => $user->id,
+            'cmid' => $video->id,
+            'annotationid' => $one,
+            'completionid' => 0,
+            'timecreated' => time(),
+            'timemodified' => time(),
         ]);
-        $DB->insert_record('interactivevideo_log', (object) [
-            'userid' => $user->id, 'cmid' => $cmid2, 'annotationid' => 202, 'completionid' => 0,
-            'timecreated' => time(), 'timemodified' => time(),
-        ]);
+
+        $summary = \interactivevideo_util::reconcile_completion_from_log(0, false);
+        $this->assertEquals(1, $summary['created']);
+
+        $record = $this->get_completion($video, $user->id);
+        $details = $this->decode_details($record);
+        $this->assertObjectHasProperty('xp', $details[$one]);
+        $this->assertEquals(10.0, (float) $details[$one]->xp);
+        $this->assertEquals(10, (int) $record->xp);
+
+        // The repaired interaction keeps its worth when the learner completes the next one.
+        $this->setUser($user);
+        $this->save_item($video, $user->id, $two, true, ['xp' => 6]);
+        $record = $this->get_completion($video, $user->id);
+        $this->assertEquals(16, (int) $record->xp);
+    }
+
+    /**
+     * The reconciler's pair scan must keep activities separate for the same learner.
+     *
+     * @return void
+     */
+    public function test_reconciler_multi_activity_recordset_isolation(): void {
+        global $DB;
+        $this->resetAfterTest();
+
+        $course = $this->getDataGenerator()->create_course();
+        $videoone = $this->create_video([], $course);
+        $videotwo = $this->create_video([], $course);
+        $itemone = $this->create_item($videoone, 10, 5);
+        $itemtwo = $this->create_item($videotwo, 10, 5);
+        $user = $this->getDataGenerator()->create_user();
+
+        foreach ([[$videoone, $itemone], [$videotwo, $itemtwo]] as [$video, $item]) {
+            $DB->insert_record('interactivevideo_log', (object) [
+                'userid' => $user->id,
+                'cmid' => $video->id,
+                'annotationid' => $item,
+                'completionid' => 0,
+                'timecreated' => time(),
+                'timemodified' => time(),
+            ]);
+        }
 
         $summary = \interactivevideo_util::reconcile_completion_from_log(0, false);
         $this->assertEquals(2, $summary['scanned']);
         $this->assertEquals(2, $summary['created']);
 
-        $c1 = $DB->get_record('interactivevideo_completion', ['cmid' => $cmid1, 'userid' => $user->id]);
-        $this->assertNotEmpty($c1);
-        $this->assertEquals(['101'], json_decode($c1->completeditems));
+        $first = $this->get_completion($videoone, $user->id);
+        $this->assertEquals([$itemone], $this->completed_ids($first));
+        $this->assertEquals(100, (int) $first->completionpercentage);
 
-        $c2 = $DB->get_record('interactivevideo_completion', ['cmid' => $cmid2, 'userid' => $user->id]);
-        $this->assertNotEmpty($c2);
-        $this->assertEquals(['202'], json_decode($c2->completeditems));
+        $second = $this->get_completion($videotwo, $user->id);
+        $this->assertEquals([$itemtwo], $this->completed_ids($second));
+        $this->assertEquals(100, (int) $second->completionpercentage);
     }
 
     /**
-     * Cache invalidation method clears the cached entry.
+     * get_progress() populates the user progress cache.
+     *
+     * @return void
+     */
+    public function test_get_progress_populates_cache(): void {
+        $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $this->create_item($video, 10, 5);
+        $user = $this->getDataGenerator()->create_user();
+        $this->setUser($user);
+
+        $cache = \interactivevideo_util::get_userprogress_cache();
+        $cachekey = "{$video->id}_{$user->id}";
+        $this->assertFalse($cache->get($cachekey));
+
+        $record = \interactivevideo_util::get_progress($video->id, $user->id);
+        $this->assertNotEmpty($record);
+
+        $cached = $cache->get($cachekey);
+        $this->assertNotFalse($cached);
+        $this->assertEquals($record->id, $cached->id);
+        $this->assertEquals($video->id, (int) $cached->cmid);
+        $this->assertEquals($user->id, (int) $cached->userid);
+    }
+
+    /**
+     * save_progress() refreshes the cached record.
+     *
+     * @return void
+     */
+    public function test_save_progress_updates_cache(): void {
+        $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $one = $this->create_item($video, 10, 10);
+        $user = $this->getDataGenerator()->create_user();
+        $this->setUser($user);
+
+        $this->save_item($video, $user->id, $one, true, ['xp' => 10]);
+
+        $cache = \interactivevideo_util::get_userprogress_cache();
+        $cached = $cache->get("{$video->id}_{$user->id}");
+        $this->assertNotFalse($cached);
+        $this->assertEquals([$one], array_map('intval', (array) json_decode($cached->completeditems)));
+        $this->assertEquals(10, (int) $cached->xp);
+        $this->assertEquals(100, (int) $cached->completionpercentage);
+    }
+
+    /**
+     * Only real database columns reach the shared cache: the transient properties callers attach
+     * to a completion record must never be served to a later reader.
+     *
+     * @return void
+     */
+    public function test_userprogress_cache_stores_only_database_columns(): void {
+        $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $user = $this->getDataGenerator()->create_user();
+        $this->setUser($user);
+
+        $record = \interactivevideo_util::get_progress($video->id, $user->id);
+        $record->grade = 42.5;
+        $record->gradeiteminstance = $video->id;
+        $record->gradeitem = (object) ['userid' => $user->id, 'rawgrade' => 42.5];
+        $record->overallcomplete = 1;
+        \interactivevideo_util::set_userprogress_cache($record);
+
+        $cached = \interactivevideo_util::get_userprogress_cache()->get("{$video->id}_{$user->id}");
+        $this->assertNotFalse($cached);
+        $this->assertEquals($record->id, $cached->id);
+        $this->assertEquals($video->id, (int) $cached->cmid);
+        $this->assertObjectNotHasProperty('grade', $cached);
+        $this->assertObjectNotHasProperty('gradeiteminstance', $cached);
+        $this->assertObjectNotHasProperty('gradeitem', $cached);
+        $this->assertObjectNotHasProperty('overallcomplete', $cached);
+    }
+
+    /**
+     * The invalidation helper clears the cached entry.
+     *
+     * @return void
      */
     public function test_invalidate_userprogress_cache(): void {
         $this->resetAfterTest();
+
+        $video = $this->create_video();
         $user = $this->getDataGenerator()->create_user();
-        $cmid = 555;
+        $this->setUser($user);
 
-        \interactivevideo_util::get_progress($cmid, $user->id);
+        \interactivevideo_util::get_progress($video->id, $user->id);
         $cache = \interactivevideo_util::get_userprogress_cache();
-        $this->assertNotEmpty($cache->get("{$cmid}_{$user->id}"));
+        $cachekey = "{$video->id}_{$user->id}";
+        $this->assertNotFalse($cache->get($cachekey));
 
-        \interactivevideo_util::invalidate_userprogress_cache($cmid, $user->id);
-        $this->assertFalse($cache->get("{$cmid}_{$user->id}"));
+        \interactivevideo_util::invalidate_userprogress_cache($video->id, $user->id);
+        $this->assertFalse($cache->get($cachekey));
     }
 }
