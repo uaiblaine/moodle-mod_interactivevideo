@@ -40,91 +40,114 @@ switch ($action) {
         echo json_encode(interactivevideo_util::get_all_activitytypes(optional_param('fromview', 0, PARAM_INT)));
         break;
     case 'format_text':
+        // The caller sends no instance, so the context cannot be derived. Constrain what it may send
+        // instead: the content is rendered with noclean and trusttext, so a caller who cannot edit in
+        // this activity must not reach it.
+        if ($context->contextlevel != CONTEXT_MODULE) {
+            throw new moodle_exception('invalidcontext');
+        }
+        require_capability('mod/interactivevideo:edit', $context);
         $text = required_param('text', PARAM_RAW);
         echo interactivevideo_util::format_content($text, 1, $contextid);
         break;
     case 'get_from_url':
-        require_capability('mod/interactivevideo:view', $context);
+        // Reachable while an activity is still being created, when no course module exists yet, so a
+        // module context cannot be required. Accept only contexts in which the caller could plausibly
+        // be authoring, and prove they may author there.
+        if ($context->contextlevel == CONTEXT_MODULE) {
+            require_capability('mod/interactivevideo:edit', $context);
+        } else if (in_array($context->contextlevel, [CONTEXT_COURSE, CONTEXT_COURSECAT], true)) {
+            require_capability('mod/interactivevideo:addinstance', $context);
+        } else {
+            throw new moodle_exception('invalidcontext');
+        }
         $url = required_param('url', PARAM_URL);
-        // Send get request to the URL.
-        $response = file_get_contents($url);
-        if (!$response) {
-            require_once($CFG->libdir . '/filelib.php');
-            $curl = new curl(['ignoresecurity' => true]);
-            $curl->setHeader('Content-Type: application/json');
-            $response = $curl->get($url);
+        // Fetch through Moodle's wrapper so $CFG->curlsecurityblockedhosts and the allowed-port list
+        // apply. The previous file_get_contents/ignoresecurity pair let any authenticated user aim the
+        // server at internal addresses.
+        require_once($CFG->libdir . '/filelib.php');
+        $curl = new curl();
+        $curl->setHeader('Content-Type: application/json');
+        $response = $curl->get($url);
+        if ($curl->get_errno()) {
+            throw new moodle_exception('invalidurl', 'error');
         }
         echo $response;
         break;
     case 'update_videotime':
-        require_capability('mod/interactivevideo:view', $context);
         $id = required_param('id', PARAM_INT);
+        [$cm, $modulecontext] = interactivevideo_util::resolve_instance_context($id);
+        require_login($cm->course, false, $cm);
+        require_capability('mod/interactivevideo:edit', $modulecontext);
         $start = required_param('start', PARAM_FLOAT);
         $end = required_param('end', PARAM_FLOAT);
         $DB->set_field('interactivevideo', 'starttime', $start, ['id' => $id]);
         $DB->set_field('interactivevideo', 'endtime', $end, ['id' => $id]);
-        $courseid = required_param('courseid', PARAM_INT);
-        $cmid = required_param('cmid', PARAM_INT);
         // Purge the course module cache after update action.
-        \course_modinfo::purge_course_module_cache($courseid, $cmid);
+        \course_modinfo::purge_course_module_cache($cm->course, $cm->id);
         echo json_encode(['id' => $id, 'start' => $start, 'end' => $end]);
         break;
     case 'get_items':
-        require_capability('mod/interactivevideo:view', $context);
         $id = required_param('id', PARAM_INT);
-        $annotations = interactivevideo_util::get_items($id, $contextid);
+        if ($id <= 0) {
+            // The import picker's placeholder option posts an empty id.
+            echo json_encode([]);
+            break;
+        }
+        [$cm, $modulecontext] = interactivevideo_util::resolve_instance_context($id);
+        require_login($cm->course, false, $cm);
+        require_capability('mod/interactivevideo:view', $modulecontext);
+        $annotations = interactivevideo_util::get_items($id, $modulecontext->id);
         $annotations = array_values($annotations);
         echo json_encode($annotations);
         break;
     case 'get_item':
-        require_capability('mod/interactivevideo:view', $context);
         $id = required_param('id', PARAM_INT);
-        $item = interactivevideo_util::get_item($id, $contextid);
-        echo json_encode($item);
+        [$item, $cm, $modulecontext] = interactivevideo_util::resolve_item_context($id);
+        require_login($cm->course, false, $cm);
+        require_capability('mod/interactivevideo:edit', $modulecontext);
+        $record = interactivevideo_util::get_item($id, $modulecontext->id);
+        echo json_encode($record);
         break;
     case 'copy_item':
-        require_capability('mod/interactivevideo:view', $context);
         $id = required_param('id', PARAM_INT);
+        [$item, $cm, $modulecontext] = interactivevideo_util::resolve_item_context($id);
+        require_login($cm->course, false, $cm);
+        require_capability('mod/interactivevideo:edit', $modulecontext);
         $timestamp = required_param('timestamp', PARAM_FLOAT);
-        $item = interactivevideo_util::copy_item($id, $contextid, $timestamp);
-        echo json_encode($item);
-        break;
-    case 'get_content':
-        require_capability('mod/interactivevideo:view', $context);
-        $content = required_param('content', PARAM_RAW);
-        $id = required_param('id', PARAM_INT);
-        $format = FORMAT_HTML;
-        // Process the content from editor for displaying.
-        require_once($CFG->libdir . '/filelib.php');
-        $content = file_rewrite_pluginfile_urls($content, 'pluginfile.php', $contextid, 'mod_interactivevideo', 'content', $id);
-        $content = interactivevideo_util::format_content($content, $format, $contextid);
-        echo $content;
+        $newitem = interactivevideo_util::copy_item($id, $modulecontext->id, $timestamp);
+        echo json_encode($newitem);
         break;
     case 'delete_item':
-        require_capability('mod/interactivevideo:edit', $context);
         $id = required_param('id', PARAM_INT);
+        [$item, $cm, $modulecontext] = interactivevideo_util::resolve_item_context($id);
+        require_login($cm->course, false, $cm);
+        require_capability('mod/interactivevideo:edit', $modulecontext);
+        // Use the resolved context for the file areas too: with a caller-supplied context the deletes
+        // silently target the wrong area and leave the interaction's files orphaned.
+        $itemcontextid = $modulecontext->id;
         $DB->delete_records('interactivevideo_items', ['id' => $id]);
         $logs = $DB->get_records('interactivevideo_log', ['annotationid' => $id]);
         $fs = get_file_storage();
         // Delete files.
-        $fs->delete_area_files($contextid, 'mod_interactivevideo', 'content', $id);
-        $fs->delete_area_files($contextid, 'mod_interactivevideo', 'public', $id);
-        $fs->delete_area_files($contextid, 'mod_interactivevideo', 'itext1', $id);
-        $fs->delete_area_files($contextid, 'mod_interactivevideo', 'itext2', $id);
-        $fs->delete_area_files($contextid, 'mod_interactivevideo', 'itext3', $id);
-        $fs->delete_area_files($contextid, 'mod_interactivevideo', 'asset', $id);
+        $fs->delete_area_files($itemcontextid, 'mod_interactivevideo', 'content', $id);
+        $fs->delete_area_files($itemcontextid, 'mod_interactivevideo', 'public', $id);
+        $fs->delete_area_files($itemcontextid, 'mod_interactivevideo', 'itext1', $id);
+        $fs->delete_area_files($itemcontextid, 'mod_interactivevideo', 'itext2', $id);
+        $fs->delete_area_files($itemcontextid, 'mod_interactivevideo', 'itext3', $id);
+        $fs->delete_area_files($itemcontextid, 'mod_interactivevideo', 'asset', $id);
         // Delete logs files & logs.
         if ($logs) {
             foreach ($logs as $log) {
-                $fs->delete_area_files($contextid, 'mod_interactivevideo', 'attachments', $log->id);
-                $fs->delete_area_files($contextid, 'mod_interactivevideo', 'text1', $log->id);
-                $fs->delete_area_files($contextid, 'mod_interactivevideo', 'text2', $log->id);
-                $fs->delete_area_files($contextid, 'mod_interactivevideo', 'text3', $log->id);
+                $fs->delete_area_files($itemcontextid, 'mod_interactivevideo', 'attachments', $log->id);
+                $fs->delete_area_files($itemcontextid, 'mod_interactivevideo', 'text1', $log->id);
+                $fs->delete_area_files($itemcontextid, 'mod_interactivevideo', 'text2', $log->id);
+                $fs->delete_area_files($itemcontextid, 'mod_interactivevideo', 'text3', $log->id);
             }
             $DB->delete_records('interactivevideo_log', ['annotationid' => $id]);
         }
         $cache = cache::make('mod_interactivevideo', 'iv_items_by_cmid');
-        $cache->delete($cmid);
+        $cache->delete($item->annotationid);
         echo $id;
         break;
     case 'get_progress':
@@ -280,45 +303,50 @@ switch ($action) {
         echo interactivevideo_util::delete_progress_by_ids($modulecontext->id, $ids, $cm->course, $firstrec->cmid);
         break;
     case 'get_taught_courses':
-        require_capability('mod/interactivevideo:edit', $context);
-        $userid = required_param('userid', PARAM_INT);
-        $courses = interactivevideo_util::get_taught_courses($userid);
+        // This action is about the caller and nobody else, so a userid on the wire proves nothing.
+        $courses = interactivevideo_util::get_taught_courses($USER->id);
         echo json_encode($courses);
         break;
     case 'get_cm_by_courseid':
-        require_capability('mod/interactivevideo:edit', $context);
         $courseid = required_param('courseid', PARAM_INT);
+        $coursecontext = context_course::instance($courseid, MUST_EXIST);
+        require_capability('mod/interactivevideo:edit', $coursecontext);
         $cms = interactivevideo_util::get_cm_by_courseid($courseid);
         echo json_encode($cms);
         break;
     case 'import_annotations':
-        require_capability('mod/interactivevideo:edit', $context);
-        $fromcourse = required_param('fromcourse', PARAM_INT);
-        $tocourse = required_param('tocourse', PARAM_INT);
-        $fromcm = required_param('fromcm', PARAM_INT);
         $tocm = required_param('tocm', PARAM_INT);
-        $module = required_param('module', PARAM_INT);
+        [$cm, $modulecontext] = interactivevideo_util::resolve_instance_context($tocm);
+        require_login($cm->course, false, $cm);
+        require_capability('mod/interactivevideo:edit', $modulecontext);
+        $fromcm = required_param('fromcm', PARAM_INT);
+        // The caller must also be allowed to read the activity being copied from.
+        [$sourcecm, $sourcecontext] = interactivevideo_util::resolve_instance_context($fromcm);
+        require_capability('mod/interactivevideo:view', $sourcecontext);
         $annotations = required_param('annotations', PARAM_RAW);
         $annotations = json_decode($annotations, true);
+        // The destination course and module come from the resolved target, never from the request.
         $annotations = interactivevideo_util::import_annotations(
-            $fromcourse,
-            $tocourse,
-            $module,
+            $sourcecm->course,
+            $cm->course,
+            $cm->id,
             $fromcm,
             $tocm,
             $annotations,
-            $contextid
+            $modulecontext->id
         );
         echo json_encode($annotations);
         break;
     case 'quick_edit_field':
-        require_capability('mod/interactivevideo:edit', $context);
         $id = required_param('id', PARAM_INT);
+        [$item, $cm, $modulecontext] = interactivevideo_util::resolve_item_context($id);
+        require_login($cm->course, false, $cm);
+        require_capability('mod/interactivevideo:edit', $modulecontext);
         $field = required_param('field', PARAM_TEXT);
         $value = required_param('value', PARAM_TEXT);
         $draftitemid = optional_param('draftitemid', 0, PARAM_INT);
-        $item = interactivevideo_util::quick_edit_field($id, $field, $value, $contextid, $draftitemid);
-        echo json_encode($item);
+        $record = interactivevideo_util::quick_edit_field($id, $field, $value, $modulecontext->id, $draftitemid);
+        echo json_encode($record);
         break;
     case 'get_cm_completion':
         $cmid = required_param('cmid', PARAM_INT);
@@ -376,8 +404,9 @@ switch ($action) {
         echo json_encode(['id' => $id, 'timeended' => time(), 'overallcomplete' => $overallcomplete]);
         break;
     case 'update_ivitems_cache':
-        require_capability('mod/interactivevideo:edit', $context);
         $cmid = required_param('cmid', PARAM_INT);
+        [$cm, $modulecontext] = interactivevideo_util::resolve_instance_context($cmid);
+        require_capability('mod/interactivevideo:edit', $modulecontext);
         $cache = cache::make('mod_interactivevideo', 'iv_items_by_cmid');
         $cache->delete($cmid);
         break;
@@ -418,34 +447,57 @@ switch ($action) {
         );
         break;
     case 'download_annotations':
-        require_capability('mod/interactivevideo:edit', $context);
-        $annotations = required_param('annotations', PARAM_TEXT);
         $cmid = required_param('cmid', PARAM_INT);
-        $courseid = required_param('courseid', PARAM_INT);
-        $link = interactivevideo_util::download_annotations($annotations, $cmid, $courseid, $contextid);
+        [$cm, $modulecontext] = interactivevideo_util::resolve_instance_context($cmid);
+        require_login($cm->course, false, $cm);
+        require_capability('mod/interactivevideo:edit', $modulecontext);
+        $annotations = required_param('annotations', PARAM_TEXT);
+        $link = interactivevideo_util::download_annotations($annotations, $cmid, $cm->course, $modulecontext->id);
         echo $link;
         break;
     case 'set_defaults':
-        require_capability('mod/interactivevideo:edit', $context);
+        // Defaults are stored per course, and the capability that guards them is declared at course
+        // level, so the course is the right thing to key on.
+        $courseid = required_param('courseid', PARAM_INT);
+        $coursecontext = context_course::instance($courseid, MUST_EXIST);
+        require_capability('mod/interactivevideo:manage', $coursecontext);
         $defaults = required_param('defaults', PARAM_TEXT);
         $defaults = json_decode($defaults, true);
-        $saved = interactivevideo_util::save_defaults($defaults, $contextid);
+        $saved = interactivevideo_util::save_defaults($defaults);
         echo json_encode($saved);
         break;
     case 'delete_default':
-        require_capability('mod/interactivevideo:manage', $context);
         $courseid = required_param('courseid', PARAM_INT);
+        $coursecontext = context_course::instance($courseid, MUST_EXIST);
+        require_capability('mod/interactivevideo:manage', $coursecontext);
         $type = required_param('type', PARAM_TEXT);
         interactivevideo_util::delete_default($courseid, $type);
         echo json_encode(['status' => 'success', 'type' => $type]);
         break;
     case 'get_vdocipher':
-        require_capability('mod/interactivevideo:view', $context);
+        $videoid = required_param('videoid', PARAM_ALPHANUMEXT);
+        // Minting an OTP hands out playback rights, so the caller must be entitled to this specific
+        // video: either it is the video of the activity they are watching, or they are authoring and
+        // are still choosing one. Without this, any authenticated user could mint an OTP for any video
+        // in the account just by knowing its id.
+        if ($context->contextlevel == CONTEXT_MODULE) {
+            require_capability('mod/interactivevideo:view', $context);
+            $watchedcm = get_coursemodule_from_id('interactivevideo', $context->instanceid, 0, false, MUST_EXIST);
+            require_login($watchedcm->course, false, $watchedcm);
+            $videourl = $DB->get_field('interactivevideo', 'videourl', ['id' => $watchedcm->instance]);
+            if (strpos((string) $videourl, $videoid) === false) {
+                require_capability('mod/interactivevideo:edit', $context);
+            }
+        } else if (in_array($context->contextlevel, [CONTEXT_COURSE, CONTEXT_COURSECAT], true)) {
+            // The activity does not exist yet, so there is nothing to match the video against.
+            require_capability('mod/interactivevideo:addinstance', $context);
+        } else {
+            throw new moodle_exception('invalidcontext');
+        }
         $key = get_config('mod_interactivevideo', 'auth_vdocipher');
-        $videoid = required_param('videoid', PARAM_TEXT);
-        $info = required_param('info', PARAM_TEXT);
+        $info = required_param('info', PARAM_ALPHA);
         require_once($CFG->libdir . '/filelib.php');
-        $curl = new curl(['ignoresecurity' => true]);
+        $curl = new curl();
         $curl->setHeader('Accept: application/json');
         $curl->setHeader('Authorization: Apisecret ' . $key);
         $curl->setHeader('Content-Type: application/json');
@@ -466,6 +518,11 @@ switch ($action) {
         echo $response;
         break;
     case 'fragment_getcontent':
+        if ($context->contextlevel != CONTEXT_MODULE) {
+            throw new moodle_exception('invalidcontext');
+        }
+        $fragmentcm = get_coursemodule_from_id('interactivevideo', $context->instanceid, 0, false, MUST_EXIST);
+        require_login($fragmentcm->course, false, $fragmentcm);
         require_capability('mod/interactivevideo:view', $context);
         require_once($CFG->dirroot . '/mod/interactivevideo/lib.php');
         $arg = required_param('arg', PARAM_RAW);
