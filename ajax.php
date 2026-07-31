@@ -406,7 +406,7 @@ switch ($action) {
         $itemid = required_param('itemid', PARAM_INT);
         $xp = required_param('xp', PARAM_FLOAT);
         $reportview = optional_param('reportview', '', PARAM_RAW);
-        // override_completion_xp re-derives the context and requires editreport on it.
+        // The helper re-derives the context from the record and requires editreport on it.
         echo interactivevideo_util::override_completion_xp(
             $id,
             $itemid,

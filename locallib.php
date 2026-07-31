@@ -290,7 +290,7 @@ class interactivevideo_util {
         }
         $start = (float) $video->starttime;
         $end = (float) $video->endtime;
-        // endtime is normalised to the video duration when the activity is saved, but a record that
+        // The end time is normalised to the video duration when the activity is saved, but a record that
         // never went through that path would otherwise exclude every timed interaction and silently
         // zero the whole activity. An unusable window means "not trimmed".
         $trimmed = $end > $start;
