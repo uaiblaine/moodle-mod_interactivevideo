@@ -798,7 +798,7 @@ final class save_progress_test extends \advanced_testcase {
 
         $record = $this->get_completion($video, $user->id);
         $details = $this->decode_details($record);
-        $this->assertObjectHasProperty('xp', $details[$one]);
+        $this->assertTrue(property_exists($details[$one], 'xp'));
         $this->assertEquals(10.0, (float) $details[$one]->xp);
         $this->assertEquals(10, (int) $record->xp);
 
@@ -923,10 +923,9 @@ final class save_progress_test extends \advanced_testcase {
         $this->assertNotFalse($cached);
         $this->assertEquals($record->id, $cached->id);
         $this->assertEquals($video->id, (int) $cached->cmid);
-        $this->assertObjectNotHasProperty('grade', $cached);
-        $this->assertObjectNotHasProperty('gradeiteminstance', $cached);
-        $this->assertObjectNotHasProperty('gradeitem', $cached);
-        $this->assertObjectNotHasProperty('overallcomplete', $cached);
+        foreach (['grade', 'gradeiteminstance', 'gradeitem', 'overallcomplete'] as $transient) {
+            $this->assertFalse(property_exists($cached, $transient), "transient property {$transient} leaked into the cache");
+        }
     }
 
     /**
