@@ -128,23 +128,26 @@ switch ($action) {
         echo $id;
         break;
     case 'get_progress':
-        require_capability('mod/interactivevideo:view', $context);
         $id = required_param('id', PARAM_INT);
+        [$cm, $modulecontext] = interactivevideo_util::resolve_instance_context($id);
+        require_login($cm->course, false, $cm);
+        require_capability('mod/interactivevideo:view', $modulecontext);
         $userid = required_param('uid', PARAM_INT);
-        if ($userid != $USER->id && !has_capability('moodle/course:manageactivities', $context)) {
-            $userid = $USER->id;
-        }
+        interactivevideo_util::require_user_access($userid, $modulecontext);
         $previewmode = required_param('previewmode', PARAM_BOOL);
+        // Preview is an authoring feature (see view.php); a learner asserting it would otherwise opt
+        // out of having their progress recorded.
+        $previewmode = $previewmode && has_capability('mod/interactivevideo:edit', $modulecontext);
         $progress = interactivevideo_util::get_progress($id, $userid, $previewmode);
         echo json_encode($progress);
         break;
     case 'save_progress':
-        require_capability('mod/interactivevideo:view', $context);
         $id = required_param('id', PARAM_INT);
+        [$cm, $modulecontext] = interactivevideo_util::resolve_instance_context($id);
+        require_login($cm->course, false, $cm);
+        require_capability('mod/interactivevideo:view', $modulecontext);
         $userid = required_param('uid', PARAM_INT);
-        if ($userid != $USER->id && !has_capability('moodle/course:manageactivities', $context)) {
-            $userid = $USER->id;
-        }
+        interactivevideo_util::require_user_access($userid, $modulecontext, 'mod/interactivevideo:editreport');
         $c = required_param('c', PARAM_INT);
         $percentage = required_param('percentage', PARAM_FLOAT);
         $completeditems = required_param('completeditems', PARAM_TEXT);
@@ -176,66 +179,105 @@ switch ($action) {
         echo json_encode($progress);
         break;
     case 'get_report_data_by_group':
-        require_capability('mod/interactivevideo:viewreport', $context);
-        $groupid = required_param('groupid', PARAM_INT);
         $cmid = required_param('cmid', PARAM_INT);
-        $ctxid = required_param('ctxid', PARAM_INT);
-        $courseid = required_param('courseid', PARAM_INT);
-        echo json_encode(array_values(interactivevideo_util::get_report_data_by_group($cmid, $groupid, $ctxid, $courseid)));
+        [$cm, $modulecontext] = interactivevideo_util::resolve_instance_context($cmid);
+        require_login($cm->course, false, $cm);
+        require_capability('mod/interactivevideo:viewreport', $modulecontext);
+        $groupid = required_param('groupid', PARAM_INT);
+        $ctxid = context_course::instance($cm->course)->id;
+        echo json_encode(array_values(
+            interactivevideo_util::get_report_data_by_group($cmid, $groupid, $ctxid, $cm->course)
+        ));
         break;
     case 'get_log':
-        require_capability('mod/interactivevideo:view', $context);
-        $userid = required_param('userid', PARAM_INT);
-        $cmid = required_param('cm', PARAM_INT);
         $annotationid = required_param('annotationid', PARAM_INT);
-        $log = interactivevideo_util::get_log($userid, $cmid, $annotationid, $contextid);
+        [$item, $cm, $modulecontext] = interactivevideo_util::resolve_item_context($annotationid);
+        require_login($cm->course, false, $cm);
+        require_capability('mod/interactivevideo:view', $modulecontext);
+        $userid = required_param('userid', PARAM_INT);
+        interactivevideo_util::require_user_access($userid, $modulecontext);
+        $log = interactivevideo_util::get_log($userid, $item->annotationid, $annotationid, $modulecontext->id);
         echo json_encode($log);
         break;
     case 'save_log':
-        require_capability('mod/interactivevideo:view', $context);
-        $userid = required_param('userid', PARAM_INT);
         $annotationid = required_param('annotationid', PARAM_INT);
-        $cmid = required_param('cmid', PARAM_INT);
+        [$item, $cm, $modulecontext] = interactivevideo_util::resolve_item_context($annotationid);
+        require_login($cm->course, false, $cm);
+        require_capability('mod/interactivevideo:view', $modulecontext);
+        $userid = required_param('userid', PARAM_INT);
+        interactivevideo_util::require_user_access($userid, $modulecontext, 'mod/interactivevideo:editreport');
         $data = required_param('data', PARAM_RAW);
         $replaceexisting = optional_param('replaceexisting', 0, PARAM_INT);
-        $log = interactivevideo_util::save_log($userid, $annotationid, $cmid, $data, $contextid, $replaceexisting);
+        $log = interactivevideo_util::save_log(
+            $userid,
+            $annotationid,
+            $item->annotationid,
+            $data,
+            $modulecontext->id,
+            $replaceexisting
+        );
         echo json_encode($log);
         break;
     case 'get_logs_by_userids':
-        require_capability('mod/interactivevideo:view', $context);
-        $userids = required_param('userids', PARAM_TEXT);
-        $userids = explode(',', $userids);
         $annotationid = required_param('annotationid', PARAM_INT);
+        [$item, $cm, $modulecontext] = interactivevideo_util::resolve_item_context($annotationid);
+        require_login($cm->course, false, $cm);
+        require_capability('mod/interactivevideo:view', $modulecontext);
+        $userids = array_values(array_filter(array_map('intval', explode(',', required_param('userids', PARAM_TEXT)))));
+        // Narrow rather than throw: preview mode legitimately asks for the guest user id, and failing
+        // there would stall the interaction renderer instead of simply showing no peer answers.
+        if (!has_capability('mod/interactivevideo:viewreport', $modulecontext)) {
+            $userids = array_values(array_intersect($userids, [(int) $USER->id]));
+        }
+        if (empty($userids)) {
+            echo json_encode([]);
+            break;
+        }
         $type = optional_param('type', '', PARAM_TEXT);
-        $cmid = optional_param('cmid', 0, PARAM_INT);
-        $log = interactivevideo_util::get_logs_by_userids($userids, $annotationid, $contextid, $type, $cmid);
+        $log = interactivevideo_util::get_logs_by_userids(
+            $userids,
+            $annotationid,
+            $modulecontext->id,
+            $type,
+            $item->annotationid
+        );
         echo json_encode($log);
         break;
     case 'delete_progress_by_id':
-        require_capability('mod/interactivevideo:editreport', $context);
         $recordid = required_param('recordid', PARAM_INT);
-        $courseid = required_param('courseid', PARAM_INT);
-        $cmid = required_param('cmid', PARAM_INT);
-        echo interactivevideo_util::delete_progress_by_id($contextid, $recordid, $courseid, $cmid);
+        [$rec, $cm, $modulecontext] = interactivevideo_util::resolve_completion_context($recordid);
+        require_login($cm->course, false, $cm);
+        require_capability('mod/interactivevideo:editreport', $modulecontext);
+        echo interactivevideo_util::delete_progress_by_id($modulecontext->id, $recordid, $cm->course, $rec->cmid);
         break;
     case 'delete_own_progress_by_id':
-        require_capability('mod/interactivevideo:view', $context);
         $recordid = required_param('recordid', PARAM_INT);
-        $courseid = required_param('courseid', PARAM_INT);
-        $cmid = required_param('cmid', PARAM_INT);
-        $userid = required_param('userid', PARAM_INT);
-        if ($userid != $USER->id) {
-            throw new \moodle_exception('error', 'error');
-        }
-        echo interactivevideo_util::delete_progress_by_id($contextid, $recordid, $courseid, $cmid);
+        [$rec, $cm, $modulecontext] = interactivevideo_util::resolve_completion_context($recordid);
+        require_login($cm->course, false, $cm);
+        require_capability('mod/interactivevideo:view', $modulecontext);
+        // Ownership is decided by the record, not by a userid the caller supplies alongside it.
+        interactivevideo_util::require_user_access($rec->userid, $modulecontext, 'mod/interactivevideo:editreport');
+        echo interactivevideo_util::delete_progress_by_id($modulecontext->id, $recordid, $cm->course, $rec->cmid);
         break;
     case 'delete_progress_by_ids':
-        require_capability('mod/interactivevideo:editreport', $context);
-        $ids = required_param('completionids', PARAM_TEXT);
-        $ids = explode(',', $ids);
-        $courseid = required_param('courseid', PARAM_INT);
-        $cmid = required_param('cmid', PARAM_INT);
-        echo interactivevideo_util::delete_progress_by_ids($contextid, $ids, $courseid, $cmid);
+        $ids = array_values(array_filter(array_map('intval', explode(',', required_param('completionids', PARAM_TEXT)))));
+        if (empty($ids)) {
+            echo json_encode([]);
+            break;
+        }
+        // Every record must belong to the activity the first one identifies, otherwise a single request
+        // could reach across activities and courses.
+        [$firstrec, $cm, $modulecontext] = interactivevideo_util::resolve_completion_context(reset($ids));
+        require_login($cm->course, false, $cm);
+        require_capability('mod/interactivevideo:editreport', $modulecontext);
+        $owned = $DB->get_fieldset_select(
+            'interactivevideo_completion',
+            'id',
+            'cmid = :cmid',
+            ['cmid' => $firstrec->cmid]
+        );
+        $ids = array_values(array_intersect($ids, array_map('intval', $owned)));
+        echo interactivevideo_util::delete_progress_by_ids($modulecontext->id, $ids, $cm->course, $firstrec->cmid);
         break;
     case 'get_taught_courses':
         require_capability('mod/interactivevideo:edit', $context);
@@ -279,44 +321,57 @@ switch ($action) {
         echo json_encode($item);
         break;
     case 'get_cm_completion':
-        require_capability('mod/interactivevideo:view', $context);
         $cmid = required_param('cmid', PARAM_INT);
+        $cm = get_coursemodule_from_id('interactivevideo', $cmid, 0, false, MUST_EXIST);
+        $modulecontext = context_module::instance($cm->id);
+        require_login($cm->course, false, $cm);
+        require_capability('mod/interactivevideo:view', $modulecontext);
         $userid = required_param('userid', PARAM_INT);
-        $courseid = required_param('courseid', PARAM_INT);
-        $completion = interactivevideo_util::get_cm_completion($cmid, $userid, $courseid, $contextid);
+        interactivevideo_util::require_user_access($userid, $modulecontext);
+        $completion = interactivevideo_util::get_cm_completion($cmid, $userid, $cm->course, $modulecontext->id);
         echo json_encode($completion);
         break;
     case 'update_watchedpoint':
-        require_capability('mod/interactivevideo:view', $context);
         $id = required_param('completionid', PARAM_INT);
         $watchedpoint = required_param('watchedpoint', PARAM_INT);
-        $rec = $DB->get_record('interactivevideo_completion', ['id' => $id], 'cmid, userid');
-        $DB->set_field('interactivevideo_completion', 'lastviewed', $watchedpoint, ['id' => $id]);
-        if ($rec) {
-            interactivevideo_util::invalidate_userprogress_cache($rec->cmid, $rec->userid);
+        // Preview and guest sessions have no completion row, so the client sends 0 here on every pause.
+        if (!$id) {
+            echo json_encode(['id' => 0, 'watchedpoint' => $watchedpoint]);
+            break;
         }
+        [$rec, $cm, $modulecontext] = interactivevideo_util::resolve_completion_context($id);
+        require_login($cm->course, false, $cm);
+        require_capability('mod/interactivevideo:view', $modulecontext);
+        interactivevideo_util::require_user_access($rec->userid, $modulecontext, 'mod/interactivevideo:editreport');
+        $DB->set_field('interactivevideo_completion', 'lastviewed', $watchedpoint, ['id' => $id]);
+        interactivevideo_util::invalidate_userprogress_cache($rec->cmid, $rec->userid);
         echo json_encode(['id' => $id, 'watchedpoint' => $watchedpoint]);
         break;
     case 'update_timeended':
-        require_capability('mod/interactivevideo:view', $context);
-        $id = required_param('completionid', PARAM_INT);
-        $updatestate = required_param('updatestate', PARAM_INT);
-        $courseid = required_param('courseid', PARAM_INT);
-        $userid = required_param('userid', PARAM_INT);
         $interactivevideo = required_param('interactivevideo', PARAM_INT);
-        $DB->set_field('interactivevideo_completion', 'timeended', time(), ['id' => $id]);
-        interactivevideo_util::invalidate_userprogress_cache($interactivevideo, $userid);
+        [$cm, $modulecontext] = interactivevideo_util::resolve_instance_context($interactivevideo);
+        require_login($cm->course, false, $cm);
+        require_capability('mod/interactivevideo:view', $modulecontext);
+        $updatestate = required_param('updatestate', PARAM_INT);
+        $id = required_param('completionid', PARAM_INT);
+        $userid = $USER->id;
         $overallcomplete = false;
-        if ($updatestate) {
-            $cm = get_coursemodule_from_instance('interactivevideo', $interactivevideo);
-            if ($cm->completion > 1) {
-                require_once($CFG->libdir . '/completionlib.php');
-                $course = new stdClass();
-                $course->id = $courseid;
-                $completion = new completion_info($course);
-                $completion->update_state($cm);
-                $overallcomplete = $completion->internal_get_state($cm, $userid, null);
-            }
+        if ($id) {
+            // Derive the owner from the record: timeended drives the watchtillend completion rule, so
+            // accepting a caller-supplied userid here would let anyone complete the activity for anyone.
+            [$rec] = interactivevideo_util::resolve_completion_context($id);
+            interactivevideo_util::require_user_access($rec->userid, $modulecontext, 'mod/interactivevideo:editreport');
+            $userid = $rec->userid;
+            $DB->set_field('interactivevideo_completion', 'timeended', time(), ['id' => $id]);
+            interactivevideo_util::invalidate_userprogress_cache($rec->cmid, $rec->userid);
+        }
+        if ($updatestate && $cm->completion > 1) {
+            require_once($CFG->libdir . '/completionlib.php');
+            $course = new stdClass();
+            $course->id = $cm->course;
+            $completion = new completion_info($course);
+            $completion->update_state($cm, COMPLETION_UNKNOWN, $userid);
+            $overallcomplete = $completion->internal_get_state($cm, $userid, null);
         }
         echo json_encode(['id' => $id, 'timeended' => time(), 'overallcomplete' => $overallcomplete]);
         break;
@@ -327,31 +382,40 @@ switch ($action) {
         $cache->delete($cmid);
         break;
     case 'delete_completion_data':
-        require_capability('mod/interactivevideo:editreport', $context);
         $id = required_param('id', PARAM_INT);
+        [$rec, $cm, $modulecontext] = interactivevideo_util::resolve_completion_context($id);
+        require_login($cm->course, false, $cm);
+        require_capability('mod/interactivevideo:editreport', $modulecontext);
         $itemid = required_param('itemid', PARAM_INT);
-        $userid = required_param('userid', PARAM_INT);
-        echo interactivevideo_util::delete_completion_data($id, $itemid, $userid, $contextid);
+        echo interactivevideo_util::delete_completion_data($id, $itemid, $rec->userid, $modulecontext->id);
         break;
     case 'delete_own_completion_data':
-        require_capability('mod/interactivevideo:view', $context);
         $id = required_param('id', PARAM_INT);
+        [$rec, $cm, $modulecontext] = interactivevideo_util::resolve_completion_context($id);
+        require_login($cm->course, false, $cm);
+        require_capability('mod/interactivevideo:view', $modulecontext);
+        // The record decides whose data this is; a userid sent alongside it proves nothing.
+        interactivevideo_util::require_user_access($rec->userid, $modulecontext, 'mod/interactivevideo:editreport');
         $itemid = required_param('itemid', PARAM_INT);
-        $userid = required_param('userid', PARAM_INT);
-        if ($userid != $USER->id) {
-            throw new \moodle_exception('error', 'error');
-        }
-        echo interactivevideo_util::delete_completion_data($id, $itemid, $userid, $contextid);
+        echo interactivevideo_util::delete_completion_data($id, $itemid, $rec->userid, $modulecontext->id);
         break;
     case 'override_completion_xp':
-        require_capability('mod/interactivevideo:editreport', $context);
         $id = required_param('id', PARAM_INT);
+        [$rec, $cm, $modulecontext] = interactivevideo_util::resolve_completion_context($id);
+        require_login($cm->course, false, $cm);
         $itemid = required_param('itemid', PARAM_INT);
-        $userid = required_param('userid', PARAM_INT);
         $xp = required_param('xp', PARAM_FLOAT);
-        $courseid = required_param('courseid', PARAM_INT);
         $reportview = optional_param('reportview', '', PARAM_RAW);
-        echo interactivevideo_util::override_completion_xp($id, $itemid, $userid, $contextid, $xp, $courseid, $reportview);
+        // override_completion_xp re-derives the context and requires editreport on it.
+        echo interactivevideo_util::override_completion_xp(
+            $id,
+            $itemid,
+            $rec->userid,
+            $modulecontext->id,
+            $xp,
+            $cm->course,
+            $reportview
+        );
         break;
     case 'download_annotations':
         require_capability('mod/interactivevideo:edit', $context);
