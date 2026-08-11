@@ -493,12 +493,43 @@ function interactivevideo_get_file_info($browser, $areas, $course, $cm, $context
  * @param array $options Additional options affecting the file serving.
  */
 function interactivevideo_pluginfile($course, $cm, $context, $filearea, $args, $forcedownload, $options = []) {
+    global $DB, $USER;
 
-    if ($filearea != 'public' && $filearea != 'posterimage') {
+    /* The areas this activity writes, grouped by what the item id means, because that decides who may
+       read them. Core resolves the course module from the URL before calling this, so the context
+       already confines every lookup to one activity; what it cannot know is that some of these areas
+       hold one learner's work rather than the activity's own content. Anything not listed is not
+       ours to serve. */
+    $itemareas = ['content', 'itext1', 'itext2', 'itext3', 'asset', 'unpacked'];
+    $logareas = ['attachments', 'text1', 'text2', 'text3'];
+    $instanceareas = ['video', 'endscreentext'];
+    // Deliberately readable without a session: the office and document viewers are external services
+    // that fetch these themselves, and the poster image is rendered on the course page.
+    $openareas = ['public', 'posterimage'];
+
+    if (!in_array($filearea, array_merge($itemareas, $logareas, $instanceareas, $openareas), true)) {
+        send_file_not_found();
+    }
+
+    if (!in_array($filearea, $openareas, true)) {
         require_login($course, true, $cm);
     }
 
     $itemid = array_shift($args);
+
+    /* A log row is one learner's submitted answer, and its files are their upload. Serving them on
+       the strength of viewing the activity let any classmate read them, which contradicts the
+       authorisation the log endpoints in ajax.php already apply. cmid on a log row is the instance
+       id, not course_modules.id. */
+    if (in_array($filearea, $logareas, true)) {
+        $log = $DB->get_record('interactivevideo_log', ['id' => $itemid], 'id, userid, cmid', IGNORE_MISSING);
+        if (!$log || (int) $log->cmid !== (int) $cm->instance) {
+            send_file_not_found();
+        }
+        if ((int) $log->userid !== (int) $USER->id) {
+            require_capability('mod/interactivevideo:viewreport', $context);
+        }
+    }
     $filename = array_pop($args);
     if (!$args) {
         $filepath = '/';
