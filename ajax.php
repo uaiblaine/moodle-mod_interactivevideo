@@ -378,6 +378,10 @@ switch ($action) {
             return (int) $row->annotationid === $sourceinstance;
         });
         [$sourcecm, $sourcecontext] = interactivevideo_util::resolve_instance_context($sourceinstance);
+        // Checking the capability alone answers "does this role grant it here" and never looks at
+        // uservisible, so hiding the source activity or gating it behind a restriction did not stop
+        // its interactions, and their files, being copied out.
+        require_login($sourcecm->course, false, $sourcecm);
         require_capability('mod/interactivevideo:view', $sourcecontext);
 
         foreach ($rows as $row) {
@@ -458,6 +462,14 @@ switch ($action) {
             // Derive the owner from the record: timeended drives the watchtillend completion rule, so
             // accepting a caller-supplied userid here would let anyone complete the activity for anyone.
             [$rec] = interactivevideo_util::resolve_completion_context($id);
+            /* Tie the record to the instance this request was authorised against. require_user_access
+               returns straight away for the caller's own record, so without this the module context
+               resolved above never constrains which row is written, and a learner enrolled in two
+               courses could end one activity's attempt while authorising against the other.
+               interactivevideo_completion.cmid holds the instance id, not course_modules.id. */
+            if ((int) $rec->cmid !== $interactivevideo) {
+                throw new moodle_exception('invalidaccess', 'error');
+            }
             interactivevideo_util::require_user_access($rec->userid, $modulecontext, 'mod/interactivevideo:editreport');
             $userid = $rec->userid;
             $DB->set_field('interactivevideo_completion', 'timeended', time(), ['id' => $id]);
@@ -536,7 +548,7 @@ switch ($action) {
         require_capability('mod/interactivevideo:manage', $coursecontext);
         $defaults = required_param('defaults', PARAM_TEXT);
         $defaults = json_decode($defaults, true);
-        $saved = interactivevideo_util::save_defaults($defaults);
+        $saved = interactivevideo_util::save_defaults($defaults, $courseid);
         echo json_encode($saved);
         break;
     case 'delete_default':
@@ -557,8 +569,13 @@ switch ($action) {
             require_capability('mod/interactivevideo:view', $context);
             $watchedcm = get_coursemodule_from_id('interactivevideo', $context->instanceid, 0, false, MUST_EXIST);
             require_login($watchedcm->course, false, $watchedcm);
-            $videourl = $DB->get_field('interactivevideo', 'videourl', ['id' => $watchedcm->instance]);
-            if (strpos((string) $videourl, $videoid) === false) {
+            $videourl = (string) $DB->get_field('interactivevideo', 'videourl', ['id' => $watchedcm->instance]);
+            /* Compare whole ids. A substring test passed on any prefix of the real id, and strpos
+               returns 0 for an empty needle, so an empty videoid satisfied it as well. Anything that
+               is not an exact match, including an activity whose video is not on VdoCipher at all,
+               falls back to requiring the authoring capability. */
+            $instancevideoid = interactivevideo_util::extract_vdocipher_videoid($videourl);
+            if ($videoid === '' || $instancevideoid === '' || $videoid !== $instancevideoid) {
                 require_capability('mod/interactivevideo:edit', $context);
             }
         } else if (in_array($context->contextlevel, [CONTEXT_COURSE, CONTEXT_COURSECAT], true)) {

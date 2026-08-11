@@ -1871,20 +1871,48 @@ class interactivevideo_util {
     }
 
     /**
+     * The VdoCipher video id stored in an activity's videourl, or an empty string.
+     *
+     * Kept here rather than inline so the entitlement check that mints playback OTPs can be tested.
+     * The pattern is the one amd/src/player/vdocipher.js uses, including the split on the pipe the
+     * player performs before matching, so the server agrees with the client about which video an
+     * activity is showing.
+     *
+     * @param string $videourl The stored videourl of an interactivevideo instance.
+     * @return string The video id, or an empty string when the url is not a VdoCipher one.
+     */
+    public static function extract_vdocipher_videoid($videourl) {
+        $videourl = explode('|', (string) $videourl)[0];
+        $pattern = '/vdocipher\.com\/dashboard\/video\/(?:embed\/)?([a-zA-Z0-9_-]+)/i';
+        if (preg_match($pattern, $videourl, $matches)) {
+            return $matches[1];
+        }
+
+        return '';
+    }
+
+    /**
      * Save defaults for interactive video.
      *
      * @param array $defaults The defaults to save.
-     * @return stdClass The record of the saved defaults.
+     * @param int $courseid The course the caller was authorised against. Overrides whatever the
+     *                      payload claims, so a default can only ever be written to that course.
+     * @return array The saved default records.
      */
-    public static function save_defaults($defaults) {
+    public static function save_defaults($defaults, $courseid) {
         global $DB;
         $saved = [];
+        $courseid = (int) $courseid;
         // Validate the defaults array.
         if (!is_array($defaults) || empty($defaults)) {
             throw new \moodle_exception('invaliddefaults', 'mod_interactivevideo');
         }
         foreach ($defaults as $default) {
             $default = (object) $default;
+            /* The course is the one the caller was authorised against, never the one in the payload.
+               They arrive as separate inputs and only the parameter was checked, so honouring the
+               payload let a teacher rewrite another course's defaults from their own. */
+            $default->courseid = $courseid;
             $default->timecreated = time();
             $default->timemodified = time();
             // Check if the default already exists using type and courseid.
