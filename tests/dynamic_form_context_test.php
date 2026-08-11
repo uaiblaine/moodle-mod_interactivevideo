@@ -411,6 +411,82 @@ final class dynamic_form_context_test extends \advanced_testcase {
     }
 
     /**
+     * A bulk reset writes by instance id and answers by course module id.
+     *
+     * The two ids are different and both are needed: `update_record` addresses the interactivevideo
+     * row, while the list the answer feeds is keyed by course module id. Returning the instance id
+     * made the browser look up a row that does not exist and throw, so a save that had succeeded
+     * left the table stale. The assertions below are a pair on purpose — re-keying before the write
+     * instead of after it would satisfy the response half and silently write to the wrong activity.
+     *
+     * @return void
+     */
+    public function test_bulk_reset_writes_by_instance_and_answers_by_course_module(): void {
+        global $DB;
+
+        $DB->set_field('interactivevideo', 'intro', '<p>Original</p>', ['id' => $this->ownvideo->id]);
+        $DB->set_field('interactivevideo', 'intro', '<p>Untouched</p>', ['id' => $this->othervideo->id]);
+
+        // Skipping the site-default rebuild keeps this test about the ids it is named for.
+        set_config('enablecoursesettings', 1, 'mod_interactivevideo');
+        \cache::make('mod_interactivevideo', 'interactivevideo_settings')
+            ->set((int) $this->owncourse->id, (object) ['displayoptions' => json_encode([])]);
+
+        $form = new class (null, null, 'post', '', null, true, [
+            'contextid' => \context_course::instance($this->owncourse->id)->id,
+            'courseid' => $this->owncourse->id,
+            'cmids' => (string) $this->ownvideo->cmid,
+            'action' => 'reset',
+        ], true) extends \mod_interactivevideo\form\reset_form {
+            /** @var \stdClass Stands in for the submitted values. */
+            public $stubbeddata;
+
+            /**
+             * Return the stubbed submission instead of parsing a real one.
+             *
+             * @return \stdClass The stubbed submitted values.
+             */
+            public function get_data() {
+                return $this->stubbeddata;
+            }
+        };
+
+        $form->stubbeddata = (object) [
+            'action' => 'reset',
+            'cmids' => (string) $this->ownvideo->cmid,
+            'resetintro' => 1,
+            'resetappearance' => 0,
+            'resetbehavior' => 0,
+            'resetpasswordprotected' => 0,
+            'showdescription' => 0,
+            'showdescriptiononheader' => 0,
+            'displayasstartscreen' => 0,
+        ];
+
+        $updated = $form->process_dynamic_submission();
+
+        $this->assertCount(1, $updated);
+        $row = reset($updated);
+
+        // What the browser keys its table on.
+        $this->assertSame((int) $this->ownvideo->cmid, (int) $row->id);
+        $this->assertSame((int) $this->ownvideo->id, (int) $row->instanceid);
+
+        /* The control: the write still landed on the activity. Re-keying before update_record would
+           address the row whose id equals the course module id instead, leaving this one intact. */
+        $this->assertSame(
+            '',
+            $DB->get_field('interactivevideo', 'intro', ['id' => $this->ownvideo->id]),
+            'The reset did not reach the interactive video it was aimed at'
+        );
+        $this->assertSame(
+            '<p>Untouched</p>',
+            $DB->get_field('interactivevideo', 'intro', ['id' => $this->othervideo->id]),
+            'The reset reached an interactive video that was not in the batch'
+        );
+    }
+
+    /**
      * Course settings are written to the authorised course's row, not to a row id in the payload.
      *
      * The write used to be keyed on both a courseid and a settings row id taken from the
