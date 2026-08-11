@@ -410,7 +410,9 @@ switch ($action) {
         [$item, $cm, $modulecontext] = interactivevideo_util::resolve_item_context($id);
         require_login($cm->course, false, $cm);
         require_capability('mod/interactivevideo:edit', $modulecontext);
-        $field = required_param('field', PARAM_TEXT);
+        // A column name, not free text: PARAM_TEXT would carry the spaces, quotes and parentheses a
+        // statement needs. quick_edit_field() checks it against the schema as well.
+        $field = required_param('field', PARAM_ALPHANUMEXT);
         $value = required_param('value', PARAM_TEXT);
         $draftitemid = optional_param('draftitemid', 0, PARAM_INT);
         $record = interactivevideo_util::quick_edit_field($id, $field, $value, $modulecontext->id, $draftitemid);

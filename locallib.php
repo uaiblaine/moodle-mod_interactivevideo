@@ -62,6 +62,28 @@ class interactivevideo_util {
     ];
 
     /**
+     * The only columns of interactivevideo_items that quick_edit_field may write.
+     *
+     * An allowlist rather than a list of forbidden columns, so that a column added by a later
+     * upgrade is unwritable until someone decides otherwise. The reverse shape would make every new
+     * column editable from this endpoint the day it is created, and nothing about adding a column
+     * would prompt anyone to revisit this.
+     *
+     * timestamp, title and xp are what the editor edits inline; they are the only values any caller
+     * in the tree sends. content is here because quick_edit_field has a branch that saves its draft
+     * area files, so the column is designed for even though no current caller reaches it.
+     *
+     * Adding an inline-editable field means adding it here too. That is deliberate: the failure is
+     * an exception naming the field, not a silently ignored edit.
+     */
+    public const QUICK_EDIT_ALLOWED_COLUMNS = [
+        'timestamp',
+        'title',
+        'xp',
+        'content',
+    ];
+
+    /**
      * Get all interactions in one interactive video module.
      *
      * @param int $interactivevideo
@@ -1086,15 +1108,31 @@ class interactivevideo_util {
     /**
      * Quick edit field.
      *
+     * $field names a column, and set_field() interpolates a column name into the statement rather
+     * than binding it, so it has to be checked before it gets there. The check is here rather than
+     * in the caller because this is the only chokepoint every caller passes through.
+     *
      * @param int $id
-     * @param string $field
+     * @param string $field The column to write. Must be one of QUICK_EDIT_ALLOWED_COLUMNS.
      * @param string $value
      * @param int $contextid
      * @param int $draftitemid
      * @return stdClass
+     * @throws invalid_parameter_exception When $field is not a column this endpoint may write.
      */
     public static function quick_edit_field($id, $field, $value, $contextid, $draftitemid = 0) {
         global $DB, $PAGE, $CFG;
+
+        // The allowlist is what stops the injection. The schema lookup beside it guards the other
+        // direction: if a rename ever leaves a stale entry in the constant, this reports it as a bad
+        // field rather than letting set_field fail with a driver error nobody can read.
+        $columns = $DB->get_columns('interactivevideo_items');
+        if (!in_array($field, self::QUICK_EDIT_ALLOWED_COLUMNS, true) || !isset($columns[$field])) {
+            throw new \invalid_parameter_exception(
+                'Not a writable interaction field: ' . clean_param($field, PARAM_ALPHANUMEXT)
+            );
+        }
+
         $context = \context::instance_by_id($contextid);
         $PAGE->set_context($context);
         if ($field == 'content') { // Inline annnotation contenttype.
