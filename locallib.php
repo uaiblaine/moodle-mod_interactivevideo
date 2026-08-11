@@ -243,6 +243,22 @@ class interactivevideo_util {
     }
 
     /**
+     * Resolve the course module and module context for a course module id.
+     *
+     * The sibling of resolve_instance_context() for the sites where the request carries a
+     * course_modules.id rather than an instance id. Naming the module type is half the guard: without
+     * it any course module is accepted, and its instance id then addresses whichever interactive
+     * video happens to carry that number.
+     *
+     * @param int $cmid The course_modules.id of an interactive video.
+     * @return array [stdClass $cm, \context_module $context]
+     */
+    public static function resolve_cm_context($cmid) {
+        $cm = get_coursemodule_from_id('interactivevideo', $cmid, 0, false, MUST_EXIST);
+        return [$cm, \context_module::instance($cm->id)];
+    }
+
+    /**
      * Resolve the interaction, course module and module context for an interaction item id.
      *
      * The item's annotationid is the only trustworthy link back to an activity: cmid and contextid on
