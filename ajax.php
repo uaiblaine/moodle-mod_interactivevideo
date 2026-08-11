@@ -590,16 +590,4 @@ switch ($action) {
 
         echo $response;
         break;
-    case 'fragment_getcontent':
-        if ($context->contextlevel != CONTEXT_MODULE) {
-            throw new moodle_exception('invalidcontext');
-        }
-        $fragmentcm = get_coursemodule_from_id('interactivevideo', $context->instanceid, 0, false, MUST_EXIST);
-        require_login($fragmentcm->course, false, $fragmentcm);
-        require_capability('mod/interactivevideo:view', $context);
-        require_once($CFG->dirroot . '/mod/interactivevideo/lib.php');
-        $arg = required_param('arg', PARAM_RAW);
-        $content = interactivevideo_output_fragment_getcontent($arg);
-        echo $content;
-        break;
 }
