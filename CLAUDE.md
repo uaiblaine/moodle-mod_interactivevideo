@@ -29,6 +29,14 @@ usable for authorisation at all. Verify each site before choosing between
 `type` column via `interactivevideo_util::get_contenttype_class_map()`. Reading a class name from
 request data also lets a caller instantiate arbitrary classes.
 
+**The content-type class map is the admin's *enabled* list, not an inventory.**
+`interactivevideo_util::get_contenttype_class_map()` is built from `get_all_activitytypes(true)`, which
+reads the `enablecontenttypes` setting and additionally filters on `can_used()`. Upstream 1.9.3 turned
+that setting into a one-click modal and put a licensing gate behind `can_used()` for the paid types, so
+the map now shrinks at runtime for reasons unrelated to what is installed. A miss in `import_annotations`
+is silent: the row is inserted, `copy()` never runs, and every embedded file in it stays behind in the
+source context. Treat a lookup miss as an error to surface, not a branch to skip.
+
 **Moodle AJAX errors return HTTP 200.** `AJAX_SCRIPT` plus `core_renderer_ajax::fatal_error()` means a
 thrown exception reaches jQuery's `success` handler. Any JS calling `ajax.php` must inspect the body
 for the `error`/`errorcode` shape before treating a response as success.
@@ -87,6 +95,19 @@ signature without updating its `@param` list will pass phpcs and fail CI.
 
 **CI triggers on both `push` and `pull_request`,** so each push to a PR branch runs the matrix twice.
 
+**This repo does not use the fleet's MAH reusable workflow.** It carries upstream's own
+`.github/workflows/gha.yml`, whose Grunt step runs plain `moodle-plugin-ci grunt` — **without**
+`--max-lint-warnings 0`. `phpcs` does run with `--max-warnings 0` in both.
+
+The practical consequence: **`mdl ci` always reports `grunt: FAILED` on this repo, and that is not
+your change.** The eslint leg carries 27 warnings inherited from upstream — `camelcase` in
+`amd/src/player/vimeo.js`, `promise/no-return-wrap` in `amd/src/report.js`, and a cluster of
+`consistent-return` / `array-callback-return` plus a complexity-39 function in `amd/src/report_base.js`
+— none of which GitHub fails on. Before assuming you broke the build, check whether your file is named
+in the eslint output; if it is not, the failure is the pre-existing baseline. Clearing it would mean
+refactoring upstream JS this fork has no other reason to touch, so it has been left alone. The
+stylelint leg *is* clean and must stay that way.
+
 ## What CI does and does not prove
 
 The matrix validates syntax, coding standards and the tests that exist. There is currently **no test
@@ -98,35 +119,76 @@ review, never by the matrix. Treat green as "compiles and did not break what was
 When touching those areas, verify callers across the whole tree, including `plugins/*/amd/src/`, and ask
 for manual testing before merge.
 
-## State as of 2026-07-31
+## State as of 2026-08-11
 
-Both work streams came out of an audit of commit `6afcbf9`.
+Both security work streams came out of an audit of commit `6afcbf9`, and both are now on `main`,
+which also carries upstream releases 1.9.3 and 1.9.4.
 
 - **PR #3, merged.** Completion authorisation, locking and caching. Context derivation, IDOR fixes on
   the completion and log endpoints, SQL injection in `get_logs_by_userids`, server-authoritative grade
   and XP, nested-lock stall (the site's lock factory is the DB one, which is not reentrant), missing
   cache invalidation on privacy deletions, and a completion-percentage denominator that ignored trimmed
   videos. Ships 19 PHPUnit tests.
-- **PR #4, open and green, not merged.** Branch `security/ajax-hardening-batch2`. SSRF in
-  `get_from_url`, XSS surface in `format_text`, removal of the dead `get_content` action, VdoCipher OTP
-  minting tied to the instance, and context derivation across roughly eleven authoring endpoints.
-  Awaiting manual testing: import an interaction with an embedded image and confirm the image renders at
-  the destination; paste into the same activity and check the "(copy)" title and shifted timestamp;
-  import while renaming and re-timing; play a SoundCloud, Rumble, Rutube, Spotify, Panopto, Bunny or
-  DynTube video as a student; view H5P pass/fail feedback as a student.
+- **PR #4, merged.** SSRF in `get_from_url`, XSS surface in `format_text`, removal of the dead
+  `get_content` action, VdoCipher OTP minting tied to the instance, and context derivation across
+  roughly eleven authoring endpoints. Rebased onto 1.9.4 with no conflict — upstream never touched
+  `ajax.php`, and its only `locallib.php` edit sits above the class.
+- **Upstream sync, merged.** Releases 1.9.3-1.9.4 brought a paid content-type licensing subsystem
+  (`classes/local/registration_client.php`, `contenttype_activation.php`, `plugins_catalog.php`), a
+  `moodle/site:config`-gated web service, and a content-types management modal. None of it touches
+  `ajax.php`, the players, the import path or the completion tables, so it neither fixed nor regressed
+  any of our work.
 
-Next structural step: test coverage for the import/paste and authoring paths. Without it, each round of
-changes repeats the same cycle.
+**The manual testing PR #4 was waiting on was never done.** It is now a pre-release gate rather than a
+pre-merge one: import an interaction with an embedded image and confirm the image renders at the
+destination; paste into the same activity and check the "(copy)" title and shifted timestamp; import
+while renaming and re-timing; play a SoundCloud, Rumble, Rutube, Spotify, Panopto, Bunny or DynTube
+video as a student; view H5P pass/fail feedback as a student. Add one case the original list did not
+have: import a type that is **disabled** in the content-types modal (see the class-map trap above).
+
+### Open findings, not yet fixed
+
+An adversarial review of the consolidated tree confirmed these. All are pre-existing and inherited
+from upstream; none was introduced by our work.
+
+- **SQL injection in `quick_edit_field`** (`locallib.php`, `$DB->set_field` call). `ajax.php` reads
+  `field` as `PARAM_TEXT` and passes it as the **column name**; Moodle's DML interpolates identifiers
+  and binds only the value. Any user with `mod/interactivevideo:edit` on one activity can read any
+  table. PR #4 rewrote this action's authorisation but not the column name. **Highest priority.**
+- **SSRF in `plugins/iframe/ajax.php`** (`getoembedinfo`). Still `file_get_contents($url)` and then
+  `new curl(['ignoresecurity' => true])` — the exact pair PR #4 removed from the main `ajax.php` — and
+  it has no `require_sesskey()`. Any editing teacher can reach internal addresses.
+- **`interactivevideo_output_fragment_getcontent`** (`lib.php`) still resolves a class name from the
+  caller-supplied `prop` and checks no capability. The live path is `core_get_fragment` (see
+  `amd/src/displaycontent.js`), which only calls `validate_context()`, so a student can enumerate
+  content-bank items across courses. The `fragment_getcontent` action PR #4 hardened in `ajax.php` is
+  dead code and guards nothing.
+- Lower severity: `update_timeended` does not tie the completion row to the authorising instance;
+  `save_defaults` writes the `courseid` from the JSON payload rather than the validated one;
+  `import_annotations` checks a capability on the source activity but never `require_login`, so hidden
+  or access-restricted sources can be copied; `get_vdocipher` entitlement uses substring matching, so a
+  prefix or an empty `videoid` passes; no `ajax.php` write emits an event, so destructive actions leave
+  no audit trail.
+
+Next structural step is still test coverage for the import/paste and authoring paths. Without it, each
+round of changes repeats the same cycle.
 
 ## Upstream and disclosure
 
-`upstream` points at the original repository and still works for fetching; the content is aligned, with
-this fork simply ahead. GitHub severed the fork relationship when the repository became private, and
-only GitHub Support can restore it — which matters only when opening a pull request upstream, since that
-would need a fresh public fork.
+`upstream` points at the original repository and still works for fetching. As of 2026-08-11 the fork is
+merged up to upstream `9dba837` (release 1.9.4) and is ahead of it by the security work. GitHub severed
+the fork relationship when the repository became private, and only GitHub Support can restore it — which
+matters only when opening a pull request upstream, since that would need a fresh public fork.
+
+Syncing is a plain `git merge upstream/main`. Expect conflicts only in the append-at-the-end files —
+`db/caches.php`, `db/upgrade.php`, the three `lang/` files — plus `version.php`; keep both sides in each
+and take the higher version number. Do not add fork entries to `CHANGELOG.md`: it is upstream's file and
+would conflict on every sync, which is why our version bumps carry no changelog line.
 
 The SQL injection, the destructive IDOR endpoints, the SSRF and the import exfiltration are all
-**pre-existing and inherited from upstream**, so they affect every installation of the plugin. The
-maintainer intends to contact the original author once this fork stabilises. Keep that in mind before
-suggesting the repository be made public, or before writing an upstream pull request whose description
-enumerates the vulnerabilities.
+**pre-existing and inherited from upstream**, so they affect every installation of the plugin. So are
+the open findings listed above, and so is the hard-coded HMAC secret upstream shipped in `locallib.php`
+in 1.9.3 (`IV_REGISTRATION_PUBLICKEY`, used as the *secret* of the license-server HMAC while committed
+in a public GPL repo — it authenticates nothing). The maintainer intends to contact the original author
+once this fork stabilises. Keep that in mind before suggesting the repository be made public, or before
+writing an upstream pull request whose description enumerates the vulnerabilities.
