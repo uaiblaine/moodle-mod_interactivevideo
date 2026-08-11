@@ -165,7 +165,48 @@ define([
     const escapeHtml = (text) => {
         const div = document.createElement('div');
         div.textContent = text ?? '';
-        return div.innerHTML;
+        /* The textContent round trip escapes < > and &, but not quotes, and most of what goes through
+           here lands in a double-quoted attribute. Catalog fields are fetched from a remote file, so
+           an unescaped quote there closes the attribute and the rest of the value becomes markup. */
+        return div.innerHTML.replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    };
+
+    /**
+     * A URL that is safe to put in an href, or an empty string.
+     *
+     * The catalog is fetched from a remote file, so a download_url or git entry can name any scheme,
+     * and javascript: in an href the admin clicks runs in the admin's own session. Only http and
+     * https survive; callers fall back to rendering plain text.
+     *
+     * @param {string} url
+     * @return {string}
+     */
+    const safeUrl = (url) => {
+        const value = String(url ?? '').trim();
+        if (value === '') {
+            return '';
+        }
+        let parsed;
+        try {
+            parsed = new URL(value, window.location.origin);
+        } catch (e) {
+            return '';
+        }
+        return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.href : '';
+    };
+
+    /**
+     * A catalog icon reduced to something that can only be a list of CSS classes.
+     *
+     * Escaping keeps this value inside the class attribute, but a remote entry could still hand us
+     * any class it liked, so restrict it to the shape an icon name actually has.
+     *
+     * @param {string} icon
+     * @return {string}
+     */
+    const safeIconClass = (icon) => {
+        const value = String(icon ?? '').trim();
+        return /^[\w -]+$/.test(value) ? value : 'bi bi-plug';
     };
 
     /**
@@ -265,8 +306,9 @@ define([
 
             let update = '';
             if (catalog && catalog.updateavailable) {
-                if (catalog.updatelink) {
-                    update = `<a href="${escapeHtml(catalog.updatelink)}"`
+                const updatelink = safeUrl(catalog.updatelink);
+                if (updatelink) {
+                    update = `<a href="${escapeHtml(updatelink)}"`
                         + ` class="badge iv-badge-success iv-enablecontenttypes-update" target="_blank" rel="noopener">`
                         + `${escapeHtml(strings.updateavailable)}</a>`;
                 } else {
@@ -289,7 +331,7 @@ define([
                 + `<input type="checkbox" class="iv-enablecontenttypes-check"`
                 + ` value="${escapeHtml(row.component)}" ${checked}>`
                 + `</span>`
-                + `<i class="iv-enablecontenttypes-icon ${escapeHtml(row.icon)}" aria-hidden="true"></i>`
+                + `<i class="iv-enablecontenttypes-icon ${escapeHtml(safeIconClass(row.icon))}" aria-hidden="true"></i>`
                 + `<div class="w-100 iv-enablecontenttypes-info">`
                 + `<div class="iv-enablecontenttypes-head">`
                 + `<div class="iv-enablecontenttypes-head-main">`
@@ -320,7 +362,7 @@ define([
         notinstalled.forEach((plugin) => {
             const typebadge = renderTypeBadge(plugin, strings);
             const searchtext = `${plugin.title || ''} ${plugin.description || ''}`.toLowerCase();
-            const downloadurl = plugin.download_url || plugin.git || '';
+            const downloadurl = safeUrl(plugin.download_url || plugin.git || '');
             const title = downloadurl
                 ? `<a href="${escapeHtml(downloadurl)}"`
                     + ` class="iv-enablecontenttypes-title iv-enablecontenttypes-titlelink iv-font-weight-bold"`
@@ -334,7 +376,7 @@ define([
             html += '<div class="iv-enablecontenttypes-row iv-enablecontenttypes-row--more dropdown-item text-wrap'
                 + ` py-3 px-5 border-bottom d-flex w-100 ${alignclass}"`
                 + ` data-title="${escapeHtml(searchtext)}">`
-                + `<i class="iv-enablecontenttypes-icon ${escapeHtml(plugin.icon || 'bi bi-plug')}" aria-hidden="true"></i>`
+                + `<i class="iv-enablecontenttypes-icon ${escapeHtml(safeIconClass(plugin.icon))}" aria-hidden="true"></i>`
                 + `<div class="w-100 iv-enablecontenttypes-info">`
                 + `<div class="iv-enablecontenttypes-head">`
                 + `<div class="iv-enablecontenttypes-head-main">${title}</div>`
