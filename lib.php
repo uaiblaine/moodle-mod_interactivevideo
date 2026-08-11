@@ -1287,16 +1287,50 @@ function interactivevideo_reset_userdata($data) {
 /**
  * Get content of the interaction.
  *
- * @param mixed $arg
+ * Reached through core's get_fragment web service, which calls validate_context() on the context the
+ * CALLER supplied and then hands the arguments over untouched. So nothing upstream of here has looked
+ * at the interaction being asked for: a learner can present a module they may legitimately view while
+ * naming an item that lives somewhere else. Everything this function acts on is therefore re-read
+ * from the row, and the authorisation is checked against the module that row belongs to.
+ *
+ * @param array $arg Fragment arguments. Only id is read; the rest is rebuilt from the database.
+ * @return string The rendered content.
+ * @throws moodle_exception When no interaction id was supplied.
+ * @throws dml_missing_record_exception When the interaction does not exist.
+ * @throws required_capability_exception When the caller may not view the interaction's activity.
  */
 function interactivevideo_output_fragment_getcontent($arg) {
-    $prop = json_decode($arg['prop']);
-    $class = $prop->class;
+    global $CFG, $DB;
 
-    if (!class_exists($class)) {
+    require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
+
+    $id = isset($arg['id']) ? (int) $arg['id'] : 0;
+    if ($id <= 0) {
+        throw new moodle_exception('invalidaccess', 'error');
+    }
+
+    $item = $DB->get_record('interactivevideo_items', ['id' => $id], '*', MUST_EXIST);
+    [$cm, $modulecontext] = interactivevideo_util::resolve_instance_context($item->annotationid);
+    // Preventredirect is on because this runs inside a web service, the form validate_context uses.
+    require_login($cm->course, false, $cm, false, true);
+    require_capability('mod/interactivevideo:view', $modulecontext);
+
+    /* Rebuild the arguments from the row rather than trusting the ones posted. The content types read
+       id, content, char1, contentid and contextid out of this array, and contentid is the one that
+       mattered: taking it from the request let any learner render any content bank item on the site
+       by naming its id alongside an interaction they could legitimately see. */
+    $arg = (array) $item;
+    $arg['plugin'] = 'interactivevideo';
+
+    /* The handler comes from the row's own type. The class name used to be read out of the posted
+       prop blob, which is a client-side decoration rather than a stored column, so a crafted payload
+       could name any autoloadable class. */
+    $classmap = interactivevideo_util::get_contenttype_class_map();
+    $class = $classmap[$item->type] ?? '';
+    if ($class === '' || !class_exists($class)) {
         return json_encode($arg);
     }
-    $arg['plugin'] = 'interactivevideo';
+
     $contenttype = new $class($arg);
     return $contenttype->get_content($arg);
 }
