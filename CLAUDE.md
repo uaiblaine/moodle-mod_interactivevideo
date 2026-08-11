@@ -179,17 +179,19 @@ a provider that treats the two differently would fail silently, leaving the vide
   **This is the playback path**, so the capability has to stay one students hold. The dead
   `fragment_getcontent` action in `ajax.php` is gone; its guards protected nothing while the live path
   was open, which is exactly how it went unnoticed.
+- **Attribute-injection XSS in the content types modal** (arrived with 1.9.3). `escapeHtml` was the
+  `textContent` then `innerHTML` idiom, which does not escape quotes, and seven of its uses land inside
+  double-quoted attributes fed by the remote catalog. It now escapes quotes as well; hrefs go through
+  `safeUrl` (parse first, then keep only http/https — parsing is what defeats `java\nscript:`), and
+  icons through `safeIconClass`. **Anything from the catalog that reaches an attribute has to keep
+  going through these**; the catalog is a remote file, so it is untrusted input however official the
+  URL looks.
 
 ### Open findings, not yet fixed
 
 An adversarial review of the consolidated tree confirmed these. All are pre-existing and inherited
 from upstream; none was introduced by our work.
 
-- **Attribute-injection XSS in `amd/src/contenttypes_settings.js`** (new with 1.9.3). Its `escapeHtml`
-  uses the `textContent` then `innerHTML` idiom, which does not escape quotes, and the `href` values get
-  no scheme check. Catalog fields (`icon`, `title`, `download_url`, `git`) come from a remote GitHub URL
-  and land in double-quoted attributes, so a compromised catalog can add an event handler or a
-  `javascript:` URI that runs in an admin's session. Admin-only, but it crosses a supply-chain boundary.
 - Lower severity: `update_timeended` does not tie the completion row to the authorising instance;
   `save_defaults` writes the `courseid` from the JSON payload rather than the validated one;
   `import_annotations` checks a capability on the source activity but never `require_login`, so hidden
