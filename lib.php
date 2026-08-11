@@ -1312,6 +1312,40 @@ function interactivevideo_dndupload_register() {
 }
 
 /**
+ * Fetch a remote URL through Moodle's guarded curl.
+ *
+ * Every provider lookup below resolves metadata from a URL the user supplied, so each request is one
+ * the caller influenced. Some carry the supplied host outright: the PeerTube branch builds its
+ * request from the host captured out of the pasted link. file_get_contents applies no host filtering
+ * at all, and curl(['ignoresecurity' => true]) explicitly switches off the blocklist Moodle ships
+ * enabled -- 127.0.0.0/8, 10.0.0.0/8, 192.168.0.0/16, 172.16.0.0/12, localhost, 169.254.169.254 --
+ * so both let a caller aim the server at an internal address and read the reply. Fetching through
+ * here keeps that blocklist and the allowed-port list in force, on every redirect hop.
+ *
+ * @param string $url The URL to fetch.
+ * @param array $headers Request headers, each a single "Name: value" string.
+ * @return string|false The response body, or false when the request failed or was blocked.
+ */
+function interactivevideo_fetch_remote($url, array $headers = []) {
+    global $CFG;
+    require_once($CFG->libdir . '/filelib.php');
+
+    $curl = new curl();
+    foreach ($headers as $header) {
+        $curl->setHeader($header);
+    }
+    $response = $curl->get($url, [], [
+        'CURLOPT_TIMEOUT' => 15,
+        'CURLOPT_CONNECTTIMEOUT' => 10,
+    ]);
+    if ($curl->get_errno() || $response === false) {
+        return false;
+    }
+
+    return $response;
+}
+
+/**
  * Handle a file that has been uploaded
  * @param stdClass $uploadinfo Information about the uploaded file
  * @param string|null $videodata Optional video data in csv format
@@ -1405,7 +1439,9 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
             $video->posterimage = 'https://img.youtube.com/vi/' . $matches[1] . '/hqdefault.jpg';
             if (!isset($video->name) || empty($video->name)) {
                 // Call oembed.
-                $response = file_get_contents('https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=' . $videoid);
+                $response = interactivevideo_fetch_remote(
+                    'https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=' . $videoid
+                );
                 $response = json_decode($response);
                 $video->name = $response->title ?? 'Untitled';
             }
@@ -1419,7 +1455,7 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
         if (preg_match($vimeoregex, $video->videourl, $matches) && in_array('vimeo', $videotypes)) {
             $video->type = 'vimeo';
             // Make request to oembed api to get the thumbnail.
-            $response = file_get_contents('https://vimeo.com/api/oembed.json?url=' . urlencode($video->videourl));
+            $response = interactivevideo_fetch_remote('https://vimeo.com/api/oembed.json?url=' . urlencode($video->videourl));
             $response = json_decode($response);
             $video->posterimage = $response->thumbnail_url;
             if (!isset($video->name) || empty($video->name)) {
@@ -1443,7 +1479,7 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
             $videoid = explode(',', $matches[1])[0];
             $video->videourl = 'https://www.dailymotion.com/video/' . $videoid;
             $video->type = 'dailymotion';
-            $response = file_get_contents('https://api.dailymotion.com/video/' . $videoid
+            $response = interactivevideo_fetch_remote('https://api.dailymotion.com/video/' . $videoid
                 . '?fields=thumbnail_720_url,title,duration');
             $response = json_decode($response);
             $video->posterimage = $response->thumbnail_720_url;
@@ -1464,7 +1500,7 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
         $wistiaregex = '/(?:https?:\/\/)?(?:www\.)?(?:wistia\.com)\/medias\/([a-zA-Z0-9]+)/i';
         if (preg_match($wistiaregex, $video->videourl, $matches) && in_array('wistia', $videotypes)) {
             $video->type = 'wistia';
-            $response = file_get_contents('https://fast.wistia.com/oembed?url=' . $video->videourl);
+            $response = interactivevideo_fetch_remote('https://fast.wistia.com/oembed?url=' . $video->videourl);
             $response = json_decode($response);
             $video->posterimage = $response->thumbnail_url;
             if (!isset($video->name) || empty($video->name)) {
@@ -1489,7 +1525,9 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
             if (strpos($id, 'embed') === false) {
                 $id = explode('/', $id)[0];
             }
-            $response = file_get_contents('https://sproutvideo.com/oembed.json?url=https://sproutvideo.com/videos/' . $id);
+            $response = interactivevideo_fetch_remote(
+                'https://sproutvideo.com/oembed.json?url=https://sproutvideo.com/videos/' . $id
+            );
             $response = json_decode($response);
             $video->posterimage = $response->thumbnail_url;
             if (!isset($video->name) || empty($video->name)) {
@@ -1510,7 +1548,9 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
         if (preg_match($rumbleregex, $video->videourl, $matches) && in_array('rumble', $videotypes)) {
             $video->type = 'rumble';
             $id = explode('/', $matches[1])[0];
-            $response = file_get_contents('https://rumble.com/api/Media/oembed.json?url=' . urlencode($video->videourl));
+            $response = interactivevideo_fetch_remote(
+                'https://rumble.com/api/Media/oembed.json?url=' . urlencode($video->videourl)
+            );
             $response = json_decode($response);
             $video->posterimage = $response->thumbnail_url;
             if (!isset($video->name) || empty($video->name)) {
@@ -1531,7 +1571,7 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
         if (preg_match($kinescoperegex, $video->videourl, $matches) && in_array('kinescope', $videotypes)) {
             $video->type = 'kinescope';
             $id = $matches[1];
-            $response = file_get_contents('https://kinescope.io/embed/' . $id);
+            $response = interactivevideo_fetch_remote('https://kinescope.io/embed/' . $id);
             $title = '';
             $posterimage = '';
             $duration = 0;
@@ -1567,13 +1607,7 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
         // Ex. https://upenn.hosted.panopto.com/Panopto/Pages/Viewer.aspx?id=f4f968b2-eb20-4972-9ec1-XXXXXXXX.
         $panoptoregex = '/(?:https?:\/\/)?(?:www\.)?(?:[^\/]*panopto\.[^\/]+)\/Panopto\/.+\?id=([^\/]+)/i';
         if (preg_match($panoptoregex, $video->videourl, $matches) && in_array('panopto', $videotypes)) {
-            $response = file_get_contents($video->videourl);
-            if (!$response) {
-                require_once($CFG->libdir . '/filelib.php');
-                $curl = new curl(['ignoresecurity' => true]);
-                $curl->setHeader('Content-Type: application/json');
-                $response = $curl->get($video->videourl);
-            }
+            $response = interactivevideo_fetch_remote($video->videourl);
             $title = '';
             $posterimage = '';
             $duration = 0;
@@ -1608,7 +1642,7 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
         if (preg_match($rutuberegex, $video->videourl, $matches) && in_array('rutube', $videotypes)) {
             $video->type = 'rutube';
             $id = $matches[1];
-            $response = file_get_contents('https://rutube.ru/api/play/options/' . $id);
+            $response = interactivevideo_fetch_remote('https://rutube.ru/api/play/options/' . $id);
             $response = json_decode($response);
             $video->posterimage = $response->thumbnail_url;
             if (!isset($video->name) || empty($video->name)) {
@@ -1629,13 +1663,7 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
         $peertuberegex = '~^https?://([a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/w/([A-Za-z0-9]+)(?:/)?(?:\?.*)?$~';
         if (preg_match($peertuberegex, $video->videourl, $matches) && in_array('peertube', $videotypes)) {
             $video->type = 'peertube';
-            $response = file_get_contents('https://' . $matches[1] . '/api/v1/videos/' . $matches[2]);
-            if (!$response) {
-                require_once($CFG->libdir . '/filelib.php');
-                $curl = new curl(['ignoresecurity' => true]);
-                $curl->setHeader('Content-Type: application/json');
-                $response = $curl->get('https://' . $matches[1] . '/api/v1/videos/' . $matches[2]);
-            }
+            $response = interactivevideo_fetch_remote('https://' . $matches[1] . '/api/v1/videos/' . $matches[2]);
             $response = json_decode($response);
             if (!$response || !isset($response->thumbnailPath)) { // Make sure the video exists or accessible.
                 continue;
@@ -1656,13 +1684,7 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
         $spotifyregex = '/(?:https?:\/\/)?(?:open\.spotify\.com)\/(episode|track)\/([^\/\?]+)(?:\?.*)?/i';
         if (preg_match($spotifyregex, $video->videourl, $matches) && in_array('spotify', $videotypes)) {
             $video->type = 'spotify';
-            $response = file_get_contents('https://open.spotify.com/oembed?url=' . urlencode($video->videourl));
-            if (!$response) {
-                require_once($CFG->libdir . '/filelib.php');
-                $curl = new curl(['ignoresecurity' => true]);
-                $curl->setHeader('Content-Type: application/json');
-                $response = $curl->get('https://open.spotify.com/oembed?url=' . urlencode($video->videourl));
-            }
+            $response = interactivevideo_fetch_remote('https://open.spotify.com/oembed?url=' . urlencode($video->videourl));
             $response = json_decode($response);
             $video->posterimage = $response->thumbnail_url;
             if (!isset($video->name) || empty($video->name)) {
@@ -1677,13 +1699,7 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
         $soundcloudregex = '/(?:https?:\/\/)?(?:www\.)?(?:soundcloud\.com)\/([^\/\?]+)/i';
         if (preg_match($soundcloudregex, $video->videourl, $matches) && in_array('soundcloud', $videotypes)) {
             $video->type = 'soundcloud';
-            $response = file_get_contents('https://soundcloud.com/oembed?url=' . $video->videourl . '&format=json');
-            if (!$response) {
-                require_once($CFG->libdir . '/filelib.php');
-                $curl = new curl(['ignoresecurity' => true]);
-                $curl->setHeader('Content-Type: application/json');
-                $response = $curl->get('https://soundcloud.com/oembed?url=' . $video->videourl . '&format=json');
-            }
+            $response = interactivevideo_fetch_remote('https://soundcloud.com/oembed?url=' . $video->videourl . '&format=json');
             if (!$response) {
                 continue;
             }
@@ -1702,7 +1718,7 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
             $video->type = 'dyntube';
             // Get info from OEmbed endpoint.
             $videoid = $matches[1];
-            $response = file_get_contents('https://videos.dyntube.com/oembed/oembed.json?url='
+            $response = interactivevideo_fetch_remote('https://videos.dyntube.com/oembed/oembed.json?url='
                 . urlencode('https://videos.dyntube.com/videos/' . $videoid));
             $response = json_decode($response);
             $video->posterimage = $response->thumbnail_url;
@@ -1726,12 +1742,11 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
             $video->type = 'vdocipher';
             $key = get_config('mod_interactivevideo', 'auth_vdocipher');
             $videoid = explode('/', $matches[1])[0];
-            require_once($CFG->libdir . '/filelib.php');
-            $curl = new curl(['ignoresecurity' => true]);
-            $curl->setHeader('Accept: application/json');
-            $curl->setHeader('Authorization: Apisecret ' . $key);
-            $curl->setHeader('Content-Type: application/json');
-            $response = $curl->get("https://www.vdocipher.com/api/videos/$videoid");
+            $response = interactivevideo_fetch_remote("https://www.vdocipher.com/api/videos/$videoid", [
+                'Accept: application/json',
+                'Authorization: Apisecret ' . $key,
+                'Content-Type: application/json',
+            ]);
             $response = json_decode($response, true);
             $video->posterimage = $response['posters'][0] ? $response['posters'][0]['url'] : $response['poster'];
             if (!isset($video->name) || empty($video->name)) {
@@ -1752,13 +1767,7 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
         $vidyardregex = '/(?:https?:\/\/)?(?:share\.vidyard\.com)\/watch\/([a-zA-Z0-9]+)/i';
         if (preg_match($vidyardregex, $video->videourl, $matches) && in_array('vidyard', $videotypes)) {
             $video->type = 'vidyard';
-            $response = file_get_contents($video->videourl);
-            if (!$response) {
-                require_once($CFG->libdir . '/filelib.php');
-                $curl = new curl(['ignoresecurity' => true]);
-                $curl->setHeader('Content-Type: application/json');
-                $response = $curl->get($video->videourl);
-            }
+            $response = interactivevideo_fetch_remote($video->videourl);
             $title = '';
             $posterimage = '';
             $duration = 0;
@@ -1795,13 +1804,7 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
         $viostreamregex = '/(?:https?:\/\/)?(?:share\.viostream\.com)\/([a-zA-Z0-9]+)/i';
         if (preg_match($viostreamregex, $video->videourl, $matches) && in_array('viostream', $videotypes)) {
             $video->type = 'viostream';
-            $response = file_get_contents($video->videourl);
-            if (!$response) {
-                require_once($CFG->libdir . '/filelib.php');
-                $curl = new curl(['ignoresecurity' => true]);
-                $curl->setHeader('Content-Type: application/json');
-                $response = $curl->get($video->videourl);
-            }
+            $response = interactivevideo_fetch_remote($video->videourl);
             $title = '';
             $posterimage = '';
             $duration = 0;
@@ -1835,13 +1838,7 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
         if (preg_match($bunnyregex, $video->videourl, $matches) && in_array('bunnystream', $videotypes)) {
             $video->type = 'bunnystream';
             $oembedurl = 'https://video.bunnycdn.com/OEmbed?url=' . urlencode($video->videourl);
-            $response = file_get_contents($oembedurl);
-            if (!$response) {
-                require_once($CFG->libdir . '/filelib.php');
-                $curl = new curl(['ignoresecurity' => true]);
-                $curl->setHeader('Content-Type: application/json');
-                $response = $curl->get($oembedurl);
-            }
+            $response = interactivevideo_fetch_remote($oembedurl);
 
             $response = json_decode($response);
             $title = $response->title;
