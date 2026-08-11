@@ -27,17 +27,44 @@ use core_contentbank\contentbank;
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 class bulk_upload_form extends \core_form\dynamic_form {
+    /** @var \stdClass|null Memoised course module the interactions are imported into. */
+    protected $targetcm = null;
+
+    /** @var \context_module|null Memoised module context of that course module. */
+    protected $targetcontext = null;
+
+    /**
+     * Resolve the interactive video this import writes into, from its own course module id.
+     *
+     * The form used to authorise against a contextid the caller sent and then insert rows under an
+     * annotationid the caller also sent, so an editing teacher could plant interactions — with their
+     * own HTML, their own completion and their own xp — inside any activity on the site, and create
+     * a content bank item in any course. The course module id is now the only value carrying
+     * authority; the instance, the course and the file areas are derived from it.
+     *
+     * @return \stdClass The course module record.
+     */
+    protected function get_target_cm(): \stdClass {
+        global $CFG;
+        if ($this->targetcm === null) {
+            // The interactivevideo_util class lives in locallib.php and is not autoloaded.
+            require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
+            $cmid = $this->optional_param('id', 0, PARAM_INT);
+            [$this->targetcm, $this->targetcontext] = \interactivevideo_util::resolve_cm_context($cmid);
+        }
+        return $this->targetcm;
+    }
+
     /**
      * Returns form context
      *
-     * If context depends on the form data, it is available in $this->_ajaxformdata or
-     * by calling $this->optional_param()
+     * Derived from the course module being imported into, never from a contextid in the request.
      *
      * @return \context
      */
     protected function get_context_for_dynamic_submission(): \context {
-        $contextid = $this->optional_param('contextid', null, PARAM_INT);
-        return \context::instance_by_id($contextid, MUST_EXIST);
+        $this->get_target_cm();
+        return $this->targetcontext;
     }
 
     /**
@@ -51,12 +78,13 @@ class bulk_upload_form extends \core_form\dynamic_form {
      * Sets data for dynamic submission
      */
     public function set_data_for_dynamic_submission(): void {
+        $cm = $this->get_target_cm();
         $data = new \stdClass();
-        $data->id = $this->optional_param('id', 0, PARAM_INT);
-        $data->contextid = $this->optional_param('contextid', null, PARAM_INT);
-        $data->courseid = $this->optional_param('courseid', null, PARAM_INT);
+        $data->id = (int) $cm->id;
+        $data->contextid = $this->get_context_for_dynamic_submission()->id;
+        $data->courseid = (int) $cm->course;
         $data->annotations = $this->optional_param('annotations', null, PARAM_INT);
-        $data->annotationid = $this->optional_param('annotationid', null, PARAM_INT);
+        $data->annotationid = (int) $cm->instance;
         $data->prevent = $this->optional_param('prevent', null, PARAM_TEXT);
         $this->set_data($data);
     }
@@ -71,7 +99,12 @@ class bulk_upload_form extends \core_form\dynamic_form {
         $fromform = $this->get_data();
         $prevent = explode(',', $fromform->prevent);
         $usercontextid = \context_user::instance($USER->id)->id;
-        $coursecontext = \context_course::instance($fromform->courseid);
+
+        // The activity these rows belong to, the course the content bank item lands in and the
+        // context the files are unpacked into all come from the course module that was authorised.
+        $cm = $this->get_target_cm();
+        $contextid = $this->get_context_for_dynamic_submission()->id;
+        $coursecontext = \context_course::instance($cm->course);
         // Get the uploaded file and extract the content.
         $fs = get_file_storage();
         $files = $fs->get_area_files(
@@ -89,20 +122,20 @@ class bulk_upload_form extends \core_form\dynamic_form {
             $packer = get_file_packer('application/zip');
             $file->extract_to_storage(
                 $packer,
-                $fromform->contextid,
+                $contextid,
                 'mod_interactivevideo',
                 'unpacked',
-                $fromform->id,
+                $cm->id,
                 '/'
             );
         }
 
         // Get the annotations.json file.
         $annotationfile = $fs->get_file(
-            $fromform->contextid,
+            $contextid,
             'mod_interactivevideo',
             'unpacked',
-            $fromform->id,
+            $cm->id,
             '/',
             'annotations.json'
         );
@@ -119,12 +152,12 @@ class bulk_upload_form extends \core_form\dynamic_form {
             }
             $newannotation = $annotation;
             $newannotation->id = null;
-            $newannotation->contextid = $fromform->contextid;
+            $newannotation->contextid = $contextid;
             $newannotation->timecreated = time();
             $newannotation->timemodified = time();
-            $newannotation->cmid = $fromform->id;
-            $newannotation->annotationid = $fromform->annotationid;
-            $newannotation->courseid = $fromform->courseid;
+            $newannotation->cmid = (int) $cm->id;
+            $newannotation->annotationid = (int) $cm->instance;
+            $newannotation->courseid = (int) $cm->course;
             $newannotation->id = $DB->insert_record('interactivevideo_items', $newannotation, true, true);
 
             // Now move the file to the correct location.
@@ -137,10 +170,10 @@ class bulk_upload_form extends \core_form\dynamic_form {
             // Get the files for this annotation.
             foreach ($files as $file) {
                 $uploadedfile = $fs->get_file(
-                    $fromform->contextid,
+                    $contextid,
                     'mod_interactivevideo',
                     'unpacked',
-                    $fromform->id,
+                    $cm->id,
                     '/',
                     $file->formattedfilename
                 );
@@ -149,7 +182,7 @@ class bulk_upload_form extends \core_form\dynamic_form {
                     // Move the file to the correct location.
                     $fs->create_file_from_storedfile(
                         [
-                            'contextid' => $fromform->contextid,
+                            'contextid' => $contextid,
                             'component' => 'mod_interactivevideo',
                             'filearea' => isset($file->area) ? $file->area : 'content',
                             'itemid' => $newannotation->id,
@@ -167,10 +200,10 @@ class bulk_upload_form extends \core_form\dynamic_form {
             if ($annotation->type == 'contentbank') {
                 $contentbank = new contentbank();
                 $contentbankfile = $fs->get_file(
-                    $fromform->contextid,
+                    $contextid,
                     'mod_interactivevideo',
                     'unpacked',
-                    $fromform->id,
+                    $cm->id,
                     '/',
                     $file->formattedfilename
                 );
@@ -191,7 +224,7 @@ class bulk_upload_form extends \core_form\dynamic_form {
             unset($newannotation->files);
             $newannotations[] = $newannotation;
         }
-        $fs->delete_area_files($fromform->contextid, 'mod_interactivevideo', 'unpacked', $fromform->id);
+        $fs->delete_area_files($contextid, 'mod_interactivevideo', 'unpacked', $cm->id);
         $fromform->new = $newannotations;
         $fromform->annotations = $annotations;
 
