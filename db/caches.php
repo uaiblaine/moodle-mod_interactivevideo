@@ -47,4 +47,16 @@ $definitions = [
         'staticacceleration' => true,
         'ttl' => 3600,
     ],
+    'iv_activation' => [
+        'mode' => cache_store::MODE_APPLICATION,
+        'simplekeys' => true,
+        'simpledata' => false,
+        'staticacceleration' => true,
+    ],
+    'iv_plugins_catalog' => [
+        'mode' => cache_store::MODE_APPLICATION,
+        'simplekeys' => true,
+        'simpledata' => false,
+        'staticacceleration' => true,
+    ],
 ];
