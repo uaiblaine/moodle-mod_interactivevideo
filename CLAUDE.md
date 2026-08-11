@@ -205,6 +205,18 @@ a provider that treats the two differently would fail silently, leaving the vide
   icons through `safeIconClass`. **Anything from the catalog that reaches an attribute has to keep
   going through these**; the catalog is a remote file, so it is untrusted input however official the
   URL looks.
+- **The mobile token exchange.** `view.php` took a `token` before `require_login` and traded it for a
+  full site session through a query that checked neither the token's validity nor the account behind
+  it — and the token is permanent, so one leaked from a log or a history was worth the account. It is
+  now a `user_private_key`, the credential core uses for this in `tool_mobile`'s autologin: single
+  use, sixty seconds, bound to the requesting address and to one `cmid`, with administrators refused
+  because the session it opens is site-wide. The sixty seconds bound the page load, not the activity;
+  once the session cookie exists the `!isloggedin()` guard skips the key path entirely.
+- **File serving.** `interactivevideo_pluginfile()` served every area on the same terms, but
+  `attachments` and `text1..3` are keyed by log id and hold a learner's uploaded answer, so any
+  classmate could read them. The areas are now split by what their item id means, and there is an
+  allowlist. **`public` and `posterimage` stay readable without a session on purpose** — external
+  document viewers fetch them directly. `mod_flexbook` has a verbatim copy that still needs it.
 - **Four authorisation gaps of the same shape**, where the server established something and then acted
   on the caller's version of it. `save_defaults()` now takes the validated `courseid` and forces it
   onto every row, instead of keying on the one inside the JSON. `update_timeended` requires the
@@ -214,6 +226,36 @@ a provider that treats the two differently would fail silently, leaving the vide
   `require_capability` never evaluates `uservisible`. `get_vdocipher` compares whole video ids via
   `interactivevideo_util::extract_vdocipher_videoid()` — the old `strpos()` test passed on any prefix,
   and on an empty id, since `strpos` returns `0` for an empty needle and `0 !== false`.
+
+### The 2026-08-11 surface audit
+
+Everything above came from auditing `ajax.php` and the completion path. On 2026-08-11 the surfaces
+nobody had looked at were swept as well — the page scripts, file serving, `db/mobile.php`,
+backup/restore, the privacy provider, the four subplugins other than `iframe`, and the fifteen
+`local_iv*` companions. It returned **54 confirmed findings**, which is more than everything found
+before it. Full write-ups, with the verification for each, are at
+`~/dev/SECURITY-AUDIT-mod_interactivevideo-2026-08-11.md` and
+`~/dev/SECURITY-AUDIT-iv-companion-plugins-2026-08-11.md`; the second is for the original author and
+is deliberately not in any repository.
+
+Two were closed immediately and are described below: the mobile token exchange and the file-serving
+gap. **25 remain in this plugin**, none critical. Work them in this order, which is roughly by blast
+radius:
+
+1. **The four dynamic forms** — `quicksettings_form`, `reset_form`, `bulk_upload_form` (high) and
+   `settings_form` (medium), all at `classes/form/*:46`. One shape repeated four times: the capability
+   is checked against a context the caller supplies, then the write targets a *different* id the
+   caller also supplies. Probably one fix.
+2. **`plugins/skipsegment/classes/external/add_skip.php`** (high) and
+   **`plugins/contentbank/classes/external/getitem.php`** (medium) — the same caller-supplied-context
+   pattern in web services, which are reachable site-wide regardless of enrolment.
+3. **`plugins/contentbank/amd/src/util.js:354`** (high) — a learner-supplied `reportView` string is
+   rendered as HTML in the instructor's report.
+4. **`templates/player/startscreen.mustache:73`** (medium) — the poster image is interpolated
+   unescaped into two attributes; it chains with finding 1, which is how it becomes stored XSS.
+5. **Four privacy findings** and **four backup/restore robustness ones** (medium/low).
+6. The rest are low: `report.php` group id on trust, `view.php` honouring `preview=1` before the
+   capability, unescaped content-bank names, `interactions.php` dereferencing a missing file.
 
 ### Open findings, not yet fixed
 
