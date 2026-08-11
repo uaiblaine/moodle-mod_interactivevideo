@@ -319,6 +319,25 @@ export default {
         };
 
         /**
+         * Attach the content type descriptor to rows that came back from the server.
+         *
+         * prop is not a database column, so rows returned by an import, a paste or a bulk upload
+         * carry none. The toolbar handlers read it, so restore it from the local content type list
+         * before the rows join the annotation list, the way the initial load does.
+         *
+         * @param {Array} items Rows returned by the server.
+         * @returns {Array} The same rows, each carrying prop.
+         */
+        const decorateWithProp = (items) => {
+            items.forEach(item => {
+                if (item.prop === undefined) {
+                    item.prop = JSON.stringify(contentTypes.find(x => x.name === item.type) || {});
+                }
+            });
+            return items;
+        };
+
+        /**
          * Validate given timestamp against format
          * @param {String} timestamp formatted timestamp hh:mm:ss
          * @param {String} fld field selector
@@ -2240,7 +2259,7 @@ export default {
                             importmodal.hide();
 
                             // Add the imported annotations to the current annotations.
-                            annotations = annotations.concat(interactions);
+                            annotations = annotations.concat(decorateWithProp(interactions));
                             dispatchEvent('annotationupdated', {
                                 annotations: annotations,
                                 action: 'import'
@@ -2554,7 +2573,7 @@ export default {
                 id: coursemodule,
                 courseid: course,
                 annotationid: interaction,
-                prevent: annotations.filter(x => JSON.parse(x.prop).allowmultiple == false).map(x => x.type).join(','),
+                prevent: annotations.filter(x => JSON.parse(x.prop || '{}').allowmultiple == false).map(x => x.type).join(','),
             };
 
             let title = M.util.get_string('uploadannotations', 'mod_interactivevideo');
@@ -2572,7 +2591,7 @@ export default {
                 let imported = e.detail.new;
                 // Check if the imported annotations are valid.
                 imported = imported.filter(x => contentTypes.find(y => y.name === x.type));
-                annotations = annotations.concat(imported);
+                annotations = annotations.concat(decorateWithProp(imported));
                 dispatchEvent('annotationupdated', {
                     annotations: annotations,
                     action: 'import'
@@ -2615,7 +2634,7 @@ export default {
             copiedAnnotations = JSON.parse(copiedAnnotations);
             // Make sure we don't copy the interaction with allowmultiple false;
             copiedAnnotations = copiedAnnotations.filter(x => {
-                let allowmultiple = JSON.parse(x.prop).allowmultiple;
+                let allowmultiple = JSON.parse(x.prop || '{}').allowmultiple;
                 return allowmultiple || (!allowmultiple && !annotations.find(y => y.type == x.type));
             });
             if (copiedAnnotations.length == 0) {
@@ -2654,7 +2673,7 @@ export default {
             });
             interactions = JSON.parse(interactions);
             // Add the imported annotations to the current annotations.
-            annotations = annotations.concat(interactions);
+            annotations = annotations.concat(decorateWithProp(interactions));
             dispatchEvent('annotationupdated', {
                 annotations: annotations,
                 action: 'import'
