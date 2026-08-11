@@ -108,6 +108,19 @@ php -d max_input_vars=5000 vendor/bin/phpunit --no-configuration \
 8.3. Assertions added in PHPUnit 10.1 (`assertObjectHasProperty` and friends) fail on the older
 branches — use `property_exists()` with `assertTrue`/`assertFalse`.
 
+**Never import a `core\…` class name that the oldest supported branch lacks.** `use
+core\exception\moodle_exception;` sat at the top of `lib.php` from upstream `V1.1.0` and turned all
+seven `throw new moodle_exception(...)` in that file into a fatal *class not found* on Moodle 4.01
+through 4.04, where the `core\exception\` namespace does not exist yet — it arrives in 4.5, which is
+why the 4.05+ legs were green while eight older jobs were red. Use the **global** name: it is native
+before 4.5 and a `class_alias` after it, so it resolves on every branch. The same applies to
+`core\url`, `core\output\*` and the rest of the 4.5/5.0 namespace moves. `classes/courseformat/overview.php`
+imports `core\url` legitimately, because core only autoloads that file through the 5.0+ overview API.
+
+The failure mode is nasty because **only a test that exercises the throw catches it**; every other
+gate is happy, and the seven call sites include the drag-and-drop upload handler and the quick-edit
+column guard, which had no coverage at all.
+
 **The CI PHPDoc step is not phpcs.** `moodle-plugin-ci phpdoc` runs Moodle's `local_moodlecheck`, whose
 rules phpcs does not cover; a clean `phpcs --standard=moodle` says nothing about it. Changing a function
 signature without updating its `@param` list will pass phpcs and fail CI.

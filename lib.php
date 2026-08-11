@@ -24,7 +24,10 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
-use core\exception\moodle_exception;
+/* No use statement for moodle_exception: core\exception\ only exists from Moodle 4.5, and this
+   plugin supports 4.00 upwards, so importing that name made every throw below a fatal "class not
+   found" on the older branches. The global name resolves everywhere — natively before 4.5, and by
+   class_alias after it. */
 
 define('INTERACTIVEVIDEO_DISPLAY_INLINE', 1);
 define('INTERACTIVEVIDEO_EVENT_TYPE_DUE', 'due');
