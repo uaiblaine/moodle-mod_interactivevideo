@@ -3055,7 +3055,8 @@ html:has(.path-mod-interactivevideo) {
 
 .iv-enablecontenttypes-modal .iv-enablecontenttypes-row:hover :is(.iv-enablecontenttypes-title, .iv-enablecontenttypes-titlelink,
 .iv-enablecontenttypes-icon, .iv-enablecontenttypes-version, .text-muted),
-.iv-enablecontenttypes-modal .iv-enablecontenttypes-row:focus-within :is(.iv-enablecontenttypes-title, .iv-enablecontenttypes-titlelink,
+.iv-enablecontenttypes-modal .iv-enablecontenttypes-row:focus-within
+:is(.iv-enablecontenttypes-title, .iv-enablecontenttypes-titlelink,
 .iv-enablecontenttypes-icon, .iv-enablecontenttypes-version, .text-muted) {
     color: #fff !important;
 }
