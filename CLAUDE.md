@@ -186,18 +186,28 @@ a provider that treats the two differently would fail silently, leaving the vide
   icons through `safeIconClass`. **Anything from the catalog that reaches an attribute has to keep
   going through these**; the catalog is a remote file, so it is untrusted input however official the
   URL looks.
+- **Four authorisation gaps of the same shape**, where the server established something and then acted
+  on the caller's version of it. `save_defaults()` now takes the validated `courseid` and forces it
+  onto every row, instead of keying on the one inside the JSON. `update_timeended` requires the
+  completion record's instance to match the one that authorised the call — `require_user_access()`
+  returns immediately for the caller's own record, so the module context alone constrained nothing.
+  `import_annotations` now calls `require_login` on the source activity as well, because
+  `require_capability` never evaluates `uservisible`. `get_vdocipher` compares whole video ids via
+  `interactivevideo_util::extract_vdocipher_videoid()` — the old `strpos()` test passed on any prefix,
+  and on an empty id, since `strpos` returns `0` for an empty needle and `0 !== false`.
 
 ### Open findings, not yet fixed
 
 An adversarial review of the consolidated tree confirmed these. All are pre-existing and inherited
 from upstream; none was introduced by our work.
 
-- Lower severity: `update_timeended` does not tie the completion row to the authorising instance;
-  `save_defaults` writes the `courseid` from the JSON payload rather than the validated one;
-  `import_annotations` checks a capability on the source activity but never `require_login`, so hidden
-  or access-restricted sources can be copied; `get_vdocipher` entitlement uses substring matching, so a
-  prefix or an empty `videoid` passes; no `ajax.php` write emits an event, so destructive actions leave
-  no audit trail.
+- **No `ajax.php` write emits an event.** `classes/event/` holds only the two view events, and neither
+  `ajax.php` nor `locallib.php` contains a `::create(` call, so `delete_item` (which also hard-deletes
+  six file areas), `delete_progress_by_id(s)`, `delete_completion_data`, `override_completion_xp`,
+  `import_annotations` and `quick_edit_field` are all invisible to the log stores. An admin
+  investigating deleted interactions or altered grades has nothing but the web server access log.
+  Adding events is the one item left that is a feature rather than a fix: event classes, lang strings
+  per event, and no privacy change (the logstore owns the rows).
 - Admin-only, in the 1.9.3 licensing code, worth raising upstream rather than patching here:
   `registration_client::post_json()` uses raw `curl_init()` instead of Moodle's `\curl`, so it ignores
   the proxy settings and has no connect timeout; the site URL and purchase email are POSTed to
