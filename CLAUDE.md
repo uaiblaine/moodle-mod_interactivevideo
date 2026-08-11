@@ -163,12 +163,23 @@ from upstream; none was introduced by our work.
   `amd/src/displaycontent.js`), which only calls `validate_context()`, so a student can enumerate
   content-bank items across courses. The `fragment_getcontent` action PR #4 hardened in `ajax.php` is
   dead code and guards nothing.
+- **Attribute-injection XSS in `amd/src/contenttypes_settings.js`** (new with 1.9.3). Its `escapeHtml`
+  uses the `textContent` then `innerHTML` idiom, which does not escape quotes, and the `href` values get
+  no scheme check. Catalog fields (`icon`, `title`, `download_url`, `git`) come from a remote GitHub URL
+  and land in double-quoted attributes, so a compromised catalog can add an event handler or a
+  `javascript:` URI that runs in an admin's session. Admin-only, but it crosses a supply-chain boundary.
 - Lower severity: `update_timeended` does not tie the completion row to the authorising instance;
   `save_defaults` writes the `courseid` from the JSON payload rather than the validated one;
   `import_annotations` checks a capability on the source activity but never `require_login`, so hidden
   or access-restricted sources can be copied; `get_vdocipher` entitlement uses substring matching, so a
   prefix or an empty `videoid` passes; no `ajax.php` write emits an event, so destructive actions leave
   no audit trail.
+- Admin-only, in the 1.9.3 licensing code, worth raising upstream rather than patching here:
+  `registration_client::post_json()` uses raw `curl_init()` instead of Moodle's `\curl`, so it ignores
+  the proxy settings and has no connect timeout; the site URL and purchase email are POSTed to
+  `license.tmakara.com` with no `add_external_location_link()` in the privacy provider; and
+  `admin_setting_ivpurchaseemail::validate()` makes that blocking call on every settings save, which is
+  install-safe today only because the default is empty.
 
 Next structural step is still test coverage for the import/paste and authoring paths. Without it, each
 round of changes repeats the same cycle.
