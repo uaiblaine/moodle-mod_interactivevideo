@@ -146,15 +146,21 @@ while renaming and re-timing; play a SoundCloud, Rumble, Rutube, Spotify, Panopt
 video as a student; view H5P pass/fail feedback as a student. Add one case the original list did not
 have: import a type that is **disabled** in the content-types modal (see the class-map trap above).
 
+### Fixed since
+
+- **SQL injection in `quick_edit_field`**, the worst of the batch. `ajax.php` read `field` as
+  `PARAM_TEXT` and `set_field()` took it as a **column name**, which Moodle's DML interpolates while
+  binding only the value — so the parameter was a statement fragment carrying a teacher's privileges.
+  Confirmed by running it before fixing: the payload executed with no database error, and since the
+  function returns the row it just wrote, the value came back in the response. `quick_edit_field()`
+  now takes only `QUICK_EDIT_ALLOWED_COLUMNS`. **Adding an inline-editable field to the editor means
+  adding it to that constant**, or the edit is refused with an exception naming the field.
+
 ### Open findings, not yet fixed
 
 An adversarial review of the consolidated tree confirmed these. All are pre-existing and inherited
 from upstream; none was introduced by our work.
 
-- **SQL injection in `quick_edit_field`** (`locallib.php`, `$DB->set_field` call). `ajax.php` reads
-  `field` as `PARAM_TEXT` and passes it as the **column name**; Moodle's DML interpolates identifiers
-  and binds only the value. Any user with `mod/interactivevideo:edit` on one activity can read any
-  table. PR #4 rewrote this action's authorisation but not the column name. **Highest priority.**
 - **SSRF in `plugins/iframe/ajax.php`** (`getoembedinfo`). Still `file_get_contents($url)` and then
   `new curl(['ignoresecurity' => true])` — the exact pair PR #4 removed from the main `ajax.php` — and
   it has no `require_sesskey()`. Any editing teacher can reach internal addresses.
