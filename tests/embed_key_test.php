@@ -1,0 +1,331 @@
+<?php
+// This file is part of Moodle - http://moodle.org/
+//
+// Moodle is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Moodle is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
+
+namespace mod_interactivevideo;
+
+defined('MOODLE_INTERNAL') || die();
+
+global $CFG;
+require_once($CFG->dirroot . '/course/lib.php');
+
+use mod_interactivevideo\output\mobile;
+
+/**
+ * Tests for the key the Moodle app trades for a session on the embedded player.
+ *
+ * The app renders the activity in a web view that carries no session, so something in the URL has to
+ * open one. That used to be the caller's permanent web-service token, honoured by a query that
+ * checked neither its validity nor the state of the account behind it. These tests pin what replaced
+ * it: a single-use key, bound to one activity and one address, that expires, and that refuses an
+ * account which is no longer allowed to log in.
+ *
+ * @package    mod_interactivevideo
+ * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
+ * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ * @covers     \mod_interactivevideo\output\mobile::create_embed_key
+ * @covers     \mod_interactivevideo\output\mobile::login_with_embed_key
+ */
+final class embed_key_test extends \advanced_testcase {
+    /**
+     * Put the site in the state the embed path requires, so a rejection means what it says.
+     *
+     * Without this every test would fail on the https or web-services guard and prove nothing about
+     * the key itself.
+     *
+     * @return void
+     */
+    private function enable_embedding(): void {
+        global $CFG;
+        $CFG->wwwroot = 'https://www.example.com/moodle';
+        $CFG->enablewebservices = 1;
+        $CFG->enablemobilewebservice = 1;
+        $_SERVER['REMOTE_ADDR'] = '10.1.2.3';
+    }
+
+    /**
+     * Create a real interactivevideo activity with its course module.
+     *
+     * @return \stdClass The instance record, plus cmid and courseid.
+     */
+    private function create_video(): \stdClass {
+        global $DB;
+
+        $course = $this->getDataGenerator()->create_course();
+        $moduleid = $DB->get_field('modules', 'id', ['name' => 'interactivevideo'], MUST_EXIST);
+
+        $cmid = $DB->insert_record('course_modules', (object) [
+            'course' => $course->id,
+            'module' => $moduleid,
+            'instance' => 0,
+            'section' => 0,
+            'idnumber' => '',
+            'added' => time(),
+            'visible' => 1,
+            'completion' => 0,
+        ]);
+        course_add_cm_to_section($course->id, $cmid, 0, null, 'interactivevideo');
+
+        $instance = (object) [
+            'course' => $course->id,
+            'name' => 'Interactive video',
+            'timecreated' => time(),
+            'timemodified' => time(),
+            'intro' => '',
+            'introformat' => FORMAT_HTML,
+            'source' => 'url',
+            'videourl' => 'https://example.com/video.mp4',
+            'type' => 'html5video',
+            'video' => '',
+            'endscreentext' => '',
+            'displayasstartscreen' => 0,
+            'starttime' => 0,
+            'endtime' => 0,
+            'completionpercentage' => 0,
+            'grade' => 0,
+            'displayoptions' => '{}',
+        ];
+        $instance->id = $DB->insert_record('interactivevideo', $instance);
+
+        $DB->set_field('course_modules', 'instance', $instance->id, ['id' => $cmid]);
+        \context_module::instance($cmid);
+        rebuild_course_cache($course->id, true);
+
+        $instance->cmid = $cmid;
+        $instance->courseid = $course->id;
+        return $instance;
+    }
+
+    /**
+     * A key is bound to the user, the activity and the requesting address, and expires.
+     *
+     * @return void
+     */
+    public function test_key_records_its_bounds(): void {
+        global $DB;
+        $this->resetAfterTest();
+        $this->enable_embedding();
+
+        $video = $this->create_video();
+        $student = $this->getDataGenerator()->create_user();
+        $this->getDataGenerator()->enrol_user($student->id, $video->courseid, 'student');
+        $this->setUser($student);
+
+        $before = time();
+        $value = mobile::create_embed_key($video->cmid);
+
+        $key = $DB->get_record('user_private_key', [
+            'script' => mobile::EMBED_KEY_SCRIPT,
+            'value' => $value,
+        ], '*', MUST_EXIST);
+
+        $this->assertSame((int) $student->id, (int) $key->userid);
+        $this->assertSame((int) $video->cmid, (int) $key->instance);
+        $this->assertSame('10.1.2.3', $key->iprestriction);
+        $this->assertGreaterThan($before, (int) $key->validuntil);
+        $this->assertLessThanOrEqual($before + mobile::EMBED_KEY_TTL + 1, (int) $key->validuntil);
+    }
+
+    /**
+     * Minting a second key retires the first.
+     *
+     * @return void
+     */
+    public function test_a_new_key_retires_the_previous_one(): void {
+        global $DB;
+        $this->resetAfterTest();
+        $this->enable_embedding();
+
+        $video = $this->create_video();
+        $student = $this->getDataGenerator()->create_user();
+        $this->setUser($student);
+
+        $first = mobile::create_embed_key($video->cmid);
+        $second = mobile::create_embed_key($video->cmid);
+
+        $this->assertNotSame($first, $second);
+        $this->assertFalse($DB->record_exists('user_private_key', [
+            'script' => mobile::EMBED_KEY_SCRIPT,
+            'value' => $first,
+        ]));
+    }
+
+    /**
+     * A valid key logs the user in, and is then spent.
+     *
+     * The control for every rejection below: without it they would all pass on a helper that refused
+     * everything.
+     *
+     * @return void
+     */
+    public function test_a_valid_key_logs_in_once(): void {
+        global $USER;
+        $this->resetAfterTest();
+        $this->enable_embedding();
+
+        $video = $this->create_video();
+        $student = $this->getDataGenerator()->create_user();
+        $this->getDataGenerator()->enrol_user($student->id, $video->courseid, 'student');
+        $this->setUser($student);
+        $value = mobile::create_embed_key($video->cmid);
+
+        $this->setUser(null);
+        /* Suppressed the way core's own test_complete_user_login does: session_regenerate_id() warns
+           under CLI because there is no active session to regenerate. The warning belongs to the test
+           environment, not to the code, and CI runs phpunit with --fail-on-warning. */
+        @mobile::login_with_embed_key($value, $video->cmid);
+        $this->assertSame((int) $student->id, (int) $USER->id);
+
+        // Spent: the same key must not open a second session.
+        $this->setUser(null);
+        $this->expectException(\moodle_exception::class);
+        mobile::login_with_embed_key($value, $video->cmid);
+    }
+
+    /**
+     * A key minted for one activity does not open another.
+     *
+     * @return void
+     */
+    public function test_a_key_is_bound_to_its_activity(): void {
+        $this->resetAfterTest();
+        $this->enable_embedding();
+
+        $video = $this->create_video();
+        $other = $this->create_video();
+        $student = $this->getDataGenerator()->create_user();
+        $this->setUser($student);
+        $value = mobile::create_embed_key($video->cmid);
+
+        $this->setUser(null);
+        $this->expectException(\moodle_exception::class);
+        mobile::login_with_embed_key($value, $other->cmid);
+    }
+
+    /**
+     * An expired key is refused.
+     *
+     * @return void
+     */
+    public function test_an_expired_key_is_refused(): void {
+        global $DB;
+        $this->resetAfterTest();
+        $this->enable_embedding();
+
+        $video = $this->create_video();
+        $student = $this->getDataGenerator()->create_user();
+        $this->setUser($student);
+        $value = mobile::create_embed_key($video->cmid);
+
+        // Age it past its window rather than waiting for the clock.
+        $DB->set_field('user_private_key', 'validuntil', time() - 1, [
+            'script' => mobile::EMBED_KEY_SCRIPT,
+            'value' => $value,
+        ]);
+
+        $this->setUser(null);
+        $this->expectException(\moodle_exception::class);
+        mobile::login_with_embed_key($value, $video->cmid);
+    }
+
+    /**
+     * A key presented from another address is refused.
+     *
+     * @return void
+     */
+    public function test_a_key_from_another_address_is_refused(): void {
+        $this->resetAfterTest();
+        $this->enable_embedding();
+
+        $video = $this->create_video();
+        $student = $this->getDataGenerator()->create_user();
+        $this->setUser($student);
+        $value = mobile::create_embed_key($video->cmid);
+
+        $_SERVER['REMOTE_ADDR'] = '203.0.113.9';
+        $this->setUser(null);
+        $this->expectException(\moodle_exception::class);
+        mobile::login_with_embed_key($value, $video->cmid);
+    }
+
+    /**
+     * A suspended account cannot log in, even holding a valid key.
+     *
+     * The old token query joined only on the token value, so an account that had since been
+     * suspended, deleted or left unconfirmed was still honoured.
+     *
+     * @return void
+     */
+    public function test_a_suspended_user_is_refused(): void {
+        global $DB;
+        $this->resetAfterTest();
+        $this->enable_embedding();
+
+        $video = $this->create_video();
+        $student = $this->getDataGenerator()->create_user();
+        $this->setUser($student);
+        $value = mobile::create_embed_key($video->cmid);
+
+        $DB->set_field('user', 'suspended', 1, ['id' => $student->id]);
+
+        $this->setUser(null);
+        $this->expectException(\moodle_exception::class);
+        mobile::login_with_embed_key($value, $video->cmid);
+    }
+
+    /**
+     * An administrator cannot use this path at all.
+     *
+     * complete_user_login() opens a session for the whole site rather than for this activity, so an
+     * admin key would be worth the site. tool_mobile refuses admins for the same reason.
+     *
+     * @return void
+     */
+    public function test_an_administrator_is_refused(): void {
+        $this->resetAfterTest();
+        $this->enable_embedding();
+
+        $video = $this->create_video();
+        $this->setAdminUser();
+        $value = mobile::create_embed_key($video->cmid);
+
+        $this->setUser(null);
+        $this->expectException(\moodle_exception::class);
+        mobile::login_with_embed_key($value, $video->cmid);
+    }
+
+    /**
+     * The path is closed when the site is not serving over https.
+     *
+     * The key travels in a query string, so anything between the app and the site can read it.
+     *
+     * @return void
+     */
+    public function test_plain_http_is_refused(): void {
+        global $CFG;
+        $this->resetAfterTest();
+        $this->enable_embedding();
+
+        $video = $this->create_video();
+        $student = $this->getDataGenerator()->create_user();
+        $this->setUser($student);
+        $value = mobile::create_embed_key($video->cmid);
+
+        $CFG->wwwroot = 'http://www.example.com/moodle';
+        $this->setUser(null);
+        $this->expectException(\moodle_exception::class);
+        mobile::login_with_embed_key($value, $video->cmid);
+    }
+}

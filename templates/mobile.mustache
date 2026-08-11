@@ -17,12 +17,27 @@
 {{!
     @template mod_interactivevideo/mobile
 
-    TODO describe template mobile
+    Renders the activity inside the Moodle app by embedding the web player in a web view.
+
+    The web view carries no Moodle session, so the key established by create_embed_key travels in the
+    URL to open one. It is single use, expires after a minute, and is bound to this course module and
+    to the requesting address.
+
+    The delimiters are switched below because the app renders this template with Angular, which
+    claims the default braces for its own bindings.
+
+    Context variables required for this template:
+    * cmid - Course module id of the activity to embed.
+    * lang - The app's current language, passed through so the page matches it.
+    * key - One-time key from create_embed_key, traded for a session by view.php.
 
     Example context (json):
     {
+        "cmid": 42,
+        "lang": "en",
+        "key": "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6"
     }
 }}
 
 {{=<% %>=}}
-<core-iframe src="<% config.wwwroot %>/mod/interactivevideo/view.php?mobileapp=1&iframe=1&id=<% cmid %>&lang=<% lang %>&token=<% token %>" [allowFullscreen]="true"></core-iframe>
+<core-iframe src="<% config.wwwroot %>/mod/interactivevideo/view.php?mobileapp=1&iframe=1&id=<% cmid %>&lang=<% lang %>&key=<% key %>" [allowFullscreen]="true"></core-iframe>

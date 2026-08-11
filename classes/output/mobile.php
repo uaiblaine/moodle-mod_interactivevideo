@@ -16,12 +16,6 @@
 
 namespace mod_interactivevideo\output;
 
-defined('MOODLE_INTERNAL') || die();
-require_once($CFG->dirroot . '/lib/externallib.php');
-
-use context_module;
-use moodle_url;
-
 /**
  * Class mobile
  *
@@ -31,10 +25,20 @@ use moodle_url;
  */
 class mobile {
     /**
+     * Seconds an embed key stays valid. The same window tool_mobile allows its autologin key.
+     */
+    public const EMBED_KEY_TTL = 60;
+
+    /**
+     * The user_private_key script embed keys are issued under.
+     */
+    public const EMBED_KEY_SCRIPT = 'mod_interactivevideo/embed';
+
+    /**
      * Returns the interactive video course view for the mobile app.
      *
      * @param mixed $args
-     * @return void
+     * @return array The templates to render in the app.
      */
     public static function mobile_module_view($args) {
         global $OUTPUT;
@@ -42,7 +46,7 @@ class mobile {
         $data = [
             'lang' => $args->applang,
             'cmid' => $args->cmid,
-            'token' => self::create_token(),
+            'key' => self::create_embed_key($args->cmid),
         ];
 
         return [
@@ -56,48 +60,80 @@ class mobile {
     }
 
     /**
-     * Create token
+     * Mint a one-time key the app can trade for a web session on this activity.
      *
-     * @return string
+     * The app renders the activity in a web view, which carries no Moodle session, so something in
+     * the URL has to establish one. This used to be the caller's permanent mobile web-service token,
+     * which was the wrong credential twice over: it never expires, so leaking it from a log or a
+     * browser history handed over the account indefinitely, and the code that consumed it checked
+     * none of the things core checks before honouring a token.
+     *
+     * A user_private_key is the credential core itself uses for this, in tool_mobile's autologin.
+     * It is single use, expires in a minute, and is bound to both the requesting address and this
+     * one course module.
+     *
+     * @param int $cmid The course module the key is good for.
+     * @return string The key value.
      */
-    public static function create_token() {
-        global $DB;
-        $service = $DB->get_record('external_services', ['shortname' => MOODLE_OFFICIAL_MOBILE_SERVICE], '*', MUST_EXIST);
-        $token = external_generate_token_for_current_user($service);
-        return $token->token;
+    public static function create_embed_key($cmid) {
+        global $USER;
+
+        // One live key per user: minting a second must not leave the first usable.
+        delete_user_key(self::EMBED_KEY_SCRIPT, $USER->id);
+
+        return create_user_key(
+            self::EMBED_KEY_SCRIPT,
+            $USER->id,
+            $cmid,
+            getremoteaddr(),
+            time() + self::EMBED_KEY_TTL
+        );
     }
 
     /**
-     * Login after validate token
+     * Establish a session from an embed key, or fail.
      *
-     * @param string $token
-     * @param int $cmid
-     * @return bool
+     * Mirrors admin/tool/mobile/autologin.php, which is core's own answer to this problem: validate
+     * the key, consume it, and then prove the user is still allowed to log in at all — the checks
+     * the previous token query omitted, so a token belonging to a suspended, deleted or unconfirmed
+     * account was honoured, as was one whose validity had expired or that was restricted to another
+     * address.
+     *
+     * Administrators are refused, as tool_mobile refuses them: complete_user_login() opens a session
+     * for the whole site rather than for this activity, so an admin key is worth the site.
+     *
+     * @param string $key The key from the request.
+     * @param int $cmid The course module being viewed.
+     * @return void
+     * @throws \moodle_exception When the key is unusable or the user may not log in this way.
      */
-    public static function login_after_validate_token($token, $cmid) {
-        global $DB;
-        $modulecontext = context_module::instance($cmid);
-        if (
-            $user = $DB->get_record_sql("
-                SELECT u.*
-                FROM {user} u
-                JOIN {external_tokens} t ON t.userid = u.id
-                JOIN {external_services} s ON s.id = t.externalserviceid
-                WHERE
-                    t.token = :token
-          AND s.shortname = :shortname", [
-            'contextid' => $modulecontext->id,
-            'shortname' => MOODLE_OFFICIAL_MOBILE_SERVICE,
-            'token' => $token,
-            ])
-        ) {
-            // Check if the user is logged in; if not, try login.
-            if (!isloggedin()) {
-                complete_user_login($user);
-            }
-            return true;
-        } else {
-            return false;
+    public static function login_with_embed_key($key, $cmid) {
+        global $CFG;
+
+        if (empty($CFG->enablewebservices) || empty($CFG->enablemobilewebservice)) {
+            throw new \moodle_exception('enablewsdescription', 'webservice');
         }
+        // A credential in a query string is readable by anything between the app and the site.
+        if (!is_https()) {
+            throw new \moodle_exception('httpsrequired', 'tool_mobile');
+        }
+
+        // Bound to this course module, so a key minted for one activity cannot open another.
+        $key = validate_user_key($key, self::EMBED_KEY_SCRIPT, $cmid);
+        delete_user_key(self::EMBED_KEY_SCRIPT, $key->userid);
+
+        if (is_siteadmin($key->userid) || has_capability('moodle/site:config', \context_system::instance(), $key->userid)) {
+            throw new \moodle_exception('autologinnotallowedtoadmins', 'tool_mobile');
+        }
+
+        $user = \core_user::get_user($key->userid, '*', MUST_EXIST);
+        \core_user::require_active_user($user, true, true);
+
+        if (!$user = get_complete_user_data('id', $user->id)) {
+            throw new \moodle_exception('cannotfinduser', '', '', $key->userid);
+        }
+
+        complete_user_login($user);
+        \core\session\manager::apply_concurrent_login_limit($user->id, session_id());
     }
 }
