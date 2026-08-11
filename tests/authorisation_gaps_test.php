@@ -30,7 +30,7 @@ require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \interactivevideo_util::save_defaults
+ * @covers     \interactivevideo_util::save_defaults_for_course
  * @covers     \interactivevideo_util::extract_vdocipher_videoid
  */
 final class authorisation_gaps_test extends \advanced_testcase {
@@ -50,7 +50,7 @@ final class authorisation_gaps_test extends \advanced_testcase {
         $authorised = $this->getDataGenerator()->create_course();
         $victim = $this->getDataGenerator()->create_course();
 
-        $saved = \interactivevideo_util::save_defaults([
+        $saved = \interactivevideo_util::save_defaults_for_course([
             [
                 'type' => 'richtext',
                 'courseid' => (int) $victim->id,
@@ -97,9 +97,9 @@ final class authorisation_gaps_test extends \advanced_testcase {
             'timestamp' => 0,
         ];
 
-        \interactivevideo_util::save_defaults([$row], (int) $course->id);
+        \interactivevideo_util::save_defaults_for_course([$row], (int) $course->id);
         $row['content'] = '<p>Second</p>';
-        \interactivevideo_util::save_defaults([$row], (int) $course->id);
+        \interactivevideo_util::save_defaults_for_course([$row], (int) $course->id);
 
         $records = $DB->get_records('interactivevideo_defaults', ['courseid' => $course->id, 'type' => 'richtext']);
         $this->assertCount(1, $records);

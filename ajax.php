@@ -145,6 +145,8 @@ switch ($action) {
         // Use the resolved context for the file areas too: with a caller-supplied context the deletes
         // silently target the wrong area and leave the interaction's files orphaned.
         $itemcontextid = $modulecontext->id;
+        // Read the type before the row goes: it is what makes the log entry legible afterwards.
+        $deletedtype = (string) $DB->get_field('interactivevideo_items', 'type', ['id' => $id]);
         $DB->delete_records('interactivevideo_items', ['id' => $id]);
         $logs = $DB->get_records('interactivevideo_log', ['annotationid' => $id]);
         $fs = get_file_storage();
@@ -167,6 +169,11 @@ switch ($action) {
         }
         $cache = cache::make('mod_interactivevideo', 'iv_items_by_cmid');
         $cache->delete($item->annotationid);
+        \mod_interactivevideo\event\interaction_deleted::create([
+            'objectid' => $id,
+            'context' => $modulecontext,
+            'other' => ['type' => $deletedtype],
+        ])->trigger();
         echo $id;
         break;
     case 'get_progress':
@@ -290,7 +297,13 @@ switch ($action) {
         [$rec, $cm, $modulecontext] = interactivevideo_util::resolve_completion_context($recordid);
         require_login($cm->course, false, $cm);
         require_capability('mod/interactivevideo:editreport', $modulecontext);
-        echo interactivevideo_util::delete_progress_by_id($modulecontext->id, $recordid, $cm->course, $rec->cmid);
+        $result = interactivevideo_util::delete_progress_by_id($modulecontext->id, $recordid, $cm->course, $rec->cmid);
+        \mod_interactivevideo\event\progress_deleted::create([
+            'objectid' => $recordid,
+            'context' => $modulecontext,
+            'relateduserid' => (int) $rec->userid,
+        ])->trigger();
+        echo $result;
         break;
     case 'delete_own_progress_by_id':
         $recordid = required_param('recordid', PARAM_INT);
@@ -299,7 +312,13 @@ switch ($action) {
         require_capability('mod/interactivevideo:view', $modulecontext);
         // Ownership is decided by the record, not by a userid the caller supplies alongside it.
         interactivevideo_util::require_user_access($rec->userid, $modulecontext, 'mod/interactivevideo:editreport');
-        echo interactivevideo_util::delete_progress_by_id($modulecontext->id, $recordid, $cm->course, $rec->cmid);
+        $result = interactivevideo_util::delete_progress_by_id($modulecontext->id, $recordid, $cm->course, $rec->cmid);
+        \mod_interactivevideo\event\progress_deleted::create([
+            'objectid' => $recordid,
+            'context' => $modulecontext,
+            'relateduserid' => (int) $rec->userid,
+        ])->trigger();
+        echo $result;
         break;
     case 'delete_progress_by_ids':
         $ids = array_values(array_filter(array_map('intval', explode(',', required_param('completionids', PARAM_TEXT)))));
@@ -319,7 +338,17 @@ switch ($action) {
             ['cmid' => $firstrec->cmid]
         );
         $ids = array_values(array_intersect($ids, array_map('intval', $owned)));
-        echo interactivevideo_util::delete_progress_by_ids($modulecontext->id, $ids, $cm->course, $firstrec->cmid);
+        // Owners read before the delete, so the log can name whose data each record held.
+        $ownerbyid = $DB->get_records_list('interactivevideo_completion', 'id', $ids, '', 'id, userid');
+        $result = interactivevideo_util::delete_progress_by_ids($modulecontext->id, $ids, $cm->course, $firstrec->cmid);
+        foreach ($ownerbyid as $deleted) {
+            \mod_interactivevideo\event\progress_deleted::create([
+                'objectid' => (int) $deleted->id,
+                'context' => $modulecontext,
+                'relateduserid' => (int) $deleted->userid,
+            ])->trigger();
+        }
+        echo $result;
         break;
     case 'get_taught_courses':
         // This action is about the caller and nobody else, so a userid on the wire proves nothing.
@@ -407,6 +436,18 @@ switch ($action) {
             $modulecontext->id,
             $sourcecontext->id
         );
+        // One per created interaction, carrying where it came from: the import also copies the source
+        // files across, so the origin is the part worth being able to trace later.
+        foreach ($annotations as $created) {
+            \mod_interactivevideo\event\interaction_created::create([
+                'objectid' => $created->id,
+                'context' => $modulecontext,
+                'other' => [
+                    'sourceitemid' => (int) ($created->oldid ?? 0),
+                    'sourceinstanceid' => $sourceinstance,
+                ],
+            ])->trigger();
+        }
         echo json_encode($annotations);
         break;
     case 'quick_edit_field':
@@ -420,6 +461,11 @@ switch ($action) {
         $value = required_param('value', PARAM_TEXT);
         $draftitemid = optional_param('draftitemid', 0, PARAM_INT);
         $record = interactivevideo_util::quick_edit_field($id, $field, $value, $modulecontext->id, $draftitemid);
+        \mod_interactivevideo\event\interaction_updated::create([
+            'objectid' => $id,
+            'context' => $modulecontext,
+            'other' => ['field' => $field],
+        ])->trigger();
         echo json_encode($record);
         break;
     case 'get_cm_completion':
@@ -498,7 +544,14 @@ switch ($action) {
         require_login($cm->course, false, $cm);
         require_capability('mod/interactivevideo:editreport', $modulecontext);
         $itemid = required_param('itemid', PARAM_INT);
-        echo interactivevideo_util::delete_completion_data($id, $itemid, $rec->userid, $modulecontext->id);
+        $result = interactivevideo_util::delete_completion_data($id, $itemid, $rec->userid, $modulecontext->id);
+        \mod_interactivevideo\event\progress_deleted::create([
+            'objectid' => $id,
+            'context' => $modulecontext,
+            'relateduserid' => (int) $rec->userid,
+            'other' => ['itemid' => $itemid],
+        ])->trigger();
+        echo $result;
         break;
     case 'delete_own_completion_data':
         $id = required_param('id', PARAM_INT);
@@ -508,7 +561,14 @@ switch ($action) {
         // The record decides whose data this is; a userid sent alongside it proves nothing.
         interactivevideo_util::require_user_access($rec->userid, $modulecontext, 'mod/interactivevideo:editreport');
         $itemid = required_param('itemid', PARAM_INT);
-        echo interactivevideo_util::delete_completion_data($id, $itemid, $rec->userid, $modulecontext->id);
+        $result = interactivevideo_util::delete_completion_data($id, $itemid, $rec->userid, $modulecontext->id);
+        \mod_interactivevideo\event\progress_deleted::create([
+            'objectid' => $id,
+            'context' => $modulecontext,
+            'relateduserid' => (int) $rec->userid,
+            'other' => ['itemid' => $itemid],
+        ])->trigger();
+        echo $result;
         break;
     case 'override_completion_xp':
         $id = required_param('id', PARAM_INT);
@@ -548,7 +608,7 @@ switch ($action) {
         require_capability('mod/interactivevideo:manage', $coursecontext);
         $defaults = required_param('defaults', PARAM_TEXT);
         $defaults = json_decode($defaults, true);
-        $saved = interactivevideo_util::save_defaults($defaults, $courseid);
+        $saved = interactivevideo_util::save_defaults_for_course($defaults, $courseid);
         echo json_encode($saved);
         break;
     case 'delete_default':
