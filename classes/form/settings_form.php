@@ -27,17 +27,26 @@ use core_grades\component_gradeitems;
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 class settings_form extends \core_form\dynamic_form {
+    /** @var \context_course|null Memoised course context these settings belong to. */
+    protected $coursecontext = null;
+
     /**
      * Returns form context
      *
-     * If context depends on the form data, it is available in $this->_ajaxformdata or
-     * by calling $this->optional_param()
+     * Derived from the course whose defaults are being edited. The form used to authorise against a
+     * contextid the caller sent and then update the settings row named by an id the caller also
+     * sent, attributing it to a courseid from the same payload, so a teacher could rewrite another
+     * course's defaults — including the end screen HTML new activities inherit — and poison the
+     * shared cache under that course's key.
      *
      * @return \context
      */
     protected function get_context_for_dynamic_submission(): \context {
-        $contextid = $this->optional_param('contextid', null, PARAM_INT);
-        return \context::instance_by_id($contextid, MUST_EXIST);
+        if ($this->coursecontext === null) {
+            $courseid = $this->optional_param('courseid', 0, PARAM_INT);
+            $this->coursecontext = \context_course::instance($courseid, MUST_EXIST);
+        }
+        return $this->coursecontext;
     }
 
     /**
@@ -52,8 +61,9 @@ class settings_form extends \core_form\dynamic_form {
      */
     public function set_data_for_dynamic_submission(): void {
         global $DB;
-        $courseid = $this->optional_param('courseid', null, PARAM_INT);
-        $contextid = $this->optional_param('contextid', null, PARAM_INT);
+        $context = $this->get_context_for_dynamic_submission();
+        $courseid = (int) $context->instanceid;
+        $contextid = $context->id;
         $userid = $this->optional_param('userid', null, PARAM_INT);
         $action = $this->optional_param('action', null, PARAM_ALPHA);
         $cache = \cache::make('mod_interactivevideo', 'interactivevideo_settings');
@@ -101,7 +111,7 @@ class settings_form extends \core_form\dynamic_form {
         $draftitemid = file_get_submitted_draft_itemid('posterimagefile') ?? 0;
         file_prepare_draft_area(
             $draftitemid,
-            $this->optional_param('contextid', null, PARAM_INT),
+            $contextid,
             'mod_interactivevideo',
             'posterimage',
             0,
@@ -233,13 +243,19 @@ class settings_form extends \core_form\dynamic_form {
     public function process_dynamic_submission() {
         global $DB;
         $fromform = $this->get_data();
+
+        // The course was established when the form was authorised; the row and the cache key follow
+        // from it rather than from the id and courseid sitting beside it in the payload.
+        $context = $this->get_context_for_dynamic_submission();
+        $courseid = (int) $context->instanceid;
+
         // Poster image.
         // Save poster image file from draft area.
         $draftitemid = $fromform->posterimagefile;
         if ($draftitemid) {
             file_save_draft_area_files(
                 $draftitemid,
-                $fromform->contextid,
+                $context->id,
                 'mod_interactivevideo',
                 'posterimage',
                 0
@@ -255,13 +271,13 @@ class settings_form extends \core_form\dynamic_form {
         $displayoptions['completionusegrade'] = $fromform->completionusegrade;
         $fromform->displayoptions = json_encode($displayoptions);
         $data = new \stdClass();
-        $data->courseid = $fromform->courseid;
+        $data->courseid = $courseid;
         $data->timemodified = time();
         $data->endscreenarray = $fromform->endscreentext;
         $draftitemid = $data->endscreenarray['itemid'];
         $data->endscreentext = file_save_draft_area_files(
             $draftitemid,
-            $fromform->contextid,
+            $context->id,
             'mod_interactivevideo',
             'endscreentext',
             0,
@@ -271,7 +287,6 @@ class settings_form extends \core_form\dynamic_form {
         $data->displayasstartscreen = $fromform->displayasstartscreen;
         $data->completionpercentage = $fromform->completionpercentage;
         $data->displayoptions = $fromform->displayoptions;
-        $data->id = $fromform->id;
         $extendedcompletion = '';
         if ($fromform->watchtillend) {
             $extendedcompletion = json_encode([
@@ -280,7 +295,18 @@ class settings_form extends \core_form\dynamic_form {
         }
         $data->extendedcompletion = $extendedcompletion;
 
-        if ($fromform->id > 0) {
+        /* db/install.xml declares courseid unique, so the course identifies the row on its own and
+           the id in the payload was never needed — only useful to a caller naming somebody else's
+           row. Looking it up also repairs the reset action, which sends id 0 and so took the insert
+           branch against a course that already had a row, failing on that unique index. */
+        $data->id = (int) $DB->get_field(
+            'interactivevideo_settings',
+            'id',
+            ['courseid' => $courseid],
+            IGNORE_MISSING
+        );
+
+        if ($data->id > 0) {
             $DB->update_record('interactivevideo_settings', $data);
         } else {
             $data->timecreated = time();
@@ -289,7 +315,7 @@ class settings_form extends \core_form\dynamic_form {
 
         // Cache the settings.
         $cache = \cache::make('mod_interactivevideo', 'interactivevideo_settings');
-        $cache->set($fromform->courseid, $data);
+        $cache->set($courseid, $data);
 
         return $data;
     }
@@ -307,13 +333,16 @@ class settings_form extends \core_form\dynamic_form {
         $attributes['class'] = $attributes['class'] . ' container';
         $mform->setAttributes($attributes);
 
-        $mform->addElement('hidden', 'courseid', $this->optional_param('courseid', null, PARAM_INT));
+        /* courseid is the only id read back; contextid follows from it, and id is kept for the JS
+           round trip but no longer decides which row is written. */
+        $context = $this->get_context_for_dynamic_submission();
+        $mform->addElement('hidden', 'courseid', $context->instanceid);
         $mform->setType('courseid', PARAM_INT);
 
         $mform->addElement('hidden', 'id', $this->optional_param('id', null, PARAM_INT));
         $mform->setType('id', PARAM_INT);
 
-        $mform->addElement('hidden', 'contextid', $this->optional_param('contextid', null, PARAM_INT));
+        $mform->addElement('hidden', 'contextid', $context->id);
         $mform->setType('contextid', PARAM_INT);
 
         $mform->addELement('hidden', 'userid', $this->optional_param('userid', null, PARAM_INT));

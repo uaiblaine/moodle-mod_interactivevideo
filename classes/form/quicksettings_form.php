@@ -26,17 +26,45 @@ use moodle_url;
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 class quicksettings_form extends \core_form\dynamic_form {
+    /** @var \stdClass|null Memoised course module this submission acts on. */
+    protected $targetcm = null;
+
+    /** @var \context_module|null Memoised module context of that course module. */
+    protected $targetcontext = null;
+
+    /**
+     * Resolve the interactive video this submission acts on, from its own course module id.
+     *
+     * The form used to authorise against a contextid the caller sent and then write to an instance
+     * id the caller also sent, so holding the capability on one activity was enough to rewrite any
+     * other. The course module id is now the single input that carries authority, and the instance,
+     * the course and the file areas are all derived from it. Note that the submit leg does not
+     * resend the arguments the modal was opened with: everything arrives as hidden fields, so there
+     * is no value here the caller has not chosen.
+     *
+     * @return \stdClass The course module record.
+     */
+    protected function get_target_cm(): \stdClass {
+        global $CFG;
+        if ($this->targetcm === null) {
+            // The interactivevideo_util class lives in locallib.php and is not autoloaded.
+            require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
+            $cmid = $this->optional_param('cmid', 0, PARAM_INT);
+            [$this->targetcm, $this->targetcontext] = \interactivevideo_util::resolve_cm_context($cmid);
+        }
+        return $this->targetcm;
+    }
+
     /**
      * Returns form context
      *
-     * If context depends on the form data, it is available in $this->_ajaxformdata or
-     * by calling $this->optional_param()
+     * Derived from the course module being edited, never from a contextid in the request.
      *
      * @return \context
      */
     protected function get_context_for_dynamic_submission(): \context {
-        $contextid = $this->optional_param('contextid', null, PARAM_INT);
-        return \context::instance_by_id($contextid, MUST_EXIST);
+        $this->get_target_cm();
+        return $this->targetcontext;
     }
 
     /**
@@ -50,12 +78,12 @@ class quicksettings_form extends \core_form\dynamic_form {
      * Sets data for dynamic submission
      */
     public function set_data_for_dynamic_submission(): void {
-        $course = $this->optional_param('courseid', null, PARAM_INT);
-        $cmid = $this->optional_param('cmid', null, PARAM_INT);
-        $contextid = $this->optional_param('contextid', null, PARAM_INT);
+        $targetcm = $this->get_target_cm();
+        $course = (int) $targetcm->course;
+        $contextid = $this->get_context_for_dynamic_submission()->id;
         // Get cached mod_info.
         $modinfo = get_fast_modinfo($course);
-        $cm = $modinfo->get_cm($cmid);
+        $cm = $modinfo->get_cm($targetcm->id);
         $data = [];
         $data['name'] = $cm->name;
         $data['courseid'] = $course;
@@ -64,7 +92,7 @@ class quicksettings_form extends \core_form\dynamic_form {
         $draftitemid = file_get_submitted_draft_itemid('posterimagefile') ?? 0;
         file_prepare_draft_area(
             $draftitemid,
-            $this->optional_param('contextid', null, PARAM_INT),
+            $contextid,
             'mod_interactivevideo',
             'posterimage',
             0,
@@ -106,6 +134,10 @@ class quicksettings_form extends \core_form\dynamic_form {
             ),
         ];
 
+        $data['cmid'] = $cm->id;
+        $data['interaction'] = $cm->instance;
+        $data['contextid'] = $contextid;
+
         $action = $this->optional_param('action', null, PARAM_ALPHA);
         if ($action == 'reset') {
             $cache = \cache::make('mod_interactivevideo', 'interactivevideo_settings');
@@ -114,7 +146,11 @@ class quicksettings_form extends \core_form\dynamic_form {
                 $this->set_data($data);
                 return;
             }
-            $data['displayoptions'] = $settings['displayoptions'];
+            /* settings_form caches a record, and every other reader of this definition takes it as
+               an object; indexing it as an array made "reset to defaults" fatal on any course that
+               had settings saved. Cast rather than assume, since the entry outlives an upgrade. */
+            $settings = (object) $settings;
+            $data['displayoptions'] = $settings->displayoptions;
         }
 
         $data['showdescription'] = $cm->showdescription;
@@ -223,13 +259,20 @@ class quicksettings_form extends \core_form\dynamic_form {
     public function process_dynamic_submission() {
         global $DB, $OUTPUT;
         $fromform = $this->get_data();
+
+        // Every id the write touches comes from the course module that was authorised, not from the
+        // hidden fields beside it: the capability was only ever checked against this one activity.
+        $cm = $this->get_target_cm();
+        $contextid = $this->get_context_for_dynamic_submission()->id;
+        $courseid = (int) $cm->course;
+
         // Poster image.
         // Save poster image file from draft area.
         $draftitemid = $fromform->posterimagefile;
         if ($draftitemid) {
             file_save_draft_area_files(
                 $draftitemid,
-                $fromform->contextid,
+                $contextid,
                 'mod_interactivevideo',
                 'posterimage',
                 0
@@ -240,18 +283,18 @@ class quicksettings_form extends \core_form\dynamic_form {
         $displayoptions = interactivevideo_display_options($fromform);
         $fromform->displayoptions = json_encode($displayoptions);
         $data->displayoptions = $fromform->displayoptions;
-        $data->id = $fromform->interaction;
+        $data->id = (int) $cm->instance;
         $data->name = $fromform->name;
         $data->posterimage = $fromform->posterimage;
         $data->displayasstartscreen = $fromform->displayasstartscreen;
-        $data->cmid = $fromform->cmid;
+        $data->cmid = (int) $cm->id;
         // Intro text.
         $data->intro = $fromform->introeditor['text'];
         $draftitemid = $fromform->introeditor['itemid'];
         if ($draftitemid) {
             $data->intro = file_save_draft_area_files(
                 $draftitemid,
-                $fromform->contextid,
+                $contextid,
                 'mod_interactivevideo',
                 'intro',
                 0,
@@ -266,7 +309,7 @@ class quicksettings_form extends \core_form\dynamic_form {
         if ($draftitemid) {
             $data->endscreentext = file_save_draft_area_files(
                 $draftitemid,
-                $fromform->contextid,
+                $contextid,
                 'mod_interactivevideo',
                 'endscreentext',
                 0,
@@ -278,16 +321,16 @@ class quicksettings_form extends \core_form\dynamic_form {
         $DB->update_record('interactivevideo', $data);
 
         // Handle show description.
-        $DB->set_field('course_modules', 'showdescription', $fromform->showdescription, ['id' => $fromform->cmid]);
+        $DB->set_field('course_modules', 'showdescription', $fromform->showdescription, ['id' => $cm->id]);
 
         // Purge the course module cache after update action.
-        \course_modinfo::purge_course_module_cache($fromform->courseid, $fromform->cmid);
+        \course_modinfo::purge_course_module_cache($courseid, $cm->id);
 
         // Get the poster image file url if use custom poster image.
         if ($displayoptions['usecustomposterimage']) {
             $fs = get_file_storage();
             $file = $fs->get_area_files(
-                $fromform->contextid,
+                $contextid,
                 'mod_interactivevideo',
                 'posterimage',
                 0,
@@ -307,10 +350,10 @@ class quicksettings_form extends \core_form\dynamic_form {
             }
         }
         if (empty($data->posterimage)) {
-            $data->posterimage = $OUTPUT->get_generated_image_for_id($fromform->cmid);
+            $data->posterimage = $OUTPUT->get_generated_image_for_id($cm->id);
         }
         if ($fromform->origin == 'coursepage') {
-            $data->courseid = $fromform->courseid;
+            $data->courseid = $courseid;
             return $this->get_cm_html($data);
         }
         return $data;
@@ -369,13 +412,16 @@ class quicksettings_form extends \core_form\dynamic_form {
         $mform->setAttributes($attributes);
         $mform->addElement('hidden', 'origin', $this->optional_param('origin', null, PARAM_ALPHA));
         $mform->setType('origin', PARAM_ALPHA);
-        $mform->addElement('hidden', 'contextid', $this->optional_param('contextid', null, PARAM_INT));
+        /* Only cmid is read back as an id; the rest are seeded from what it resolves to so the form
+           never carries a value the caller chose. */
+        $cm = $this->get_target_cm();
+        $mform->addElement('hidden', 'contextid', $this->get_context_for_dynamic_submission()->id);
         $mform->setType('contextid', PARAM_INT);
-        $mform->addElement('hidden', 'interaction', $this->optional_param('interaction', null, PARAM_INT));
+        $mform->addElement('hidden', 'interaction', $cm->instance);
         $mform->setType('interaction', PARAM_INT);
-        $mform->addElement('hidden', 'cmid', $this->optional_param('cmid', null, PARAM_INT));
+        $mform->addElement('hidden', 'cmid', $cm->id);
         $mform->setType('cmid', PARAM_INT);
-        $mform->addElement('hidden', 'courseid', $this->optional_param('courseid', null, PARAM_INT));
+        $mform->addElement('hidden', 'courseid', $cm->course);
         $mform->setType('courseid', PARAM_INT);
         // Adding the standard "name" field.
         $mform->addElement('text', 'name', get_string('interactivevideoname', 'mod_interactivevideo'), [
@@ -402,11 +448,10 @@ class quicksettings_form extends \core_form\dynamic_form {
             [0, 1]
         );
 
-        $context = $this->get_context_for_dynamic_submission();
         $mform->addElement('editor', 'introeditor', get_string('moduleintro'), ['rows' => 10], [
             'maxfiles' => EDITOR_UNLIMITED_FILES,
             'noclean' => true,
-            'context' => $context,
+            'context' => $this->get_context_for_dynamic_submission(),
             'subdirs' => true,
         ]);
         $mform->setType('introeditor', PARAM_RAW);
@@ -481,8 +526,7 @@ class quicksettings_form extends \core_form\dynamic_form {
      */
     protected function get_page_url_for_dynamic_submission(): \moodle_url {
         return new \moodle_url('/course/modedit.php', [
-            'id' => $this->optional_param('id', null, PARAM_INT),
-            "contextid" => $this->optional_param("contextid", null, PARAM_INT),
+            'update' => $this->get_target_cm()->id,
         ]);
     }
 }
