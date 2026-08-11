@@ -108,6 +108,19 @@ php -d max_input_vars=5000 vendor/bin/phpunit --no-configuration \
 8.3. Assertions added in PHPUnit 10.1 (`assertObjectHasProperty` and friends) fail on the older
 branches — use `property_exists()` with `assertTrue`/`assertFalse`.
 
+**Never import a `core\…` class name that the oldest supported branch lacks.** `use
+core\exception\moodle_exception;` sat at the top of `lib.php` from upstream `V1.1.0` and turned all
+seven `throw new moodle_exception(...)` in that file into a fatal *class not found* on Moodle 4.01
+through 4.04, where the `core\exception\` namespace does not exist yet — it arrives in 4.5, which is
+why the 4.05+ legs were green while eight older jobs were red. Use the **global** name: it is native
+before 4.5 and a `class_alias` after it, so it resolves on every branch. The same applies to
+`core\url`, `core\output\*` and the rest of the 4.5/5.0 namespace moves. `classes/courseformat/overview.php`
+imports `core\url` legitimately, because core only autoloads that file through the 5.0+ overview API.
+
+The failure mode is nasty because **only a test that exercises the throw catches it**; every other
+gate is happy, and the seven call sites include the drag-and-drop upload handler and the quick-edit
+column guard, which had no coverage at all.
+
 **The CI PHPDoc step is not phpcs.** `moodle-plugin-ci phpdoc` runs Moodle's `local_moodlecheck`, whose
 rules phpcs does not cover; a clean `phpcs --standard=moodle` says nothing about it. Changing a function
 signature without updating its `@param` list will pass phpcs and fail CI.
@@ -171,6 +184,23 @@ a provider that treats the two differently would fail silently, leaving the vide
 
 ### Fixed since
 
+- **The four dynamic forms.** `quicksettings_form`, `reset_form`, `bulk_upload_form` and `settings_form` each
+  checked a capability against a `contextid` the caller sent and then wrote to a different id the caller also
+  sent. All four now derive the context from the object: the two module-scoped forms resolve their course
+  module through `interactivevideo_util::resolve_cm_context()` — the new sibling of `resolve_instance_context()`,
+  which also asserts the module really is an interactive video — and the two course-scoped ones take
+  `context_course::instance($courseid)`. Every write target follows from that: `$cm->instance`, `$cm->id`,
+  `$cm->course`, and for the settings row a lookup by course rather than by a row id in the payload.
+  **On the submit leg core does not resend the JS `args`** — every value arrives as a hidden input the caller
+  can edit — so a dynamic form has exactly one input it may treat as authority, and everything else must be
+  derived from it. `reset_form` resolves its whole `cmids` list against the authorised course before the first
+  write, refusing any module of another type and re-checking `mod/interactivevideo:edit` per module, because
+  `get_fast_modinfo()` answers for whichever course it is handed and applies no access check of its own.
+  Four latent bugs in the same lines went with it: a bulk "show description: no" only applied to the first
+  module in the selection; the per-module poster image was read from one context for the whole batch;
+  "reset to defaults" in the quick settings modal indexed the cached settings *record* as an array, so it
+  was fatal on any course that had settings saved; and saving the course settings after a reset took the
+  insert branch against the unique `courseid` index, so it failed instead of updating.
 - **SQL injection in `quick_edit_field`**, the worst of the batch. `ajax.php` read `field` as
   `PARAM_TEXT` and `set_field()` took it as a **column name**, which Moodle's DML interpolates while
   binding only the value — so the parameter was a statement fragment carrying a teacher's privileges.
@@ -238,21 +268,29 @@ before it. Full write-ups, with the verification for each, are at
 `~/dev/SECURITY-AUDIT-iv-companion-plugins-2026-08-11.md`; the second is for the original author and
 is deliberately not in any repository.
 
-Two were closed immediately and are described below: the mobile token exchange and the file-serving
-gap. **25 remain in this plugin**, none critical. Work them in this order, which is roughly by blast
-radius:
+Three of the audit's findings are now closed and described above: the mobile token exchange, the
+file-serving gap, and the four dynamic forms (which the audit counted as four). **21 of the 25 remain**,
+plus `base_form`, which the audit raised only as a note beside the `bulk_upload_form` finding and which is
+now tracked as an item in its own right — **22 open**, none critical. Work them in this order, which is
+roughly by blast radius:
 
-1. **The four dynamic forms** — `quicksettings_form`, `reset_form`, `bulk_upload_form` (high) and
-   `settings_form` (medium), all at `classes/form/*:46`. One shape repeated four times: the capability
-   is checked against a context the caller supplies, then the write targets a *different* id the
-   caller also supplies. Probably one fix.
+1. **`classes/form/base_form.php:34-44`** (high) — the same shape as the four dynamic forms, sitting next
+   to them and not fixed with them. The capability is checked on the caller's `contextid` while
+   `annotationid`/`courseid` come from form data (`:66-68`) and are inserted at `:171-175`. It was left for
+   its own change because **this is the class the fourteen `local_iv*` content types extend**, so the fix
+   has to be verified against every one of them; see the dependants trap above. The four cousins now show
+   the shape of the fix, and `tests/dynamic_form_context_test.php` shows how to prove it.
 2. **`plugins/skipsegment/classes/external/add_skip.php`** (high) and
    **`plugins/contentbank/classes/external/getitem.php`** (medium) — the same caller-supplied-context
    pattern in web services, which are reachable site-wide regardless of enrolment.
 3. **`plugins/contentbank/amd/src/util.js:354`** (high) — a learner-supplied `reportView` string is
    rendered as HTML in the instructor's report.
 4. **`templates/player/startscreen.mustache:73`** (medium) — the poster image is interpolated
-   unescaped into two attributes; it chains with finding 1, which is how it becomes stored XSS.
+   unescaped into two attributes, and `view.php:537` builds the same value into hand-written HTML. What
+   made it *stored* XSS was chaining it with the `quicksettings_form` cross-course write, which is now
+   closed, so what is left is a teacher injecting script into their own course — an accepted risk for a
+   `RISK_XSS` capability, but still worth escaping (`{{posterimage}}` / `s()`, and `PARAM_URL`, since the
+   value is only ever a URL).
 5. **Four privacy findings** and **four backup/restore robustness ones** (medium/low).
 6. The rest are low: `report.php` group id on trust, `view.php` honouring `preview=1` before the
    capability, unescaped content-bank names, `interactions.php` dereferencing a missing file.
@@ -267,6 +305,23 @@ from upstream; none was introduced by our work.
   overridden. `xp_overridden` fires inside `override_completion_xp()` because the replaced value only
   exists there; the rest fire in `ajax.php`. Course defaults are deliberately not covered — recoverable
   configuration rather than learner data. A new mutating action should emit one too.
+- **The bulk reset's response is keyed wrongly, and the table refresh throws on it.** `reset_form`'s
+  `reset` branch returns rows whose `id` is `$cm->instance` (`classes/form/reset_form.php:226`), because
+  that same object is the payload for `update_record('interactivevideo', …)`. But the DataTable on
+  `manage.php` is `rowId: 'id'` over `$cm->id` (`amd/src/manage.js:381`, `manage.php:185`), so
+  `datatable.row('#' + result.id).data()` returns undefined and the following assignment throws, aborting
+  the rest of the refresh. The `appearance` branch returns `$cmid` and works. Pre-existing and confirmed by
+  review, left alone here because the fix changes a web-service response shape and this repo has no
+  coverage for the authoring JS: after the `update_record`, set `$cmdata->instanceid = $cmdata->id;` then
+  `$cmdata->id = $cmid;` before pushing to `$updated`. `update_record` ignores non-column properties, so
+  the write is unaffected. Verify in a browser, not in CI.
+- **`classes/form/video_upload_form.php` is the fifth form with the caller-supplied-context shape**, but
+  it writes nothing, so there is no cross-object primitive: it only resolves a draft file to a URL. Its
+  `usercontextid` comes from the payload (`:54`, read at `:71`) where `context_user::instance($USER->id)`
+  is the only correct value — the idiom `bulk_upload_form` already uses. Not exploitable today, because
+  core validates the required filemanager element against the caller's own user context before
+  `process_dynamic_submission()` runs, so a foreign user context simply finds no files. Worth tidying when
+  `base_form` is done.
 - Admin-only, in the 1.9.3 licensing code, worth raising upstream rather than patching here:
   `registration_client::post_json()` uses raw `curl_init()` instead of Moodle's `\curl`, so it ignores
   the proxy settings and has no connect timeout; the site URL and purchase email are POSTed to

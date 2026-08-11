@@ -1,0 +1,486 @@
+<?php
+// This file is part of Moodle - http://moodle.org/
+//
+// Moodle is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Moodle is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
+
+namespace mod_interactivevideo;
+
+defined('MOODLE_INTERNAL') || die();
+
+global $CFG;
+require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
+
+/**
+ * Tests that the four dynamic forms authorise against the object they write to.
+ *
+ * All four repeated one shape: the capability was checked against a contextid the caller sent, and
+ * the write then targeted a different id the caller also sent. Each pair of tests below sends the
+ * two apart on purpose. The negative one alone would pass against a form that refused everything,
+ * so the positive one is its control: it points the contextid at a course the actor holds nothing
+ * in and still expects success, which is only possible if that parameter has stopped being read.
+ *
+ * @package    mod_interactivevideo
+ * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
+ * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ * @covers     \mod_interactivevideo\form\quicksettings_form
+ * @covers     \mod_interactivevideo\form\reset_form
+ * @covers     \mod_interactivevideo\form\bulk_upload_form
+ * @covers     \mod_interactivevideo\form\settings_form
+ * @covers     \interactivevideo_util::resolve_cm_context
+ */
+final class dynamic_form_context_test extends \advanced_testcase {
+    /** @var \stdClass The course the actor may edit in. */
+    private $owncourse;
+
+    /** @var \stdClass An interactive video in the course the actor may edit in. */
+    private $ownvideo;
+
+    /** @var \stdClass The course the actor is only a student in. */
+    private $othercourse;
+
+    /** @var \stdClass An interactive video in the course the actor is only a student in. */
+    private $othervideo;
+
+    /**
+     * Two courses, an interactive video in each, and one user who may edit in the first only.
+     *
+     * The actor is enrolled in both. Being a student in the second is deliberate: it lets
+     * require_login() succeed there, so what the negative tests observe is the capability check on
+     * the derived context rather than a bare enrolment failure.
+     *
+     * @return void
+     */
+    protected function setUp(): void {
+        parent::setUp();
+        $this->resetAfterTest();
+
+        $generator = $this->getDataGenerator();
+        $this->owncourse = $generator->create_course();
+        $this->othercourse = $generator->create_course();
+        $this->ownvideo = $this->create_video((int) $this->owncourse->id);
+        $this->othervideo = $this->create_video((int) $this->othercourse->id);
+
+        $actor = $generator->create_user();
+        $generator->enrol_user($actor->id, $this->owncourse->id, 'editingteacher');
+        $generator->enrol_user($actor->id, $this->othercourse->id, 'student');
+        $this->setUser($actor);
+    }
+
+    /**
+     * Create a real interactive video activity with its course module.
+     *
+     * There is no mod_interactivevideo test generator, so create_module() cannot be used; this
+     * mirrors testing_module_generator the same way save_progress_test does.
+     *
+     * @param int $courseid The course to create it in.
+     * @return \stdClass The instance record, plus cmid and courseid.
+     */
+    private function create_video(int $courseid): \stdClass {
+        global $DB;
+
+        $moduleid = $DB->get_field('modules', 'id', ['name' => 'interactivevideo'], MUST_EXIST);
+        $cmid = $DB->insert_record('course_modules', (object) [
+            'course' => $courseid,
+            'module' => $moduleid,
+            'instance' => 0,
+            'section' => 0,
+            'idnumber' => '',
+            'added' => time(),
+            'visible' => 1,
+            'completion' => 0,
+        ]);
+        course_add_cm_to_section($courseid, $cmid, 0, null, 'interactivevideo');
+
+        $instance = (object) [
+            'course' => $courseid,
+            'name' => 'Interactive video',
+            'timecreated' => time(),
+            'timemodified' => time(),
+            'intro' => '',
+            'introformat' => FORMAT_HTML,
+            'source' => 'url',
+            'videourl' => 'https://example.com/video.mp4',
+            'type' => 'html5video',
+            'video' => '',
+            'endscreentext' => '',
+            'displayasstartscreen' => 0,
+            'starttime' => 0,
+            'endtime' => 0,
+            'completionpercentage' => 0,
+            'grade' => 0,
+            'displayoptions' => '{}',
+        ];
+        $instance->id = $DB->insert_record('interactivevideo', $instance);
+
+        $DB->set_field('course_modules', 'instance', $instance->id, ['id' => $cmid]);
+        \context_module::instance($cmid);
+        rebuild_course_cache($courseid, true);
+
+        $instance->cmid = (int) $cmid;
+        $instance->courseid = $courseid;
+        return $instance;
+    }
+
+    /**
+     * Build one of the four forms the way core_form_dynamic_form does.
+     *
+     * The last argument is what makes the constructor validate the context and check access, which
+     * is the whole authorisation of these classes.
+     *
+     * @param string $class The form class to build.
+     * @param array $data The submitted form data.
+     * @return \core_form\dynamic_form The constructed form.
+     */
+    private function build(string $class, array $data): \core_form\dynamic_form {
+        return new $class(null, null, 'post', '', null, true, $data, true);
+    }
+
+    /**
+     * Read the context a form resolved for itself.
+     *
+     * @param \core_form\dynamic_form $form The constructed form.
+     * @return \context The context it authorised against.
+     */
+    private function resolved_context(\core_form\dynamic_form $form): \context {
+        $method = new \ReflectionMethod($form, 'get_context_for_dynamic_submission');
+        $method->setAccessible(true);
+        return $method->invoke($form);
+    }
+
+    /**
+     * quicksettings_form ignores the contextid it is sent.
+     *
+     * The control for the test below. It points contextid at a module the actor may not edit while
+     * naming their own activity, so it can only succeed if that parameter no longer decides
+     * anything.
+     *
+     * @return void
+     */
+    public function test_quicksettings_authorises_the_named_course_module_not_the_named_context(): void {
+        $form = $this->build(\mod_interactivevideo\form\quicksettings_form::class, [
+            'contextid' => \context_module::instance($this->othervideo->cmid)->id,
+            'cmid' => $this->ownvideo->cmid,
+            'courseid' => $this->othercourse->id,
+            'interaction' => $this->othervideo->id,
+        ]);
+
+        $this->assertSame(
+            \context_module::instance($this->ownvideo->cmid)->id,
+            $this->resolved_context($form)->id
+        );
+    }
+
+    /**
+     * quicksettings_form refuses a course module in a course the actor may not edit in.
+     *
+     * @return void
+     */
+    public function test_quicksettings_refuses_a_course_module_the_actor_cannot_edit(): void {
+        $this->expectException(\required_capability_exception::class);
+        $this->build(\mod_interactivevideo\form\quicksettings_form::class, [
+            'contextid' => \context_module::instance($this->ownvideo->cmid)->id,
+            'cmid' => $this->othervideo->cmid,
+            'courseid' => $this->owncourse->id,
+            'interaction' => $this->ownvideo->id,
+        ]);
+    }
+
+    /**
+     * bulk_upload_form ignores the contextid it is sent.
+     *
+     * @return void
+     */
+    public function test_bulk_upload_authorises_the_named_course_module_not_the_named_context(): void {
+        $form = $this->build(\mod_interactivevideo\form\bulk_upload_form::class, [
+            'contextid' => \context_module::instance($this->othervideo->cmid)->id,
+            'id' => $this->ownvideo->cmid,
+            'courseid' => $this->othercourse->id,
+            'annotationid' => $this->othervideo->id,
+            'prevent' => '',
+        ]);
+
+        $this->assertSame(
+            \context_module::instance($this->ownvideo->cmid)->id,
+            $this->resolved_context($form)->id
+        );
+    }
+
+    /**
+     * bulk_upload_form refuses to import into an activity the actor may not edit.
+     *
+     * @return void
+     */
+    public function test_bulk_upload_refuses_a_course_module_the_actor_cannot_edit(): void {
+        $this->expectException(\required_capability_exception::class);
+        $this->build(\mod_interactivevideo\form\bulk_upload_form::class, [
+            'contextid' => \context_module::instance($this->ownvideo->cmid)->id,
+            'id' => $this->othervideo->cmid,
+            'courseid' => $this->owncourse->id,
+            'annotationid' => $this->ownvideo->id,
+            'prevent' => '',
+        ]);
+    }
+
+    /**
+     * reset_form ignores the contextid it is sent.
+     *
+     * @return void
+     */
+    public function test_reset_authorises_the_named_course_not_the_named_context(): void {
+        $form = $this->build(\mod_interactivevideo\form\reset_form::class, [
+            'contextid' => \context_course::instance($this->othercourse->id)->id,
+            'courseid' => $this->owncourse->id,
+            'cmids' => (string) $this->ownvideo->cmid,
+            'action' => 'reset',
+        ]);
+
+        $this->assertSame(
+            \context_course::instance($this->owncourse->id)->id,
+            $this->resolved_context($form)->id
+        );
+    }
+
+    /**
+     * reset_form refuses a course the actor may not edit in.
+     *
+     * @return void
+     */
+    public function test_reset_refuses_a_course_the_actor_cannot_edit(): void {
+        $this->expectException(\required_capability_exception::class);
+        $this->build(\mod_interactivevideo\form\reset_form::class, [
+            'contextid' => \context_course::instance($this->owncourse->id)->id,
+            'courseid' => $this->othercourse->id,
+            'cmids' => (string) $this->othervideo->cmid,
+            'action' => 'reset',
+        ]);
+    }
+
+    /**
+     * settings_form ignores the contextid it is sent.
+     *
+     * @return void
+     */
+    public function test_settings_authorises_the_named_course_not_the_named_context(): void {
+        $form = $this->build(\mod_interactivevideo\form\settings_form::class, [
+            'contextid' => \context_course::instance($this->othercourse->id)->id,
+            'courseid' => $this->owncourse->id,
+            'id' => 0,
+        ]);
+
+        $this->assertSame(
+            \context_course::instance($this->owncourse->id)->id,
+            $this->resolved_context($form)->id
+        );
+    }
+
+    /**
+     * settings_form refuses a course the actor does not manage.
+     *
+     * @return void
+     */
+    public function test_settings_refuses_a_course_the_actor_cannot_manage(): void {
+        $this->expectException(\required_capability_exception::class);
+        $this->build(\mod_interactivevideo\form\settings_form::class, [
+            'contextid' => \context_course::instance($this->owncourse->id)->id,
+            'courseid' => $this->othercourse->id,
+            'id' => 0,
+        ]);
+    }
+
+    /**
+     * A bulk reset only touches course modules inside the authorised course.
+     *
+     * get_fast_modinfo() answers for whichever course it is given and applies no access check, so
+     * the list of ids has to be resolved against the course that passed the capability test.
+     *
+     * @return void
+     */
+    public function test_reset_targets_must_live_in_the_authorised_course(): void {
+        $form = $this->build(\mod_interactivevideo\form\reset_form::class, [
+            'contextid' => \context_course::instance($this->owncourse->id)->id,
+            'courseid' => $this->owncourse->id,
+            'cmids' => (string) $this->ownvideo->cmid,
+            'action' => 'reset',
+        ]);
+
+        $method = new \ReflectionMethod($form, 'resolve_target_cms');
+        $method->setAccessible(true);
+        $modinfo = get_fast_modinfo($this->owncourse->id);
+
+        // The control: an id from this course resolves to the right instance.
+        $targets = $method->invoke($form, $modinfo, (string) $this->ownvideo->cmid);
+        $this->assertCount(1, $targets);
+        $this->assertSame((int) $this->ownvideo->id, (int) reset($targets)->instance);
+
+        // An id from the other course is not in this modinfo at all.
+        $this->expectException(\moodle_exception::class);
+        $method->invoke($form, $modinfo, (string) $this->othervideo->cmid);
+    }
+
+    /**
+     * A bulk reset refuses a course module that is not an interactive video.
+     *
+     * Without the module type test, the instance id of some other activity addresses whichever
+     * interactive video happens to carry that number, and its row is rewritten instead.
+     *
+     * @return void
+     */
+    public function test_reset_targets_must_be_interactive_videos(): void {
+        $page = $this->getDataGenerator()->create_module('page', ['course' => $this->owncourse->id]);
+
+        $form = $this->build(\mod_interactivevideo\form\reset_form::class, [
+            'contextid' => \context_course::instance($this->owncourse->id)->id,
+            'courseid' => $this->owncourse->id,
+            'cmids' => (string) $this->ownvideo->cmid,
+            'action' => 'reset',
+        ]);
+
+        $method = new \ReflectionMethod($form, 'resolve_target_cms');
+        $method->setAccessible(true);
+        $modinfo = get_fast_modinfo($this->owncourse->id);
+
+        $this->expectException(\moodle_exception::class);
+        $method->invoke($form, $modinfo, $this->ownvideo->cmid . ',' . $page->cmid);
+    }
+
+    /**
+     * A bulk reset is checked per course module, not only once for the course.
+     *
+     * The capability the form opened with was evaluated on the course, but the writes happen one
+     * activity at a time and a module can deny what the course allows.
+     *
+     * @return void
+     */
+    public function test_reset_targets_are_checked_per_course_module(): void {
+        global $DB;
+
+        $form = $this->build(\mod_interactivevideo\form\reset_form::class, [
+            'contextid' => \context_course::instance($this->owncourse->id)->id,
+            'courseid' => $this->owncourse->id,
+            'cmids' => (string) $this->ownvideo->cmid,
+            'action' => 'reset',
+        ]);
+        $method = new \ReflectionMethod($form, 'resolve_target_cms');
+        $method->setAccessible(true);
+
+        // The control: with nothing denied, this same call resolves the activity.
+        $this->assertCount(
+            1,
+            $method->invoke($form, get_fast_modinfo($this->owncourse->id), (string) $this->ownvideo->cmid)
+        );
+
+        $roleid = $DB->get_field('role', 'id', ['shortname' => 'editingteacher'], MUST_EXIST);
+        assign_capability(
+            'mod/interactivevideo:edit',
+            CAP_PROHIBIT,
+            $roleid,
+            \context_module::instance($this->ownvideo->cmid)->id,
+            true
+        );
+        accesslib_clear_all_caches_for_unit_testing();
+
+        $this->expectException(\required_capability_exception::class);
+        $method->invoke($form, get_fast_modinfo($this->owncourse->id), (string) $this->ownvideo->cmid);
+    }
+
+    /**
+     * resolve_cm_context() answers for interactive videos and refuses anything else.
+     *
+     * @return void
+     */
+    public function test_resolve_cm_context_is_confined_to_this_module_type(): void {
+        [$cm, $context] = \interactivevideo_util::resolve_cm_context($this->ownvideo->cmid);
+        $this->assertSame((int) $this->ownvideo->id, (int) $cm->instance);
+        $this->assertSame((int) $this->owncourse->id, (int) $cm->course);
+        $this->assertSame(\context_module::instance($this->ownvideo->cmid)->id, $context->id);
+
+        $page = $this->getDataGenerator()->create_module('page', ['course' => $this->owncourse->id]);
+        $this->expectException(\moodle_exception::class);
+        \interactivevideo_util::resolve_cm_context($page->cmid);
+    }
+
+    /**
+     * Course settings are written to the authorised course's row, not to a row id in the payload.
+     *
+     * The write used to be keyed on both a courseid and a settings row id taken from the
+     * submission, so naming another course's row overwrote it and reattributed it. get_data() is
+     * stubbed here because driving the full mform submission machinery is not portable across the
+     * PHPUnit versions this plugin is built on; everything the write depends on is real.
+     *
+     * @return void
+     */
+    public function test_settings_are_written_to_the_authorised_course(): void {
+        global $DB;
+
+        $victimrow = (int) $DB->insert_record('interactivevideo_settings', (object) [
+            'courseid' => $this->othercourse->id,
+            'timecreated' => time(),
+            'timemodified' => time(),
+            'endscreentext' => 'Belongs to the other course',
+            'displayasstartscreen' => 0,
+            'completionpercentage' => 0,
+            'displayoptions' => '{}',
+            'extendedcompletion' => '',
+        ]);
+
+        $form = new class (null, null, 'post', '', null, true, [
+            'contextid' => \context_course::instance($this->owncourse->id)->id,
+            'courseid' => $this->owncourse->id,
+            'id' => 0,
+        ], true) extends \mod_interactivevideo\form\settings_form {
+            /** @var \stdClass Stands in for the submitted values. */
+            public $stubbeddata;
+
+            /**
+             * Return the stubbed submission instead of parsing a real one.
+             *
+             * @return \stdClass The stubbed submitted values.
+             */
+            public function get_data() {
+                return $this->stubbeddata;
+            }
+        };
+
+        // Everything a caller could choose points at the other course's row.
+        $form->stubbeddata = (object) [
+            'id' => $victimrow,
+            'courseid' => $this->othercourse->id,
+            'contextid' => \context_course::instance($this->othercourse->id)->id,
+            'posterimagefile' => 0,
+            'endscreentext' => ['text' => 'Written by the actor', 'format' => FORMAT_HTML, 'itemid' => 0],
+            'displayasstartscreen' => 0,
+            'completionpercentage' => 0,
+            'watchtillend' => 0,
+            'showdescription' => 0,
+            'source' => 'url',
+            'completionview' => 0,
+            'grade' => 100,
+            'gradepass' => 0,
+            'gradecat' => 0,
+            'completionusegrade' => 0,
+        ];
+
+        $saved = $form->process_dynamic_submission();
+
+        $this->assertSame((int) $this->owncourse->id, (int) $saved->courseid);
+        $this->assertNotSame($victimrow, (int) $saved->id);
+
+        $victim = $DB->get_record('interactivevideo_settings', ['id' => $victimrow]);
+        $this->assertSame((int) $this->othercourse->id, (int) $victim->courseid);
+        $this->assertSame('Belongs to the other course', $victim->endscreentext);
+
+        $own = $DB->get_record('interactivevideo_settings', ['courseid' => $this->owncourse->id]);
+        $this->assertSame('Written by the actor', $own->endscreentext);
+    }
+}

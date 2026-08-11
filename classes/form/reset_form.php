@@ -27,17 +27,26 @@ use moodle_url;
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 class reset_form extends \core_form\dynamic_form {
+    /** @var \context_course|null Memoised course context this bulk action is confined to. */
+    protected $coursecontext = null;
+
     /**
      * Returns form context
      *
-     * If context depends on the form data, it is available in $this->_ajaxformdata or
-     * by calling $this->optional_param()
+     * Derived from the course being managed. The form used to authorise against a contextid the
+     * caller sent and then rewrite whatever course and course module ids the caller also sent, so an
+     * editing teacher could blank the descriptions and display settings of a course they hold
+     * nothing in. The course is now the only value carrying authority, and every course module has
+     * to be found inside it.
      *
      * @return \context
      */
     protected function get_context_for_dynamic_submission(): \context {
-        $contextid = $this->optional_param('contextid', null, PARAM_INT);
-        return \context::instance_by_id($contextid, MUST_EXIST);
+        if ($this->coursecontext === null) {
+            $courseid = $this->optional_param('courseid', 0, PARAM_INT);
+            $this->coursecontext = \context_course::instance($courseid, MUST_EXIST);
+        }
+        return $this->coursecontext;
     }
 
     /**
@@ -48,17 +57,46 @@ class reset_form extends \core_form\dynamic_form {
     }
 
     /**
+     * Resolve the course modules this bulk action may touch.
+     *
+     * Each id has to name an interactive video inside the authorised course, and one this user may
+     * edit: the course-level check the form opened with can still be denied on an individual module.
+     * The whole list is resolved before the first write, so a refusal cannot leave half the batch
+     * applied. Without the module type test a course module of any kind is accepted and its instance
+     * id then addresses an unrelated interactive video.
+     *
+     * @param \course_modinfo $modinfo Module info for the authorised course.
+     * @param string $cmids Comma separated course module ids from the submission.
+     * @return array The cm_info objects to act on, keyed by course module id.
+     */
+    protected function resolve_target_cms($modinfo, $cmids): array {
+        $targets = [];
+        foreach (explode(',', (string) $cmids) as $cmid) {
+            $cmid = (int) trim($cmid);
+            if (empty($cmid)) {
+                continue;
+            }
+            $cm = $modinfo->get_cm($cmid);
+            if ($cm->modname !== 'interactivevideo') {
+                throw new \moodle_exception('invalidcoursemodule', 'error');
+            }
+            require_capability('mod/interactivevideo:edit', $cm->context);
+            $targets[$cmid] = $cm;
+        }
+        return $targets;
+    }
+
+    /**
      * Sets data for dynamic submission
      */
     public function set_data_for_dynamic_submission(): void {
-        $course = $this->optional_param('courseid', null, PARAM_INT);
+        $context = $this->get_context_for_dynamic_submission();
         $cmids = $this->optional_param('cmids', null, PARAM_RAW);
-        $contextid = $this->optional_param('contextid', null, PARAM_INT);
 
         $data = [
-            'courseid' => $course,
+            'courseid' => $context->instanceid,
             'cmids' => $cmids,
-            'contextid' => $contextid,
+            'contextid' => $context->id,
         ];
         $this->set_data($data);
     }
@@ -71,9 +109,9 @@ class reset_form extends \core_form\dynamic_form {
     public function process_dynamic_submission() {
         global $DB, $OUTPUT;
         $fromform = $this->get_data();
-        $courseid = $fromform->courseid;
-        $cmids = explode(',', $fromform->cmids);
+        $courseid = (int) $this->get_context_for_dynamic_submission()->instanceid;
         $modinfo = get_fast_modinfo($courseid);
+        $targets = $this->resolve_target_cms($modinfo, $fromform->cmids);
         $appearance = [
             'courseindex',
             'theme',
@@ -165,16 +203,22 @@ class reset_form extends \core_form\dynamic_form {
         if ($fromform->action == 'reset') {
             $resetpasswordprotected = $fromform->resetpasswordprotected;
             $resetintro = $fromform->resetintro;
-            $showdescription = $fromform->showdescription;
             $showdescriptiononheader = $fromform->showdescriptiononheader;
             $displayasstartscreen = $fromform->displayasstartscreen;
             $defaultdisplayoptions = json_decode($defaultsettings->displayoptions, true);
 
+            /* Normalised once, outside the loop. Narrowing it in place meant a "no" answer became 0
+               on the first course module and then failed its own != 0 test, so every later module in
+               the selection kept its old setting. */
+            $showdescription = null;
+            if ($fromform->showdescription != 0) {
+                $showdescription = $fromform->showdescription == 1 ? 1 : 0;
+            }
+
             $updated = [];
-            foreach ($cmids as $cmid) {
+            foreach ($targets as $cmid => $cm) {
                 $changed = false;
                 $cmdata = new \stdClass();
-                $cm = $modinfo->get_cm($cmid);
                 $customdata = $cm->customdata;
                 $cmdata->posterimage = $customdata['posterimage'];
                 $displayoptions = json_decode($customdata['displayoptions'], true);
@@ -187,10 +231,12 @@ class reset_form extends \core_form\dynamic_form {
                     }
 
                     if ($displayoptions['usecustomposterimage']) {
-                        // Get the poster image file url if use custom poster image to display as result.
+                        /* Each course module keeps its poster image in its own module context. This
+                           used to read one context sent with the request for every module in the
+                           batch, so a bulk reset handed them all the same image, or none. */
                         $fs = get_file_storage();
                         $file = $fs->get_area_files(
-                            $fromform->contextid,
+                            $cm->context->id,
                             'mod_interactivevideo',
                             'posterimage',
                             0,
@@ -210,7 +256,7 @@ class reset_form extends \core_form\dynamic_form {
                         }
                     }
                     if (empty($cmdata->posterimage)) {
-                        $cmdata->posterimage = $OUTPUT->get_generated_image_for_id($fromform->cmid);
+                        $cmdata->posterimage = $OUTPUT->get_generated_image_for_id($cmid);
                     }
                 }
                 if ($fromform->resetbehavior) {
@@ -251,8 +297,7 @@ class reset_form extends \core_form\dynamic_form {
                     $DB->update_record('interactivevideo', $cmdata);
                     $resetcache = true;
                 }
-                if ($showdescription != 0) {
-                    $showdescription = $showdescription == 1 ? 1 : 0;
+                if ($showdescription !== null) {
                     $DB->set_field('course_modules', 'showdescription', $showdescription, ['id' => $cmid]);
                     $resetcache = true;
                 }
@@ -265,10 +310,8 @@ class reset_form extends \core_form\dynamic_form {
             return $updated;
         } else {
             $updated = [];
-            $draftitemid = $fromform->posterimagefile;
-            foreach ($cmids as $cmid) {
+            foreach ($targets as $cmid => $cm) {
                 $data = new \stdClass();
-                $cm = $modinfo->get_cm($cmid);
                 $contextid = $cm->context->id;
                 $customdata = $cm->customdata;
                 $data->posterimage = $customdata['posterimage'];
@@ -283,7 +326,7 @@ class reset_form extends \core_form\dynamic_form {
                     if ($displayoptions['usecustomposterimage']) {
                         $fs = get_file_storage();
                         $file = $fs->get_area_files(
-                            $fromform->contextid,
+                            $contextid,
                             'mod_interactivevideo',
                             'posterimage',
                             0,
@@ -303,7 +346,7 @@ class reset_form extends \core_form\dynamic_form {
                         }
                     }
                     if (empty($data->posterimage)) {
-                        $data->posterimage = $OUTPUT->get_generated_image_for_id($fromform->cmid);
+                        $data->posterimage = $OUTPUT->get_generated_image_for_id($cmid);
                     }
                 } else if ($fromform->action == 'behavior') {
                     foreach ($behavior as $setting) {
@@ -331,17 +374,21 @@ class reset_form extends \core_form\dynamic_form {
         global $CFG;
         require_once($CFG->dirroot . '/mod/interactivevideo/lib.php');
 
-        $courseid = $this->optional_param('courseid', null, PARAM_INT);
+        $context = $this->get_context_for_dynamic_submission();
+        $courseid = $context->instanceid;
         $mform = &$this->_form;
         $attributes = $mform->getAttributes();
         $attributes['class'] = $attributes['class'] . ' container-fluid';
         $mform->setAttributes($attributes);
 
-        $mform->addElement('hidden', 'contextid', $this->optional_param('contextid', null, PARAM_INT));
+        /* The list of course modules is the one value still read back from the submission; it is
+           checked against this course before anything is written. The element is cmids, so seed and
+           type that name — the singular was a typo that left the element with no declared type. */
+        $mform->addElement('hidden', 'contextid', $context->id);
         $mform->setType('contextid', PARAM_INT);
-        $mform->addElement('hidden', 'cmids', $this->optional_param('cmid', null, PARAM_RAW));
-        $mform->setType('cmid', PARAM_RAW);
-        $mform->addElement('hidden', 'courseid', $this->optional_param('courseid', null, PARAM_INT));
+        $mform->addElement('hidden', 'cmids', $this->optional_param('cmids', null, PARAM_RAW));
+        $mform->setType('cmids', PARAM_RAW);
+        $mform->addElement('hidden', 'courseid', $courseid);
         $mform->setType('courseid', PARAM_INT);
 
         $action = $this->optional_param('action', 'reset', PARAM_TEXT);
