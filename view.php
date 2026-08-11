@@ -48,11 +48,12 @@ if ($id) {
 $getcompletion = true;
 $modulecontext = context_module::instance($cm->id);
 if ($iframe && !isloggedin()) {
-    $token = required_param('token', PARAM_TEXT);
-    $validated = \mod_interactivevideo\output\mobile::login_after_validate_token($token, $cm->id);
-    if (!$validated) {
-        throw new moodle_exception('invalidtoken', 'mod_interactivevideo');
-    }
+    // The app embeds this page in a web view that carries no session, so the key it was handed
+    // establishes one. It is single use, expires in a minute, and is bound to this course module and
+    // to the address that asked for it; the helper throws rather than returning a boolean, so there
+    // is no path where an unusable key falls through to require_login as an anonymous visitor.
+    $key = required_param('key', PARAM_ALPHANUMEXT);
+    \mod_interactivevideo\output\mobile::login_with_embed_key($key, $cm->id);
 }
 
 require_login($course, true, $cm);
