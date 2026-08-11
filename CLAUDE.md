@@ -169,17 +169,22 @@ a provider that treats the two differently would fail silently, leaving the vide
   `ignoresecurity` is never right here: Moodle ships the blocklist enabled, so it disables a live
   protection rather than an opt-in one. Still outstanding in upstream's code:
   `registration_client::post_json()` uses raw `curl_init()`.
+- **The `getcontent` fragment callback.** `core_get_fragment` validates only the context the *caller*
+  passed and then hands the arguments over untouched, so the callback has to derive everything itself.
+  It now reads only `id` from the request: the row is loaded, the module resolved from it,
+  `require_login` plus `mod/interactivevideo:view` checked against **that** module, the handler taken
+  from the row's own `type`, and the arguments rebuilt from the row. That last part is what closed the
+  real leak — contentbank's handler fetches whatever `contentid` it is handed, so a learner could read
+  any content bank item on the site by naming it beside an interaction they were entitled to see.
+  **This is the playback path**, so the capability has to stay one students hold. The dead
+  `fragment_getcontent` action in `ajax.php` is gone; its guards protected nothing while the live path
+  was open, which is exactly how it went unnoticed.
 
 ### Open findings, not yet fixed
 
 An adversarial review of the consolidated tree confirmed these. All are pre-existing and inherited
 from upstream; none was introduced by our work.
 
-- **`interactivevideo_output_fragment_getcontent`** (`lib.php`) still resolves a class name from the
-  caller-supplied `prop` and checks no capability. The live path is `core_get_fragment` (see
-  `amd/src/displaycontent.js`), which only calls `validate_context()`, so a student can enumerate
-  content-bank items across courses. The `fragment_getcontent` action PR #4 hardened in `ajax.php` is
-  dead code and guards nothing.
 - **Attribute-injection XSS in `amd/src/contenttypes_settings.js`** (new with 1.9.3). Its `escapeHtml`
   uses the `textContent` then `innerHTML` idiom, which does not escape quotes, and the `href` values get
   no scheme check. Catalog fields (`icon`, `title`, `download_url`, `git`) come from a remote GitHub URL
