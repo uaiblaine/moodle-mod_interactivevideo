@@ -201,6 +201,15 @@ a provider that treats the two differently would fail silently, leaving the vide
   "reset to defaults" in the quick settings modal indexed the cached settings *record* as an array, so it
   was fatal on any course that had settings saved; and saving the course settings after a reset took the
   insert branch against the unique `courseid` index, so it failed instead of updating.
+- **The bulk reset answers by course module id.** A fifth bug from the same review, fixed separately
+  because it changes a web-service response shape. `reset_form`'s `reset` branch returned rows whose `id`
+  was `$cm->instance`, since that object is also the `update_record` payload — but the list on
+  `manage.php` is `rowId: 'id'` over `$cm->id` (`amd/src/manage.js:381`, `manage.php:185`), so the browser
+  looked up a row that does not exist, threw, and left the table stale on a save that had succeeded. The
+  ids are now split: the write keeps the instance id, and the answer carries `id` (course module) plus
+  `instanceid`, matching what the appearance and behavior branch already returned. **The re-key has to
+  happen after the write** — doing it before addresses whichever activity happens to carry that number,
+  which is why the test asserts both halves.
 - **SQL injection in `quick_edit_field`**, the worst of the batch. `ajax.php` read `field` as
   `PARAM_TEXT` and `set_field()` took it as a **column name**, which Moodle's DML interpolates while
   binding only the value — so the parameter was a statement fragment carrying a teacher's privileges.
@@ -305,16 +314,6 @@ from upstream; none was introduced by our work.
   overridden. `xp_overridden` fires inside `override_completion_xp()` because the replaced value only
   exists there; the rest fire in `ajax.php`. Course defaults are deliberately not covered — recoverable
   configuration rather than learner data. A new mutating action should emit one too.
-- **The bulk reset's response is keyed wrongly, and the table refresh throws on it.** `reset_form`'s
-  `reset` branch returns rows whose `id` is `$cm->instance` (`classes/form/reset_form.php:226`), because
-  that same object is the payload for `update_record('interactivevideo', …)`. But the DataTable on
-  `manage.php` is `rowId: 'id'` over `$cm->id` (`amd/src/manage.js:381`, `manage.php:185`), so
-  `datatable.row('#' + result.id).data()` returns undefined and the following assignment throws, aborting
-  the rest of the refresh. The `appearance` branch returns `$cmid` and works. Pre-existing and confirmed by
-  review, left alone here because the fix changes a web-service response shape and this repo has no
-  coverage for the authoring JS: after the `update_record`, set `$cmdata->instanceid = $cmdata->id;` then
-  `$cmdata->id = $cmid;` before pushing to `$updated`. `update_record` ignores non-column properties, so
-  the write is unaffected. Verify in a browser, not in CI.
 - **`classes/form/video_upload_form.php` is the fifth form with the caller-supplied-context shape**, but
   it writes nothing, so there is no cross-object primitive: it only resolves a draft file to a URL. Its
   `usercontextid` comes from the payload (`:54`, read at `:71`) where `context_user::instance($USER->id)`

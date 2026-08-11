@@ -305,6 +305,15 @@ class reset_form extends \core_form\dynamic_form {
                     // Reset the cache.
                     \course_modinfo::purge_course_module_cache($courseid, $cmid);
                 }
+                /* Re-key for the caller, after the write and never before it: update_record needs the
+                   instance id, while the list the answer feeds is keyed by course module id, so
+                   returning the instance id made the browser look up a row that does not exist and
+                   throw, leaving the table stale on a save that had in fact succeeded. The
+                   appearance and behavior branch below already answers with the course module id;
+                   this makes the reset branch agree. update_record ignores properties that are not
+                   columns, so carrying the instance id under its own name costs nothing. */
+                $cmdata->instanceid = (int) $cmdata->id;
+                $cmdata->id = $cmid;
                 $updated[] = $cmdata;
             }
             return $updated;
