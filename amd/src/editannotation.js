@@ -139,6 +139,37 @@ export default {
             });
         };
 
+        /**
+         * Read a reply from ajax.php, treating an error body as the failure it is.
+         *
+         * The endpoint runs as AJAX_SCRIPT, so a thrown exception comes back with HTTP 200 and a
+         * JSON body carrying error and errorcode. jQuery hands that to the success handler, and a
+         * handler that only parses it reports a refused write as a saved one and pushes the error
+         * object into the annotation list.
+         *
+         * @param {String} data Raw response body.
+         * @returns {Object|null} The record, or null when the request failed.
+         */
+        const parseAjaxReply = (data) => {
+            let parsed = null;
+            try {
+                parsed = JSON.parse(data);
+            } catch (e) {
+                window.console.error('Unparseable reply from ajax.php', data);
+                return null;
+            }
+            if (!parsed || parsed.errorcode) {
+                // Moodle has already localised the message it put in error.
+                if (parsed && parsed.error) {
+                    addNotification(parsed.error, 'danger');
+                } else {
+                    window.console.error('Unexpected reply from ajax.php', parsed);
+                }
+                return null;
+            }
+            return parsed;
+        };
+
         start = Number(start);
         if (isNaN(start)) {
             start = 0;
@@ -1189,7 +1220,10 @@ export default {
                     },
                     success: function(data) {
                         $('.timestamp-info').remove();
-                        const updated = JSON.parse(data);
+                        const updated = parseAjaxReply(data);
+                        if (!updated) {
+                            return;
+                        }
                         dispatchEvent('annotationupdated', {
                             annotation: updated,
                             action: 'edit'
@@ -1867,7 +1901,10 @@ export default {
                         value: a.timestamp,
                     },
                     success: function(data) {
-                        const updated = JSON.parse(data);
+                        const updated = parseAjaxReply(data);
+                        if (!updated) {
+                            return;
+                        }
                         dispatchEvent('annotationupdated', {
                             annotation: updated,
                             action: 'savedraft'
@@ -1888,7 +1925,10 @@ export default {
                             value: a.title,
                         },
                         success: function(data) {
-                            const updated = JSON.parse(data);
+                            const updated = parseAjaxReply(data);
+                            if (!updated) {
+                                return;
+                            }
                             dispatchEvent('annotationupdated', {
                                 annotation: updated,
                                 action: 'savedraft'
