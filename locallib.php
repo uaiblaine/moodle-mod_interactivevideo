@@ -1892,27 +1892,53 @@ class interactivevideo_util {
     }
 
     /**
-     * Save defaults for interactive video.
+     * Save course defaults onto the course the caller was authorised against.
+     *
+     * The course cannot be a parameter of save_defaults() itself. mod_flexbook extends this class and
+     * overrides that method with the original signature, and PHP requires an override to accept
+     * everything the parent accepts, so adding a parameter there — even an optional one — is a fatal
+     * error that takes down the whole admin settings tree rather than just this plugin.
+     *
+     * Call this rather than save_defaults() from anywhere a request supplies the rows: they arrive as
+     * two separate inputs, and only the course parameter was ever checked against a capability.
      *
      * @param array $defaults The defaults to save.
-     * @param int $courseid The course the caller was authorised against. Overrides whatever the
-     *                      payload claims, so a default can only ever be written to that course.
+     * @param int $courseid The course the caller was authorised against.
      * @return array The saved default records.
      */
-    public static function save_defaults($defaults, $courseid) {
+    public static function save_defaults_for_course($defaults, $courseid) {
+        if (!is_array($defaults) || empty($defaults)) {
+            throw new \moodle_exception('invaliddefaults', 'mod_interactivevideo');
+        }
+        $courseid = (int) $courseid;
+        foreach ($defaults as $index => $default) {
+            $default = (array) $default;
+            $default['courseid'] = $courseid;
+            $defaults[$index] = $default;
+        }
+
+        // Late static binding, so a subclass still saves through its own implementation.
+        return static::save_defaults($defaults);
+    }
+
+    /**
+     * Save defaults for interactive video.
+     *
+     * Takes the course from each row, so a request must go through save_defaults_for_course() to have
+     * that value established rather than accepted.
+     *
+     * @param array $defaults The defaults to save.
+     * @return array The saved default records.
+     */
+    public static function save_defaults($defaults) {
         global $DB;
         $saved = [];
-        $courseid = (int) $courseid;
         // Validate the defaults array.
         if (!is_array($defaults) || empty($defaults)) {
             throw new \moodle_exception('invaliddefaults', 'mod_interactivevideo');
         }
         foreach ($defaults as $default) {
             $default = (object) $default;
-            /* The course is the one the caller was authorised against, never the one in the payload.
-               They arrive as separate inputs and only the parameter was checked, so honouring the
-               payload let a teacher rewrite another course's defaults from their own. */
-            $default->courseid = $courseid;
             $default->timecreated = time();
             $default->timemodified = time();
             // Check if the default already exists using type and courseid.
@@ -2107,9 +2133,20 @@ class interactivevideo_util {
 
             $found = false;
             $updateditemdetail = null;
-            $rawdetails = array_map(function ($entry) use ($itemid, $itemmax, $newxp, $reportview, &$found, &$updateditemdetail) {
+            // Captured for the event: the value being replaced only exists here, before the overwrite.
+            $oldxp = null;
+            $rawdetails = array_map(function ($entry) use (
+                $itemid,
+                $itemmax,
+                $newxp,
+                $reportview,
+                &$found,
+                &$updateditemdetail,
+                &$oldxp
+            ) {
                 $decoded = json_decode($entry);
                 if ($decoded && isset($decoded->id) && $decoded->id == $itemid && empty($decoded->deleted)) {
+                    $oldxp = isset($decoded->xp) ? (float) $decoded->xp : 0.0;
                     $decoded->xp = $newxp;
                     $decoded->percent = $itemmax > 0 ? ($newxp / $itemmax) : 0;
                     $decoded->xpOverridden = true;
@@ -2150,6 +2187,20 @@ class interactivevideo_util {
 
             $DB->update_record('interactivevideo_completion', $record);
             self::set_userprogress_cache($record);
+
+            /* Emitted here rather than at the caller because the value being replaced is only known
+               inside this function, and "what was it before" is the first thing anyone asks about a
+               changed grade. */
+            \mod_interactivevideo\event\xp_overridden::create([
+                'objectid' => $record->id,
+                'context' => $context,
+                'relateduserid' => $userid,
+                'other' => [
+                    'itemid' => (int) $itemid,
+                    'oldxp' => (float) $oldxp,
+                    'newxp' => $newxp,
+                ],
+            ])->trigger();
 
             // Recalculate and update the gradebook grade.
             require_once($CFG->libdir . '/gradelib.php');
