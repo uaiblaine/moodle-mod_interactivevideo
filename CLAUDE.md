@@ -37,6 +37,25 @@ the map now shrinks at runtime for reasons unrelated to what is installed. A mis
 is silent: the row is inserted, `copy()` never runs, and every embedded file in it stays behind in the
 source context. Treat a lookup miss as an error to surface, not a branch to skip.
 
+**This plugin has dependants, and they inherit from it.** `mod_flexbook` declares
+`class util extends \interactivevideo_util` and overrides **18 of its methods**, and fourteen
+`local_iv*` content types extend `\mod_interactivevideo\form\base_form` or `\ivplugin_richtext\main`.
+So **changing the signature of any public method in `interactivevideo_util` is a fatal error in
+another plugin**, not a local one — PHP requires an override to accept everything the parent accepts,
+so even adding an *optional* parameter breaks it, and the failure surfaces as
+`Declaration of ... must be compatible with ...` while the admin settings tree loads, which takes the
+whole site down rather than just this activity. Add a new method instead, as
+`save_defaults_for_course()` does, and delegate with `static::` so subclasses keep their behaviour.
+The dependants live at `~/dev/moodle-local_iv*` and `~/dev/moodle-mod_flexbook`; grep them before
+touching anything public, because none of them is in `plugins.conf` and CI will not tell you.
+
+**Not every key in the fragment `$arg` is a column.** The content types read `editmode` alongside the
+real columns, and `plugin`, neither of which is stored — `local_ivannotation`, `local_ivform` and
+`local_ivinlineannotation` set `editmode` in their own JS to ask for the draft file area while their
+edit form is open. Anything that rebuilds `$arg` server-side has to supply both. `editmode` is now
+also gated on `mod/interactivevideo:edit`, so it reflects what the caller may do rather than what they
+asked for.
+
 **Moodle AJAX errors return HTTP 200.** `AJAX_SCRIPT` plus `core_renderer_ajax::fatal_error()` means a
 thrown exception reaches jQuery's `success` handler. Any JS calling `ajax.php` must inspect the body
 for the `error`/`errorcode` shape before treating a response as success.
@@ -201,13 +220,11 @@ a provider that treats the two differently would fail silently, leaving the vide
 An adversarial review of the consolidated tree confirmed these. All are pre-existing and inherited
 from upstream; none was introduced by our work.
 
-- **No `ajax.php` write emits an event.** `classes/event/` holds only the two view events, and neither
-  `ajax.php` nor `locallib.php` contains a `::create(` call, so `delete_item` (which also hard-deletes
-  six file areas), `delete_progress_by_id(s)`, `delete_completion_data`, `override_completion_xp`,
-  `import_annotations` and `quick_edit_field` are all invisible to the log stores. An admin
-  investigating deleted interactions or altered grades has nothing but the web server access log.
-  Adding events is the one item left that is a feature rather than a fix: event classes, lang strings
-  per event, and no privacy change (the logstore owns the rows).
+- **The destructive actions now emit events.** Five of them, in `classes/event/`, covering what is
+  destructive or affects a mark: interaction created, updated and deleted, progress deleted, XP
+  overridden. `xp_overridden` fires inside `override_completion_xp()` because the replaced value only
+  exists there; the rest fire in `ajax.php`. Course defaults are deliberately not covered — recoverable
+  configuration rather than learner data. A new mutating action should emit one too.
 - Admin-only, in the 1.9.3 licensing code, worth raising upstream rather than patching here:
   `registration_client::post_json()` uses raw `curl_init()` instead of Moodle's `\curl`, so it ignores
   the proxy settings and has no connect timeout; the site URL and purchase email are POSTed to
