@@ -143,8 +143,12 @@ which also carries upstream releases 1.9.3 and 1.9.4.
 pre-merge one: import an interaction with an embedded image and confirm the image renders at the
 destination; paste into the same activity and check the "(copy)" title and shifted timestamp; import
 while renaming and re-timing; play a SoundCloud, Rumble, Rutube, Spotify, Panopto, Bunny or DynTube
-video as a student; view H5P pass/fail feedback as a student. Add one case the original list did not
-have: import a type that is **disabled** in the content-types modal (see the class-map trap above).
+video as a student; view H5P pass/fail feedback as a student. Add two cases the original list did not
+have: import a type that is **disabled** in the content-types modal (see the class-map trap above);
+and drag a video link from each provider onto a course page and confirm the title, poster and
+duration still resolve. That second one is new because the provider lookups used to run on
+`file_get_contents`, which sends no user agent, and now run on Moodle's curl, which sends MoodleBot —
+a provider that treats the two differently would fail silently, leaving the video with no metadata.
 
 ### Fixed since
 
@@ -155,15 +159,22 @@ have: import a type that is **disabled** in the content-types modal (see the cla
   function returns the row it just wrote, the value came back in the response. `quick_edit_field()`
   now takes only `QUICK_EDIT_ALLOWED_COLUMNS`. **Adding an inline-editable field to the editor means
   adding it to that constant**, or the edit is refused with an exception naming the field.
+- **SSRF, and it was far wider than the one endpoint on record.** `plugins/iframe/ajax.php` had the
+  `file_get_contents` plus `curl(['ignoresecurity' => true])` pair PR #4 removed from the main
+  `ajax.php`, and no `require_sesskey()`. Fixing it turned up twenty-four more outbound calls in
+  `interactivevideo_dndupload_handle()` — sixteen `file_get_contents` and eight `ignoresecurity`
+  curls — resolving provider metadata from the pasted link, with PeerTube building its request from
+  the host captured out of that link. All now go through `interactivevideo_fetch_remote()`.
+  **Every outbound request in this plugin must go through that helper or a plain `new curl()`.**
+  `ignoresecurity` is never right here: Moodle ships the blocklist enabled, so it disables a live
+  protection rather than an opt-in one. Still outstanding in upstream's code:
+  `registration_client::post_json()` uses raw `curl_init()`.
 
 ### Open findings, not yet fixed
 
 An adversarial review of the consolidated tree confirmed these. All are pre-existing and inherited
 from upstream; none was introduced by our work.
 
-- **SSRF in `plugins/iframe/ajax.php`** (`getoembedinfo`). Still `file_get_contents($url)` and then
-  `new curl(['ignoresecurity' => true])` — the exact pair PR #4 removed from the main `ajax.php` — and
-  it has no `require_sesskey()`. Any editing teacher can reach internal addresses.
 - **`interactivevideo_output_fragment_getcontent`** (`lib.php`) still resolves a class name from the
   caller-supplied `prop` and checks no capability. The live path is `core_get_fragment` (see
   `amd/src/displaycontent.js`), which only calls `validate_context()`, so a student can enumerate
