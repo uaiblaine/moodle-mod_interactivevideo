@@ -140,6 +140,16 @@ in the eslint output; if it is not, the failure is the pre-existing baseline. Cl
 refactoring upstream JS this fork has no other reason to touch, so it has been left alone. The
 stylelint leg *is* clean and must stay that way.
 
+**`mdl ci` reports a second inherited failure, `leftover: FAILED`, and that is also not your
+change.** The fleet runner adds the development-leftover gate; `gha.yml` has no such step, so
+GitHub never sees it. What it finds is upstream's own tracked build output — the source text
+embedded in `amd/build/*.min.js.map` carries the annotations that gate exists to catch, one of them
+in `manage.min.js.map` since release 1.9. Confirm rather than assume, the same way as for grunt:
+run the gate against the pristine checkout (`mdl ci moodle-mod_interactivevideo --only leftover`)
+and compare. Clearing it would mean editing upstream's minified output, so it stays. When adding
+gates to a verification run, use `--only` with the list you care about and read each failure
+against that baseline.
+
 ## What CI does and does not prove
 
 The matrix validates syntax, coding standards and the tests that exist. There is currently **no test
