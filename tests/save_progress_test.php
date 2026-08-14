@@ -1269,6 +1269,41 @@ final class save_progress_test extends \advanced_testcase {
     }
 
     /**
+     * A stale cache does not turn a real interaction into a refused one.
+     *
+     * The gradable list is served from a cache that content types in other plugins can leave behind:
+     * several create interactions from their own forms and web services without invalidating it. The
+     * saver asks the database before refusing, so the learner's answer to a newly added interaction
+     * is accepted rather than reported as invented.
+     *
+     * @return void
+     */
+    public function test_a_stale_cache_does_not_reject_a_real_interaction(): void {
+        $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $known = $this->create_item($video, 10, 5);
+        $user = $this->getDataGenerator()->create_user();
+        $this->setUser($user);
+
+        // Warm the cache, then add an interaction the way a plugin that does not invalidate would.
+        $this->assertCount(1, \interactivevideo_util::get_cached_items($video->id));
+        $unseen = $this->create_item($video, 20, 7);
+        $this->assertCount(1, \interactivevideo_util::get_cached_items($video->id), 'the cache was not stale');
+
+        $record = $this->save_item($video, $user->id, $unseen, true, ['xp' => 7]);
+        $this->assertEquals([$unseen], $this->completed_ids($record));
+
+        // Control: an id that belongs to nothing is still refused.
+        $this->assert_save_rejected(
+            $video,
+            $user->id,
+            json_encode(['id' => $known + $unseen + 1000, 'hasDetails' => false]),
+            'an invented interaction id was accepted'
+        );
+    }
+
+    /**
      * An activity with no interactions caches that fact instead of asking again every time.
      *
      * The readers used to treat an empty result as a miss, so a zero-interaction activity queried

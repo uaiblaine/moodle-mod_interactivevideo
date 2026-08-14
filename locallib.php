@@ -498,11 +498,30 @@ class interactivevideo_util {
      * @return array Map of item id => configured xp for the items that count towards completion.
      */
     public static function get_completion_items($interactivevideo) {
+        return self::get_completion_inputs($interactivevideo)['items'];
+    }
+
+    /**
+     * The two things the completion calculation is a function of, from one read of the activity.
+     *
+     * save_progress needs the gradable interactions and the percentage that counts as complete, and
+     * they come from the same row: asking for the threshold separately read a column of a record
+     * that had just been fetched. Kept separate from get_completion_items() so that method's meaning
+     * and signature stay what every caller, here and in the plugins that extend this class, expects.
+     *
+     * @param int $interactivevideo The interactive video instance id.
+     * @return array ['items' => map of item id to configured xp, 'threshold' => percentage, 0 when unset]
+     */
+    protected static function get_completion_inputs($interactivevideo) {
         global $DB;
 
-        $video = $DB->get_record('interactivevideo', ['id' => $interactivevideo], 'id, starttime, endtime');
+        $video = $DB->get_record(
+            'interactivevideo',
+            ['id' => $interactivevideo],
+            'id, starttime, endtime, completionpercentage'
+        );
         if (!$video) {
-            return [];
+            return ['items' => [], 'threshold' => 0];
         }
         $start = (float) $video->starttime;
         $end = (float) $video->endtime;
@@ -511,7 +530,11 @@ class interactivevideo_util {
         // zero the whole activity. An unusable window means "not trimmed".
         $trimmed = $end > $start;
 
-        $items = $DB->get_records('interactivevideo_items', ['annotationid' => $interactivevideo]);
+        /* Through the cache the player and the completion rules already read. This runs on every
+           save, and the direct read it replaces was SELECT * — dragging the content, advanced and
+           text columns of every interaction, authoring payloads that run to tens of kilobytes,
+           to derive a map of ids to XP. */
+        $items = self::get_cached_items($interactivevideo);
 
         // Interactions must sit inside the played window. A negative timestamp marks an interaction
         // that is not bound to a point in the video, so it always counts.
@@ -541,7 +564,7 @@ class interactivevideo_util {
         foreach ($relevant as $item) {
             $map[(string) $item->id] = (float) $item->xp;
         }
-        return $map;
+        return ['items' => $map, 'threshold' => (int) $video->completionpercentage];
     }
 
     /**
@@ -805,10 +828,21 @@ class interactivevideo_util {
 
         // The toggled interaction must be a real, gradable interaction of THIS activity. Without this
         // check the client can invent ids, inflating completeditems, the percentage and the XP.
-        $completionitems = self::get_completion_items($interactivevideo);
+        $completioninputs = self::get_completion_inputs($interactivevideo);
+        $completionitems = $completioninputs['items'];
         $toggledid = (string) (int) $completion->id;
         if (!isset($completionitems[$toggledid])) {
-            throw new \invalid_parameter_exception('unknown or non-gradable interaction id');
+            /* Before refusing, ask the database. This list is now served from a cache that content
+               types in other plugins can leave behind — several create interactions from their own
+               forms and web services without invalidating — and refusing on a stale copy would tell
+               a learner their answer to a newly added interaction is not a real one. The cost falls
+               on the rejection, which is the rare case, not on the save. */
+            self::invalidate_items_cache($interactivevideo);
+            $completioninputs = self::get_completion_inputs($interactivevideo);
+            $completionitems = $completioninputs['items'];
+            if (!isset($completionitems[$toggledid])) {
+                throw new \invalid_parameter_exception('unknown or non-gradable interaction id');
+            }
         }
         // Never trust the XP the client attached to the interaction: clamp it to what the interaction
         // is actually configured to be worth.
@@ -890,7 +924,8 @@ class interactivevideo_util {
             // Derive completeness from the server state rather than the client's snapshot flag, and
             // preserve the original completion instant once it has been reached: reports and the
             // reconciler's backdating both depend on it.
-            $threshold = (int) $DB->get_field('interactivevideo', 'completionpercentage', ['id' => $interactivevideo]);
+            // From the row already read above, rather than one column of it again.
+            $threshold = $completioninputs['threshold'];
             $iscomplete = $threshold > 0
                 ? $record->completionpercentage >= $threshold
                 : (bool) $completed;
@@ -1006,11 +1041,18 @@ class interactivevideo_util {
         // Update completion state.
         if ($updatestate && $cm && $cm->completion > 1) {
             require_once($CFG->libdir . '/completionlib.php');
-            $course = new stdClass();
-            $course->id = $courseid;
-            $completioninfo = new completion_info($course);
-            $completioninfo->update_state($cm, COMPLETION_UNKNOWN, $userid);
-            $record->overallcomplete = $completioninfo->internal_get_state($cm, $userid, null);
+            /* A real course record, not an id in a bare object: completion_info reads cacherev, and
+               without it get_data fetches the course itself on every save. */
+            $completioninfo = new completion_info(get_course($courseid));
+            /* Marking an interaction done can only move a criterion towards complete — none of this
+               plugin's rules, nor a subplugin's, can regress on a markdone — so update_state can take
+               its early exit instead of deriving the whole state to conclude nothing changed.
+               Un-marking can regress, and says so by passing UNKNOWN. */
+            $completioninfo->update_state($cm, $markdone ? COMPLETION_COMPLETE : COMPLETION_UNKNOWN, $userid);
+            /* What update_state just settled, rather than a third derivation of it. For the learner
+               saving their own work this is the cache it repopulated; core reports this value
+               everywhere else, including when the completion was overridden. */
+            $record->overallcomplete = $completioninfo->get_data($cm, false, $userid)->completionstate;
         }
 
         return $record;
