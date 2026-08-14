@@ -532,6 +532,28 @@ $PAGE->requires->js_call_amd('mod_interactivevideo/viewannotation', 'init', [
     $datafortemplate['completed'] ?? false, // Completed status.
     has_capability('mod/interactivevideo:edit', $modulecontext) ? true : false, // Is editor.
 ]);
+/* The player used to ask for these three the moment it started, in parallel, which they are not:
+   every ajax.php call is a full Moodle bootstrap, and they queue on this user's session besides. All
+   three are known here, in the request that is already running — the interactions and the content
+   types were being computed above and thrown away, and the progress is one cached read. Embedding
+   them turns four dynamic requests per page view into one.
+
+   The ajax actions stay, because the player still runs where this page did not render it: the mobile
+   web view and the embedded iframes. viewannotation.js falls back to them when a block is absent.
+
+   Encoded with the HEX flags so no value can close the textarea it sits in, whatever an author put
+   in an interaction's content. */
+$inlineflags = JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT;
+$inlineitems = array_values(interactivevideo_util::get_items($cm->instance, $modulecontext->id));
+$inlineprogress = interactivevideo_util::get_progress(
+    $cm->instance,
+    $preview ? 1 : $USER->id,
+    $preview && has_capability('mod/interactivevideo:edit', $modulecontext)
+);
+echo '<textarea id="ivinititems" style="display: none;">' . json_encode($inlineitems, $inlineflags) . '</textarea>';
+echo '<textarea id="ivinitprogress" style="display: none;">' . json_encode($inlineprogress, $inlineflags) . '</textarea>';
+echo '<textarea id="ivinitcontenttypes" style="display: none;">'
+    . json_encode(interactivevideo_util::get_all_activitytypes(true), $inlineflags) . '</textarea>';
 echo '<textarea id="doptions" style="display: none;">' . json_encode($moduleinstance->displayoptions) . '</textarea>';
 echo '<textarea id="titlehidden" style="display: none;">' . format_string($moduleinstance->name) . '</textarea>';
 $posterurl = $moduleinstance->posterimage != "" ? $moduleinstance->posterimage : $OUTPUT->get_generated_image_for_id($cm->id);
