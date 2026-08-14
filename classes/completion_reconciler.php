@@ -30,16 +30,24 @@ class completion_reconciler {
     /**
      * Reconcile interactivevideo_completion records against interactivevideo_log.
      *
-     * A surviving log row means the item is currently completed (mark-undone deletes the log
-     * row), so any annotation id present in the log for a user/instance must appear in the
-     * matching completion's completeditems. This rebuilds completeditems/completiondetails and
-     * recomputes completionpercentage for records that drifted. It is idempotent.
+     * The drift this repairs is one shape: the historic race in which a stale client snapshot
+     * overwrote completeditems while completiondetails, which was merged per item, kept the entry.
+     * A completion detail is therefore the evidence, and by default an id is only put back into
+     * completeditems when the record already carries its detail. It is idempotent.
+     *
+     * A log row on its own is not that evidence. interactivevideo_log is also where content types
+     * keep per-user state: the H5P resume snapshot, the last PDF page, the analytics watch log are
+     * all written while the interaction is unfinished, and nothing in the row distinguishes them
+     * from an answer. Promoting them granted the interaction's full configured XP for having opened
+     * it, so $promotefromlogs asks for that behaviour explicitly rather than assuming it.
      *
      * @param int $cmidfilter Limit to a single interactive video instance (0 = all).
      * @param bool $dryrun When true, compute changes without writing them.
      * @param callable|null $report Optional callback invoked as $report(string $message) per changed record.
      * @param bool $updatecompletionstate When true, also refresh core activity completion state.
      * @param bool $backdatecompletion When true, backdate activity completion timestamp.
+     * @param bool $promotefromlogs When true, also treat a log row with no completion detail as a
+     *             completed interaction, inventing the detail and crediting the configured XP.
      * @return array Summary keys: scanned, changed, created, addeditems, deduped, stateupdated, backdated.
      */
     public static function run(
@@ -47,7 +55,8 @@ class completion_reconciler {
         $dryrun = false,
         ?callable $report = null,
         $updatecompletionstate = false,
-        $backdatecompletion = false
+        $backdatecompletion = false,
+        $promotefromlogs = false
     ) {
         global $DB, $CFG;
 
@@ -295,6 +304,12 @@ class completion_reconciler {
                        activity's own gradable interactions can be completed, so nothing else is
                        evidence of a completion. */
                     if (!isset($completionitems[$logid])) {
+                        continue;
+                    }
+                    /* The completion detail is the evidence. Without one, this row may just as
+                       easily be the H5P resume state or the last PDF page, written while the
+                       interaction was unfinished and carrying no sign of which it is. */
+                    if (!$promotefromlogs && !isset($detailids[$logid])) {
                         continue;
                     }
                     if (!in_array($logid, $completedset, true)) {

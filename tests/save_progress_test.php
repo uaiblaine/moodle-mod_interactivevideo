@@ -683,7 +683,7 @@ final class save_progress_test extends \advanced_testcase {
             'timemodified' => time(),
         ]);
 
-        $summary = \interactivevideo_util::reconcile_completion_from_log(0, false);
+        $summary = \interactivevideo_util::reconcile_completion_from_log(0, false, null, false, false, true);
         $this->assertEquals(1, $summary['scanned']);
         $this->assertEquals(1, $summary['changed']);
         $this->assertEquals(1, $summary['addeditems']);
@@ -695,7 +695,7 @@ final class save_progress_test extends \advanced_testcase {
         $this->assertEquals(12, (int) $record->xp);
 
         // Running again is a no-op.
-        $summary = \interactivevideo_util::reconcile_completion_from_log(0, false);
+        $summary = \interactivevideo_util::reconcile_completion_from_log(0, false, null, false, false, true);
         $this->assertEquals(0, $summary['changed']);
         $this->assertEquals(0, $summary['addeditems']);
     }
@@ -794,7 +794,7 @@ final class save_progress_test extends \advanced_testcase {
             'timemodified' => time(),
         ]);
 
-        $summary = \interactivevideo_util::reconcile_completion_from_log(0, false);
+        $summary = \interactivevideo_util::reconcile_completion_from_log(0, false, null, false, false, true);
         $this->assertEquals(1, $summary['created']);
 
         $record = $this->get_completion($video, $user->id);
@@ -837,7 +837,7 @@ final class save_progress_test extends \advanced_testcase {
             ]);
         }
 
-        $summary = \interactivevideo_util::reconcile_completion_from_log(0, false);
+        $summary = \interactivevideo_util::reconcile_completion_from_log(0, false, null, false, false, true);
         $this->assertEquals(2, $summary['scanned']);
         $this->assertEquals(2, $summary['created']);
 
@@ -1011,6 +1011,114 @@ final class save_progress_test extends \advanced_testcase {
     }
 
     /**
+     * The drift the reconciler exists to repair: the detail survived, completeditems lost the id.
+     *
+     * That is the shape the historic race produced — the client's stale completeditems snapshot
+     * overwrote the stored one while completiondetails, merged per item, kept its entry.
+     *
+     * @return void
+     */
+    public function test_reconciler_readds_an_item_whose_detail_survived(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $one = $this->create_item($video, 10, 5);
+        $two = $this->create_item($video, 20, 7);
+        $user = $this->getDataGenerator()->create_user();
+
+        $completion = (object) [
+            'cmid' => $video->id,
+            'userid' => $user->id,
+            'timecreated' => time(),
+            'timecompleted' => 0,
+            'xp' => 5,
+            'completeditems' => json_encode([(string) $one]),
+            'completionpercentage' => 50,
+            'completiondetails' => json_encode([
+                json_encode(['id' => $one, 'hasDetails' => true, 'xp' => 5]),
+                json_encode(['id' => $two, 'hasDetails' => true, 'xp' => 7]),
+            ]),
+        ];
+        $completion->id = $DB->insert_record('interactivevideo_completion', $completion);
+
+        $DB->insert_record('interactivevideo_log', (object) [
+            'userid' => $user->id,
+            'cmid' => $video->id,
+            'annotationid' => $two,
+            'completionid' => $completion->id,
+            'timecreated' => time(),
+            'timemodified' => time(),
+        ]);
+
+        $summary = \interactivevideo_util::reconcile_completion_from_log(0, false);
+        $this->assertEquals(1, $summary['addeditems']);
+
+        $record = $DB->get_record('interactivevideo_completion', ['id' => $completion->id], '*', MUST_EXIST);
+        $this->assertEquals([$one, $two], $this->completed_ids($record));
+        $this->assertEquals(100, (int) $record->completionpercentage);
+        $this->assertEquals(12, (int) $record->xp);
+    }
+
+    /**
+     * A log row with no completion detail is left alone unless the operator asks otherwise.
+     *
+     * The H5P resume snapshot, the last PDF page and the analytics watch log are all written to
+     * interactivevideo_log while the interaction is unfinished, and nothing in the row separates
+     * them from an answer. Promoting them credited the interaction's full configured XP for having
+     * opened it.
+     *
+     * @return void
+     */
+    public function test_reconciler_leaves_a_draft_log_row_alone(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $answered = $this->create_item($video, 10, 5);
+        $draft = $this->create_item($video, 20, 7);
+        $user = $this->getDataGenerator()->create_user();
+
+        // The learner answered one interaction and only opened the other.
+        $completion = (object) [
+            'cmid' => $video->id,
+            'userid' => $user->id,
+            'timecreated' => time(),
+            'timecompleted' => 0,
+            'xp' => 5,
+            'completeditems' => json_encode([]),
+            'completionpercentage' => 0,
+            'completiondetails' => json_encode([json_encode(['id' => $answered, 'hasDetails' => true, 'xp' => 5])]),
+        ];
+        $completion->id = $DB->insert_record('interactivevideo_completion', $completion);
+
+        foreach ([$answered, $draft] as $annotationid) {
+            $DB->insert_record('interactivevideo_log', (object) [
+                'userid' => $user->id,
+                'cmid' => $video->id,
+                'annotationid' => $annotationid,
+                'completionid' => $completion->id,
+                'timecreated' => time(),
+                'timemodified' => time(),
+            ]);
+        }
+
+        \interactivevideo_util::reconcile_completion_from_log(0, false);
+
+        $record = $DB->get_record('interactivevideo_completion', ['id' => $completion->id], '*', MUST_EXIST);
+        // Control: the answered interaction is repaired in the same run, so the promotion did run.
+        $this->assertEquals([$answered], $this->completed_ids($record), 'an unfinished interaction was completed');
+        $this->assertEquals(5, (int) $record->xp, 'XP was credited for an interaction that was only opened');
+
+        // The operator can still ask for it, against data they have checked.
+        \interactivevideo_util::reconcile_completion_from_log(0, false, null, false, false, true);
+        $record = $DB->get_record('interactivevideo_completion', ['id' => $completion->id], '*', MUST_EXIST);
+        $this->assertEquals([$answered, $draft], $this->completed_ids($record));
+    }
+
+    /**
      * A log row on an interaction that grades nothing is not evidence of a completion.
      *
      * interactivevideo_log doubles as per-user storage for content types: local_ivreaction keeps one
@@ -1040,7 +1148,7 @@ final class save_progress_test extends \advanced_testcase {
             ]);
         }
 
-        \interactivevideo_util::reconcile_completion_from_log(0, false);
+        \interactivevideo_util::reconcile_completion_from_log(0, false, null, false, false, true);
 
         $record = $this->get_completion($video, $user->id);
         // Control: the gradable interaction is still repaired, so the run did happen.
@@ -1071,7 +1179,7 @@ final class save_progress_test extends \advanced_testcase {
             'timemodified' => time(),
         ]);
 
-        $summary = \interactivevideo_util::reconcile_completion_from_log(0, false);
+        $summary = \interactivevideo_util::reconcile_completion_from_log(0, false, null, false, false, true);
 
         // Control: the pair was scanned, so the run reached it and chose to record nothing.
         $this->assertEquals(1, $summary['scanned']);
