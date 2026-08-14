@@ -177,8 +177,7 @@ switch ($action) {
             }
             $DB->delete_records('interactivevideo_log', ['annotationid' => $id]);
         }
-        $cache = cache::make('mod_interactivevideo', 'iv_items_by_cmid');
-        $cache->delete($item->annotationid);
+        interactivevideo_util::invalidate_items_cache($item->annotationid);
         \mod_interactivevideo\event\interaction_deleted::create([
             'objectid' => $id,
             'context' => $modulecontext,
@@ -552,8 +551,7 @@ switch ($action) {
         $cmid = required_param('cmid', PARAM_INT);
         [$cm, $modulecontext] = interactivevideo_util::resolve_instance_context($cmid);
         require_capability('mod/interactivevideo:edit', $modulecontext);
-        $cache = cache::make('mod_interactivevideo', 'iv_items_by_cmid');
-        $cache->delete($cmid);
+        interactivevideo_util::invalidate_items_cache($cmid);
         break;
     case 'delete_completion_data':
         $id = required_param('id', PARAM_INT);
