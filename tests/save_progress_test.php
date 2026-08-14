@@ -40,6 +40,8 @@ require_once($CFG->dirroot . '/course/lib.php');
  * @covers     \interactivevideo_util::set_userprogress_cache
  * @covers     \interactivevideo_util::invalidate_userprogress_cache
  * @covers     \interactivevideo_util::write_owned_completion_fields
+ * @covers     \interactivevideo_util::save_log
+ * @covers     \interactivevideo_util::delete_user_data_for_instance
  * @covers     \interactivevideo_util::reconcile_completion_from_log
  * @covers     \mod_interactivevideo\completion_reconciler
  */
@@ -1008,6 +1010,177 @@ final class save_progress_test extends \advanced_testcase {
 
         // The row is still there: refusing means refusing, not deleting and then complaining.
         $this->assertTrue($DB->record_exists('interactivevideo_completion', ['id' => $record->id]));
+    }
+
+    /**
+     * save_log decides which attempt a row belongs to; the caller's completionid is not consulted.
+     *
+     * The client sends the completion id it was handed at page load — zero when the page loaded
+     * before the row existed, and stale once a teacher has deleted that progress. save_progress
+     * looks its own row up by that column, so a wrong value there makes it insert a second row.
+     *
+     * @return void
+     */
+    public function test_save_log_resolves_the_completion_itself(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $item = $this->create_item($video, 10, 10);
+        $user = $this->getDataGenerator()->create_user();
+        $this->setUser($user);
+
+        $log = \interactivevideo_util::save_log(
+            $user->id,
+            $item,
+            $video->id,
+            json_encode(['text1' => 'draft state', 'char1' => 'h5pupload', 'completionid' => 999999]),
+            \context_module::instance($video->cmid)->id,
+            1
+        );
+
+        $completion = $DB->get_record(
+            'interactivevideo_completion',
+            ['cmid' => $video->id, 'userid' => $user->id],
+            '*',
+            MUST_EXIST
+        );
+        $stored = $DB->get_record('interactivevideo_log', ['id' => $log->id], '*', MUST_EXIST);
+        $this->assertEquals($completion->id, (int) $stored->completionid, 'the caller chose which attempt the row belongs to');
+        // Control: the row really was written from the payload, so the test is not passing on an empty save.
+        $this->assertEquals('draft state', $stored->text1);
+    }
+
+    /**
+     * Replacing keeps matching on (user, interaction), which is what the resume paths read back.
+     *
+     * local_ivh5pupload and local_ivpdfviewer write their draft state before the interaction is
+     * completed and read back the single row this replace keeps overwriting. Adding the completion
+     * id to the key would separate the pre-completion draft from everything saved after it.
+     *
+     * @return void
+     */
+    public function test_save_log_replace_keeps_one_row_across_the_completion(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $item = $this->create_item($video, 10, 10);
+        $user = $this->getDataGenerator()->create_user();
+        $this->setUser($user);
+
+        $contextid = \context_module::instance($video->cmid)->id;
+        $save = function ($text) use ($user, $item, $video, $contextid) {
+            return \interactivevideo_util::save_log(
+                $user->id,
+                $item,
+                $video->id,
+                json_encode(['text1' => $text, 'char1' => 'pdfviewer']),
+                $contextid,
+                1
+            );
+        };
+
+        $first = $save('page 3');
+        $this->save_item($video, $user->id, $item, true, ['xp' => 10]);
+        $second = $save('page 9');
+
+        $this->assertEquals($first->id, $second->id, 'the resume row was not the one that got replaced');
+        $rows = $DB->get_records('interactivevideo_log', ['userid' => $user->id, 'annotationid' => $item]);
+        $this->assertCount(1, $rows, 'a second row appeared for the same user and interaction');
+        $this->assertEquals('page 9', reset($rows)->text1);
+    }
+
+    /**
+     * A log write that cannot serialise against the learner's saves does not go ahead anyway.
+     *
+     * @return void
+     */
+    public function test_save_log_refuses_without_the_lock(): void {
+        global $CFG, $DB;
+
+        $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $item = $this->create_item($video, 10, 10);
+        $user = $this->getDataGenerator()->create_user();
+        $this->setUser($user);
+
+        // Create the completion first: the resolution step takes the lock too, and this test is
+        // about the write, not about that.
+        \interactivevideo_util::get_or_create_completion($video->id, $user->id);
+
+        require_once(__DIR__ . '/fixtures/unavailable_lock_factory.php');
+        $CFG->lock_factory = '\\mod_interactivevideo\\tests\\fixtures\\unavailable_lock_factory';
+
+        try {
+            \interactivevideo_util::save_log(
+                $user->id,
+                $item,
+                $video->id,
+                json_encode(['text1' => 'state']),
+                \context_module::instance($video->cmid)->id,
+                1
+            );
+            $this->fail('the log write went ahead without the lock');
+        } catch (\moodle_exception $e) {
+            $this->assertStringContainsString('locktimeout', $e->errorcode);
+        }
+
+        $this->assertFalse(
+            $DB->record_exists('interactivevideo_log', ['userid' => $user->id, 'annotationid' => $item]),
+            'a log row was written despite the refusal'
+        );
+    }
+
+    /**
+     * Erasing one learner leaves every other learner's data in place.
+     *
+     * The privacy paths drive the erasure per (instance, user), so a learner who has log rows but
+     * never completed anything is erased too — the shape a draft save leaves behind.
+     *
+     * @return void
+     */
+    public function test_privacy_erasure_is_confined_to_the_named_learner(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $item = $this->create_item($video, 10, 10);
+        $erased = $this->getDataGenerator()->create_user();
+        $kept = $this->getDataGenerator()->create_user();
+
+        $this->setUser($erased);
+        $this->save_item($video, $erased->id, $item, true, ['xp' => 10]);
+        $this->setUser($kept);
+        $this->save_item($video, $kept->id, $item, true, ['xp' => 10]);
+
+        // A third learner with a draft and no completion at all.
+        $draftonly = $this->getDataGenerator()->create_user();
+        $DB->insert_record('interactivevideo_log', (object) [
+            'userid' => $draftonly->id,
+            'cmid' => $video->id,
+            'annotationid' => $item,
+            'completionid' => 0,
+            'timecreated' => time(),
+            'timemodified' => time(),
+        ]);
+
+        \interactivevideo_util::delete_user_data_for_instance($video->id, $erased->id);
+        \interactivevideo_util::delete_user_data_for_instance($video->id, $draftonly->id);
+
+        $this->assertFalse($DB->record_exists('interactivevideo_completion', ['cmid' => $video->id, 'userid' => $erased->id]));
+        $this->assertFalse($DB->record_exists('interactivevideo_log', ['cmid' => $video->id, 'userid' => $erased->id]));
+        $this->assertFalse(
+            $DB->record_exists('interactivevideo_log', ['cmid' => $video->id, 'userid' => $draftonly->id]),
+            'a learner with logs but no completion record was left behind'
+        );
+        // Control: the erasure was scoped, not a table sweep.
+        $this->assertTrue($DB->record_exists('interactivevideo_completion', ['cmid' => $video->id, 'userid' => $kept->id]));
+        $this->assertTrue($DB->record_exists('interactivevideo_log', ['cmid' => $video->id, 'userid' => $kept->id]));
     }
 
     /**
