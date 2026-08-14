@@ -159,6 +159,7 @@ class bulk_upload_form extends \core_form\dynamic_form {
             $newannotation->annotationid = (int) $cm->instance;
             $newannotation->courseid = (int) $cm->course;
             $newannotation->id = $DB->insert_record('interactivevideo_items', $newannotation, true, true);
+            \interactivevideo_util::invalidate_items_cache($newannotation->annotationid);
 
             // Now move the file to the correct location.
             $files = $annotation->files;
@@ -215,6 +216,7 @@ class bulk_upload_form extends \core_form\dynamic_form {
                     if ($content) {
                         $newannotation->contentid = $content->get_id();
                         $DB->update_record('interactivevideo_items', $newannotation);
+                        \interactivevideo_util::invalidate_items_cache($newannotation->annotationid);
                     } else {
                         // Handle error.
                         throw new \moodle_exception('errorcreatingcontent', 'mod_interactivevideo');

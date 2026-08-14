@@ -409,8 +409,7 @@ function interactivevideo_delete_instance($id) {
 
     // Delete all the annotations and their items.
     $DB->delete_records('interactivevideo_items', ['annotationid' => $id]);
-    $cache = cache::make('mod_interactivevideo', 'iv_items_by_cmid');
-    $cache->delete($id);
+    interactivevideo_util::invalidate_items_cache($id);
 
     // Delete all the completion records.
     $completions = $DB->get_recordset('interactivevideo_completion', ['cmid' => $id], '', 'id, cmid, userid');
@@ -898,15 +897,7 @@ function interactivevideo_displayinline(cm_info $cm) {
     $contenttypes = get_config('mod_interactivevideo', 'enablecontenttypes');
     $enabledcontenttypes = explode(',', $contenttypes);
     $includeanalytics = in_array('local_ivanalytics', $enabledcontenttypes);
-    $cache = \cache::make('mod_interactivevideo', 'iv_items_by_cmid');
-    $items = $cache->get($cm->instance);
-    if (empty($items)) {
-        $items = $DB->get_records(
-            'interactivevideo_items',
-            ['annotationid' => $cm->instance]
-        );
-        $cache->set($cm->instance, $items);
-    }
+    $items = interactivevideo_util::get_cached_items($cm->instance);
 
     // What if $enabedcontenttypes changes?
     $items = array_filter($items, function ($item) use ($contenttypes) {

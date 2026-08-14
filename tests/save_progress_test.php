@@ -1269,6 +1269,66 @@ final class save_progress_test extends \advanced_testcase {
     }
 
     /**
+     * An activity with no interactions caches that fact instead of asking again every time.
+     *
+     * The readers used to treat an empty result as a miss, so a zero-interaction activity queried
+     * the table and rewrote the cache on every player load, every course page that shows it inline,
+     * and every completion recompute.
+     *
+     * @return void
+     */
+    public function test_an_empty_interaction_list_is_cached(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $cache = \cache::make('mod_interactivevideo', 'iv_items_by_cmid');
+
+        $this->assertEquals([], \interactivevideo_util::get_cached_items($video->id));
+        $this->assertNotFalse($cache->get($video->id), 'the empty result was not remembered');
+
+        /* Control: the cache really is what answers now. A row inserted behind its back is not seen
+           until something invalidates, which is also what the writers exist to do. */
+        $this->create_item($video, 10, 5);
+        $this->assertEquals([], \interactivevideo_util::get_cached_items($video->id));
+        \interactivevideo_util::invalidate_items_cache($video->id);
+        $this->assertCount(1, \interactivevideo_util::get_cached_items($video->id));
+    }
+
+    /**
+     * Editing an interaction invalidates the cached list rather than leaving it to the browser.
+     *
+     * Freshness used to depend on the editor's JavaScript firing a second, fire-and-forget request
+     * after each save. The cache has no expiry, so a lost call left the stale list serving learners
+     * and deciding activity completion indefinitely.
+     *
+     * @return void
+     */
+    public function test_editing_an_interaction_invalidates_the_cached_list(): void {
+        $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $item = $this->create_item($video, 10, 5, 'textannotation', 1, 'Before');
+        $user = $this->getDataGenerator()->create_user();
+        $this->setUser($user);
+
+        // Warm it, so the test is about invalidation rather than about a cold read.
+        $items = \interactivevideo_util::get_cached_items($video->id);
+        $this->assertEquals('Before', $items[$item]->title);
+
+        \interactivevideo_util::quick_edit_field(
+            $item,
+            'title',
+            'After',
+            \context_module::instance($video->cmid)->id
+        );
+
+        $items = \interactivevideo_util::get_cached_items($video->id);
+        $this->assertEquals('After', $items[$item]->title, 'the cached list survived an edit to the row');
+    }
+
+    /**
      * Provider metadata is answered from the shared cache instead of going out again.
      *
      * Around nine providers resolve their metadata server-side inside the player's load(), so this

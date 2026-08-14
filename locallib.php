@@ -123,12 +123,7 @@ class interactivevideo_util {
     public static function get_items($interactivevideo, $contextid, $hascompletion = false) {
         global $DB, $PAGE;
         $PAGE->set_context(context::instance_by_id($contextid));
-        $cache = cache::make('mod_interactivevideo', 'iv_items_by_cmid');
-        $items = $cache->get($interactivevideo);
-        if (!$items) {
-            $items = $DB->get_records('interactivevideo_items', ['annotationid' => $interactivevideo]);
-            $cache->set($interactivevideo, $items);
-        }
+        $items = self::get_cached_items($interactivevideo);
         if ($hascompletion) {
             $items = (array) $items;
             $items = array_filter($items, function ($item) {
@@ -174,6 +169,7 @@ class interactivevideo_util {
         }
         $record->title = $record->title . ' (' . get_string('copynoun', 'mod_interactivevideo') . ')';
         $record->id = $DB->insert_record('interactivevideo_items', $record);
+        self::invalidate_items_cache($record->annotationid);
         // Handle related files in item fileareas.
         require_once($CFG->libdir . '/filelib.php');
         $fs = get_file_storage();
@@ -210,6 +206,49 @@ class interactivevideo_util {
             'context' => $context,
             'trusttext' => true,
         ]);
+    }
+
+    /**
+     * Drop the cached interaction list of one activity.
+     *
+     * Every server-side write to interactivevideo_items has to call this. Freshness used to depend
+     * on the editor's JavaScript firing a second, fire-and-forget request after each save: no retry,
+     * no error handling, and a cache with no expiry behind it, so a lost call — a closed tab, a
+     * network blip, the very overload this work is about — left the stale list serving learners and
+     * deciding activity completion indefinitely.
+     *
+     * The content types are the reason this is public. Several of them write the items table from
+     * their own forms and web services without passing through base_form, so they cannot be covered
+     * from inside this plugin and have to be able to call it.
+     *
+     * @param int $interactivevideo The interactive video instance id (items.annotationid).
+     * @return void
+     */
+    public static function invalidate_items_cache($interactivevideo) {
+        \cache::make('mod_interactivevideo', 'iv_items_by_cmid')->delete($interactivevideo);
+    }
+
+    /**
+     * The interactions of one activity, from cache when it is warm.
+     *
+     * The miss is tested with an identity check rather than for emptiness. An activity whose
+     * interactions have all been deleted caches an empty array, and treating that as a miss meant
+     * querying and re-writing the cache on every request for it — on the player, on every course
+     * page that shows the activity inline, and on every completion recompute.
+     *
+     * @param int $interactivevideo The interactive video instance id.
+     * @return array The interaction rows, keyed by id.
+     */
+    public static function get_cached_items($interactivevideo) {
+        global $DB;
+
+        $cache = \cache::make('mod_interactivevideo', 'iv_items_by_cmid');
+        $items = $cache->get($interactivevideo);
+        if ($items === false) {
+            $items = $DB->get_records('interactivevideo_items', ['annotationid' => $interactivevideo]);
+            $cache->set($interactivevideo, $items);
+        }
+        return (array) $items;
     }
 
     /**
@@ -1357,6 +1396,7 @@ class interactivevideo_util {
         }
         $DB->set_field('interactivevideo_items', $field, $value, ['id' => $id]);
         $record = $DB->get_record('interactivevideo_items', ['id' => $id]);
+        self::invalidate_items_cache($record->annotationid);
         $record->formattedtitle = format_string($record->title);
         return $record;
     }
@@ -1778,6 +1818,7 @@ class interactivevideo_util {
             $annotation->formattedtitle = format_string($annotation->title);
             $copied[] = $annotation;
         }
+        self::invalidate_items_cache($tocm);
 
         if (count($idmap) > 1) {
             foreach ($idmap as $newid) {
@@ -2006,10 +2047,8 @@ class interactivevideo_util {
      */
     public static function update_ivitems_cache($cmid) {
         global $DB;
-        $items = $DB->get_records('interactivevideo_items', ['annotationid' => $cmid]);
-        $cache = cache::make('mod_interactivevideo', 'iv_items_by_cmid');
-        $cache->set($cmid, $items);
-        return $items;
+        self::invalidate_items_cache($cmid);
+        return self::get_cached_items($cmid);
     }
 
     /**

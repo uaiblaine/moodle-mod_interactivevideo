@@ -51,7 +51,7 @@ class add_skip extends external_api {
      * @return array
      */
     public static function execute($skipdata, $contextid) {
-        global $DB;
+        global $DB, $CFG;
         // Parameter validation.
         $params = self::validate_parameters(self::execute_parameters(), [
             'skipdata' => $skipdata,
@@ -77,6 +77,9 @@ class add_skip extends external_api {
         $data['timecreated'] = time();
         $data['timemodified'] = time();
         $data['id'] = $DB->insert_record('interactivevideo_items', (object)$data);
+        // The interactivevideo_util class lives in locallib.php and is not autoloaded.
+        require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
+        \interactivevideo_util::invalidate_items_cache($data['annotationid']);
         return [
             'data' => json_encode($data),
         ];

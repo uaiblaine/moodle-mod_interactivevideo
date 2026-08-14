@@ -189,7 +189,7 @@ class main extends \ivplugin_richtext\main {
      * @return mixed
      */
     public function copy($fromcourse, $tocourse, $fromcm, $tocm, $annotation, $oldcontextid) {
-        global $DB;
+        global $DB, $CFG;
         $newcoursecontext = \context_course::instance($tocourse);
         $annotation = parent::copy($fromcourse, $tocourse, $fromcm, $tocm, $annotation, $oldcontextid);
         if ($fromcourse == $tocourse) {
@@ -227,6 +227,9 @@ class main extends \ivplugin_richtext\main {
 
                     // Update the annotation with the new contentid.
                     $DB->update_record('interactivevideo_items', $annotation);
+                    // The interactivevideo_util class lives in locallib.php and is not autoloaded.
+                    require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
+                    \interactivevideo_util::invalidate_items_cache($annotation->annotationid);
 
                     // Change the context of the content.
                     $content->set_contextid($newcoursecontext->id);
