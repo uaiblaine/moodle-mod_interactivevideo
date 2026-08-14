@@ -213,6 +213,15 @@ class completion_reconciler {
                     \interactivevideo_util::set_userprogress_cache($keep);
                 }
                 $summary['deduped'] += count($rows);
+            } catch (\Throwable $e) {
+                /* Roll back before the lock is released. A lock whose release is itself a database
+                   write — the db_record factory — has that release undone by the rollback while the
+                   factory has already forgotten about it, so the key stays held until it expires.
+                   save_progress carries the same guard for the same reason. */
+                if (isset($transaction) && !$transaction->is_disposed()) {
+                    $transaction->rollback($e);
+                }
+                throw $e;
             } finally {
                 if ($lock) {
                     $lock->release();
@@ -284,10 +293,21 @@ class completion_reconciler {
                     $details = [];
                 }
                 $detailids = [];
+                $liveddetailids = [];
                 foreach ($details as $entry) {
                     $decoded = json_decode($entry);
                     if (isset($decoded->id)) {
                         $detailids[(string) $decoded->id] = true;
+                        /* delete_completion_data() does not remove the detail when a teacher clears
+                           one interaction for a learner: it replaces it with {id, deleted: true} and
+                           takes the id out of completeditems. That tombstone is a record of the
+                           deletion, not of a completion, so it must not read as evidence — the
+                           learner reopening the interaction writes a resume-state log row, and the
+                           id would go straight back into completeditems with the percentage behind
+                           it, undoing the deletion the tombstone exists to remember. */
+                        if (empty($decoded->deleted)) {
+                            $liveddetailids[(string) $decoded->id] = true;
+                        }
                     }
                 }
 
@@ -306,10 +326,10 @@ class completion_reconciler {
                     if (!isset($completionitems[$logid])) {
                         continue;
                     }
-                    /* The completion detail is the evidence. Without one, this row may just as
+                    /* A live completion detail is the evidence. Without one, this row may just as
                        easily be the H5P resume state or the last PDF page, written while the
                        interaction was unfinished and carrying no sign of which it is. */
-                    if (!$promotefromlogs && !isset($detailids[$logid])) {
+                    if (!$promotefromlogs && !isset($liveddetailids[$logid])) {
                         continue;
                     }
                     if (!in_array($logid, $completedset, true)) {
@@ -436,6 +456,12 @@ class completion_reconciler {
                 }
                 $summary['changed']++;
                 $summary['addeditems'] += count($missing);
+            } catch (\Throwable $e) {
+                // Roll back before the release, for the reason given in the dedupe pass above.
+                if (isset($transaction) && !$transaction->is_disposed()) {
+                    $transaction->rollback($e);
+                }
+                throw $e;
             } finally {
                 if ($lock) {
                     $lock->release();

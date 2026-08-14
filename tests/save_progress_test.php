@@ -1094,45 +1094,130 @@ final class save_progress_test extends \advanced_testcase {
     }
 
     /**
-     * A log write that cannot serialise against the learner's saves does not go ahead anyway.
+     * Without the lock, a draft log write updates an existing row but never inserts a competing one.
+     *
+     * Inserting is the only operation here that can mint a duplicate, so it is the only one given
+     * up. Throwing instead would be worse than useless: the caller resolves whatever comes back
+     * without inspecting it, so the learner would lose the draft and never be told.
      *
      * @return void
      */
-    public function test_save_log_refuses_without_the_lock(): void {
+    public function test_save_log_without_the_lock_updates_but_never_inserts(): void {
         global $CFG, $DB;
 
         $this->resetAfterTest();
 
         $video = $this->create_video();
-        $item = $this->create_item($video, 10, 10);
+        $existing = $this->create_item($video, 10, 10);
+        $fresh = $this->create_item($video, 20, 10);
         $user = $this->getDataGenerator()->create_user();
         $this->setUser($user);
 
-        // Create the completion first: the resolution step takes the lock too, and this test is
-        // about the write, not about that.
-        \interactivevideo_util::get_or_create_completion($video->id, $user->id);
+        $contextid = \context_module::instance($video->cmid)->id;
+        $save = function ($item, $text) use ($user, $video, $contextid) {
+            return \interactivevideo_util::save_log(
+                $user->id,
+                $item,
+                $video->id,
+                json_encode(['text1' => $text]),
+                $contextid,
+                1
+            );
+        };
+        $save($existing, 'first');
 
         require_once(__DIR__ . '/fixtures/unavailable_lock_factory.php');
         $CFG->lock_factory = '\\mod_interactivevideo\\tests\\fixtures\\unavailable_lock_factory';
 
-        try {
-            \interactivevideo_util::save_log(
-                $user->id,
-                $item,
-                $video->id,
-                json_encode(['text1' => 'state']),
-                \context_module::instance($video->cmid)->id,
-                1
-            );
-            $this->fail('the log write went ahead without the lock');
-        } catch (\moodle_exception $e) {
-            $this->assertStringContainsString('locktimeout', $e->errorcode);
-        }
+        // Control: an existing row is still updated, so the degraded path is doing something.
+        $save($existing, 'second');
+        $rows = $DB->get_records('interactivevideo_log', ['userid' => $user->id, 'annotationid' => $existing]);
+        $this->assertCount(1, $rows);
+        $this->assertEquals('second', reset($rows)->text1, 'the degraded path stopped updating rows it can update safely');
 
+        // An interaction with no row yet gets none: the insert is what could duplicate.
+        $save($fresh, 'draft');
         $this->assertFalse(
-            $DB->record_exists('interactivevideo_log', ['userid' => $user->id, 'annotationid' => $item]),
-            'a log row was written despite the refusal'
+            $DB->record_exists('interactivevideo_log', ['userid' => $user->id, 'annotationid' => $fresh]),
+            'a row was inserted without the lock that serialises inserts'
         );
+    }
+
+    /**
+     * A contended first read serves an unsaved record rather than inserting one unserialised.
+     *
+     * @return void
+     */
+    public function test_get_progress_creates_nothing_when_the_lock_is_unavailable(): void {
+        global $CFG, $DB;
+
+        $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $this->create_item($video, 10, 10);
+        $user = $this->getDataGenerator()->create_user();
+        $this->setUser($user);
+
+        require_once(__DIR__ . '/fixtures/unavailable_lock_factory.php');
+        $CFG->lock_factory = '\\mod_interactivevideo\\tests\\fixtures\\unavailable_lock_factory';
+
+        $record = \interactivevideo_util::get_progress($video->id, $user->id);
+
+        // Control: the caller still gets a usable record, it simply has nothing to attach to.
+        $this->assertEquals($video->id, (int) $record->cmid);
+        $this->assertEquals($user->id, (int) $record->userid);
+        $this->assertFalse(property_exists($record, 'id') && !empty($record->id), 'a stored row was handed back');
+        $this->assertFalse(
+            $DB->record_exists('interactivevideo_completion', ['cmid' => $video->id, 'userid' => $user->id]),
+            'a completion row was inserted without the lock that serialises inserts'
+        );
+    }
+
+    /**
+     * A teacher's deletion of one interaction is not evidence that it was completed.
+     *
+     * delete_completion_data leaves a {id, deleted} tombstone in completiondetails rather than
+     * removing the entry. Reading that as a surviving detail would let the next log row put the id
+     * back into completeditems and undo the deletion.
+     *
+     * @return void
+     */
+    public function test_reconciler_does_not_promote_a_deleted_interaction(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $deleted = $this->create_item($video, 10, 5);
+        $kept = $this->create_item($video, 20, 5);
+        $user = $this->getDataGenerator()->create_user();
+        $this->setUser($user);
+
+        $this->save_item($video, $user->id, $deleted, true, ['xp' => 5]);
+        $this->save_item($video, $user->id, $kept, true, ['xp' => 5]);
+        $record = $this->get_completion($video, $user->id);
+
+        // The teacher clears one interaction, which tombstones its detail and drops it from the list.
+        \interactivevideo_util::delete_completion_data(
+            $record->id,
+            $deleted,
+            $user->id,
+            \context_module::instance($video->cmid)->id
+        );
+        // The learner reopens it and a content type saves draft state against it.
+        $DB->insert_record('interactivevideo_log', (object) [
+            'userid' => $user->id,
+            'cmid' => $video->id,
+            'annotationid' => $deleted,
+            'completionid' => $record->id,
+            'timecreated' => time(),
+            'timemodified' => time(),
+        ]);
+
+        \interactivevideo_util::reconcile_completion_from_log(0, false);
+
+        $after = $this->get_completion($video, $user->id);
+        $this->assertEquals([$kept], $this->completed_ids($after), 'a teacher-deleted interaction was marked complete again');
     }
 
     /**

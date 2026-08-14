@@ -42,6 +42,16 @@ class interactivevideo_util {
     public const COMPLETION_LOCK_TIMEOUT = 10;
 
     /**
+     * Seconds to wait for the completion lock before giving up on a draft log write.
+     *
+     * Shorter than the completion timeout on purpose. save_log carries per-user draft state — the
+     * H5P resume snapshot, the last page read — on the learner's hot path, where a long wait pins a
+     * worker for something that can be given up. Its degraded path writes nothing rather than
+     * risking a duplicate row, and the next save picks it up.
+     */
+    public const LOG_LOCK_TIMEOUT = 2;
+
+    /**
      * The database columns of interactivevideo_completion.
      *
      * Used to strip the transient properties callers attach to a completion record before it is
@@ -521,13 +531,31 @@ class interactivevideo_util {
         // writer is mid-flight, so we serve a direct read and deliberately leave the cache alone.
         $lock = self::get_completion_lock($interactivevideo, $userid);
         try {
-            /* Tell the create path what actually happened. Asserting the lock is held when the
-               acquisition above returned false sent a first-ever read straight into an unserialised
-               insert — the one path that mints the duplicate rows the lock exists to prevent, taken
-               precisely when contention says a second request is likely to be doing the same. */
-            $record = self::get_or_create_completion($interactivevideo, $userid, $lock !== false);
-            if ($lock && $record) {
-                self::set_userprogress_cache($record);
+            if ($lock) {
+                // We hold it, so the create path must not ask for it again: it may not be reentrant.
+                $record = self::get_or_create_completion($interactivevideo, $userid, true);
+                if ($record) {
+                    self::set_userprogress_cache($record);
+                }
+            } else {
+                /* Contended, which means a writer is mid-flight. Serve what is stored and create
+                   nothing: this is a read, and the two ways it could insist on a row are both worse
+                   than not having one. Inserting without the lock mints the duplicate rows the lock
+                   exists to prevent, precisely when a second request is likely to be inserting too;
+                   asking for the lock again inside get_or_create_completion queues for the key that
+                   just refused us, so a contended first read blocks for twice the timeout with a
+                   worker pinned throughout.
+
+                   A learner whose row does not exist yet gets a record with no id, which the player
+                   already copes with — update_watchedpoint returns early without one, and the first
+                   save_progress creates the row under the lock, properly. */
+                $record = $DB->get_record(
+                    'interactivevideo_completion',
+                    ['cmid' => $interactivevideo, 'userid' => $userid]
+                );
+                if (!$record) {
+                    $record = self::transient_completion($interactivevideo, $userid);
+                }
             }
         } finally {
             if ($lock) {
@@ -590,6 +618,24 @@ class interactivevideo_util {
      */
     protected static function create_completion($interactivevideo, $userid) {
         global $DB;
+        $record = self::transient_completion($interactivevideo, $userid);
+        $record->id = $DB->insert_record('interactivevideo_completion', $record);
+        return $record;
+    }
+
+    /**
+     * An empty completion record that has not been stored.
+     *
+     * What a reader hands back when it found no row and may not create one — the contended branch of
+     * get_progress. It carries no id, which is how the player is told there is nothing to attach to:
+     * update_watchedpoint returns early without one, and the first save_progress creates the row
+     * under the lock.
+     *
+     * @param int $interactivevideo The interactive video instance id.
+     * @param int $userid The user id.
+     * @return stdClass The unsaved completion record.
+     */
+    protected static function transient_completion($interactivevideo, $userid) {
         $record = new stdClass();
         $record->cmid = $interactivevideo;
         $record->userid = $userid;
@@ -598,7 +644,6 @@ class interactivevideo_util {
         $record->completeditems = '[]';
         $record->completionpercentage = 0;
         $record->completiondetails = '[]';
-        $record->id = $DB->insert_record('interactivevideo_completion', $record);
         return $record;
     }
 
@@ -1336,29 +1381,42 @@ class interactivevideo_util {
         $record->timecreated = time();
         $record->timemodified = time();
 
-        /* Which attempt the row belongs to is decided here rather than accepted. The client sends
-           the completion id it was handed when the page loaded: zero when the page loaded before
-           the row existed, and stale once a teacher has deleted that progress or the reconciler has
-           merged duplicates. It is also what save_progress looks the row up by, so a wrong value
-           there makes it insert a second row beside this one. A guest has no completion record and
-           must not be given one. */
-        $record->completionid = 0;
-        if (!isguestuser($userid)) {
-            $record->completionid = (int) self::get_or_create_completion($cmid, $userid)->id;
-        }
-
         /* Serialise against save_progress, which writes a row for this same (user, interaction)
            under this lock, and against a second save_log from another tab. The read and the write
            below are not atomic and there is no unique index to fall back on — interactivevideo_log
            holds many rows per (user, interaction) by design, one per comment in local_ivreaction
            and one per viewing session in local_ivanalytics, so uniqueness cannot be asserted in the
-           schema. Acquire before the transaction-free block, and never inside it: the lock factory
-           may not be reentrant, and get_or_create_completion above takes the same key. */
-        $lock = self::get_completion_lock($cmid, $userid);
-        if (!$lock) {
-            throw new \moodle_exception('locktimeout', 'mod_interactivevideo');
-        }
+           schema.
+
+           The wait is short and failing to get the lock is not an error. This is the learner's hot
+           path — the H5P resume snapshot goes through it on every interaction close — and the only
+           caller resolves whatever comes back without inspecting it, so throwing here would be a
+           draft silently lost after pinning a worker for the full timeout. */
+        $lock = self::get_completion_lock($cmid, $userid, self::LOG_LOCK_TIMEOUT);
         try {
+            /* Which attempt the row belongs to is decided here rather than accepted. The client
+               sends the completion id it was handed when the page loaded: zero when the page loaded
+               before the row existed, and stale once a teacher has deleted that progress or the
+               reconciler has merged duplicates. It is also what save_progress looks the row up by,
+               so a wrong value there makes it insert a second row beside this one. Resolved inside
+               the lock, with lockheld set, because the lock factory may not be reentrant. A guest
+               has no completion record and must not be given one. */
+            $record->completionid = 0;
+            if (!isguestuser($userid)) {
+                if ($lock) {
+                    $record->completionid = (int) self::get_or_create_completion($cmid, $userid, true)->id;
+                } else {
+                    // Without the lock, read what is there rather than create a competing row.
+                    $existingcompletion = $DB->get_record(
+                        'interactivevideo_completion',
+                        ['cmid' => $cmid, 'userid' => $userid],
+                        'id'
+                    );
+                    $record->completionid = $existingcompletion ? (int) $existingcompletion->id : 0;
+                }
+            }
+
+            $existingrecord = false;
             if ($replace) {
                 /* The key stays (userid, annotationid). Adding completionid to it would separate a
                    draft written before the completion row existed from the save that follows it,
@@ -1368,17 +1426,21 @@ class interactivevideo_util {
                     'interactivevideo_log',
                     ['userid' => $userid, 'annotationid' => $annotationid]
                 );
-                if ($existingrecord) {
-                    $record->id = $existingrecord->id;
-                    $DB->update_record('interactivevideo_log', $record);
-                } else {
-                    $record->id = $DB->insert_record('interactivevideo_log', $record);
-                }
-            } else {
+            }
+            if ($existingrecord) {
+                $record->id = $existingrecord->id;
+                $DB->update_record('interactivevideo_log', $record);
+            } else if ($lock) {
                 $record->id = $DB->insert_record('interactivevideo_log', $record);
             }
+            /* Falling through means there is no row to update and no lock to insert under. Inserting
+               is the only operation here that can mint a duplicate, so it is the only one worth
+               giving up: whoever holds the lock is writing this same pair, and the next save picks
+               the row up. The record comes back without an id, which is what says so. */
         } finally {
-            $lock->release();
+            if ($lock) {
+                $lock->release();
+            }
         }
         $record->formattedtimecreated = userdate($record->timecreated, get_string('strftimedatetime'));
         $record->formattedtimemodified = userdate($record->timemodified, get_string('strftimedatetime'));
