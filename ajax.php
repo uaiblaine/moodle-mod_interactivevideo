@@ -85,17 +85,12 @@ switch ($action) {
             throw new moodle_exception('invalidcontext');
         }
         $url = required_param('url', PARAM_URL);
-        // Fetch through Moodle's wrapper so $CFG->curlsecurityblockedhosts and the allowed-port list
-        // apply. The previous file_get_contents/ignoresecurity pair let any authenticated user aim the
-        // server at internal addresses.
-        require_once($CFG->libdir . '/filelib.php');
-        $curl = new curl();
-        $curl->setHeader('Content-Type: application/json');
-        $response = $curl->get($url);
-        if ($curl->get_errno()) {
-            throw new moodle_exception('invalidurl', 'error');
-        }
-        echo $response;
+        /* Fetch through Moodle's wrapper so $CFG->curlsecurityblockedhosts and the allowed-port list
+           apply. The previous file_get_contents/ignoresecurity pair let any authenticated user aim
+           the server at internal addresses. The helper adds the cache that keeps a cohort opening
+           the same lecture from becoming that many requests to the provider, and the total timeout
+           the wrapper does not set. */
+        echo interactivevideo_util::fetch_remote_metadata($url);
         break;
     case 'update_videotime':
         $id = required_param('id', PARAM_INT);
