@@ -951,6 +951,66 @@ final class save_progress_test extends \advanced_testcase {
     }
 
     /**
+     * Deleting a learner's progress removes the record, its logs and the cached copy.
+     *
+     * @return void
+     */
+    public function test_delete_progress_removes_record_logs_and_cache(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $item = $this->create_item($video, 10, 10);
+        $user = $this->getDataGenerator()->create_user();
+        $this->setUser($user);
+
+        $record = $this->save_item($video, $user->id, $item, true, ['xp' => 10]);
+        $this->assertTrue($DB->record_exists('interactivevideo_log', ['completionid' => $record->id]));
+        $cache = \interactivevideo_util::get_userprogress_cache();
+        $this->assertNotFalse($cache->get("{$video->id}_{$user->id}"));
+
+        $contextid = \context_module::instance($video->cmid)->id;
+        \interactivevideo_util::delete_progress_by_id($contextid, $record->id, $video->courseid, $video->id);
+
+        $this->assertFalse($DB->record_exists('interactivevideo_completion', ['id' => $record->id]));
+        $this->assertFalse($DB->record_exists('interactivevideo_log', ['completionid' => $record->id]));
+        $this->assertFalse($cache->get("{$video->id}_{$user->id}"));
+    }
+
+    /**
+     * A delete that cannot serialise against the learner's saves does not go ahead anyway.
+     *
+     * @return void
+     */
+    public function test_delete_progress_refuses_without_the_lock(): void {
+        global $CFG, $DB;
+
+        $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $item = $this->create_item($video, 10, 10);
+        $user = $this->getDataGenerator()->create_user();
+        $this->setUser($user);
+
+        $record = $this->save_item($video, $user->id, $item, true, ['xp' => 10]);
+        $contextid = \context_module::instance($video->cmid)->id;
+
+        require_once(__DIR__ . '/fixtures/unavailable_lock_factory.php');
+        $CFG->lock_factory = '\\mod_interactivevideo\\tests\\fixtures\\unavailable_lock_factory';
+
+        try {
+            \interactivevideo_util::delete_progress_by_id($contextid, $record->id, $video->courseid, $video->id);
+            $this->fail('the delete went ahead without the lock');
+        } catch (\moodle_exception $e) {
+            $this->assertStringContainsString('locktimeout', $e->errorcode);
+        }
+
+        // The row is still there: refusing means refusing, not deleting and then complaining.
+        $this->assertTrue($DB->record_exists('interactivevideo_completion', ['id' => $record->id]));
+    }
+
+    /**
      * A log row on an interaction that grades nothing is not evidence of a completion.
      *
      * interactivevideo_log doubles as per-user storage for content types: local_ivreaction keeps one

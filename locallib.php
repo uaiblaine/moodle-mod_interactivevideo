@@ -521,7 +521,11 @@ class interactivevideo_util {
         // writer is mid-flight, so we serve a direct read and deliberately leave the cache alone.
         $lock = self::get_completion_lock($interactivevideo, $userid);
         try {
-            $record = self::get_or_create_completion($interactivevideo, $userid, true);
+            /* Tell the create path what actually happened. Asserting the lock is held when the
+               acquisition above returned false sent a first-ever read straight into an unserialised
+               insert — the one path that mints the duplicate rows the lock exists to prevent, taken
+               precisely when contention says a second request is likely to be doing the same. */
+            $record = self::get_or_create_completion($interactivevideo, $userid, $lock !== false);
             if ($lock && $record) {
                 self::set_userprogress_cache($record);
             }
@@ -1696,6 +1700,60 @@ class interactivevideo_util {
     }
 
     /**
+     * Delete one completion row, its logs and their files, holding that learner's completion lock.
+     *
+     * The delete and a save for the same learner have to exclude each other. A save that commits
+     * after the row is gone leaves an interactivevideo_log row referring to a completion that no
+     * longer exists, and the reconciler reads exactly that as evidence and recreates the record —
+     * the teacher's deletion silently undone, and, on the privacy path, personal data written back
+     * after the erasure that was supposed to remove it.
+     *
+     * The activity completion state is deliberately not touched here: it derives from committed
+     * state, is idempotent, and can take seconds on a large course, so it belongs outside the lock.
+     *
+     * @param int $contextid The module context id, for the log file areas.
+     * @param int $recordid The interactivevideo_completion id to delete.
+     * @return array The user ids whose logs were removed.
+     * @throws \moodle_exception When the learner's completion lock cannot be acquired.
+     */
+    protected static function delete_completion_row($contextid, $recordid) {
+        global $DB;
+        $rec = $DB->get_record('interactivevideo_completion', ['id' => $recordid], 'cmid, userid');
+        $lock = null;
+        if ($rec) {
+            $lock = self::get_completion_lock($rec->cmid, $rec->userid);
+            if (!$lock) {
+                throw new \moodle_exception('locktimeout', 'mod_interactivevideo');
+            }
+        }
+        try {
+            $DB->delete_records('interactivevideo_completion', ['id' => $recordid]);
+            // Invalidate only after the row is gone: a concurrent read landing between an early
+            // invalidation and the delete would re-cache the record we are removing.
+            if ($rec) {
+                self::invalidate_userprogress_cache($rec->cmid, $rec->userid);
+            }
+            // Delete logs.
+            $logs = $DB->get_records('interactivevideo_log', ['completionid' => $recordid], 'id', 'id, userid');
+            // Delete associated files.
+            if ($logs) {
+                $fs = get_file_storage();
+                foreach ($logs as $log) {
+                    foreach (['attachments', 'text1', 'text2', 'text3'] as $area) {
+                        $fs->delete_area_files($contextid, 'mod_interactivevideo', $area, $log->id);
+                    }
+                }
+                $DB->delete_records('interactivevideo_log', ['completionid' => $recordid]);
+            }
+            return array_values(array_unique(array_column($logs, 'userid')));
+        } finally {
+            if ($lock) {
+                $lock->release();
+            }
+        }
+    }
+
+    /**
      * Delete progress by ID.
      *
      * @param int $contextid The context ID.
@@ -1706,31 +1764,7 @@ class interactivevideo_util {
      */
     public static function delete_progress_by_id($contextid, $recordid, $courseid, $cmid) {
         global $DB, $CFG;
-        $rec = $DB->get_record('interactivevideo_completion', ['id' => $recordid], 'cmid, userid');
-        // Delete completion record.
-        $DB->delete_records('interactivevideo_completion', ['id' => $recordid]);
-        // Invalidate only after the row is gone: a concurrent read landing between an early
-        // invalidation and the delete would re-cache the record we are removing.
-        if ($rec) {
-            self::invalidate_userprogress_cache($rec->cmid, $rec->userid);
-        }
-        // Delete logs.
-        $logs = $DB->get_records('interactivevideo_log', ['completionid' => $recordid], 'id', 'id, userid');
-        // Delete associated files.
-        if ($logs) {
-            $fs = get_file_storage();
-            foreach ($logs as $log) {
-                $fs->delete_area_files($contextid, 'mod_interactivevideo', 'attachments', $log->id);
-                $fs->delete_area_files($contextid, 'mod_interactivevideo', 'text1', $log->id);
-                $fs->delete_area_files($contextid, 'mod_interactivevideo', 'text2', $log->id);
-                $fs->delete_area_files($contextid, 'mod_interactivevideo', 'text3', $log->id);
-            }
-            $DB->delete_records('interactivevideo_log', ['completionid' => $recordid]);
-        }
-
-        $userids = array_column($logs, 'userid');
-        $userids = array_unique($userids);
-        $userids = array_values($userids);
+        $userids = self::delete_completion_row($contextid, $recordid);
 
         // Update completion state.
         $cm = get_coursemodule_from_instance('interactivevideo', $cmid);
@@ -1757,27 +1791,17 @@ class interactivevideo_util {
      * @return string The result of the deletion.
      */
     public static function delete_progress_by_ids($contextid, $recordids, $courseid, $cmid) {
-        global $DB, $CFG;
-        $recs = $DB->get_records_list('interactivevideo_completion', 'id', $recordids, '', 'id, cmid, userid');
-        // Delete completion record.
-        $DB->delete_records_list('interactivevideo_completion', 'id', $recordids);
-        // Invalidate only after the rows are gone, so a concurrent read cannot re-cache them.
-        foreach ($recs as $rec) {
-            self::invalidate_userprogress_cache($rec->cmid, $rec->userid);
+        global $CFG;
+        /* One lock per learner rather than one for the batch: the lock is per (instance, user), and
+           holding a whole class's worth at once is neither possible nor desirable. A row whose
+           learner is mid-save stops the run with locktimeout rather than being deleted unserialised,
+           so the teacher retries; the rows already removed stay removed, which is what a batch
+           without a transaction does either way. */
+        $userids = [];
+        foreach ($recordids as $recordid) {
+            $userids = array_merge($userids, self::delete_completion_row($contextid, $recordid));
         }
-        // Delete logs.
-        $logs = $DB->get_records_list('interactivevideo_log', 'completionid', $recordids, 'id', 'id, userid');
-        // Delete associated files.
-        if ($logs) {
-            $fs = get_file_storage();
-            foreach ($logs as $log) {
-                $fs->delete_area_files($contextid, 'mod_interactivevideo', 'attachments', $log->id);
-                $fs->delete_area_files($contextid, 'mod_interactivevideo', 'text1', $log->id);
-                $fs->delete_area_files($contextid, 'mod_interactivevideo', 'text2', $log->id);
-                $fs->delete_area_files($contextid, 'mod_interactivevideo', 'text3', $log->id);
-            }
-            $DB->delete_records_list('interactivevideo_log', 'completionid', $recordids);
-        }
+        $userids = array_values(array_unique($userids));
 
         // Update completion state.
         $cm = get_coursemodule_from_instance('interactivevideo', $cmid);
@@ -1786,9 +1810,6 @@ class interactivevideo_util {
             $course = new stdClass();
             $course->id = $courseid;
             $completion = new completion_info($course);
-            $userids = array_column($logs, 'userid');
-            $userids = array_unique($userids);
-            $userids = array_values($userids);
             foreach ($userids as $userid) {
                 $completion->update_state($cm, null, $userid);
             }
