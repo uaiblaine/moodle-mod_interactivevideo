@@ -1327,22 +1327,58 @@ class interactivevideo_util {
     public static function save_log($userid, $annotationid, $cmid, $data, $contextid, $replace) {
         global $DB;
         $record = json_decode($data);
+        if (!is_object($record)) {
+            throw new \invalid_parameter_exception('log data must be an object');
+        }
         $record->userid = $userid;
         $record->annotationid = $annotationid;
         $record->cmid = $cmid;
         $record->timecreated = time();
         $record->timemodified = time();
-        if ($replace) {
-            $existingrecord = $DB->get_record('interactivevideo_log', ['userid' => $userid, 'annotationid' => $annotationid]);
-            if ($existingrecord) {
-                $record->id = $existingrecord->id;
-                $record->timemodified = time();
-                $DB->update_record('interactivevideo_log', $record);
+
+        /* Which attempt the row belongs to is decided here rather than accepted. The client sends
+           the completion id it was handed when the page loaded: zero when the page loaded before
+           the row existed, and stale once a teacher has deleted that progress or the reconciler has
+           merged duplicates. It is also what save_progress looks the row up by, so a wrong value
+           there makes it insert a second row beside this one. A guest has no completion record and
+           must not be given one. */
+        $record->completionid = 0;
+        if (!isguestuser($userid)) {
+            $record->completionid = (int) self::get_or_create_completion($cmid, $userid)->id;
+        }
+
+        /* Serialise against save_progress, which writes a row for this same (user, interaction)
+           under this lock, and against a second save_log from another tab. The read and the write
+           below are not atomic and there is no unique index to fall back on — interactivevideo_log
+           holds many rows per (user, interaction) by design, one per comment in local_ivreaction
+           and one per viewing session in local_ivanalytics, so uniqueness cannot be asserted in the
+           schema. Acquire before the transaction-free block, and never inside it: the lock factory
+           may not be reentrant, and get_or_create_completion above takes the same key. */
+        $lock = self::get_completion_lock($cmid, $userid);
+        if (!$lock) {
+            throw new \moodle_exception('locktimeout', 'mod_interactivevideo');
+        }
+        try {
+            if ($replace) {
+                /* The key stays (userid, annotationid). Adding completionid to it would separate a
+                   draft written before the completion row existed from the save that follows it,
+                   and the resume paths in local_ivh5pupload and local_ivpdfviewer read back the one
+                   row this replace exists to keep overwriting. */
+                $existingrecord = $DB->get_record(
+                    'interactivevideo_log',
+                    ['userid' => $userid, 'annotationid' => $annotationid]
+                );
+                if ($existingrecord) {
+                    $record->id = $existingrecord->id;
+                    $DB->update_record('interactivevideo_log', $record);
+                } else {
+                    $record->id = $DB->insert_record('interactivevideo_log', $record);
+                }
             } else {
                 $record->id = $DB->insert_record('interactivevideo_log', $record);
             }
-        } else {
-            $record->id = $DB->insert_record('interactivevideo_log', $record);
+        } finally {
+            $lock->release();
         }
         $record->formattedtimecreated = userdate($record->timecreated, get_string('strftimedatetime'));
         $record->formattedtimemodified = userdate($record->timemodified, get_string('strftimedatetime'));
@@ -1756,6 +1792,41 @@ class interactivevideo_util {
             if ($lock) {
                 $lock->release();
             }
+        }
+    }
+
+    /**
+     * Erase one learner's progress and logs in one activity, holding their completion lock.
+     *
+     * For the privacy paths, which erase a named user rather than a whole course. Everything is
+     * matched on (instance, user) rather than on the completion id, so a learner who has log rows
+     * but no completion record — a draft saved before their first answer — is erased as well.
+     *
+     * The lock closes the interleaving where a save is already in flight: without it that save
+     * commits its log row after the erasure and leaves personal data behind, which the reconciler
+     * can then read as evidence and rebuild a completion from. It cannot stop a save that *starts*
+     * afterwards from writing the learner's data again — nothing here can, short of making the
+     * activity unreachable — so the guarantee is "nothing in flight survives the erasure", not
+     * "no data can appear after it".
+     *
+     * @param int $interactivevideo The interactive video instance id (completion.cmid).
+     * @param int $userid The user whose data is being erased.
+     * @return void
+     * @throws \moodle_exception When the learner's completion lock cannot be acquired.
+     */
+    public static function delete_user_data_for_instance($interactivevideo, $userid) {
+        global $DB;
+        $lock = self::get_completion_lock($interactivevideo, $userid);
+        if (!$lock) {
+            throw new \moodle_exception('locktimeout', 'mod_interactivevideo');
+        }
+        try {
+            $DB->delete_records('interactivevideo_completion', ['cmid' => $interactivevideo, 'userid' => $userid]);
+            // After the delete, so a concurrent read cannot re-cache a row that is about to go.
+            self::invalidate_userprogress_cache($interactivevideo, $userid);
+            $DB->delete_records('interactivevideo_log', ['cmid' => $interactivevideo, 'userid' => $userid]);
+        } finally {
+            $lock->release();
         }
     }
 
