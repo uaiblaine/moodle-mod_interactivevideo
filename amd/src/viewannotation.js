@@ -341,6 +341,35 @@ define([
              * @returns {Promise}
              */
             const getAnnotations = () => {
+                /**
+                 * Read one of the payloads view.php embeds in the page.
+                 *
+                 * Absent on the surfaces the player runs on without that page having rendered it —
+                 * the mobile web view and the embedded iframes — where the ajax path below still
+                 * answers.
+                 *
+                 * @param {string} id - The element id holding the JSON.
+                 * @returns {*} The parsed payload, or null when it is not there.
+                 */
+                const inlinePayload = (id) => {
+                    const holder = document.getElementById(id);
+                    if (!holder || holder.textContent === '') {
+                        return null;
+                    }
+                    try {
+                        return JSON.parse(holder.textContent);
+                    } catch (e) {
+                        return null;
+                    }
+                };
+
+                const inlineitems = inlinePayload('ivinititems');
+                const inlineprogress = inlinePayload('ivinitprogress');
+                const inlinetypes = inlinePayload('ivinitcontenttypes');
+                if (inlineitems !== null && inlineprogress !== null && inlinetypes !== null) {
+                    return applyInitialData(inlineitems, inlineprogress, inlinetypes);
+                }
+
                 // Get all interaction items.
                 const annnoitems = $.ajax({
                     url: M.cfg.wwwroot + '/mod/interactivevideo/ajax.php',
@@ -388,15 +417,26 @@ define([
                     }
                 });
 
-                $.when(annnoitems, userprogress, getContentTypes).done(async function(annos, progress, ct) {
-                    annotations = JSON.parse(annos[0]);
+                return $.when(annnoitems, userprogress, getContentTypes).done(function(annos, progress, ct) {
+                    return applyInitialData(JSON.parse(annos[0]), JSON.parse(progress[0]), JSON.parse(ct[0]));
+                });
+
+                /**
+                 * Set the player up from the three payloads, however they arrived.
+                 *
+                 * @param {Array} items - The interactions of this activity.
+                 * @param {Object} progress - The current user's completion record.
+                 * @param {Array} types - The enabled content types.
+                 * @returns {Promise}
+                 */
+                async function applyInitialData(items, progress, types) {
+                    annotations = items;
                     if (player.live) { // Live video does not have end time.
                         annotations = annotations.filter(x => x.timestamp < 0);
                     }
-                    progress = JSON.parse(progress[0]);
                     uprogress = progress;
                     timeended = progress.timeended;
-                    contentTypes = JSON.parse(ct[0]);
+                    contentTypes = types;
                     completionid = progress.id;
                     let completiondetails = JSON.parse(progress.completiondetails || '[]');
                     if (typeof completiondetails == 'object') {
@@ -429,10 +469,8 @@ define([
                     $("#play").removeClass('d-none');
                     $("#spinner").remove();
                     $("#video-info").removeClass('d-none');
-                    return new Promise((resolve) => {
-                        resolve();
-                    });
-                });
+                    return true;
+                }
 
                 /**
                  * Filters annotations based on content types and a time range.
