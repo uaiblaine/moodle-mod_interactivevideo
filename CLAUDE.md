@@ -38,7 +38,7 @@ is silent: the row is inserted, `copy()` never runs, and every embedded file in 
 source context. Treat a lookup miss as an error to surface, not a branch to skip.
 
 **This plugin has dependants, and they inherit from it.** `mod_flexbook` declares
-`class util extends \interactivevideo_util` and overrides **18 of its methods**, and fourteen
+`class util extends \interactivevideo_util` and overrides **18 of its methods**, and all nineteen
 `local_iv*` content types extend `\mod_interactivevideo\form\base_form` or `\ivplugin_richtext\main`.
 So **changing the signature of any public method in `interactivevideo_util` is a fatal error in
 another plugin**, not a local one — PHP requires an override to accept everything the parent accepts,
@@ -46,8 +46,22 @@ so even adding an *optional* parameter breaks it, and the failure surfaces as
 `Declaration of ... must be compatible with ...` while the admin settings tree loads, which takes the
 whole site down rather than just this activity. Add a new method instead, as
 `save_defaults_for_course()` does, and delegate with `static::` so subclasses keep their behaviour.
-The dependants live at `~/dev/moodle-local_iv*` and `~/dev/moodle-mod_flexbook`; grep them before
-touching anything public, because none of them is in `plugins.conf` and CI will not tell you.
+The dependants live at `~/dev/moodle-local_iv*` and `~/dev/moodle-mod_flexbook`. They are mounted
+through `plugins.conf`, so a stack that starts is some evidence they still load — but this repo's own
+CI installs none of them, so grep them before touching anything public and do not expect a green
+matrix to have noticed.
+
+**The paid content types arrive as zips, and since 2026-08-14 each has a local git repository.**
+Eleven of them (`ivanalytics`, `ivaudiotrack`, `ivcourseactivity`, `ivform`, `ivplaylist`, `ivpoll`,
+`ivquestion`, `ivquiz`, `ivreaction`, `ivtranscript`, `ivvideotrack`) are delivered as archives
+rather than cloned, and a delivery used to replace the directory whole: on 2026-08-14 seven of them
+changed and the only evidence was an mtime, which is why they were re-audited from scratch rather
+than reviewed as a diff. Each now has a repository on `main` with no remote, whose first commit
+records the release it arrived as. **After a delivery, read
+`git -C ~/dev/moodle-local_<name> status` and review the diff before auditing anything** — and clear
+the working tree (keeping `.git`) before extracting, because unpacking over the directory leaves
+behind files the vendor removed. The free ones are clones of the author's public repos on `master`
+and already had history.
 
 **Not every key in the fragment `$arg` is a column.** The content types read `editmode` alongside the
 real columns, and `plugin`, neither of which is stored — `local_ivannotation`, `local_ivform` and
