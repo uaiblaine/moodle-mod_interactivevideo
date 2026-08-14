@@ -951,6 +951,78 @@ final class save_progress_test extends \advanced_testcase {
     }
 
     /**
+     * A log row on an interaction that grades nothing is not evidence of a completion.
+     *
+     * interactivevideo_log doubles as per-user storage for content types: local_ivreaction keeps one
+     * row per comment, on an interaction whose hascompletion is 0. Promoting those put a phantom
+     * item into completeditems for every learner who had ever commented.
+     *
+     * @return void
+     */
+    public function test_reconciler_ignores_logs_on_non_gradable_interactions(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $gradable = $this->create_item($video, 10, 5);
+        $social = $this->create_item($video, -1, 0, 'reaction', 0, 'Comments');
+        $user = $this->getDataGenerator()->create_user();
+
+        foreach ([$gradable, $social] as $annotationid) {
+            $DB->insert_record('interactivevideo_log', (object) [
+                'userid' => $user->id,
+                'cmid' => $video->id,
+                'annotationid' => $annotationid,
+                'completionid' => 0,
+                'timecreated' => time(),
+                'timemodified' => time(),
+            ]);
+        }
+
+        \interactivevideo_util::reconcile_completion_from_log(0, false);
+
+        $record = $this->get_completion($video, $user->id);
+        // Control: the gradable interaction is still repaired, so the run did happen.
+        $this->assertEquals([$gradable], $this->completed_ids($record), 'a non-gradable interaction was marked complete');
+    }
+
+    /**
+     * A learner whose only log rows grade nothing gets no completion record invented for them.
+     *
+     * @return void
+     */
+    public function test_reconciler_creates_nothing_from_non_gradable_logs_alone(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $this->create_item($video, 10, 5);
+        $social = $this->create_item($video, -1, 0, 'reaction', 0, 'Comments');
+        $user = $this->getDataGenerator()->create_user();
+
+        $DB->insert_record('interactivevideo_log', (object) [
+            'userid' => $user->id,
+            'cmid' => $video->id,
+            'annotationid' => $social,
+            'completionid' => 0,
+            'timecreated' => time(),
+            'timemodified' => time(),
+        ]);
+
+        $summary = \interactivevideo_util::reconcile_completion_from_log(0, false);
+
+        // Control: the pair was scanned, so the run reached it and chose to record nothing.
+        $this->assertEquals(1, $summary['scanned']);
+        $this->assertEquals(0, $summary['created']);
+        $this->assertFalse(
+            $DB->record_exists('interactivevideo_completion', ['cmid' => $video->id, 'userid' => $user->id]),
+            'a completion record was invented from rows that grade nothing'
+        );
+    }
+
+    /**
      * A locked writer leaves the columns written without the lock as it found them.
      *
      * update_watchedpoint and update_timeended set lastviewed and timeended without taking the
