@@ -35,6 +35,21 @@ $context = context::instance_by_id($contextid);
 require_sesskey();
 require_login();
 
+/* Moodle opens the session read-write and holds that lock for the whole request. The player issues
+   three of these calls at once when it starts, so they queue behind one another on this user's
+   session rather than running in parallel, each holding a PHP-FPM worker for the wait — and a slow
+   action, an outbound provider lookup or a wait for the completion lock, delays every later call
+   from the same player.
+
+   Only two actions reach a $SESSION write, and only on their guest and preview branches, which is
+   where the progress of a user who has no completion record is kept (locallib.php get_progress and
+   save_progress). get_progress closes the session itself once it knows which branch it is on.
+   save_progress keeps the lock throughout: it drives core activity completion, which raises events,
+   and an observer in another plugin may write to the session. */
+if (!in_array($action, ['get_progress', 'save_progress'], true)) {
+    \core\session\manager::write_close();
+}
+
 switch ($action) {
     case 'get_all_contenttypes':
         echo json_encode(interactivevideo_util::get_all_activitytypes(optional_param('fromview', 0, PARAM_INT)));
@@ -187,6 +202,13 @@ switch ($action) {
         // Preview is an authoring feature (see view.php); a learner asserting it would otherwise opt
         // out of having their progress recorded.
         $previewmode = $previewmode && has_capability('mod/interactivevideo:edit', $modulecontext);
+        /* The branch is settled now, so the session lock can go for the case that matters. A learner
+           with a completion record reads and writes only the database from here, and this is one of
+           the three calls the player makes at once — holding the lock across it is what makes the
+           other two wait. Guests and preview keep their progress in the session, so they keep it. */
+        if (!$previewmode && $userid != 1 && !isguestuser()) {
+            \core\session\manager::write_close();
+        }
         $progress = interactivevideo_util::get_progress($id, $userid, $previewmode);
         echo json_encode($progress);
         break;
