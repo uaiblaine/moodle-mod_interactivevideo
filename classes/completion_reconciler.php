@@ -287,6 +287,16 @@ class completion_reconciler {
                 $missing = [];
                 foreach ($loggedids as $logid) {
                     $logid = (string) $logid;
+                    /* interactivevideo_log is not only a completion journal. Content types store
+                       per-user state in it for interactions that grade nothing — local_ivreaction
+                       keeps one row per comment on an interaction whose hascompletion is 0 — and a
+                       row there says nothing about completion. Promoting one put a phantom item into
+                       completeditems for every learner who had ever commented. Nothing outside the
+                       activity's own gradable interactions can be completed, so nothing else is
+                       evidence of a completion. */
+                    if (!isset($completionitems[$logid])) {
+                        continue;
+                    }
                     if (!in_array($logid, $completedset, true)) {
                         $completedset[] = $logid;
                         $missing[] = $logid;
@@ -307,7 +317,12 @@ class completion_reconciler {
                     }
                 }
 
-                if (empty($missing) && !$createrecord) {
+                /* Nothing to record. The create path is included deliberately: once the rows above
+                   have been filtered down to the activity's own gradable interactions, a learner can
+                   reach here with log rows and no completion of any kind — someone who only ever
+                   commented — and inserting an empty completion row for them records nothing that
+                   get_or_create_completion would not make on demand. */
+                if (empty($missing)) {
                     continue;
                 }
 
