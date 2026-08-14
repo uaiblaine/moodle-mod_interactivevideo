@@ -894,11 +894,13 @@ class interactivevideo_util {
     /**
      * Reconcile interactivevideo_completion records against interactivevideo_log.
      *
-     * A surviving log row means the item is currently completed (mark-undone deletes the log
-     * row), so any annotation id present in the log for a user/instance must appear in the
-     * matching completion's completeditems. This rebuilds completeditems/completiondetails and
-     * recomputes completionpercentage for records that drifted (e.g. from a historic race where
-     * a stale client snapshot overwrote the completion). It is idempotent.
+     * The drift this repairs is one shape: the historic race in which a stale client snapshot
+     * overwrote completeditems while completiondetails, merged per item, kept its entry. The
+     * completion detail is therefore the evidence, and an id is put back into completeditems only
+     * when the record already carries its detail. It is idempotent.
+     *
+     * A log row on its own is not that evidence — content types keep unfinished per-user state
+     * there too — so crediting one is asked for explicitly through $promotefromlogs.
      *
      * @param int $cmidfilter Limit to a single interactive video instance (0 = all).
      * @param bool $dryrun When true, compute changes without writing them.
@@ -911,6 +913,8 @@ class interactivevideo_util {
      *             completion instant instead of leaving the reconcile run time. Uses the plugin's recorded
      *             timecompleted, else the latest counted item-completion time. Only the activity row is
      *             backdated; course-level aggregation and events still use the current time.
+     * @param bool $promotefromlogs When true, also treat a log row with no completion detail as a
+     *             completed interaction, inventing the detail and crediting the configured XP.
      * @return array Summary keys: scanned, changed, created, addeditems, deduped, stateupdated, backdated.
      */
     public static function reconcile_completion_from_log(
@@ -918,14 +922,16 @@ class interactivevideo_util {
         $dryrun = false,
         ?callable $report = null,
         $updatecompletionstate = false,
-        $backdatecompletion = false
+        $backdatecompletion = false,
+        $promotefromlogs = false
     ) {
         return \mod_interactivevideo\completion_reconciler::run(
             $cmidfilter,
             $dryrun,
             $report,
             $updatecompletionstate,
-            $backdatecompletion
+            $backdatecompletion,
+            $promotefromlogs
         );
     }
 
