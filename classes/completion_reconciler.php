@@ -188,7 +188,13 @@ class completion_reconciler {
                     $keep->completionpercentage = $maxpct;
                     $keep->xp = $maxxp;
                     $keep->timecompleted = $tcompleted;
-                    $DB->update_record('interactivevideo_completion', $keep);
+                    \interactivevideo_util::write_owned_completion_fields($keep, [
+                        'completeditems',
+                        'completiondetails',
+                        'completionpercentage',
+                        'xp',
+                        'timecompleted',
+                    ]);
                     foreach ($rows as $extra) {
                         $DB->set_field('interactivevideo_log', 'completionid', $keep->id, ['completionid' => $extra->id]);
                         $DB->delete_records('interactivevideo_completion', ['id' => $extra->id]);
@@ -338,7 +344,12 @@ class completion_reconciler {
                     if ($createrecord) {
                         $record->id = $DB->insert_record('interactivevideo_completion', $record);
                     } else {
-                        $DB->update_record('interactivevideo_completion', $record);
+                        \interactivevideo_util::write_owned_completion_fields($record, [
+                            'completeditems',
+                            'completiondetails',
+                            'completionpercentage',
+                            'xp',
+                        ]);
                     }
                     $DB->execute(
                         'UPDATE {interactivevideo_log}

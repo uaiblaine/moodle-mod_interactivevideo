@@ -39,6 +39,7 @@ require_once($CFG->dirroot . '/course/lib.php');
  * @covers     \interactivevideo_util::calculate_completion_percentage
  * @covers     \interactivevideo_util::set_userprogress_cache
  * @covers     \interactivevideo_util::invalidate_userprogress_cache
+ * @covers     \interactivevideo_util::write_owned_completion_fields
  * @covers     \interactivevideo_util::reconcile_completion_from_log
  * @covers     \mod_interactivevideo\completion_reconciler
  */
@@ -947,5 +948,149 @@ final class save_progress_test extends \advanced_testcase {
 
         \interactivevideo_util::invalidate_userprogress_cache($video->id, $user->id);
         $this->assertFalse($cache->get($cachekey));
+    }
+
+    /**
+     * A locked writer leaves the columns written without the lock as it found them.
+     *
+     * update_watchedpoint and update_timeended set lastviewed and timeended without taking the
+     * completion lock, so a writer that holds the lock can still be handed a record read before
+     * those writes landed. Writing the record whole would put the old values back: the resume point
+     * regresses, and a timeended that has already satisfied watchtillend returns to zero, which
+     * revokes the activity completion it granted.
+     *
+     * @return void
+     */
+    public function test_locked_writer_leaves_the_unlocked_columns_alone(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $one = $this->create_item($video, 10, 10);
+        $two = $this->create_item($video, 20, 10);
+        $user = $this->getDataGenerator()->create_user();
+        $this->setUser($user);
+
+        $this->save_item($video, $user->id, $one, true, ['xp' => 10]);
+        $completion = $DB->get_record(
+            'interactivevideo_completion',
+            ['cmid' => $video->id, 'userid' => $user->id],
+            '*',
+            MUST_EXIST
+        );
+
+        // What the two unlocked endpoints do: one column each, no lock.
+        $DB->set_field('interactivevideo_completion', 'lastviewed', 120, ['id' => $completion->id]);
+        $DB->set_field('interactivevideo_completion', 'timeended', 1700000000, ['id' => $completion->id]);
+
+        /* The record a concurrent locked writer would be holding: read before those two writes, so
+           it still carries the values they replaced. */
+        $completion->lastviewed = 0;
+        $completion->timeended = 0;
+        $completion->completeditems = json_encode([(string) $one, (string) $two]);
+
+        \interactivevideo_util::write_owned_completion_fields($completion, ['completeditems']);
+
+        $stored = $DB->get_record('interactivevideo_completion', ['id' => $completion->id], '*', MUST_EXIST);
+        $this->assertEquals(120, (int) $stored->lastviewed, 'the watched point was written back to a stale value');
+        $this->assertEquals(1700000000, (int) $stored->timeended, 'timeended was written back to a stale value');
+        // Control: without this the test would pass on a writer that never wrote anything at all.
+        $this->assertEquals(
+            [$one, $two],
+            array_map('intval', (array) json_decode($stored->completeditems)),
+            'the column the writer owns was not written'
+        );
+    }
+
+    /**
+     * Claiming a column whose writers do not take the lock is a programming error, not a silent write.
+     *
+     * @return void
+     */
+    public function test_locked_writer_may_not_claim_an_unlocked_column(): void {
+        $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $item = $this->create_item($video, 10, 10);
+        $user = $this->getDataGenerator()->create_user();
+        $this->setUser($user);
+
+        $record = $this->save_item($video, $user->id, $item, true, ['xp' => 10]);
+
+        $this->expectException(\coding_exception::class);
+        \interactivevideo_util::write_owned_completion_fields($record, ['completeditems', 'lastviewed']);
+    }
+
+    /**
+     * The cache takes the unlocked columns from the row, not from the record it was handed.
+     *
+     * The writers of those columns invalidate the entry after writing. Publishing the values a
+     * locked writer read before that would undo the invalidation and serve the superseded resume
+     * point for the rest of the hour the entry lives.
+     *
+     * @return void
+     */
+    public function test_cache_takes_the_unlocked_columns_from_the_row(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $item = $this->create_item($video, 10, 10);
+        $user = $this->getDataGenerator()->create_user();
+        $this->setUser($user);
+
+        $record = $this->save_item($video, $user->id, $item, true, ['xp' => 10]);
+
+        // What update_watchedpoint does: write the column, then drop the cached entry.
+        $DB->set_field('interactivevideo_completion', 'lastviewed', 99, ['id' => $record->id]);
+        \interactivevideo_util::invalidate_userprogress_cache($video->id, $user->id);
+
+        /* The record the concurrent locked writer still holds: its lastviewed predates that write,
+           and its xp is the value it computed and does own. */
+        $record->lastviewed = 0;
+        $record->xp = 7;
+        \interactivevideo_util::set_userprogress_cache($record);
+
+        $cached = \interactivevideo_util::get_userprogress_cache()->get("{$video->id}_{$user->id}");
+        $this->assertNotFalse($cached);
+        $this->assertEquals(99, (int) $cached->lastviewed, 'the cache republished a superseded watched point');
+        // Control: the columns the writer does own still come from the record it was handed.
+        $this->assertEquals(7, (int) $cached->xp, 'the record the caller passed was not the source for its own columns');
+    }
+
+    /**
+     * A row that has been deleted is not republished into the cache.
+     *
+     * The deleting request and a save for the same learner do not exclude each other, so the saver
+     * can reach its cache write after the row is gone. Storing the record it holds would serve a
+     * ghost of the deleted progress until the entry expires.
+     *
+     * @return void
+     */
+    public function test_deleted_row_is_not_republished_into_the_cache(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $item = $this->create_item($video, 10, 10);
+        $user = $this->getDataGenerator()->create_user();
+        $this->setUser($user);
+
+        $record = $this->save_item($video, $user->id, $item, true, ['xp' => 10]);
+        $cache = \interactivevideo_util::get_userprogress_cache();
+        $cachekey = "{$video->id}_{$user->id}";
+
+        // Control: the same call populates the cache while the row is there.
+        \interactivevideo_util::invalidate_userprogress_cache($video->id, $user->id);
+        \interactivevideo_util::set_userprogress_cache($record);
+        $this->assertNotFalse($cache->get($cachekey), 'the record was not cached while its row existed');
+
+        $DB->delete_records('interactivevideo_completion', ['id' => $record->id]);
+        \interactivevideo_util::set_userprogress_cache($record);
+
+        $this->assertFalse($cache->get($cachekey), 'a deleted completion was served from the cache');
     }
 }

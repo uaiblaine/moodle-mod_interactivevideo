@@ -62,6 +62,25 @@ class interactivevideo_util {
     ];
 
     /**
+     * The completion columns that are written without the completion lock.
+     *
+     * update_watchedpoint and update_timeended set these two, one column each, and deliberately do
+     * not take the lock: they fire on every pause and at the end of every video, so locking them
+     * would put a serialisation point on the most frequent request the plugin makes.
+     *
+     * That is only safe while every locked writer confines itself to the columns it computed. A
+     * writer that puts a whole record back also puts back the values these two columns held when it
+     * read the row, which undoes whatever landed in between — the learner's resume point regresses,
+     * and a timeended that has already satisfied the watchtillend rule can be reset to zero, which
+     * revokes the activity completion it granted. Pass the columns you own to
+     * write_owned_completion_fields() rather than the record.
+     */
+    public const COMPLETION_VOLATILE_COLUMNS = [
+        'lastviewed',
+        'timeended',
+    ];
+
+    /**
      * The only columns of interactivevideo_items that quick_edit_field may write.
      *
      * An allowlist rather than a list of forbidden columns, so that a column added by a later
@@ -205,21 +224,76 @@ class interactivevideo_util {
     }
 
     /**
+     * Write back only the completion columns the caller is responsible for.
+     *
+     * update_record() writes every property the object carries, so handing it a record that was read
+     * before the write reinstates every column as it stood at the read — including the two columns
+     * whose writers never take this lock. Naming the columns keeps a writer inside what it computed.
+     *
+     * @param stdClass $record The completion record, carrying at least id and the named columns.
+     * @param array $fields The columns this writer computed.
+     * @return void
+     * @throws \coding_exception When asked to write a column belonging to an unlocked writer.
+     */
+    public static function write_owned_completion_fields($record, array $fields) {
+        global $DB;
+        $update = new stdClass();
+        $update->id = $record->id;
+        foreach ($fields as $field) {
+            if (in_array($field, self::COMPLETION_VOLATILE_COLUMNS, true)) {
+                // Reaching here means a writer holding the lock believes it owns a column whose
+                // writers do not take the lock at all. One of the two has to change; silently
+                // writing the value would be the version of that decision nobody notices.
+                throw new \coding_exception(
+                    'interactivevideo_completion.' . $field . ' is written without the completion lock; '
+                        . 'write it directly, or move its writers under the lock first'
+                );
+            }
+            $update->$field = $record->$field;
+        }
+        $DB->update_record('interactivevideo_completion', $update);
+    }
+
+    /**
      * Store a completion record in the user progress cache.
      *
      * Only the database columns are cached. Callers routinely decorate the record with transient
      * properties (grade, gradeitem, overallcomplete) that must not be served to later readers, and
      * the cache definition declares simpledata, so the stored value has to stay a plain data holder.
      *
+     * The columns written without the lock are re-read from the row instead of being taken from the
+     * record. Every caller here holds the lock, which says nothing about those two: the value in hand
+     * can already be one the row no longer has, and publishing it would serve a stale resume point
+     * for the rest of the hour the entry lives — the invalidation the unlocked writer performed after
+     * its own write having been undone by this set. A row that has disappeared entirely, which a
+     * concurrent delete can do, must not be republished at all.
+     *
      * @param stdClass $record The completion record.
      * @return void
      */
     public static function set_userprogress_cache($record) {
+        global $DB;
         if (empty($record) || !isset($record->cmid) || !isset($record->userid)) {
             return;
         }
+        $volatile = null;
+        if (!empty($record->id)) {
+            $volatile = $DB->get_record(
+                'interactivevideo_completion',
+                ['id' => $record->id],
+                'id, ' . implode(', ', self::COMPLETION_VOLATILE_COLUMNS)
+            );
+            if (!$volatile) {
+                self::invalidate_userprogress_cache($record->cmid, $record->userid);
+                return;
+            }
+        }
         $cacheable = new stdClass();
         foreach (self::COMPLETION_COLUMNS as $column) {
+            if ($volatile && in_array($column, self::COMPLETION_VOLATILE_COLUMNS, true)) {
+                $cacheable->$column = $volatile->$column;
+                continue;
+            }
             if (property_exists($record, $column)) {
                 $cacheable->$column = $record->$column;
             }
@@ -699,7 +773,13 @@ class interactivevideo_util {
                 $record->timecompleted = 0;
             }
 
-            $DB->update_record('interactivevideo_completion', $record);
+            self::write_owned_completion_fields($record, [
+                'completeditems',
+                'completiondetails',
+                'xp',
+                'completionpercentage',
+                'timecompleted',
+            ]);
 
             // Add/delete details to interactivevideo_log table.
             if ($completion->hasDetails) { // We don't want to query the database if there is no details.
@@ -2049,7 +2129,7 @@ class interactivevideo_util {
                 return json_encode($decoded);
             }, $completiondetails);
             $completion->completiondetails = json_encode(array_values($completiondetails));
-            $DB->update_record('interactivevideo_completion', $completion);
+            self::write_owned_completion_fields($completion, ['completeditems', 'completiondetails']);
             self::set_userprogress_cache($completion);
 
             // Delete associated logs.
@@ -2201,7 +2281,7 @@ class interactivevideo_util {
             $earned = \mod_interactivevideo\report_helper::sum_earned_xp($decodeddetails, $completeditems);
             $record->xp = $earned;
 
-            $DB->update_record('interactivevideo_completion', $record);
+            self::write_owned_completion_fields($record, ['completiondetails', 'xp']);
             self::set_userprogress_cache($record);
 
             /* Emitted here rather than at the caller because the value being replaced is only known
