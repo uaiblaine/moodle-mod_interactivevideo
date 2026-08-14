@@ -1269,6 +1269,30 @@ final class save_progress_test extends \advanced_testcase {
     }
 
     /**
+     * Provider metadata is answered from the shared cache instead of going out again.
+     *
+     * Around nine providers resolve their metadata server-side inside the player's load(), so this
+     * runs once per learner per page view; uncached, a cohort opening the same lecture becomes that
+     * many identical requests to the provider within minutes.
+     *
+     * @return void
+     */
+    public function test_provider_metadata_is_served_from_the_cache(): void {
+        $this->resetAfterTest();
+
+        $url = 'https://example.com/oembed?url=https%3A%2F%2Fexample.com%2Fvideo';
+        $cache = \cache::make('mod_interactivevideo', 'oembed_by_url');
+        $cache->set(sha1($url), '{"title":"cached"}');
+
+        $this->assertEquals('{"title":"cached"}', \interactivevideo_util::fetch_remote_metadata($url));
+
+        /* Control: with nothing cached it does go out, and says so when that fails. Without this the
+           test would pass against a helper that had stopped fetching altogether. */
+        $this->expectException(\moodle_exception::class);
+        \interactivevideo_util::fetch_remote_metadata('http://localhost:1/nothing-listens-here');
+    }
+
+    /**
      * The drift the reconciler exists to repair: the detail survived, completeditems lost the id.
      *
      * That is the shape the historic race produced — the client's stale completeditems snapshot

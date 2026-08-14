@@ -47,6 +47,13 @@ $definitions = [
         'staticacceleration' => true,
         'ttl' => 3600,
     ],
+    'oembed_by_url' => [
+        'mode' => cache_store::MODE_APPLICATION,
+        'simplekeys' => true,
+        'simpledata' => true,
+        'staticacceleration' => true,
+        'ttl' => 3600,
+    ],
     'iv_activation' => [
         'mode' => cache_store::MODE_APPLICATION,
         'simplekeys' => true,

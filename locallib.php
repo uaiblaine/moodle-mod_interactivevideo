@@ -213,6 +213,47 @@ class interactivevideo_util {
     }
 
     /**
+     * Fetch a provider's metadata for a video URL, through one shared cache.
+     *
+     * Roughly nine providers resolve their oEmbed metadata server-side from inside the player's
+     * load(), so this runs once per learner per page view. Uncached, a lecture opened by a cohort
+     * becomes that many identical outbound requests to the provider within minutes — which they
+     * rate-limit, and rightly. The answer is public metadata about the video and identical for every
+     * viewer, so one entry serves all of them.
+     *
+     * The response is only stored when the fetch succeeded: a provider having a bad minute must not
+     * be remembered for an hour.
+     *
+     * @param string $url The provider URL to fetch, already validated as PARAM_URL by the caller.
+     * @return string The response body.
+     * @throws \moodle_exception When the fetch fails.
+     */
+    public static function fetch_remote_metadata($url) {
+        global $CFG;
+
+        $cache = \cache::make('mod_interactivevideo', 'oembed_by_url');
+        // Hashed because a URL carries characters a cache key may not, ':' among them.
+        $key = sha1($url);
+        $cached = $cache->get($key);
+        if ($cached !== false) {
+            return $cached;
+        }
+
+        /* Through the plugin's one outbound helper, which applies Moodle's SSRF guard and, unlike a
+           bare curl, a total timeout as well as a connect one — a provider that accepts the
+           connection and then stalls would otherwise hold this worker until the web server gives up,
+           since a blocked read does not count towards max_execution_time. */
+        require_once($CFG->dirroot . '/mod/interactivevideo/lib.php');
+        $response = interactivevideo_fetch_remote($url, ['Content-Type: application/json']);
+        if ($response === false) {
+            throw new \moodle_exception('invalidurl', 'error');
+        }
+
+        $cache->set($key, $response);
+        return $response;
+    }
+
+    /**
      * Get user progress MUC cache store instance.
      *
      * @return \cache
