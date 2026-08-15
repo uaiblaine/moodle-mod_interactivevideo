@@ -310,11 +310,12 @@ timer com fetch.
 
 ---
 
-## Estado da execução (2026-08-14)
+## Estado da execução (2026-08-15)
 
-**P0 completo**, mais um item que só apareceu durante a execução (P0-2b). **P1 pela metade.** Tudo na
-branch `claude/plugin-race-conditions-performance-84eb10`, 84 testes verdes no 5.1 e no 4.01, cada
-teste novo com controle e mutation-testado.
+**P0 e P1 completos**, mais um item que só apareceu durante a execução (P0-2b). **P2 pela metade** —
+só as notas de implantação. Tudo na branch `claude/plugin-race-conditions-performance-84eb10`,
+**89 testes verdes nas duas pontas do range suportado** (4.01/PHP 8.1 e 5.02, mais o 5.01 do padrão),
+cada teste novo com controle e mutation-testado.
 
 | Item | Estado | Commit |
 |---|---|---|
@@ -331,10 +332,14 @@ teste novo com controle e mutation-testado.
 | P1-2 payloads do init embutidos no `view.php` | feito | `e814857` |
 | P1-4 invalidação do cache de itens + leitura unificada | feito | `e983884` |
 | P1-4 consolidação de queries do save (17→14 medido) | feito | `f70560d` |
-| **P1-5 orçamentos de lock** | **pendente** | — |
-| **`update_videotime`: guard no cliente** | **pendente** | — |
-| **`displayinline`: `$sort` → `$fields`** | **pendente** | — |
-| **P2 (external functions, task do reconciler, notas de deploy)** | **pendente** | — |
+| P1-5 orçamentos de lock (save 3 s, leitura 1 s, cliente 30 s) | feito | `cafa923` |
+| `update_videotime`: guard no cliente + saída do `await` | feito | `d93372b` |
+| `update_videotime`: a segunda cópia do guard, no editor | feito | `c476245` |
+| `displayinline`: `$sort` → `$fields` | feito | `586d058` |
+| P2-3 notas de implantação em cluster | feito | abaixo |
+| **P2-1 external functions + `readonlysession` + batching** | **pendente** | — |
+| **P2-2 dedupe do reconciler como task agendada** | **pendente, pede decisão do mantenedor** | — |
+| **P2-4 fusão `save_progress`+`save_log`; feedback pré-formatado no fragment** | **pendente** | — |
 
 Fora do plano, decididos durante a execução e registrados nos commits: a erasure de atividade inteira
 e o reset de curso continuam em massa (um lock por aluno numa coorte é um lock por linha, e não fecha
@@ -343,10 +348,56 @@ a janela de um save que começa *depois*); a resolução duplicada do course mod
 (fatal no `mod_flexbook`) ou um memo estático que sobrevive entre testes, a segunda mexeria no caminho
 de gravação de nota por uma query.
 
+A revisão adversarial da rodada de P1 levantou 13 candidatos e confirmou **um**: o guard do
+`update_videotime` existe em **duas** cópias, e a primeira leva só corrigiu a do player. A do editor
+(`amd/src/editannotation.js`) é a mais cara por requisição — o autor tem a capability que pula o
+early-return do servidor, então a requisição gravava as duas colunas de volta sem mudança e chamava
+`course_modinfo::purge_course_module_cache()`, que zera o `cacherev` e faz o próximo render da página
+do curso reconstruir o cache de **todos** os módulos do curso. Corrigido em `c476245`. A lição é a
+mesma que a Parte 5 já registra sobre regras duplicadas: nada no pipeline compara as duas cópias.
+
+Fora do plano na rodada de P1, e também deliberado: em `viewannotation.js` a normalização logo abaixo
+do guard usa `>` onde o guard usa `>=`, então um `starttime` exatamente igual à duração é apontado
+como inválido e enviado sem correção. É herdado, não é alcançável por nenhuma janela que o formulário
+produza, e consertar pede um teste daquele caminho — que hoje não existe.
+
 Dois chips abertos: a lacuna de arquivos do privacy provider (apaga linhas, deixa os uploads no disco,
 e não os exporta) e o `mod_flexbook` — este último **já executado** numa sessão à parte, branch
 `security/authorisation-and-races`, 15 commits; os 65 testes dele passam contra esta branch, então as
 duas são compatíveis.
+
+### P2-3 — Notas de implantação em cluster
+
+Nenhum item aqui é defeito de código. São condições do ambiente sem as quais o trabalho acima não
+entrega o que promete, e as duas primeiras falham **em silêncio**, que é o motivo de estarem escritas.
+
+1. **Store MUC compartilhado é obrigatório**, não recomendado, para `userprogress`,
+   `iv_items_by_cmid` e `oembed_by_url` (Redis serve os três). Com cache por nó — APCu em application
+   mode, ou `cachedir` local — `get_progress` serve progresso de outro nó por até 1 h. O risco é
+   **só de leitura**: `save_progress` nunca lê o cache, relê o banco sob o lock, então nada
+   armazenado corrompe. O que o aluno vê é progresso que "volta" ao trocar de nó.
+2. **PgBouncer em transaction pooling quebra o completion lock sem avisar.** Advisory locks do
+   Postgres são de sessão; em transaction pooling cada statement pode sair por uma conexão diferente
+   e o lock deixa de significar qualquer coisa — sem erro, sem log, sem sintoma além de exatamente as
+   corridas que este trabalho fecha. O Moodle já exige session pooling para a conexão principal, mas
+   sites que moveram a sessão para Redis e puseram transaction pooling veem só os locks deste plugin
+   falharem. Session pooling, ou `$CFG->lock_factory` numa família que não dependa da conexão.
+3. **Confirmar `$CFG->lock_factory` do cluster — ainda em aberto.** O PR #3 registrou "lock factory do
+   banco", mas a autodetecção do core prefere `postgres_lock_factory`, e os perfis são bem diferentes:
+   o de Postgres faz poll de `pg_try_advisory_lock` na mesma conexão `$DB` (~4–8 queries/s por
+   waiter), o `db_record` faz 3 queries por aquisição e deixa **linha permanente em `lock_db` por par
+   (instância, usuário)** numa tabela do core que normalmente tem dezenas de linhas. Os orçamentos
+   escolhidos em `cafa923` são seguros nos dois, mas dimensionar a frente de locking precisa desta
+   resposta.
+4. **Os dois orçamentos de lock andam juntos e são um par.** `SAVE_LOCK_TIMEOUT` (servidor) tem de
+   ficar abaixo do `timeout` do `$.ajax` em `amd/src/type/base.js` (cliente). Mexer num sem o outro
+   reabre a colisão original; há teste que falha nos dois sentidos, inclusive quando o bundle não foi
+   reconstruído.
+5. **`$CFG->enable_read_only_sessions`** só é necessário para a metade estrutural do item 2.1 — o
+   `write_close()` que já está em `ca92f61` funciona em qualquer handler, sem opt-in.
+6. **O dedupe do reconciler continua sendo CLI** (`cli/reconcile_completion.php`): não há
+   `db/tasks.php`. Enquanto for assim, duplicatas de completion só somem quando alguém rodar o
+   comando — ver P2-2, que é a decisão pendente.
 
 ## Parte 3 — Plano priorizado
 
@@ -616,6 +667,14 @@ corrigir. Ordenado por severidade. `get_completion_lock`, `resolve_instance_cont
   `save_attempt_data` e `save_progress` em `Promise.all` (devem ser sequenciais — a sessão já os
   serializa, o paralelo só cria a corrida); resolver `completionid` server-side; `write_close` no
   `/local/ivquiz/ajax.php`.
+  **Novo (2026-08-15), achado ao implementar P1-5:** `completion-keepalive.js:127` chama
+  `postFormKeepalive` (`attempt-store.js:56-73`), que é `void fetch(url, {keepalive: true})` — posta
+  `save_progress` no `ajax.php` do mod na saída da página, **sem `.then`, sem tratamento de erro e sem
+  ler a resposta**. Um `locktimeout` ali é invisível: a string localizada nunca renderiza e o toggle
+  nunca é revertido. Isso já era verdade com o orçamento de 10 s — a falha sempre foi inobservável
+  nesse caminho, e o P1-5 não a piora materialmente (solta o worker mais cedo, o que sob contenção
+  drena a fila) — mas é o único caller de `save_progress` no ecossistema que não pode contar ao aluno
+  que o save falhou. Precisa de handler de resposta e retry, do lado do `ivquiz`.
 - `local_ivform`, `local_ivpoll`: insert de log incondicional sem dedup e sem lock (double-click/2
   abas duplicam); tomar o lock do mod e resolver `completionid` server-side; `.catch` no `await` do
   voto/submit e desabilitar o botão em voo.
