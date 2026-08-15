@@ -16,14 +16,11 @@
 
 namespace ivplugin_skipsegment\external;
 
-use external_function_parameters;
-use external_single_structure;
-use external_api;
-use external_value;
+use core_external\external_function_parameters;
+use core_external\external_single_structure;
+use core_external\external_api;
+use core_external\external_value;
 
-defined('MOODLE_INTERNAL') || die;
-
-require_once($CFG->libdir . '/externallib.php');
 /**
  * Class add_skip
  *
@@ -33,6 +30,38 @@ require_once($CFG->libdir . '/externallib.php');
  */
 class add_skip extends external_api {
     /**
+     * The interaction columns this endpoint lets its caller choose.
+     *
+     * Everything else is either written from the resolved course module or left to the column
+     * default. insert_record() accepts every real column of interactivevideo_items, so without a
+     * list the payload could set xp, completiontracking, contentid, char1-3 and text1-3 as well —
+     * on a row that decides another activity's grade and renders in its player.
+     *
+     * timestamp is where the skip starts and title is where it ends; the completion filter in
+     * custom_completion.php compares interactions against that pair, so both are numbers.
+     */
+    private const CALLER_COLUMNS = ['timestamp', 'title', 'intg1', 'intg2'];
+
+    /**
+     * The keys of the advanced settings blob, with the defaults base_form gives them.
+     *
+     * The column is a JSON string the editor reads back, so it is normalised here rather than
+     * stored as sent: the same ten keys the interaction form writes, each an integer.
+     */
+    private const ADVANCED_KEYS = [
+        'deletebeforecomplete' => 0,
+        'deleteaftercomplete' => 0,
+        'autolaunch' => 1,
+        'visiblebeforecompleted' => 1,
+        'visibleaftercompleted' => 1,
+        'clickablebeforecompleted' => 1,
+        'clickableaftercompleted' => 1,
+        'replaybehavior' => 1,
+        'advdismissible' => 1,
+        'advskippable' => 1,
+    ];
+
+    /**
      * Describes the parameters for ivplugin_skipsegment_add_skip
      *
      * @return external_function_parameters
@@ -40,14 +69,26 @@ class add_skip extends external_api {
     public static function execute_parameters(): external_function_parameters {
         return new external_function_parameters([
             'skipdata' => new external_value(PARAM_TEXT, 'The data of the skip segment'),
-            'contextid' => new external_value(PARAM_INT, 'The context id of the skip segment'),
+            'contextid' => new external_value(PARAM_INT, 'Deprecated and ignored; kept for callers that still send it'),
         ]);
     }
 
     /**
      * Implementation of web service ivplugin_skipsegment_add_skip
+     *
+     * The capability used to be checked against the contextid parameter and the row then inserted
+     * from the separate skipdata blob, which carries its own annotationid — the column that alone
+     * decides which activity owns an interaction. Any editing teacher could therefore name their own
+     * module as the context and plant a row, of any content type and with any completion tracking
+     * and xp, into any interactive video on the site.
+     *
+     * Authority here comes from the one value that names the object being written: the annotationid
+     * inside skipdata, which is the interactivevideo instance id rather than a course module id. The
+     * course module is resolved from it and every field that decides where the row lands, and what
+     * it is, is written from that resolution instead of from the payload.
+     *
      * @param string $skipdata The data of the skip segment
-     * @param int $contextid The context id of the skip segment
+     * @param int $contextid Ignored. Authorisation is derived from the interaction being written.
      * @return array
      */
     public static function execute($skipdata, $contextid) {
@@ -59,15 +100,44 @@ class add_skip extends external_api {
         ]);
 
         require_login();
-        $context = \context::instance_by_id($contextid);
+
+        // The interactivevideo_util class lives in locallib.php and is not autoloaded.
+        require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
+
+        $submitted = json_decode($params['skipdata'], true);
+        if (!is_array($submitted)) {
+            throw new \invalid_parameter_exception('skipdata must decode to an object');
+        }
+
+        [$cm, $context] = \interactivevideo_util::resolve_instance_context((int) ($submitted['annotationid'] ?? 0));
         self::validate_context($context);
         require_capability('mod/interactivevideo:edit', $context);
 
-        $data = json_decode($skipdata, true);
-        $courseid = $data['courseid'];
+        /* Written from the resolved course module, never from the payload. type is forced as well:
+           this is the skip segment endpoint, and a row claiming another content type would be
+           rendered by that type's handler in the victim's player. hascompletion goes with it —
+           skipsegment declares hascompletion false in get_property(), and a row that claims
+           otherwise joins the activity's completion denominator and moves every learner's grade. */
+        $data = [
+            'annotationid' => (int) $cm->instance,
+            'cmid' => (int) $cm->id,
+            'courseid' => (int) $cm->course,
+            'contextid' => (int) $context->id,
+            'type' => 'skipsegment',
+            'hascompletion' => 0,
+            'xp' => 0,
+        ];
+        foreach (self::CALLER_COLUMNS as $column) {
+            if (isset($submitted[$column])) {
+                $data[$column] = (float) $submitted[$column];
+            }
+        }
+        $data['advanced'] = self::normalise_advanced($submitted['advanced'] ?? null);
+
+        // Read against the resolved course, so a caller cannot pull another course's defaults.
         $defaults = $DB->get_record(
             'interactivevideo_defaults',
-            ['courseid' => $courseid, 'type' => 'skipsegment'],
+            ['courseid' => $data['courseid'], 'type' => 'skipsegment'],
             'advanced',
             IGNORE_MISSING
         );
@@ -77,12 +147,42 @@ class add_skip extends external_api {
         $data['timecreated'] = time();
         $data['timemodified'] = time();
         $data['id'] = $DB->insert_record('interactivevideo_items', (object)$data);
-        // The interactivevideo_util class lives in locallib.php and is not autoloaded.
-        require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
+
         \interactivevideo_util::invalidate_items_cache($data['annotationid']);
+
+        \mod_interactivevideo\event\interaction_created::create([
+            'objectid' => $data['id'],
+            'context' => $context,
+        ])->trigger();
+
         return [
             'data' => json_encode($data),
         ];
+    }
+
+    /**
+     * Rebuild the advanced settings blob from the keys the interaction form writes.
+     *
+     * The column is stored as JSON and read back by the editor, so a payload that put a nested
+     * structure, or a key the editor never writes, there would survive every round trip. Only the
+     * ten known keys are kept, each cast to an integer.
+     *
+     * @param mixed $advanced The advanced value as it arrived, expected to be a JSON string.
+     * @return string The normalised JSON.
+     */
+    private static function normalise_advanced($advanced): string {
+        $decoded = is_string($advanced) ? json_decode($advanced, true) : null;
+        if (!is_array($decoded)) {
+            $decoded = [];
+        }
+        $normalised = [];
+        foreach (self::ADVANCED_KEYS as $key => $default) {
+            /* Null is what the client sends for a checkbox it is leaving alone, and casting that to
+               an integer would turn every such box off. The default is what the form would have
+               used for a box nobody touched. */
+            $normalised[$key] = isset($decoded[$key]) ? (int) $decoded[$key] : $default;
+        }
+        return json_encode($normalised);
     }
 
     /**
