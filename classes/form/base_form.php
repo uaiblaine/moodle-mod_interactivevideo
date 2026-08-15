@@ -161,7 +161,7 @@ class base_form extends \core_form\dynamic_form {
      * @return \stdClass
      */
     public function process_dynamic_submission() {
-        global $DB;
+        global $DB, $CFG;
         // We're going to submit the data to database. If id is not 0, we're updating an existing record.
         $fromform = $this->get_data();
         $fromform = $this->pre_processing_data($fromform);
@@ -174,6 +174,12 @@ class base_form extends \core_form\dynamic_form {
             $fromform->timemodified = $fromform->timecreated;
             $fromform->id = $DB->insert_record('interactivevideo_items', $fromform);
         }
+        /* Every content type's edit form reaches this, including the ones that override
+           process_dynamic_submission and call parent. The ones that do neither invalidate for
+           themselves; the helper is public for them.
+           The interactivevideo_util class lives in locallib.php and is not autoloaded. */
+        require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
+        \interactivevideo_util::invalidate_items_cache($fromform->annotationid);
 
         return $fromform;
     }

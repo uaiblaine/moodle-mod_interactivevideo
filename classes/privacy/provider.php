@@ -285,6 +285,11 @@ class provider implements
                 JOIN {context} c ON c.instanceid = cm.id
                 WHERE c.id = :contextid";
         $completions = $DB->get_records_sql($sql, $params);
+        /* Erasing a whole activity stays a bulk delete, unlike the two user-scoped methods below.
+           Taking one lock per learner would mean a lock per row on a cohort-sized activity, and it
+           would buy less than it does there: this runs when the activity itself is being torn down,
+           and the interleaving a lock closes — a save already in flight — is the smaller half of the
+           problem, since a save that starts afterwards writes the data again either way. */
         if (!empty($completions)) {
             $DB->delete_records_list('interactivevideo_completion', 'id', array_keys($completions));
             // Invalidation must follow the delete: purging first leaves a window in which a concurrent
@@ -320,36 +325,38 @@ class provider implements
             return;
         }
 
-        $userids = $userlist->get_userids();
-        [$insql, $inparams] = $DB->get_in_or_equal($userids, SQL_PARAMS_NAMED);
-
-        $sql = "SELECT ivc.id, ivc.cmid, ivc.userid
-                FROM {interactivevideo_completion} ivc
-                JOIN {interactivevideo} iv ON iv.id = ivc.cmid
-                JOIN {course_modules} cm ON cm.instance = iv.id
-                JOIN {context} c ON c.instanceid = cm.id
-                WHERE ivc.userid $insql AND c.id = :contextid";
-        $params = array_merge($inparams, ['contextid' => $context->id]);
-        $completions = $DB->get_records_sql($sql, $params);
-        if (!empty($completions)) {
-            $DB->delete_records_list('interactivevideo_completion', 'id', array_keys($completions));
-            // Invalidation must follow the delete: purging first leaves a window in which a concurrent
-            // read repopulates the cache from rows that are about to disappear.
-            foreach ($completions as $completion) {
-                \interactivevideo_util::invalidate_userprogress_cache($completion->cmid, $completion->userid);
+        $instanceids = self::instance_ids_in_contexts([$context->id]);
+        foreach ($instanceids as $instanceid) {
+            foreach ($userlist->get_userids() as $userid) {
+                \interactivevideo_util::delete_user_data_for_instance($instanceid, $userid);
             }
         }
+    }
 
-        $sql = "SELECT ivl.id
-                FROM {interactivevideo_log} ivl
-                JOIN {interactivevideo} iv ON iv.id = ivl.cmid
-                JOIN {course_modules} cm ON cm.instance = iv.id
-                JOIN {context} c ON c.instanceid = cm.id
-                WHERE ivl.userid $insql AND c.id = :contextid";
-        $logids = $DB->get_fieldset_sql($sql, $params);
-        if (!empty($logids)) {
-            $DB->delete_records_list('interactivevideo_log', 'id', $logids);
+    /**
+     * The interactive video instance ids that live in the given module contexts.
+     *
+     * The erasure is driven per (instance, user) rather than by a join across both tables, so that a
+     * learner with log rows but no completion record is erased too.
+     *
+     * @param array $contextids Module context ids.
+     * @return array The interactivevideo instance ids.
+     */
+    protected static function instance_ids_in_contexts(array $contextids) {
+        global $DB;
+
+        if (empty($contextids)) {
+            return [];
         }
+        [$insql, $params] = $DB->get_in_or_equal($contextids, SQL_PARAMS_NAMED);
+        $sql = "SELECT DISTINCT iv.id
+                  FROM {interactivevideo} iv
+                  JOIN {course_modules} cm ON cm.instance = iv.id
+                  JOIN {modules} m ON m.id = cm.module AND m.name = 'interactivevideo'
+                  JOIN {context} c ON c.instanceid = cm.id AND c.contextlevel = :ctxlevel
+                 WHERE c.id $insql";
+        $params['ctxlevel'] = CONTEXT_MODULE;
+        return $DB->get_fieldset_sql($sql, $params);
     }
 
     /**
@@ -373,37 +380,8 @@ class provider implements
             return;
         }
         $userid = $contextlist->get_user()->id;
-        // Prepare SQL to gather all completed IDs.
-        [$insql, $inparams] = $DB->get_in_or_equal($contextids, SQL_PARAMS_NAMED);
-        // Delete completion data.
-        $sql = "SELECT ivc.id, ivc.cmid, ivc.userid
-                FROM {interactivevideo_completion} ivc
-                JOIN {interactivevideo} iv ON iv.id = ivc.cmid
-                JOIN {course_modules} cm ON cm.instance = iv.id
-                JOIN {context} c ON c.instanceid = cm.id
-                WHERE ivc.userid = :userid AND c.id $insql";
-        $params = array_merge($inparams, ['userid' => $userid]);
-        $completions = $DB->get_records_sql($sql, $params);
-        if (!empty($completions)) {
-            $DB->delete_records_list('interactivevideo_completion', 'id', array_keys($completions));
-            // Invalidation must follow the delete: purging first leaves a window in which a concurrent
-            // read repopulates the cache from rows that are about to disappear.
-            foreach ($completions as $completion) {
-                \interactivevideo_util::invalidate_userprogress_cache($completion->cmid, $completion->userid);
-            }
-        }
-
-        // Delete log data.
-        $sql = "SELECT ivl.id
-                FROM {interactivevideo_log} ivl
-                JOIN {interactivevideo} iv ON iv.id = ivl.cmid
-                JOIN {course_modules} cm ON cm.instance = iv.id
-                JOIN {context} c ON c.instanceid = cm.id
-                WHERE ivl.userid = :userid AND c.id $insql";
-        $params = array_merge($inparams, ['userid' => $userid]);
-        $logids = $DB->get_fieldset_sql($sql, $params);
-        if (!empty($logids)) {
-            $DB->delete_records_list('interactivevideo_log', 'id', $logids);
+        foreach (self::instance_ids_in_contexts($contextids) as $instanceid) {
+            \interactivevideo_util::delete_user_data_for_instance($instanceid, $userid);
         }
     }
 }

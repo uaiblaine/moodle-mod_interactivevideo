@@ -409,8 +409,7 @@ function interactivevideo_delete_instance($id) {
 
     // Delete all the annotations and their items.
     $DB->delete_records('interactivevideo_items', ['annotationid' => $id]);
-    $cache = cache::make('mod_interactivevideo', 'iv_items_by_cmid');
-    $cache->delete($id);
+    interactivevideo_util::invalidate_items_cache($id);
 
     // Delete all the completion records.
     $completions = $DB->get_recordset('interactivevideo_completion', ['cmid' => $id], '', 'id, cmid, userid');
@@ -737,6 +736,54 @@ function interactivevideo_cm_info_view(cm_info $cm) {
 }
 
 /**
+ * The learner's stored progress, as the inline activity card needs it.
+ *
+ * Its own function because the shape of this read is the point of it. The column list used to be
+ * passed as the third argument of get_records(), which is $sort and not $fields, so every render of
+ * a course page ordered the result by completeditems — a TEXT column — and then fetched every column
+ * of the row anyway, completiondetails included. That is the hottest page on the site, once per
+ * inline activity on it.
+ *
+ * Still get_records() rather than get_record(): there is no unique index on (cmid, userid), which is
+ * why the completion reconciler has a dedupe pass at all, and get_record() throws on a second row.
+ * Thrown from here it would take down the whole course page rather than one card. Ordering by id
+ * picks the same duplicate the reconciler keeps, so the card and the dedupe agree on which row is
+ * the learner's.
+ *
+ * Not interactivevideo_util::get_progress(), which is cache-first and looks like the better answer:
+ * on a cache miss it takes the completion lock and creates the row, so a course listing would mint a
+ * completion record for every enrolled student who merely loaded the page, and it never returns
+ * false, which is what tells the card it is showing an activity nobody has opened.
+ *
+ * @param int $interactivevideo The interactive video instance id, which is completion.cmid here.
+ * @param int $userid The learner.
+ * @param bool $withdetails Whether completiondetails is needed, which only the analytics card reads.
+ * @return stdClass|false The completion row, or false when the learner has none.
+ */
+function interactivevideo_card_progress($interactivevideo, $userid, $withdetails = false) {
+    global $DB;
+
+    $fields = 'id, xp, completeditems, completionpercentage';
+    if ($withdetails) {
+        $fields .= ', completiondetails';
+    }
+
+    $records = $DB->get_records(
+        'interactivevideo_completion',
+        [
+            'userid' => $userid,
+            'cmid' => $interactivevideo,
+        ],
+        'id ASC',
+        $fields,
+        0,
+        1
+    );
+
+    return reset($records);
+}
+
+/**
  * Displays the interactive video inline.
  *
  * @param cm_info $cm Course module information.
@@ -898,15 +945,7 @@ function interactivevideo_displayinline(cm_info $cm) {
     $contenttypes = get_config('mod_interactivevideo', 'enablecontenttypes');
     $enabledcontenttypes = explode(',', $contenttypes);
     $includeanalytics = in_array('local_ivanalytics', $enabledcontenttypes);
-    $cache = \cache::make('mod_interactivevideo', 'iv_items_by_cmid');
-    $items = $cache->get($cm->instance);
-    if (empty($items)) {
-        $items = $DB->get_records(
-            'interactivevideo_items',
-            ['annotationid' => $cm->instance]
-        );
-        $cache->set($cm->instance, $items);
-    }
+    $items = interactivevideo_util::get_cached_items($cm->instance);
 
     // What if $enabedcontenttypes changes?
     $items = array_filter($items, function ($item) use ($contenttypes) {
@@ -961,15 +1000,7 @@ function interactivevideo_displayinline(cm_info $cm) {
     });
 
     if (!isguestuser()) {
-        $usercompletion = $DB->get_records(
-            'interactivevideo_completion',
-            [
-                'userid' => $USER->id,
-                'cmid' => $cm->instance,
-            ],
-            'xp, completionpercentage, completeditems' . ($analytics ? ', completiondetails' : '')
-        );
-        $usercompletion = reset($usercompletion);
+        $usercompletion = interactivevideo_card_progress($cm->instance, $USER->id, (bool) $analytics);
     } else {
         require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
         $usercompletion = interactivevideo_util::get_progress($cm->instance, 1, false);

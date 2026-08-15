@@ -1210,7 +1210,13 @@ class Base {
                 url: `${M.cfg.wwwroot}/mod/interactivevideo/ajax.php`,
                 method: "POST",
                 dataType: "text",
-                timeout: 10000,
+                // Must stay well above interactivevideo_util::SAVE_LOCK_TIMEOUT, which is the longest
+                // the server will wait before answering. This used to be ten seconds, the same as the
+                // lock budget then was, so under contention the browser gave up at the exact moment
+                // the server was most likely to be committing: the learner was told the save failed
+                // when it had not, and answered again. Now the server always replies first, either
+                // with the save or with locktimeout, which the success handler below renders.
+                timeout: 30000,
                 data: progressData,
                 success: (res) => {
                     // The ajax.php endpoint declares AJAX_SCRIPT, so core_renderer_ajax::fatal_error returns

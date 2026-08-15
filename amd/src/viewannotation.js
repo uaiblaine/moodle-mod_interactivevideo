@@ -341,6 +341,35 @@ define([
              * @returns {Promise}
              */
             const getAnnotations = () => {
+                /**
+                 * Read one of the payloads view.php embeds in the page.
+                 *
+                 * Absent on the surfaces the player runs on without that page having rendered it —
+                 * the mobile web view and the embedded iframes — where the ajax path below still
+                 * answers.
+                 *
+                 * @param {string} id - The element id holding the JSON.
+                 * @returns {*} The parsed payload, or null when it is not there.
+                 */
+                const inlinePayload = (id) => {
+                    const holder = document.getElementById(id);
+                    if (!holder || holder.textContent === '') {
+                        return null;
+                    }
+                    try {
+                        return JSON.parse(holder.textContent);
+                    } catch (e) {
+                        return null;
+                    }
+                };
+
+                const inlineitems = inlinePayload('ivinititems');
+                const inlineprogress = inlinePayload('ivinitprogress');
+                const inlinetypes = inlinePayload('ivinitcontenttypes');
+                if (inlineitems !== null && inlineprogress !== null && inlinetypes !== null) {
+                    return applyInitialData(inlineitems, inlineprogress, inlinetypes);
+                }
+
                 // Get all interaction items.
                 const annnoitems = $.ajax({
                     url: M.cfg.wwwroot + '/mod/interactivevideo/ajax.php',
@@ -388,15 +417,26 @@ define([
                     }
                 });
 
-                $.when(annnoitems, userprogress, getContentTypes).done(async function(annos, progress, ct) {
-                    annotations = JSON.parse(annos[0]);
+                return $.when(annnoitems, userprogress, getContentTypes).done(function(annos, progress, ct) {
+                    return applyInitialData(JSON.parse(annos[0]), JSON.parse(progress[0]), JSON.parse(ct[0]));
+                });
+
+                /**
+                 * Set the player up from the three payloads, however they arrived.
+                 *
+                 * @param {Array} items - The interactions of this activity.
+                 * @param {Object} progress - The current user's completion record.
+                 * @param {Array} types - The enabled content types.
+                 * @returns {Promise}
+                 */
+                async function applyInitialData(items, progress, types) {
+                    annotations = items;
                     if (player.live) { // Live video does not have end time.
                         annotations = annotations.filter(x => x.timestamp < 0);
                     }
-                    progress = JSON.parse(progress[0]);
                     uprogress = progress;
                     timeended = progress.timeended;
-                    contentTypes = JSON.parse(ct[0]);
+                    contentTypes = types;
                     completionid = progress.id;
                     let completiondetails = JSON.parse(progress.completiondetails || '[]');
                     if (typeof completiondetails == 'object') {
@@ -429,10 +469,8 @@ define([
                     $("#play").removeClass('d-none');
                     $("#spinner").remove();
                     $("#video-info").removeClass('d-none');
-                    return new Promise((resolve) => {
-                        resolve();
-                    });
-                });
+                    return true;
+                }
 
                 /**
                  * Filters annotations based on content types and a time range.
@@ -738,16 +776,22 @@ define([
                 if (!Number.isFinite(duration) || duration <= 0) {
                     return {start, end};
                 }
-                let toUpdatetime = false;
-                if (!end || end == 0) {
-                    toUpdatetime = true;
-                }
-                if (!start || start >= duration || start < 0 || start >= duration) {
-                    toUpdatetime = true;
-                }
+                /* Only ask the server to store a window it does not already have. A start of zero is
+                   the default and is exactly what is already stored, so counting it as a change put
+                   a full Moodle bootstrap on every view of every activity nobody had trimmed — a
+                   request whose only outcome server-side is to read the row and write nothing. What
+                   is worth persisting is an end that was never resolved, which happens once per
+                   activity because providers do not always report a duration at creation time, and a
+                   start that cannot belong to this video. */
+                const toUpdatetime = !end || start < 0 || start >= duration;
                 start = start > duration ? 0 : start;
                 if (toUpdatetime) {
-                    await $.ajax({
+                    /* Deliberately not awaited. Everything below is computed here rather than read
+                       from the response, so waiting for the round trip only held the player back by
+                       it. Nothing later in the load depends on the row having been written either:
+                       the completion denominator treats an unresolved window as "not trimmed", so it
+                       is already right before this lands. */
+                    $.ajax({
                         url: M.cfg.wwwroot + '/mod/interactivevideo/ajax.php',
                         method: "POST",
                         dataType: "text",
