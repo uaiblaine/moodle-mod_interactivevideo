@@ -45,6 +45,7 @@ require_once($CFG->dirroot . '/course/lib.php');
  * @covers     \interactivevideo_util::delete_user_data_for_instance
  * @covers     \interactivevideo_util::reconcile_completion_from_log
  * @covers     \mod_interactivevideo\completion_reconciler
+ * @covers     \mod_interactivevideo\task\reconcile_completion
  */
 final class save_progress_test extends \advanced_testcase {
     /**
@@ -1844,5 +1845,73 @@ final class save_progress_test extends \advanced_testcase {
             $declared['amd/build/type/base.min.js'],
             'the bundle does not carry the timeout the source declares — rebuild the AMD'
         );
+    }
+
+    /**
+     * Unattended, the reconciler repairs what the evidence supports and promotes nothing.
+     *
+     * The repair had to be remembered: it existed only as a CLI script, so on a site where nobody
+     * ran it the duplicates and the lost ids simply accumulated — and duplicates are minted by
+     * exactly the lock contention this work is deployed into. Running it on a schedule is only safe
+     * because the argument that would credit a draft is one the task declines to pass.
+     *
+     * Both halves are asserted together on purpose. The item whose detail survived is the control:
+     * if the task did not run the reconciler at all, or ran it over nothing, that assertion fails,
+     * and without it "the draft was not promoted" would be satisfied by a task that does nothing.
+     *
+     * @return void
+     */
+    public function test_the_scheduled_task_repairs_evidence_and_promotes_no_draft(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $answered = $this->create_item($video, 10, 5);
+        $draft = $this->create_item($video, 20, 7);
+        $user = $this->getDataGenerator()->create_user();
+
+        // The drift: the detail for $answered survived, completeditems lost its id.
+        $completion = (object) [
+            'cmid' => $video->id,
+            'userid' => $user->id,
+            'timecreated' => time(),
+            'timecompleted' => 0,
+            'xp' => 0,
+            'completeditems' => json_encode([]),
+            'completionpercentage' => 0,
+            'completiondetails' => json_encode([
+                json_encode(['id' => $answered, 'hasDetails' => true, 'xp' => 5]),
+            ]),
+        ];
+        $completion->id = $DB->insert_record('interactivevideo_completion', $completion);
+
+        // One log row for each: the answered interaction, and a draft that never finished — the
+        // shape an H5P resume snapshot or a stored PDF page leaves behind.
+        foreach ([$answered, $draft] as $itemid) {
+            $DB->insert_record('interactivevideo_log', (object) [
+                'userid' => $user->id,
+                'cmid' => $video->id,
+                'annotationid' => $itemid,
+                'completionid' => $completion->id,
+                'timecreated' => time(),
+                'timemodified' => time(),
+            ]);
+        }
+
+        ob_start();
+        (new \mod_interactivevideo\task\reconcile_completion())->execute();
+        $output = ob_get_clean();
+
+        $record = $DB->get_record('interactivevideo_completion', ['id' => $completion->id], '*', MUST_EXIST);
+        $completed = $this->completed_ids($record);
+
+        // Control: the repair the evidence supports did happen, so the reconciler really ran.
+        $this->assertContains($answered, $completed, 'the task did not repair the item whose detail survived');
+        $this->assertEquals(5, (int) $record->xp);
+
+        // And the draft, which has a log row and nothing else, was left where it was.
+        $this->assertNotContains($draft, $completed, 'the task credited an interaction that was never answered');
+        $this->assertStringContainsString('mod_interactivevideo:', $output);
     }
 }
