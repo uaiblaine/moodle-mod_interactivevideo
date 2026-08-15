@@ -33,6 +33,7 @@ require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ * @covers     \mod_interactivevideo\form\base_form
  * @covers     \mod_interactivevideo\form\quicksettings_form
  * @covers     \mod_interactivevideo\form\reset_form
  * @covers     \mod_interactivevideo\form\bulk_upload_form
@@ -558,5 +559,265 @@ final class dynamic_form_context_test extends \advanced_testcase {
 
         $own = $DB->get_record('interactivevideo_settings', ['courseid' => $this->owncourse->id]);
         $this->assertSame('Written by the actor', $own->endscreentext);
+    }
+
+    /**
+     * Insert an interaction directly.
+     *
+     * @param \stdClass $video The activity it belongs to, as create_video() returned it.
+     * @return int The interaction id.
+     */
+    private function create_item(\stdClass $video): int {
+        global $DB;
+
+        return (int) $DB->insert_record('interactivevideo_items', (object) [
+            'timecreated' => time(),
+            'timemodified' => time(),
+            'courseid' => $video->courseid,
+            'cmid' => $video->cmid,
+            'annotationid' => $video->id,
+            'timestamp' => 10.0,
+            'title' => 'Interaction',
+            'content' => '',
+            'xp' => 0,
+            'displayoptions' => 'popup',
+            'type' => 'richtext',
+            'hascompletion' => 0,
+            'completiontracking' => 'none',
+            'advanced' => '{}',
+            'contextid' => \context_module::instance($video->cmid)->id,
+            'requiremintime' => 0,
+        ]);
+    }
+
+    /**
+     * base_form ignores the contextid it is sent, and authorises the activity it writes into.
+     *
+     * The control for the tests below: it points contextid at an activity the actor may not edit
+     * while naming their own, so it can only pass if that parameter stopped deciding anything.
+     *
+     * @return void
+     */
+    public function test_base_form_authorises_the_named_activity_not_the_named_context(): void {
+        $form = $this->build(\mod_interactivevideo\form\base_form::class, [
+            'contextid' => \context_module::instance($this->othervideo->cmid)->id,
+            'id' => 0,
+            'annotationid' => $this->ownvideo->id,
+            'cmid' => $this->othervideo->cmid,
+            'courseid' => $this->othercourse->id,
+        ]);
+
+        $this->assertSame(
+            \context_module::instance($this->ownvideo->cmid)->id,
+            $this->resolved_context($form)->id
+        );
+    }
+
+    /**
+     * base_form refuses to create an interaction in an activity the actor may not edit.
+     *
+     * The shape the finding was about: every value here except the annotationid points at the
+     * actor's own course, and the annotationid is what actually decides where the row lands.
+     *
+     * @return void
+     */
+    public function test_base_form_refuses_an_activity_the_actor_cannot_edit(): void {
+        $this->expectException(\required_capability_exception::class);
+        $this->build(\mod_interactivevideo\form\base_form::class, [
+            'contextid' => \context_module::instance($this->ownvideo->cmid)->id,
+            'id' => 0,
+            'annotationid' => $this->othervideo->id,
+            'cmid' => $this->ownvideo->cmid,
+            'courseid' => $this->owncourse->id,
+        ]);
+    }
+
+    /**
+     * Editing an interaction, the row decides where it lives, not the request.
+     *
+     * On the edit leg the posted annotationid is not consulted at all: an actor who may edit their
+     * own activity cannot retarget an existing interaction into another one by editing the hidden
+     * input, and cannot reach someone else's interaction by naming their own activity beside it.
+     *
+     * @return void
+     */
+    public function test_base_form_editing_takes_its_target_from_the_row(): void {
+        $ownitem = $this->create_item($this->ownvideo);
+
+        $form = $this->build(\mod_interactivevideo\form\base_form::class, [
+            'contextid' => \context_module::instance($this->othervideo->cmid)->id,
+            'id' => $ownitem,
+            'annotationid' => $this->othervideo->id,
+            'cmid' => $this->othervideo->cmid,
+            'courseid' => $this->othercourse->id,
+        ]);
+
+        $this->assertSame(
+            \context_module::instance($this->ownvideo->cmid)->id,
+            $this->resolved_context($form)->id
+        );
+
+        // And the other way round: the row is in the activity the actor may not edit.
+        $otheritem = $this->create_item($this->othervideo);
+        $this->expectException(\required_capability_exception::class);
+        $this->build(\mod_interactivevideo\form\base_form::class, [
+            'contextid' => \context_module::instance($this->ownvideo->cmid)->id,
+            'id' => $otheritem,
+            'annotationid' => $this->ownvideo->id,
+            'cmid' => $this->ownvideo->cmid,
+            'courseid' => $this->owncourse->id,
+        ]);
+    }
+
+    /**
+     * The capability asked for is the one the editor page already demands.
+     *
+     * :addinstance is a course-level capability about creating activities, and asking for it at a
+     * module context meant every module context on the site answered yes. The page that leads here
+     * gates on :edit, so requiring anything less was the form disagreeing with its own entry point.
+     *
+     * @return void
+     */
+    public function test_base_form_requires_edit_and_not_addinstance(): void {
+        $context = \context_module::instance($this->ownvideo->cmid);
+        $roleid = $this->getDataGenerator()->create_role();
+        role_assign($roleid, $GLOBALS['USER']->id, $context->id);
+
+        /* Granted the capability the form used to ask for, and refused the one it asks for now.
+           A form still checking :addinstance would build; this one must not. */
+        assign_capability('mod/interactivevideo:addinstance', CAP_ALLOW, $roleid, $context->id, true);
+        assign_capability('mod/interactivevideo:edit', CAP_PROHIBIT, $roleid, $context->id, true);
+        accesslib_clear_all_caches_for_unit_testing();
+
+        $this->assertTrue(has_capability('mod/interactivevideo:addinstance', $context));
+        $this->assertFalse(has_capability('mod/interactivevideo:edit', $context));
+
+        $this->expectException(\required_capability_exception::class);
+        $this->build(\mod_interactivevideo\form\base_form::class, [
+            'contextid' => $context->id,
+            'id' => 0,
+            'annotationid' => $this->ownvideo->id,
+            'cmid' => $this->ownvideo->cmid,
+            'courseid' => $this->owncourse->id,
+        ]);
+    }
+
+    /**
+     * The four fields that decide where a row lands come from the activity, on both legs.
+     *
+     * The display leg matters as much as the save: the content types prepare their draft file areas
+     * from the contextid this returns, so a display leg that kept the posted value while the save
+     * leg used the derived one would write a legitimate author's files into one context and look for
+     * them in another.
+     *
+     * @return void
+     */
+    public function test_base_form_derives_the_fields_that_decide_where_the_row_lands(): void {
+        $form = $this->build(\mod_interactivevideo\form\base_form::class, [
+            'contextid' => \context_module::instance($this->othervideo->cmid)->id,
+            'id' => 0,
+            'annotationid' => $this->ownvideo->id,
+            'cmid' => $this->othervideo->cmid,
+            'courseid' => $this->othercourse->id,
+            'type' => 'richtext',
+        ]);
+
+        $data = $form->set_data_default();
+
+        $this->assertSame((int) $this->ownvideo->id, (int) $data->annotationid, 'annotationid was not derived');
+        $this->assertSame((int) $this->ownvideo->cmid, (int) $data->cmid, 'cmid came from the request');
+        $this->assertSame((int) $this->owncourse->id, (int) $data->courseid, 'courseid came from the request');
+        $this->assertSame(
+            (int) \context_module::instance($this->ownvideo->cmid)->id,
+            (int) $data->contextid,
+            'contextid came from the request'
+        );
+
+        /* Control: the values that were posted really are different from the derived ones, so the
+           assertions above distinguish the two rather than agreeing by construction. */
+        $this->assertNotSame((int) $this->ownvideo->cmid, (int) $this->othervideo->cmid);
+        $this->assertNotSame((int) $this->owncourse->id, (int) $this->othercourse->id);
+
+        /* And again on the edit leg, which is the one that proves this. Creating an interaction runs
+           the course-defaults merge, and that merge writes a record over the data and so has to
+           re-derive afterwards — which means the create path is covered twice and would still pass
+           if the derivation at the top of this method were removed. Editing skips the merge, so
+           there the derivation at the top is the only thing standing between a posted cmid and the
+           file areas prepared from it. Mutation testing is what found that; the create case alone
+           was green against exactly that defect. */
+        $ownitem = $this->create_item($this->ownvideo);
+        $editform = $this->build(\mod_interactivevideo\form\base_form::class, [
+            'contextid' => \context_module::instance($this->othervideo->cmid)->id,
+            'id' => $ownitem,
+            'annotationid' => $this->othervideo->id,
+            'cmid' => $this->othervideo->cmid,
+            'courseid' => $this->othercourse->id,
+            'type' => 'richtext',
+        ]);
+
+        $editdata = $editform->set_data_default();
+
+        $this->assertSame((int) $this->ownvideo->id, (int) $editdata->annotationid, 'annotationid was not derived on edit');
+        $this->assertSame((int) $this->ownvideo->cmid, (int) $editdata->cmid, 'cmid came from the request on edit');
+        $this->assertSame((int) $this->owncourse->id, (int) $editdata->courseid, 'courseid came from the request on edit');
+        $this->assertSame(
+            (int) \context_module::instance($this->ownvideo->cmid)->id,
+            (int) $editdata->contextid,
+            'contextid came from the request on edit'
+        );
+    }
+
+    /**
+     * The submitted data carries the derived fields, whoever ends up writing it.
+     *
+     * This is the assertion that covers the content types the fix would otherwise have missed. Five
+     * of them — including richtext, this plugin's default — reimplement process_dynamic_submission()
+     * and never call parent, so forcing the fields there would have protected everything except the
+     * most common case. All five begin with get_data(), so that is where the forcing lives, and this
+     * is what proves it survives the route they take.
+     *
+     * @return void
+     */
+    public function test_base_form_submitted_data_carries_the_derived_fields(): void {
+        require_once(__DIR__ . '/fixtures/base_form_probe.php');
+
+        $submitted = [
+            'contextid' => \context_module::instance($this->othervideo->cmid)->id,
+            'id' => 0,
+            'annotationid' => $this->ownvideo->id,
+            'cmid' => $this->othervideo->cmid,
+            'courseid' => $this->othercourse->id,
+            'type' => 'richtext',
+            'timestamp' => 10.0,
+            'hascompletion' => 0,
+            'start' => '00:00:00.00',
+            'end' => '00:00:10.00',
+            'timestampassist' => '00:00:05.00',
+        ];
+
+        /* Two things are needed before get_data() returns anything, and neither is the data.
+           _process_submission() takes the ajax form data as the submission when it is present, and
+           discards the whole thing unless it carries the _qf__<formname> marker — so the marker has
+           to be in that array, not only in $_POST. mock_submit(), which is what core's own formslib
+           tests use, is what supplies the sesskey that the marker then makes it check. */
+        $class = \mod_interactivevideo\tests\fixtures\base_form_probe::class;
+        $submitted['_qf__' . str_replace('\\', '_', $class)] = 1;
+        $class::mock_submit($submitted);
+        $form = $this->build($class, $submitted);
+
+        $data = $form->get_data();
+
+        /* Control: the form really did submit and validate. Without this the four assertions below
+           would pass vacuously against a get_data() that had started returning null. */
+        $this->assertNotNull($data, 'the probe form did not submit, so nothing below was checked');
+
+        $this->assertSame((int) $this->ownvideo->id, (int) $data->annotationid, 'annotationid was not forced');
+        $this->assertSame((int) $this->ownvideo->cmid, (int) $data->cmid, 'cmid was not forced');
+        $this->assertSame((int) $this->owncourse->id, (int) $data->courseid, 'courseid was not forced');
+        $this->assertSame(
+            (int) \context_module::instance($this->ownvideo->cmid)->id,
+            (int) $data->contextid,
+            'contextid was not forced'
+        );
     }
 }
