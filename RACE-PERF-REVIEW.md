@@ -469,11 +469,22 @@ entrega o que promete, e as duas primeiras falham **em silêncio**, que é o mot
    5.2). Custo honesto: `can_use_readonly()` recusa a réplica se **qualquer** tabela citada estiver na
    lista, então as queries de relatório voltam ao primário junto com `interactivevideo_completion`.
 
-   **Correção no código, ainda pendente:** fixar as leituras decisivas no primário. `mark_tables_for_primary()`
-   existe **só na 5.2** — não há equivalente em 4.5/5.1 — então o caminho portátil é envolver a leitura
-   na transação que já existe, porque `can_use_readonly()` devolve false com transação aberta. Alvos:
-   `get_or_create_completion`, `save_log`, o par leitura+cache de `get_progress`, e o reconciler, que é
-   o pior caso por rodar minutos em cron, onde nenhum pin sobrevive.
+   **Correção no código, parcialmente feita em `171b406`.** `interactivevideo_util::read_from_primary()`
+   detecta o **método**, não a versão — `mark_tables_for_primary()` existe só na 5.2, vive no *driver*
+   (logo só aparece com o trait de réplica em uso) e detectar sobrevive a um backport. Sem ele, envolve
+   numa transação, porque `can_use_readonly()` devolve false com transação aberta; e só paga isso onde
+   há réplica configurada, já que a chamada da 5.2 se auto-anula sem réplica. As duas legs do CI
+   exercitam ramos diferentes do mesmo helper.
+
+   **Fixados:** as duas leituras de `get_or_create_completion` (fim das duplicatas mintadas sob o
+   lock, inclusive as que o reconciler causava por essa via), a releitura volátil de
+   `set_userprogress_cache` (fim do envenenamento do cache compartilhado) e o lookup de replace do
+   `save_log` (fim das linhas de retomada duplicadas).
+
+   **Ainda pendentes:** o conjunto de itens por trás do percentual (`get_completion_inputs` /
+   `get_cached_items`), a rederivação do `custom_completion` depois do `grade_update` — que passa do
+   pin de 1 s em curso grande — e o scan próprio do reconciler, que é o pior caso por rodar minutos em
+   cron. Por isso a task continua devendo ficar desabilitada num cluster com réplica.
 
    **Consequência imediata para a task de `2fa2e16`:** enquanto as tabelas não estiverem excluídas,
    **ela não deve ficar habilitada num cluster com réplica** — ela fabrica exatamente as duplicatas que

@@ -92,16 +92,22 @@ watch for is a site that moved sessions to Redis and then changed the pooler for
 
 Names go **without** the table prefix. The lock itself is safe — the PostgreSQL driver forces every
 `pg_*lock` statement to the primary, and core has a regression test for it — but the lock only
-serialises the writers; it cannot make the row they *read* current. A completion row read from a
-replica that is behind by even a moment produces a second completion row for the learner, a progress
-percentage computed against the wrong set of interactions, or a correct answer refused as an unknown
-interaction. Excluding `interactivevideo_completion` also moves the report queries back to the
-primary, which may be the reason the replica exists; `interactivevideo_log` and
-`interactivevideo_items` are close to free.
+serialises the writers; it cannot make the row they *read* current.
+
+The plugin pins the reads whose answer decides whether to create a row, so duplicate completion rows,
+duplicate resume rows and zeroed progress reaching the shared cache are handled in code. On Moodle
+5.2 it uses `mark_tables_for_primary()`; on earlier branches it wraps the read in a transaction, and
+only on sites that actually have a replica configured. What is **not** yet pinned is the interaction
+list behind the completion percentage, the completion state core re-derives after the grade update,
+and the repair job's own scan — so the exclusion above is still the recommended setting.
+
+Excluding `interactivevideo_completion` also moves the report queries back to the primary, which may
+be the reason the replica exists; `interactivevideo_log` and `interactivevideo_items` are close to
+free.
 
 Until those tables are excluded, leave the **"Repair interactive video progress records"** scheduled
-task disabled. It is a repair job, and on a lagging replica it reads a learner's row as missing and
-creates a second one on every cron run.
+task disabled. It is a repair job whose own scan still reads through the replica, so on a lagging one
+it can read a learner's row as missing and act on that.
 
 ## License ##
 
