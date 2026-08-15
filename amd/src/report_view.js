@@ -22,6 +22,43 @@
  */
 
 /**
+ * Escape a reportView value for insertion into markup.
+ *
+ * A reportView is written by the learner's own browser and stored verbatim: ajax.php reads
+ * completiondetails as PARAM_RAW and save_progress validates only the interaction id and the xp,
+ * so no field of it is server-derived and a learner need not use the plugin's JavaScript at all.
+ * The report then renders it for a teacher, whose capability carries no XSS risk — so anything
+ * unescaped here is a student-to-teacher escalation.
+ *
+ * Quotes are escaped as well as angle brackets, which the textContent round trip alone does not do.
+ * That is the part that matters: the segments land inside a single-quoted tooltip title and inside
+ * a double-quoted class attribute, where one quote is enough to get out without any tag at all.
+ *
+ * @param {string} text
+ * @returns {string}
+ */
+export const escapeHtml = (text) => {
+    const div = document.createElement('div');
+    div.textContent = text ?? '';
+    return div.innerHTML.replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+};
+
+/**
+ * A reportView segment reduced to something that can only be a list of CSS classes.
+ *
+ * Escaping keeps the value inside the class attribute, but a learner would still be choosing which
+ * classes a teacher's report applies. The segment legitimately holds an icon class list such as
+ * "fa fa-check text-success", so it is restricted to that shape and dropped when it is not.
+ *
+ * @param {string} value
+ * @returns {string}
+ */
+export const safeReportClass = (value) => {
+    const classes = String(value ?? '').trim();
+    return /^[\w -]*$/.test(classes) ? classes : '';
+};
+
+/**
  * Format an XP number the same way the server does.
  *
  * @param {number} xp

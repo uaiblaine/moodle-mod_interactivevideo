@@ -2989,15 +2989,29 @@ function interactivevideo_user_complete($course, $user, $mod, $iv) {
     }
     if ($reaction) {
         global $OUTPUT;
-        $reactionemoji = $OUTPUT->image_icon(
-            $reaction->reportView,
-            get_string($reaction->reportView . '-emoji', 'local_ivreaction'),
-            'local_ivreaction',
-            [
-                'class' => 'iv-ml-2',
-            ]
-        );
-        echo '<td>' . get_string($reaction->reportView . '-emoji', 'local_ivreaction') . $reactionemoji . '</td>';
+        /* reportView is the learner's own string: ajax.php stores completiondetails as PARAM_RAW and
+           local_ivreaction copies the reaction key out of it unchanged. Here it becomes both a pix
+           name and a language string id, and core answers a missing id with the identifier itself,
+           unescaped — the PARAM_STRINGID guard only throws under developer debugging, so a
+           production site echoes whatever the learner sent into this teacher-facing table.
+
+           Constrained to the shape a reaction key actually has, and escaped on the way out. An
+           unrecognised key renders nothing rather than its own name. */
+        $reactionkey = clean_param($reaction->reportView, PARAM_ALPHANUMEXT);
+        if ($reactionkey !== '' && $reactionkey === $reaction->reportView) {
+            $reactionlabel = get_string($reactionkey . '-emoji', 'local_ivreaction');
+            $reactionemoji = $OUTPUT->image_icon(
+                $reactionkey,
+                $reactionlabel,
+                'local_ivreaction',
+                [
+                    'class' => 'iv-ml-2',
+                ]
+            );
+            echo '<td>' . s($reactionlabel) . $reactionemoji . '</td>';
+        } else {
+            echo '<td></td>';
+        }
     }
     echo '</tr>';
     echo '</tbody>';
