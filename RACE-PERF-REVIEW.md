@@ -481,10 +481,22 @@ entrega o que promete, e as duas primeiras falham **em silêncio**, que é o mot
    `set_userprogress_cache` (fim do envenenamento do cache compartilhado) e o lookup de replace do
    `save_log` (fim das linhas de retomada duplicadas).
 
-   **Ainda pendentes:** o conjunto de itens por trás do percentual (`get_completion_inputs` /
-   `get_cached_items`), a rederivação do `custom_completion` depois do `grade_update` — que passa do
-   pin de 1 s em curso grande — e o scan próprio do reconciler, que é o pior caso por rodar minutos em
-   cron. Por isso a task continua devendo ficar desabilitada num cluster com réplica.
+   **Completado em `07fc1b0`:** `get_cached_items` e `get_completion_inputs` — as duas piores por
+   *publicarem* o que leem (cache sem TTL num caso, percentual gravado no outro); a rederivação do
+   core depois do `grade_update`, resolvida re-carimbando as tabelas imediatamente antes do
+   `update_state()`, porque o core não aceita closure e o pin da escrita já expirou àquela altura; e o
+   reconciler, que agora **recusa** rodar quando não consegue confiar na leitura, em vez de reparar a
+   partir dela.
+
+   **Armadilha que eu errei primeiro:** o pin dura ~1 s (`replicalatency`), então armá-lo uma vez no
+   topo de um run de minutos não faz nada. Ele é re-armado antes de cada leitura decisiva; a checagem
+   no topo pergunta só se este branch *consegue* fixar.
+
+   **Fica de fora, por natureza:** o core rederiva conclusão dessas tabelas fora do save também, no
+   ritmo dele, e nenhum plugin alcança isso. Por isso o `exclude_tables` continua recomendado — e em
+   4.5/5.1 é a única defesa possível, já que ali não há como preferir o primário sem ser dono do
+   statement. `interactivevideo_card_progress` também segue sem pin de propósito: é leitura de
+   exibição, não cacheia, e se corrige no próximo carregamento.
 
    **Consequência imediata para a task de `2fa2e16`:** enquanto as tabelas não estiverem excluídas,
    **ela não deve ficar habilitada num cluster com réplica** — ela fabrica exatamente as duplicatas que
@@ -505,9 +517,9 @@ entrega o que promete, e as duas primeiras falham **em silêncio**, que é o mot
    task na administração; a decisão de habilitá-la por padrão é porque o defeito descrito em 1.5 é
    literalmente "ninguém lembra do CLI".
 
-   **Exceção, ver item 4:** num cluster com réplica de leitura e sem as tabelas excluídas, esta task
-   **fabrica** as duplicatas que existe para juntar. Ali ela tem de ficar desabilitada até as leituras
-   estarem fixadas no primário.
+   **Ver item 4:** num cluster com réplica ela não fabrica mais duplicatas — na 5.2 fixa as leituras e
+   roda; nas anteriores **recusa** rodar e diz por quê no log do cron, em vez de reparar a partir de
+   uma leitura que não pode confiar.
 
 ## Parte 3 — Plano priorizado
 
