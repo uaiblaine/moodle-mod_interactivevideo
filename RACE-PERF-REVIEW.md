@@ -338,7 +338,7 @@ cada teste novo com controle e mutation-testado.
 | `displayinline`: `$sort` → `$fields` | feito | `586d058` |
 | P2-3 notas de implantação em cluster | feito | abaixo |
 | **P2-1 external functions + `readonlysession` + batching** | **pendente** | — |
-| **P2-2 dedupe do reconciler como task agendada** | **pendente, pede decisão do mantenedor** | — |
+| P2-2 reconciler como task agendada (sem promover rascunho) | feito | `02d22ad` |
 | **P2-4 fusão `save_progress`+`save_log`; feedback pré-formatado no fragment** | **pendente** | — |
 
 Fora do plano, decididos durante a execução e registrados nos commits: a erasure de atividade inteira
@@ -395,9 +395,14 @@ entrega o que promete, e as duas primeiras falham **em silêncio**, que é o mot
    reconstruído.
 5. **`$CFG->enable_read_only_sessions`** só é necessário para a metade estrutural do item 2.1 — o
    `write_close()` que já está em `ca92f61` funciona em qualquer handler, sem opt-in.
-6. **O dedupe do reconciler continua sendo CLI** (`cli/reconcile_completion.php`): não há
-   `db/tasks.php`. Enquanto for assim, duplicatas de completion só somem quando alguém rodar o
-   comando — ver P2-2, que é a decisão pendente.
+6. **O reconciler agora roda de madrugada por conta própria** (`db/tasks.php`, hora 3, minuto
+   aleatório por site). A task passa `promotefromlogs = false`, então ela faz **o dedupe e a
+   reparação baseada em evidência** — o id que voltou a `completeditems` porque o detalhe dele
+   sobreviveu — e **não** promove linha de log sem detalhe, que é onde os content types guardam
+   rascunho. Backdating de timestamp também fica de fora. Quem quiser qualquer um dos dois usa o CLI,
+   que continua existindo com as flags. Se o site preferir não reparar sozinho, é só desabilitar a
+   task na administração; a decisão de habilitá-la por padrão é porque o defeito descrito em 1.5 é
+   literalmente "ninguém lembra do CLI".
 
 ## Parte 3 — Plano priorizado
 
