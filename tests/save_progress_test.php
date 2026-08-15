@@ -2005,14 +2005,16 @@ final class save_progress_test extends \advanced_testcase {
     }
 
     /**
-     * A pinned read hands back what it read, and lets a failure out.
+     * A pinned read hands back what it read, lets a failure out, and leaves the caller alone.
      *
      * Deliberately modest, because this suite cannot reach the interesting branch and saying
-     * otherwise would be worse than not testing it. advanced_testcase opens a delegated transaction
-     * around every test, and read_from_primary returns early when one is already open — correctly,
-     * since a read inside a transaction is pinned already and nesting one would only add a way to
-     * roll the caller's work back. So what runs here is the early return, and what is asserted is
-     * that it is transparent.
+     * otherwise would be worse than not testing it. What runs here is one of the two early returns —
+     * which one depends on the database, see below — and what is asserted is that it is transparent
+     * and that it does not disturb whatever transaction state the caller had.
+     *
+     * That last one is the property worth having. save_progress reaches this helper from inside its
+     * own delegated transaction, and a helper that opened a nested one and rolled it back would take
+     * the caller's with it, losing a learner's save to a failed read.
      *
      * The branch that opens a transaction is unreachable from any advanced_testcase, and the routing
      * it exists for needs a replica to be visible at all. That half was measured separately against
@@ -2026,13 +2028,13 @@ final class save_progress_test extends \advanced_testcase {
 
         $this->resetAfterTest();
 
-        /* Control, and the reason this test claims so little: it establishes which branch is under
-           test. If the harness ever stops wrapping tests, this stops being the early return and the
-           assertions below start meaning something else. */
-        $this->assertTrue(
-            $DB->is_transaction_started(),
-            'the harness no longer wraps tests in a transaction, so this exercises a different branch'
-        );
+        /* Read rather than asserted, because it is not the same on every database and an earlier
+           version of this test assumed it was: advanced_testcase wraps a test in a delegated
+           transaction only on postgres and mssql — "Database must allow rollback of DDL, so no mysql
+           here" — so on MariaDB there is none, and the helper takes its no-replica early return
+           instead of its already-in-a-transaction one. Both are early returns and both must be
+           transparent, so what follows holds either way. */
+        $before = $DB->is_transaction_started();
 
         $record = \interactivevideo_util::read_from_primary(function () {
             return (object) ['answer' => 42];
@@ -2048,7 +2050,11 @@ final class save_progress_test extends \advanced_testcase {
             $this->assertStringContainsString('the read failed', $e->getMessage());
         }
 
-        $this->assertTrue($DB->is_transaction_started(), 'the caller\'s transaction did not survive');
+        $this->assertSame(
+            $before,
+            $DB->is_transaction_started(),
+            'the read changed the transaction state of the code that called it'
+        );
     }
 
     /**
