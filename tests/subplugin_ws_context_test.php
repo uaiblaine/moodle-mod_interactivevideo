@@ -205,6 +205,12 @@ final class subplugin_ws_context_test extends \advanced_testcase {
         $written = json_decode($result['data']['data']);
         $row = $DB->get_record('interactivevideo_items', ['id' => $written->id], '*', MUST_EXIST);
         $this->assertSame((int) $this->ownvideo->id, (int) $row->annotationid);
+
+        /* And a contextid that could not resolve to anything at all, which pins the stronger
+           claim: not that the parameter is outranked, but that it is never read. An id of zero
+           throws in context::instance_by_id(), so any surviving use of it fails here. */
+        $nonsense = $this->call_add_skip($this->skipdata($this->ownvideo), 0);
+        $this->assertFalse($nonsense['error'], json_encode($nonsense['exception'] ?? null));
     }
 
     /**
@@ -461,6 +467,12 @@ final class subplugin_ws_context_test extends \advanced_testcase {
 
         $this->assertFalse($result['error'], json_encode($result['exception'] ?? null));
         $this->assertArrayHasKey('item', $result['data']);
+
+        /* And a contextid that could not resolve to anything at all, which pins the stronger
+           claim: not that the parameter is outranked, but that it is never read. An id of zero
+           throws in context::instance_by_id(), so any surviving use of it fails here. */
+        $nonsense = $this->call_getitem((int) $item->id, 0);
+        $this->assertFalse($nonsense['error'], json_encode($nonsense['exception'] ?? null));
     }
 
     /**
