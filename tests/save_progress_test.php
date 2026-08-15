@@ -35,6 +35,7 @@ require_once($CFG->dirroot . '/course/lib.php');
  * @covers     \interactivevideo_util::save_progress
  * @covers     \interactivevideo_util::get_progress
  * @covers     \interactivevideo_util::get_completion_lock
+ * @covers     \interactivevideo_util::read_from_primary
  * @covers     \interactivevideo_util::get_or_create_completion
  * @covers     \interactivevideo_util::get_completion_items
  * @covers     \interactivevideo_util::calculate_completion_percentage
@@ -1913,5 +1914,95 @@ final class save_progress_test extends \advanced_testcase {
         // And the draft, which has a log row and nothing else, was left where it was.
         $this->assertNotContains($draft, $completed, 'the task credited an interaction that was never answered');
         $this->assertStringContainsString('mod_interactivevideo:', $output);
+    }
+
+    /**
+     * A pinned read hands back what it read, and lets a failure out.
+     *
+     * Deliberately modest, because this suite cannot reach the interesting branch and saying
+     * otherwise would be worse than not testing it. advanced_testcase opens a delegated transaction
+     * around every test, and read_from_primary returns early when one is already open — correctly,
+     * since a read inside a transaction is pinned already and nesting one would only add a way to
+     * roll the caller's work back. So what runs here is the early return, and what is asserted is
+     * that it is transparent.
+     *
+     * The branch that opens a transaction is unreachable from any advanced_testcase, and the routing
+     * it exists for needs a replica to be visible at all. That half was measured separately against
+     * a second PostgreSQL standing in as one; a green suite on a single connection proves nothing
+     * about it, which is exactly how the defect reached production in the first place.
+     *
+     * @return void
+     */
+    public function test_a_pinned_read_is_transparent(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+
+        /* Control, and the reason this test claims so little: it establishes which branch is under
+           test. If the harness ever stops wrapping tests, this stops being the early return and the
+           assertions below start meaning something else. */
+        $this->assertTrue(
+            $DB->is_transaction_started(),
+            'the harness no longer wraps tests in a transaction, so this exercises a different branch'
+        );
+
+        $record = \interactivevideo_util::read_from_primary(function () {
+            return (object) ['answer' => 42];
+        }, 'interactivevideo_completion');
+        $this->assertSame(42, $record->answer, 'the read did not pass its result back');
+
+        try {
+            \interactivevideo_util::read_from_primary(function () {
+                throw new \coding_exception('the read failed');
+            }, 'interactivevideo_completion');
+            $this->fail('a throwing read was swallowed');
+        } catch (\coding_exception $e) {
+            $this->assertStringContainsString('the read failed', $e->getMessage());
+        }
+
+        $this->assertTrue($DB->is_transaction_started(), 'the caller\'s transaction did not survive');
+    }
+
+    /**
+     * Every read whose answer decides a write still goes through read_from_primary.
+     *
+     * This is the finding in one line: the completion lock serialises the writers of a row and can
+     * do nothing about the freshness of the row they read, so with replicas a request holds the lock
+     * correctly and still decides from a copy that predates the previous holder's commit. Four reads
+     * choose between updating a row and creating a second one, and all four have to be routed.
+     *
+     * Counted rather than described, because the behaviour needs a replica to be visible and this
+     * suite has one connection. An exact count is the point: it goes red when one is unwrapped, and
+     * equally when a fifth is added, which is the moment to decide whether that one belongs here.
+     *
+     * @return void
+     */
+    public function test_every_deciding_read_is_routed_to_the_primary(): void {
+        $source = file_get_contents(__DIR__ . '/../locallib.php');
+        $this->assertNotEmpty($source);
+
+        $this->assertSame(
+            4,
+            substr_count($source, 'self::read_from_primary('),
+            'a read that decides a write is no longer routed to the primary, or a new one was added'
+        );
+
+        // And they are the four intended ones, not four of something else.
+        foreach (
+            [
+                'get_or_create_completion',
+                'set_userprogress_cache',
+                'save_log',
+            ] as $function
+        ) {
+            $start = strpos($source, "function {$function}(");
+            $this->assertNotFalse($start, "{$function}() has been renamed; this test needs updating");
+            $body = substr($source, $start, 4000);
+            $this->assertStringContainsString(
+                'self::read_from_primary(',
+                $body,
+                "the deciding read in {$function}() is no longer routed to the primary"
+            );
+        }
     }
 }
