@@ -35,17 +35,40 @@ $context = context::instance_by_id($contextid);
 require_sesskey();
 require_login();
 
+/* Moodle opens the session read-write and holds that lock for the whole request. The player issues
+   three of these calls at once when it starts, so they queue behind one another on this user's
+   session rather than running in parallel, each holding a PHP-FPM worker for the wait — and a slow
+   action, an outbound provider lookup or a wait for the completion lock, delays every later call
+   from the same player.
+
+   Only two actions reach a $SESSION write, and only on their guest and preview branches, which is
+   where the progress of a user who has no completion record is kept (locallib.php get_progress and
+   save_progress). get_progress closes the session itself once it knows which branch it is on.
+   save_progress keeps the lock throughout: it drives core activity completion, which raises events,
+   and an observer in another plugin may write to the session. */
+if (!in_array($action, ['get_progress', 'save_progress'], true)) {
+    \core\session\manager::write_close();
+}
+
 switch ($action) {
     case 'get_all_contenttypes':
         echo json_encode(interactivevideo_util::get_all_activitytypes(optional_param('fromview', 0, PARAM_INT)));
         break;
     case 'format_text':
         // The caller sends no instance, so the context cannot be derived. Constrain what it may send
-        // instead: the content is rendered with noclean and trusttext, so a caller who cannot edit in
-        // this activity must not reach it.
+        // instead: the content is rendered with noclean, so a caller who cannot edit in this activity
+        // must not reach it.
         if ($context->contextlevel != CONTEXT_MODULE) {
             throw new moodle_exception('invalidcontext');
         }
+        /* require_capability answers "may this role do this here", never "may this person reach this
+           activity at all": it does not evaluate uservisible, so a restricted-access rule, a group
+           restriction and a hidden activity all pass it. The context names a module, which is enough
+           to ask properly. Deliberately not asserting the module type — the content types of other
+           plugins reach this through base.js with their own activity's context, and nothing in the
+           formatting depends on which module it is. */
+        $formatcm = get_coursemodule_from_id('', $context->instanceid, 0, false, MUST_EXIST);
+        require_login($formatcm->course, false, $formatcm);
         // Learners reach this: the content-bank interaction renders its pass/fail feedback through
         // here, and that path runs only when the caller is NOT in edit mode. The rendered output goes
         // back to the requester alone and is never stored.
@@ -70,17 +93,12 @@ switch ($action) {
             throw new moodle_exception('invalidcontext');
         }
         $url = required_param('url', PARAM_URL);
-        // Fetch through Moodle's wrapper so $CFG->curlsecurityblockedhosts and the allowed-port list
-        // apply. The previous file_get_contents/ignoresecurity pair let any authenticated user aim the
-        // server at internal addresses.
-        require_once($CFG->libdir . '/filelib.php');
-        $curl = new curl();
-        $curl->setHeader('Content-Type: application/json');
-        $response = $curl->get($url);
-        if ($curl->get_errno()) {
-            throw new moodle_exception('invalidurl', 'error');
-        }
-        echo $response;
+        /* Fetch through Moodle's wrapper so $CFG->curlsecurityblockedhosts and the allowed-port list
+           apply. The previous file_get_contents/ignoresecurity pair let any authenticated user aim
+           the server at internal addresses. The helper adds the cache that keeps a cohort opening
+           the same lecture from becoming that many requests to the provider, and the total timeout
+           the wrapper does not set. */
+        echo interactivevideo_util::fetch_remote_metadata($url);
         break;
     case 'update_videotime':
         $id = required_param('id', PARAM_INT);
@@ -167,8 +185,7 @@ switch ($action) {
             }
             $DB->delete_records('interactivevideo_log', ['annotationid' => $id]);
         }
-        $cache = cache::make('mod_interactivevideo', 'iv_items_by_cmid');
-        $cache->delete($item->annotationid);
+        interactivevideo_util::invalidate_items_cache($item->annotationid);
         \mod_interactivevideo\event\interaction_deleted::create([
             'objectid' => $id,
             'context' => $modulecontext,
@@ -187,6 +204,13 @@ switch ($action) {
         // Preview is an authoring feature (see view.php); a learner asserting it would otherwise opt
         // out of having their progress recorded.
         $previewmode = $previewmode && has_capability('mod/interactivevideo:edit', $modulecontext);
+        /* The branch is settled now, so the session lock can go for the case that matters. A learner
+           with a completion record reads and writes only the database from here, and this is one of
+           the three calls the player makes at once — holding the lock across it is what makes the
+           other two wait. Guests and preview keep their progress in the session, so they keep it. */
+        if (!$previewmode && $userid != 1 && !isguestuser()) {
+            \core\session\manager::write_close();
+        }
         $progress = interactivevideo_util::get_progress($id, $userid, $previewmode);
         echo json_encode($progress);
         break;
@@ -535,8 +559,7 @@ switch ($action) {
         $cmid = required_param('cmid', PARAM_INT);
         [$cm, $modulecontext] = interactivevideo_util::resolve_instance_context($cmid);
         require_capability('mod/interactivevideo:edit', $modulecontext);
-        $cache = cache::make('mod_interactivevideo', 'iv_items_by_cmid');
-        $cache->delete($cmid);
+        interactivevideo_util::invalidate_items_cache($cmid);
         break;
     case 'delete_completion_data':
         $id = required_param('id', PARAM_INT);

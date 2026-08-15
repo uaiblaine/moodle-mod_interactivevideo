@@ -65,6 +65,51 @@ Alternatively, you can run
 
 to complete the installation from the command line.
 
+## Running this plugin on a cluster ##
+
+Everything below is about the environment, not the plugin's settings. Each item fails **silently** if
+it is wrong — the activity keeps working, and what breaks is a learner's stored progress.
+
+**1. The MUC stores for `userprogress` and `iv_items_by_cmid` must be shared between nodes**
+(Redis, or anything not per-node). Both are `MODE_APPLICATION`. With a per-node store — APCu, or a
+local `cachedir` — one node serves another node's learners progress that is up to an hour old.
+
+**2. If you put PgBouncer in front of PostgreSQL, the connection Moodle writes through must be in
+`session` pooling.** The plugin serialises every writer of a completion row with a lock, and with
+`$CFG->lock_factory` on `postgres_lock_factory` that lock is a PostgreSQL *session-level* advisory
+lock. Under `transaction` pooling the lock is taken on one backend and the release runs on whichever
+backend the pooler hands out next: the lock is never released, it excludes nothing, and nothing
+anywhere reports it. Moodle already requires session pooling for its own connection; the case to
+watch for is a site that moved sessions to Redis and then changed the pooler for unrelated reasons.
+
+**3. If you use read replicas (`$CFG->dboptions['readonly']`), exclude this plugin's tables.**
+
+    $CFG->dboptions['readonly']['exclude_tables'] = [
+        'interactivevideo_completion',
+        'interactivevideo_log',
+        'interactivevideo_items',
+    ];
+
+Names go **without** the table prefix. The lock itself is safe — the PostgreSQL driver forces every
+`pg_*lock` statement to the primary, and core has a regression test for it — but the lock only
+serialises the writers; it cannot make the row they *read* current.
+
+The plugin handles the reads it controls. Every read whose answer decides a write, and every read
+whose result is published into a shared cache, is directed at the primary — on Moodle 5.2 through
+`mark_tables_for_primary()`, on earlier branches by wrapping it in a transaction, and only on sites
+that actually have a replica configured. The repair task refuses to run rather than repair from reads
+it cannot trust, and says so in the cron log.
+
+The exclusion is still recommended, for the part no plugin can reach: core re-derives activity
+completion from these tables on its own schedule, not only during a save, and a re-derivation served
+by a lagging replica can record an activity as incomplete for a learner who finished it. On Moodle
+4.5 and 5.1 that is the only defence available, because those branches offer no way to prefer the
+primary without owning the statement.
+
+Excluding `interactivevideo_completion` also moves the report queries back to the primary, which may
+be the reason the replica exists; `interactivevideo_log` and `interactivevideo_items` are close to
+free.
+
 ## License ##
 
 2024 Sokunthearith Makara <sokunthearithmakara@gmail.com>

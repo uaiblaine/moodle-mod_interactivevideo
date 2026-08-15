@@ -47,6 +47,7 @@ require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
         'cmid' => 0,
         'update-completion-state' => false,
         'backdate-completion' => false,
+        'promote-from-logs' => false,
     ],
     [
         'h' => 'help',
@@ -62,9 +63,14 @@ if ($unrecognized) {
 if ($options['help']) {
     echo "Reconcile interactivevideo_completion against interactivevideo_log.
 
-Rebuilds completeditems/completiondetails (and recomputes completionpercentage) for completion
-records that are missing items already present in the log. It also merges any duplicate completion
-rows for the same (cmid, userid). Safe to run repeatedly.
+Repairs completion records whose completeditems lost an interaction the record still holds a
+completion detail for, recomputes completionpercentage, and merges any duplicate completion rows for
+the same (cmid, userid). Safe to run repeatedly.
+
+The completion detail is what counts as evidence. A log row on its own is not: interactivevideo_log
+is also where content types keep per-user state — the H5P resume snapshot, the last PDF page, the
+analytics watch log — all written while the interaction is unfinished, and indistinguishable in the
+row from an answer. See --promote-from-logs.
 
 Note: there is intentionally no UNIQUE index on interactivevideo_completion(cmid, userid) so large
 sites avoid a heavy dedupe migration; concurrent first-time creates are serialised by a lock and this
@@ -82,12 +88,20 @@ Options:
                                  instant instead of the reconcile run time. Note: only the activity row
                                  is backdated; course-level completion and events still use the current
                                  time.
+      --promote-from-logs        Also treat a log row that has no completion detail as a completed
+                                 interaction, inventing the detail and crediting the interaction's
+                                 full configured XP. Content types that store draft state in the log
+                                 (H5P resume, PDF page, analytics watch data) are indistinguishable
+                                 from answers there, so this grants XP for unfinished attempts. Use
+                                 it only against data you have checked, ideally with --cmid, and run
+                                 --dry-run first.
 
 Examples:
   php cli/reconcile_completion.php --dry-run
   php cli/reconcile_completion.php --cmid=123
   php cli/reconcile_completion.php --update-completion-state
   php cli/reconcile_completion.php --update-completion-state --backdate-completion
+  php cli/reconcile_completion.php --cmid=123 --promote-from-logs --dry-run
 ";
     exit(0);
 }
@@ -96,6 +110,7 @@ $dryrun = (bool) $options['dry-run'];
 $cmidfilter = (int) $options['cmid'];
 $updatestate = (bool) $options['update-completion-state'];
 $backdate = (bool) $options['backdate-completion'];
+$promotefromlogs = (bool) $options['promote-from-logs'];
 
 if ($backdate && !$updatestate) {
     cli_error('--backdate-completion requires --update-completion-state.');
@@ -114,7 +129,8 @@ $summary = \mod_interactivevideo\completion_reconciler::run(
         cli_writeln('  ' . $message);
     },
     $updatestate,
-    $backdate
+    $backdate,
+    $promotefromlogs
 );
 
 cli_heading('Summary');

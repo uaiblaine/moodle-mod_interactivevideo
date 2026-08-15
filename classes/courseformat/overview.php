@@ -68,16 +68,7 @@ class overview extends \core_courseformat\activityoverviewbase {
         $enabledcontenttypes = explode(',', $contenttypes);
         $includeanalytics = in_array('local_ivanalytics', $enabledcontenttypes);
 
-        $cache = cache::make('mod_interactivevideo', 'iv_items_by_cmid');
-
-        $items = $cache->get($cm->instance);
-        if (empty($items)) {
-            $items = $DB->get_records(
-                'interactivevideo_items',
-                ['annotationid' => $cm->instance]
-            );
-            $cache->set($cm->instance, $items);
-        }
+        $items = \interactivevideo_util::get_cached_items($cm->instance);
         // What if $enabedcontenttypes changes.
         if (!$items || empty($items)) {
             $this->ivitems = [];
