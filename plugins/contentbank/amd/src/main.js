@@ -214,6 +214,15 @@ export default class ContentBank extends Base {
                             }, 1500);
                         }
 
+                        /* The fragment carries this already formatted, so answering costs no extra
+                           request. The fallback is not decoration: self.cache can hold a fragment
+                           rendered before this shipped, and during a rolling upgrade another node can
+                           still be serving the old one. */
+                        const passfailText = (key) => {
+                            const $source = $message.find(`.iv-passfail-source [data-passfail="${key}"]`);
+                            return $source.length ? $source.html() : null;
+                        };
+
                         if (condition !== null) {
                             if (result.score.scaled < 0.5) {
                                 if (condition.gotoonfailed == 1 && condition.forceonfailed != 1) {
@@ -229,7 +238,10 @@ export default class ContentBank extends Base {
                                     }, 1000);
                                 }
                                 if (condition.showtextonfailed == 1 && condition.textonfailed.text != '') {
-                                    let textonfailed = await self.formatContent(condition.textonfailed.text);
+                                    let textonfailed = passfailText('onfailed');
+                                    if (textonfailed === null) {
+                                        textonfailed = await self.formatContent(condition.textonfailed.text);
+                                    }
                                     $message.find('.passfail-message').remove();
                                     $message.find(`#content`)
                                         .prepend(`<div class="alert bg-light mt-2 mx-3 passfail-message">
@@ -249,7 +261,10 @@ export default class ContentBank extends Base {
                                     }, 1000);
                                 }
                                 if (condition.showtextonpassing == 1 && condition.textonpassing.text != '') {
-                                    let textonpassing = await self.formatContent(condition.textonpassing.text);
+                                    let textonpassing = passfailText('onpassing');
+                                    if (textonpassing === null) {
+                                        textonpassing = await self.formatContent(condition.textonpassing.text);
+                                    }
                                     $message.find('.passfail-message').remove();
                                     $message.find(`#content`)
                                         .prepend(`<div class="alert bg-light mt-2 mx-3 passfail-message">

@@ -38,8 +38,52 @@ define('IV_REGISTRATION_PUBLICKEY', '8f9044c52040e89277e7658077690308');
 class interactivevideo_util {
     /**
      * Seconds to wait for the per-(instance, user) completion lock before giving up.
+     *
+     * The budget for the writers a person is not sitting in front of: a teacher deleting progress or
+     * overriding XP, a privacy erasure, the reconciler. All of those refuse rather than degrade when
+     * the lock does not arrive, and refusing them costs more than waiting does — a privacy erasure
+     * that throws is one that did not happen, and the batch delete has no transaction to roll back
+     * to. They are also rare, so the wait never accumulates. The learner's paths have their own,
+     * shorter budgets below.
      */
     public const COMPLETION_LOCK_TIMEOUT = 10;
+
+    /**
+     * Seconds a learner's save waits for the completion lock.
+     *
+     * The number matters less than the ordering: it has to sit well below the time the browser is
+     * willing to wait, which is why the client's budget moved to thirty seconds in the same change.
+     * With both at ten the browser gave up at the very moment the server was most likely to be
+     * committing, so the learner was shown a failure for a save that had happened, answered again,
+     * and produced a second write. Now the server always answers first, and a save that genuinely
+     * cannot have the lock comes back as locktimeout, which the player renders and rolls back.
+     *
+     * Three rather than two because the holder of this lock runs a transaction, core's activity
+     * completion and a gradebook update inside it, so a two-second waiter would give up on a holder
+     * that is merely working.
+     */
+    public const SAVE_LOCK_TIMEOUT = 3;
+
+    /**
+     * Seconds a read waits for the completion lock before answering from the database.
+     *
+     * get_progress only takes the lock to populate the cache, and its degraded path is already the
+     * right answer: read through, cache nothing. Waiting is therefore never necessary, only
+     * sometimes cheaper, and a read that waits the full completion budget pins a worker to warm a
+     * cache. One second still absorbs the sub-second holder, which is the common case and the one
+     * where filling the cache was worth having.
+     */
+    public const READ_LOCK_TIMEOUT = 1;
+
+    /**
+     * Seconds to wait for the completion lock before giving up on a draft log write.
+     *
+     * Shorter than the completion timeout on purpose. save_log carries per-user draft state — the
+     * H5P resume snapshot, the last page read — on the learner's hot path, where a long wait pins a
+     * worker for something that can be given up. Its degraded path writes nothing rather than
+     * risking a duplicate row, and the next save picks it up.
+     */
+    public const LOG_LOCK_TIMEOUT = 2;
 
     /**
      * The database columns of interactivevideo_completion.
@@ -59,6 +103,25 @@ class interactivevideo_util {
         'completionpercentage',
         'completiondetails',
         'lastviewed',
+    ];
+
+    /**
+     * The completion columns that are written without the completion lock.
+     *
+     * update_watchedpoint and update_timeended set these two, one column each, and deliberately do
+     * not take the lock: they fire on every pause and at the end of every video, so locking them
+     * would put a serialisation point on the most frequent request the plugin makes.
+     *
+     * That is only safe while every locked writer confines itself to the columns it computed. A
+     * writer that puts a whole record back also puts back the values these two columns held when it
+     * read the row, which undoes whatever landed in between — the learner's resume point regresses,
+     * and a timeended that has already satisfied the watchtillend rule can be reset to zero, which
+     * revokes the activity completion it granted. Pass the columns you own to
+     * write_owned_completion_fields() rather than the record.
+     */
+    public const COMPLETION_VOLATILE_COLUMNS = [
+        'lastviewed',
+        'timeended',
     ];
 
     /**
@@ -94,12 +157,7 @@ class interactivevideo_util {
     public static function get_items($interactivevideo, $contextid, $hascompletion = false) {
         global $DB, $PAGE;
         $PAGE->set_context(context::instance_by_id($contextid));
-        $cache = cache::make('mod_interactivevideo', 'iv_items_by_cmid');
-        $items = $cache->get($interactivevideo);
-        if (!$items) {
-            $items = $DB->get_records('interactivevideo_items', ['annotationid' => $interactivevideo]);
-            $cache->set($interactivevideo, $items);
-        }
+        $items = self::get_cached_items($interactivevideo);
         if ($hascompletion) {
             $items = (array) $items;
             $items = array_filter($items, function ($item) {
@@ -145,6 +203,7 @@ class interactivevideo_util {
         }
         $record->title = $record->title . ' (' . get_string('copynoun', 'mod_interactivevideo') . ')';
         $record->id = $DB->insert_record('interactivevideo_items', $record);
+        self::invalidate_items_cache($record->annotationid);
         // Handle related files in item fileareas.
         require_once($CFG->libdir . '/filelib.php');
         $fs = get_file_storage();
@@ -175,12 +234,162 @@ class interactivevideo_util {
         global $PAGE;
         $context = context::instance_by_id($contextid);
         $PAGE->set_context($context);
+        /* format_text has no 'trusttext' option on any branch this supports — its spelling is
+           'trusted' — and it answers an unknown key by unsetting it and raising a developer
+           debugging message. So the key that used to sit here asked for nothing and produced a
+           warning for it on every call, invisible only because nothing exercised the path in a test.
+
+           It is a real option elsewhere, which is how it got here: the editor APIs in filelib.php do
+           honour 'trusttext', and this file passes it to file_save_draft_area_files legitimately.
+           Only format_text's vocabulary differs.
+
+           Not replaced with 'trusted' either. 'noclean' already carries the intent, and promoting an
+           option that has never once run into one that does is a behaviour change, not a fix. */
         return format_text($content, $format, [
             'noclean' => true,
             'overflowdiv' => false,
             'context' => $context,
-            'trusttext' => true,
         ]);
+    }
+
+    /**
+     * Format the pass/fail feedback an interaction is configured to show, if any.
+     *
+     * The text is an author's, stored on the interaction, and it does not depend on the attempt — so
+     * it can be formatted once when the interaction is rendered rather than in a request of its own
+     * the moment the learner answers.
+     *
+     * FORMAT_HTML rather than a stored format on purpose: the client that used to ask for this posted
+     * only the text and the server hard-coded the same 1, so honouring an editor format here would
+     * silently re-render every interaction whose author saved in another one.
+     *
+     * @param string $text1 The interaction's text1 column, which the content type stores its settings in.
+     * @param int $contextid The context the interaction belongs to.
+     * @return array ['onpassing' => string, 'onfailed' => string], each empty when not configured.
+     */
+    public static function format_passfail_feedback($text1, $contextid) {
+        $feedback = ['onpassing' => '', 'onfailed' => ''];
+        if (!is_string($text1) || $text1 === '') {
+            return $feedback;
+        }
+
+        /* The column holds whatever the content type put there, and for most types that is not this
+           shape at all. Anything unexpected means "no feedback configured", never an error.
+
+           What actually guarantees that is the null-safe isset() chain below, which answers false for
+           a string, a list or a null without raising anything — this early return is insurance for
+           the day someone reaches for the property directly, and a mutation test will report it as
+           removable because on its own it changes no outcome. */
+        $condition = json_decode($text1);
+        if (!is_object($condition)) {
+            return $feedback;
+        }
+
+        $onpassing = isset($condition->textonpassing->text) ? (string) $condition->textonpassing->text : '';
+        if (!empty($condition->showtextonpassing) && $onpassing !== '') {
+            $feedback['onpassing'] = self::format_content($onpassing, FORMAT_HTML, $contextid);
+        }
+
+        $onfailed = isset($condition->textonfailed->text) ? (string) $condition->textonfailed->text : '';
+        if (!empty($condition->showtextonfailed) && $onfailed !== '') {
+            $feedback['onfailed'] = self::format_content($onfailed, FORMAT_HTML, $contextid);
+        }
+
+        return $feedback;
+    }
+
+    /**
+     * Drop the cached interaction list of one activity.
+     *
+     * Every server-side write to interactivevideo_items has to call this. Freshness used to depend
+     * on the editor's JavaScript firing a second, fire-and-forget request after each save: no retry,
+     * no error handling, and a cache with no expiry behind it, so a lost call — a closed tab, a
+     * network blip, the very overload this work is about — left the stale list serving learners and
+     * deciding activity completion indefinitely.
+     *
+     * The content types are the reason this is public. Several of them write the items table from
+     * their own forms and web services without passing through base_form, so they cannot be covered
+     * from inside this plugin and have to be able to call it.
+     *
+     * @param int $interactivevideo The interactive video instance id (items.annotationid).
+     * @return void
+     */
+    public static function invalidate_items_cache($interactivevideo) {
+        \cache::make('mod_interactivevideo', 'iv_items_by_cmid')->delete($interactivevideo);
+    }
+
+    /**
+     * The interactions of one activity, from cache when it is warm.
+     *
+     * The miss is tested with an identity check rather than for emptiness. An activity whose
+     * interactions have all been deleted caches an empty array, and treating that as a miss meant
+     * querying and re-writing the cache on every request for it — on the player, on every course
+     * page that shows the activity inline, and on every completion recompute.
+     *
+     * @param int $interactivevideo The interactive video instance id.
+     * @return array The interaction rows, keyed by id.
+     */
+    public static function get_cached_items($interactivevideo) {
+        global $DB;
+
+        $cache = \cache::make('mod_interactivevideo', 'iv_items_by_cmid');
+        $items = $cache->get($interactivevideo);
+        if ($items === false) {
+            /* From the primary, because what this reads is about to become the shared cache entry
+               and that definition has no TTL: a list read from a replica that had not yet caught up
+               would be served to every node until something invalidated it, which for an activity
+               nobody is editing is indefinitely. The same rule as set_userprogress_cache — never
+               publish into a shared cache from a read that was not pinned. */
+            $items = self::read_from_primary(
+                function () use ($DB, $interactivevideo) {
+                    return $DB->get_records('interactivevideo_items', ['annotationid' => $interactivevideo]);
+                },
+                'interactivevideo_items'
+            );
+            $cache->set($interactivevideo, $items);
+        }
+        return (array) $items;
+    }
+
+    /**
+     * Fetch a provider's metadata for a video URL, through one shared cache.
+     *
+     * Roughly nine providers resolve their oEmbed metadata server-side from inside the player's
+     * load(), so this runs once per learner per page view. Uncached, a lecture opened by a cohort
+     * becomes that many identical outbound requests to the provider within minutes — which they
+     * rate-limit, and rightly. The answer is public metadata about the video and identical for every
+     * viewer, so one entry serves all of them.
+     *
+     * The response is only stored when the fetch succeeded: a provider having a bad minute must not
+     * be remembered for an hour.
+     *
+     * @param string $url The provider URL to fetch, already validated as PARAM_URL by the caller.
+     * @return string The response body.
+     * @throws \moodle_exception When the fetch fails.
+     */
+    public static function fetch_remote_metadata($url) {
+        global $CFG;
+
+        $cache = \cache::make('mod_interactivevideo', 'oembed_by_url');
+        // Hashed because a URL carries characters a cache key may not, ':' among them.
+        $key = sha1($url);
+        $cached = $cache->get($key);
+        if ($cached !== false) {
+            return $cached;
+        }
+
+        /* Through the plugin's one outbound helper, which applies Moodle's SSRF guard and, unlike a
+           bare curl, a total timeout as well as a connect one — a provider that accepts the
+           connection and then stalls would otherwise hold this worker until the web server gives up,
+           since a blocked read does not count towards max_execution_time. */
+        require_once($CFG->dirroot . '/mod/interactivevideo/lib.php');
+        $response = interactivevideo_fetch_remote($url, ['Content-Type: application/json']);
+        if ($response === false) {
+            throw new \moodle_exception('invalidurl', 'error');
+        }
+
+        $cache->set($key, $response);
+        return $response;
     }
 
     /**
@@ -205,21 +414,86 @@ class interactivevideo_util {
     }
 
     /**
+     * Write back only the completion columns the caller is responsible for.
+     *
+     * update_record() writes every property the object carries, so handing it a record that was read
+     * before the write reinstates every column as it stood at the read — including the two columns
+     * whose writers never take this lock. Naming the columns keeps a writer inside what it computed.
+     *
+     * @param stdClass $record The completion record, carrying at least id and the named columns.
+     * @param array $fields The columns this writer computed.
+     * @return void
+     * @throws \coding_exception When asked to write a column belonging to an unlocked writer.
+     */
+    public static function write_owned_completion_fields($record, array $fields) {
+        global $DB;
+        $update = new stdClass();
+        $update->id = $record->id;
+        foreach ($fields as $field) {
+            if (in_array($field, self::COMPLETION_VOLATILE_COLUMNS, true)) {
+                // Reaching here means a writer holding the lock believes it owns a column whose
+                // writers do not take the lock at all. One of the two has to change; silently
+                // writing the value would be the version of that decision nobody notices.
+                throw new \coding_exception(
+                    'interactivevideo_completion.' . $field . ' is written without the completion lock; '
+                        . 'write it directly, or move its writers under the lock first'
+                );
+            }
+            $update->$field = $record->$field;
+        }
+        $DB->update_record('interactivevideo_completion', $update);
+    }
+
+    /**
      * Store a completion record in the user progress cache.
      *
      * Only the database columns are cached. Callers routinely decorate the record with transient
      * properties (grade, gradeitem, overallcomplete) that must not be served to later readers, and
      * the cache definition declares simpledata, so the stored value has to stay a plain data holder.
      *
+     * The columns written without the lock are re-read from the row instead of being taken from the
+     * record. Every caller here holds the lock, which says nothing about those two: the value in hand
+     * can already be one the row no longer has, and publishing it would serve a stale resume point
+     * for the rest of the hour the entry lives — the invalidation the unlocked writer performed after
+     * its own write having been undone by this set. A row that has disappeared entirely, which a
+     * concurrent delete can do, must not be republished at all.
+     *
      * @param stdClass $record The completion record.
      * @return void
      */
     public static function set_userprogress_cache($record) {
+        global $DB;
         if (empty($record) || !isset($record->cmid) || !isset($record->userid)) {
             return;
         }
+        $volatile = null;
+        if (!empty($record->id)) {
+            /* From the primary. This re-read exists so that a writer holding the lock cannot publish
+               a stale lastviewed or timeended — the two columns whose own writers deliberately do not
+               take the lock. Answered by a replica it does the opposite of its job, and what it
+               publishes goes into a shared cache with an hour of TTL, so one unlucky read is served
+               to every node for that hour. */
+            $volatile = self::read_from_primary(
+                function () use ($DB, $record) {
+                    return $DB->get_record(
+                        'interactivevideo_completion',
+                        ['id' => $record->id],
+                        'id, ' . implode(', ', self::COMPLETION_VOLATILE_COLUMNS)
+                    );
+                },
+                'interactivevideo_completion'
+            );
+            if (!$volatile) {
+                self::invalidate_userprogress_cache($record->cmid, $record->userid);
+                return;
+            }
+        }
         $cacheable = new stdClass();
         foreach (self::COMPLETION_COLUMNS as $column) {
+            if ($volatile && in_array($column, self::COMPLETION_VOLATILE_COLUMNS, true)) {
+                $cacheable->$column = $volatile->$column;
+                continue;
+            }
             if (property_exists($record, $column)) {
                 $cacheable->$column = $record->$column;
             }
@@ -324,6 +598,94 @@ class interactivevideo_util {
     }
 
     /**
+     * Run a read against the primary database, never a read replica.
+     *
+     * The completion lock serialises the writers of a row; it cannot make the row they read current.
+     * On a site with $CFG->dboptions['readonly'] configured, a read-modify-write can hold the lock
+     * perfectly and still compute from a copy that predates the previous holder's commit — which is
+     * how a second completion row gets created for a learner who already has one, and how zeroed
+     * progress reaches a shared cache with an hour of TTL. Every read whose answer decides a write
+     * has to come from the primary.
+     *
+     * Moodle's own way to say this is mark_tables_for_primary(), which arrived in 5.2. This plugin
+     * supports 4.5, so the method is detected rather than the version — it lives on the database
+     * driver rather than on core, so it is present only when the read-replica trait is in play, and
+     * detecting it survives a backport that a version test would not.
+     *
+     * Where it is missing, a transaction does the same job, because a read inside one is never
+     * routed to a replica. That costs a real BEGIN/COMMIT, so it is only paid on the sites that have
+     * a replica at all; the 5.2 call needs no such guard, since it already returns immediately when
+     * no replica is configured.
+     *
+     * @param callable $read Performs the read and returns its result.
+     * @param string ...$tables Unprefixed names of the tables being read.
+     * @return mixed Whatever $read returned.
+     */
+    public static function read_from_primary(callable $read, string ...$tables) {
+        global $CFG, $DB;
+
+        if (method_exists($DB, 'mark_tables_for_primary')) {
+            $DB->mark_tables_for_primary(...$tables);
+            return $read();
+        }
+
+        if (empty($CFG->dboptions['readonly']) || $DB->is_transaction_started()) {
+            return $read();
+        }
+
+        $transaction = $DB->start_delegated_transaction();
+        try {
+            $result = $read();
+        } catch (\Throwable $e) {
+            // Rollback rethrows, so nothing after this line runs.
+            $transaction->rollback($e);
+            throw $e;
+        }
+        $transaction->allow_commit();
+        return $result;
+    }
+
+    /**
+     * Point the next reads of these tables at the primary, without owning the read.
+     *
+     * read_from_primary() wants the read in a callback, which is no use when the reader is core: the
+     * activity completion core re-derives after a save reads the row this plugin just wrote, and it
+     * cannot be handed a closure. What can be done is to restamp the tables as just-written right
+     * before core is called, so its reads land inside the replica-latency window and go to the
+     * primary.
+     *
+     * Only Moodle 5.2 can express this. Before it there is no way to say "prefer the primary" without
+     * owning the statement, and a transaction is not an option around core's completion work — it
+     * raises events, and observers in other plugins would end up inside it. So this reports whether
+     * it managed anything, and the callers that cannot proceed safely without it decide what to do.
+     *
+     * @param string ...$tables Unprefixed table names.
+     * @return bool True when the reads are now pinned, false when this branch cannot pin them.
+     */
+    public static function pin_tables_to_primary(string ...$tables) {
+        global $DB;
+
+        if (!method_exists($DB, 'mark_tables_for_primary')) {
+            return false;
+        }
+        $DB->mark_tables_for_primary(...$tables);
+        return true;
+    }
+
+    /**
+     * Whether this site reads through a database replica at all.
+     *
+     * Everything about replica staleness is conditional on this, and most sites answer no, so it is
+     * worth asking before paying for a defence against it.
+     *
+     * @return bool
+     */
+    public static function uses_read_replica() {
+        global $CFG;
+        return !empty($CFG->dboptions['readonly']);
+    }
+
+    /**
      * Get the items of an interactive video that count towards completion.
      *
      * Mirrors \mod_interactivevideo\completion\custom_completion::get_state(): interactions outside the
@@ -334,11 +696,39 @@ class interactivevideo_util {
      * @return array Map of item id => configured xp for the items that count towards completion.
      */
     public static function get_completion_items($interactivevideo) {
+        return self::get_completion_inputs($interactivevideo)['items'];
+    }
+
+    /**
+     * The two things the completion calculation is a function of, from one read of the activity.
+     *
+     * save_progress needs the gradable interactions and the percentage that counts as complete, and
+     * they come from the same row: asking for the threshold separately read a column of a record
+     * that had just been fetched. Kept separate from get_completion_items() so that method's meaning
+     * and signature stay what every caller, here and in the plugins that extend this class, expects.
+     *
+     * @param int $interactivevideo The interactive video instance id.
+     * @return array ['items' => map of item id to configured xp, 'threshold' => percentage, 0 when unset]
+     */
+    protected static function get_completion_inputs($interactivevideo) {
         global $DB;
 
-        $video = $DB->get_record('interactivevideo', ['id' => $interactivevideo], 'id, starttime, endtime');
+        /* From the primary: these two values are the completion calculation's inputs, and the result
+           is written back and drives the grade and the activity completion state. A threshold or a
+           trim window read a moment behind produces a percentage that is wrong and then stored,
+           which outlasts the staleness that caused it. */
+        $video = self::read_from_primary(
+            function () use ($DB, $interactivevideo) {
+                return $DB->get_record(
+                    'interactivevideo',
+                    ['id' => $interactivevideo],
+                    'id, starttime, endtime, completionpercentage'
+                );
+            },
+            'interactivevideo'
+        );
         if (!$video) {
-            return [];
+            return ['items' => [], 'threshold' => 0];
         }
         $start = (float) $video->starttime;
         $end = (float) $video->endtime;
@@ -347,7 +737,11 @@ class interactivevideo_util {
         // zero the whole activity. An unusable window means "not trimmed".
         $trimmed = $end > $start;
 
-        $items = $DB->get_records('interactivevideo_items', ['annotationid' => $interactivevideo]);
+        /* Through the cache the player and the completion rules already read. This runs on every
+           save, and the direct read it replaces was SELECT * — dragging the content, advanced and
+           text columns of every interaction, authoring payloads that run to tens of kilobytes,
+           to derive a map of ids to XP. */
+        $items = self::get_cached_items($interactivevideo);
 
         // Interactions must sit inside the played window. A negative timestamp marks an interaction
         // that is not bound to a point in the video, so it always counts.
@@ -377,7 +771,7 @@ class interactivevideo_util {
         foreach ($relevant as $item) {
             $map[(string) $item->id] = (float) $item->xp;
         }
-        return $map;
+        return ['items' => $map, 'threshold' => (int) $video->completionpercentage];
     }
 
     /**
@@ -445,11 +839,36 @@ class interactivevideo_util {
         // before a concurrent save could overwrite the fresher entry that save just wrote, and the
         // stale value would then be served for the rest of the TTL. When the lock is unavailable a
         // writer is mid-flight, so we serve a direct read and deliberately leave the cache alone.
-        $lock = self::get_completion_lock($interactivevideo, $userid);
+        // The wait is short because that degraded answer is a perfectly good one: this is the only
+        // caller that asks for the lock without needing it, and it runs on the player's start-up and
+        // inside the page render, where a long wait is a blank screen rather than a slow save.
+        $lock = self::get_completion_lock($interactivevideo, $userid, self::READ_LOCK_TIMEOUT);
         try {
-            $record = self::get_or_create_completion($interactivevideo, $userid, true);
-            if ($lock && $record) {
-                self::set_userprogress_cache($record);
+            if ($lock) {
+                // We hold it, so the create path must not ask for it again: it may not be reentrant.
+                $record = self::get_or_create_completion($interactivevideo, $userid, true);
+                if ($record) {
+                    self::set_userprogress_cache($record);
+                }
+            } else {
+                /* Contended, which means a writer is mid-flight. Serve what is stored and create
+                   nothing: this is a read, and the two ways it could insist on a row are both worse
+                   than not having one. Inserting without the lock mints the duplicate rows the lock
+                   exists to prevent, precisely when a second request is likely to be inserting too;
+                   asking for the lock again inside get_or_create_completion queues for the key that
+                   just refused us, so a contended first read blocks for twice the timeout with a
+                   worker pinned throughout.
+
+                   A learner whose row does not exist yet gets a record with no id, which the player
+                   already copes with — update_watchedpoint returns early without one, and the first
+                   save_progress creates the row under the lock, properly. */
+                $record = $DB->get_record(
+                    'interactivevideo_completion',
+                    ['cmid' => $interactivevideo, 'userid' => $userid]
+                );
+                if (!$record) {
+                    $record = self::transient_completion($interactivevideo, $userid);
+                }
             }
         } finally {
             if ($lock) {
@@ -477,7 +896,16 @@ class interactivevideo_util {
      */
     public static function get_or_create_completion($interactivevideo, $userid, $lockheld = false) {
         global $DB;
-        $record = $DB->get_record('interactivevideo_completion', ['cmid' => $interactivevideo, 'userid' => $userid]);
+        /* From the primary, because the answer decides whether to insert. The lock above serialises
+           the writers, but a replica that is behind by a moment reports no row for a learner who
+           already has one, and the create path then mints the duplicate the lock exists to prevent —
+           while holding it. */
+        $record = self::read_from_primary(
+            function () use ($DB, $interactivevideo, $userid) {
+                return $DB->get_record('interactivevideo_completion', ['cmid' => $interactivevideo, 'userid' => $userid]);
+            },
+            'interactivevideo_completion'
+        );
         if ($record) {
             return $record;
         }
@@ -488,10 +916,22 @@ class interactivevideo_util {
         // holder only does a single insert, so contention is sub-second; the timeout is a safety cap.
         // If the lock can't be acquired ($lock === false), we degrade to a best-effort create — a rare
         // duplicate is then resolved by reconcile_completion_from_log().
+        //
+        // This branch keeps the full completion budget while the learner's own paths were shortened,
+        // and deliberately so. Giving up here does not refuse anything: it creates the row anyway,
+        // unserialised, which is how duplicates are made. Nothing in this plugin reaches it — every
+        // caller here already holds the lock and says so — so the wait costs nothing, and it should
+        // stay long until the dedupe pass runs on a schedule rather than only from the CLI.
         $lock = self::get_completion_lock($interactivevideo, $userid);
         try {
-            // Re-check inside the lock: another request may have created it meanwhile.
-            $record = $DB->get_record('interactivevideo_completion', ['cmid' => $interactivevideo, 'userid' => $userid]);
+            // Re-check inside the lock: another request may have created it meanwhile. From the
+            // primary for the same reason as the first read — a replica cannot see that request.
+            $record = self::read_from_primary(
+                function () use ($DB, $interactivevideo, $userid) {
+                    return $DB->get_record('interactivevideo_completion', ['cmid' => $interactivevideo, 'userid' => $userid]);
+                },
+                'interactivevideo_completion'
+            );
             if (!$record) {
                 $record = self::create_completion($interactivevideo, $userid);
             }
@@ -512,6 +952,24 @@ class interactivevideo_util {
      */
     protected static function create_completion($interactivevideo, $userid) {
         global $DB;
+        $record = self::transient_completion($interactivevideo, $userid);
+        $record->id = $DB->insert_record('interactivevideo_completion', $record);
+        return $record;
+    }
+
+    /**
+     * An empty completion record that has not been stored.
+     *
+     * What a reader hands back when it found no row and may not create one — the contended branch of
+     * get_progress. It carries no id, which is how the player is told there is nothing to attach to:
+     * update_watchedpoint returns early without one, and the first save_progress creates the row
+     * under the lock.
+     *
+     * @param int $interactivevideo The interactive video instance id.
+     * @param int $userid The user id.
+     * @return stdClass The unsaved completion record.
+     */
+    protected static function transient_completion($interactivevideo, $userid) {
         $record = new stdClass();
         $record->cmid = $interactivevideo;
         $record->userid = $userid;
@@ -520,7 +978,6 @@ class interactivevideo_util {
         $record->completeditems = '[]';
         $record->completionpercentage = 0;
         $record->completiondetails = '[]';
-        $record->id = $DB->insert_record('interactivevideo_completion', $record);
         return $record;
     }
 
@@ -602,10 +1059,21 @@ class interactivevideo_util {
 
         // The toggled interaction must be a real, gradable interaction of THIS activity. Without this
         // check the client can invent ids, inflating completeditems, the percentage and the XP.
-        $completionitems = self::get_completion_items($interactivevideo);
+        $completioninputs = self::get_completion_inputs($interactivevideo);
+        $completionitems = $completioninputs['items'];
         $toggledid = (string) (int) $completion->id;
         if (!isset($completionitems[$toggledid])) {
-            throw new \invalid_parameter_exception('unknown or non-gradable interaction id');
+            /* Before refusing, ask the database. This list is now served from a cache that content
+               types in other plugins can leave behind — several create interactions from their own
+               forms and web services without invalidating — and refusing on a stale copy would tell
+               a learner their answer to a newly added interaction is not a real one. The cost falls
+               on the rejection, which is the rare case, not on the save. */
+            self::invalidate_items_cache($interactivevideo);
+            $completioninputs = self::get_completion_inputs($interactivevideo);
+            $completionitems = $completioninputs['items'];
+            if (!isset($completionitems[$toggledid])) {
+                throw new \invalid_parameter_exception('unknown or non-gradable interaction id');
+            }
         }
         // Never trust the XP the client attached to the interaction: clamp it to what the interaction
         // is actually configured to be worth.
@@ -615,7 +1083,7 @@ class interactivevideo_util {
             $completiondetails = json_encode($completion);
         }
 
-        $lock = self::get_completion_lock($interactivevideo, $userid);
+        $lock = self::get_completion_lock($interactivevideo, $userid, self::SAVE_LOCK_TIMEOUT);
         if (!$lock) {
             throw new \moodle_exception('locktimeout', 'mod_interactivevideo');
         }
@@ -687,7 +1155,8 @@ class interactivevideo_util {
             // Derive completeness from the server state rather than the client's snapshot flag, and
             // preserve the original completion instant once it has been reached: reports and the
             // reconciler's backdating both depend on it.
-            $threshold = (int) $DB->get_field('interactivevideo', 'completionpercentage', ['id' => $interactivevideo]);
+            // From the row already read above, rather than one column of it again.
+            $threshold = $completioninputs['threshold'];
             $iscomplete = $threshold > 0
                 ? $record->completionpercentage >= $threshold
                 : (bool) $completed;
@@ -699,7 +1168,13 @@ class interactivevideo_util {
                 $record->timecompleted = 0;
             }
 
-            $DB->update_record('interactivevideo_completion', $record);
+            self::write_owned_completion_fields($record, [
+                'completeditems',
+                'completiondetails',
+                'xp',
+                'completionpercentage',
+                'timecompleted',
+            ]);
 
             // Add/delete details to interactivevideo_log table.
             if ($completion->hasDetails) { // We don't want to query the database if there is no details.
@@ -797,11 +1272,35 @@ class interactivevideo_util {
         // Update completion state.
         if ($updatestate && $cm && $cm->completion > 1) {
             require_once($CFG->libdir . '/completionlib.php');
-            $course = new stdClass();
-            $course->id = $courseid;
-            $completioninfo = new completion_info($course);
-            $completioninfo->update_state($cm, COMPLETION_UNKNOWN, $userid);
-            $record->overallcomplete = $completioninfo->internal_get_state($cm, $userid, null);
+            /* A real course record, not an id in a bare object: completion_info reads cacherev, and
+               without it get_data fetches the course itself on every save. */
+            $completioninfo = new completion_info(get_course($courseid));
+
+            /* Core is about to re-derive completion from the row committed above, and this plugin's
+               custom rules read that row directly. On a site with a replica the write pinned those
+               reads to the primary, but only for a second, and grade_update() above regularly takes
+               longer than that on a large course — so the pin has expired by the time core asks, the
+               replica answers with the pre-commit copy, and core records the activity as incomplete
+               for a learner who has just finished it. Restamping here puts core's reads back inside
+               the window.
+
+               Only 5.2 can say this. Earlier branches have no way to prefer the primary without
+               owning the statement, and a transaction is not an option around completion work that
+               raises events other plugins observe. Those sites need the tables excluded from the
+               replica in config; the README says so. */
+            if (self::uses_read_replica()) {
+                self::pin_tables_to_primary('interactivevideo_completion', 'course_modules_completion');
+            }
+
+            /* Marking an interaction done can only move a criterion towards complete — none of this
+               plugin's rules, nor a subplugin's, can regress on a markdone — so update_state can take
+               its early exit instead of deriving the whole state to conclude nothing changed.
+               Un-marking can regress, and says so by passing UNKNOWN. */
+            $completioninfo->update_state($cm, $markdone ? COMPLETION_COMPLETE : COMPLETION_UNKNOWN, $userid);
+            /* What update_state just settled, rather than a third derivation of it. For the learner
+               saving their own work this is the cache it repopulated; core reports this value
+               everywhere else, including when the completion was overridden. */
+            $record->overallcomplete = $completioninfo->get_data($cm, false, $userid)->completionstate;
         }
 
         return $record;
@@ -810,11 +1309,13 @@ class interactivevideo_util {
     /**
      * Reconcile interactivevideo_completion records against interactivevideo_log.
      *
-     * A surviving log row means the item is currently completed (mark-undone deletes the log
-     * row), so any annotation id present in the log for a user/instance must appear in the
-     * matching completion's completeditems. This rebuilds completeditems/completiondetails and
-     * recomputes completionpercentage for records that drifted (e.g. from a historic race where
-     * a stale client snapshot overwrote the completion). It is idempotent.
+     * The drift this repairs is one shape: the historic race in which a stale client snapshot
+     * overwrote completeditems while completiondetails, merged per item, kept its entry. The
+     * completion detail is therefore the evidence, and an id is put back into completeditems only
+     * when the record already carries its detail. It is idempotent.
+     *
+     * A log row on its own is not that evidence — content types keep unfinished per-user state
+     * there too — so crediting one is asked for explicitly through $promotefromlogs.
      *
      * @param int $cmidfilter Limit to a single interactive video instance (0 = all).
      * @param bool $dryrun When true, compute changes without writing them.
@@ -827,6 +1328,8 @@ class interactivevideo_util {
      *             completion instant instead of leaving the reconcile run time. Uses the plugin's recorded
      *             timecompleted, else the latest counted item-completion time. Only the activity row is
      *             backdated; course-level aggregation and events still use the current time.
+     * @param bool $promotefromlogs When true, also treat a log row with no completion detail as a
+     *             completed interaction, inventing the detail and crediting the configured XP.
      * @return array Summary keys: scanned, changed, created, addeditems, deduped, stateupdated, backdated.
      */
     public static function reconcile_completion_from_log(
@@ -834,14 +1337,16 @@ class interactivevideo_util {
         $dryrun = false,
         ?callable $report = null,
         $updatecompletionstate = false,
-        $backdatecompletion = false
+        $backdatecompletion = false,
+        $promotefromlogs = false
     ) {
         return \mod_interactivevideo\completion_reconciler::run(
             $cmidfilter,
             $dryrun,
             $report,
             $updatecompletionstate,
-            $backdatecompletion
+            $backdatecompletion,
+            $promotefromlogs
         );
     }
 
@@ -1181,6 +1686,7 @@ class interactivevideo_util {
         }
         $DB->set_field('interactivevideo_items', $field, $value, ['id' => $id]);
         $record = $DB->get_record('interactivevideo_items', ['id' => $id]);
+        self::invalidate_items_cache($record->annotationid);
         $record->formattedtitle = format_string($record->title);
         return $record;
     }
@@ -1237,22 +1743,83 @@ class interactivevideo_util {
     public static function save_log($userid, $annotationid, $cmid, $data, $contextid, $replace) {
         global $DB;
         $record = json_decode($data);
+        if (!is_object($record)) {
+            throw new \invalid_parameter_exception('log data must be an object');
+        }
         $record->userid = $userid;
         $record->annotationid = $annotationid;
         $record->cmid = $cmid;
         $record->timecreated = time();
         $record->timemodified = time();
-        if ($replace) {
-            $existingrecord = $DB->get_record('interactivevideo_log', ['userid' => $userid, 'annotationid' => $annotationid]);
+
+        /* Serialise against save_progress, which writes a row for this same (user, interaction)
+           under this lock, and against a second save_log from another tab. The read and the write
+           below are not atomic and there is no unique index to fall back on — interactivevideo_log
+           holds many rows per (user, interaction) by design, one per comment in local_ivreaction
+           and one per viewing session in local_ivanalytics, so uniqueness cannot be asserted in the
+           schema.
+
+           The wait is short and failing to get the lock is not an error. This is the learner's hot
+           path — the H5P resume snapshot goes through it on every interaction close — and the only
+           caller resolves whatever comes back without inspecting it, so throwing here would be a
+           draft silently lost after pinning a worker for the full timeout. */
+        $lock = self::get_completion_lock($cmid, $userid, self::LOG_LOCK_TIMEOUT);
+        try {
+            /* Which attempt the row belongs to is decided here rather than accepted. The client
+               sends the completion id it was handed when the page loaded: zero when the page loaded
+               before the row existed, and stale once a teacher has deleted that progress or the
+               reconciler has merged duplicates. It is also what save_progress looks the row up by,
+               so a wrong value there makes it insert a second row beside this one. Resolved inside
+               the lock, with lockheld set, because the lock factory may not be reentrant. A guest
+               has no completion record and must not be given one. */
+            $record->completionid = 0;
+            if (!isguestuser($userid)) {
+                if ($lock) {
+                    $record->completionid = (int) self::get_or_create_completion($cmid, $userid, true)->id;
+                } else {
+                    // Without the lock, read what is there rather than create a competing row.
+                    $existingcompletion = $DB->get_record(
+                        'interactivevideo_completion',
+                        ['cmid' => $cmid, 'userid' => $userid],
+                        'id'
+                    );
+                    $record->completionid = $existingcompletion ? (int) $existingcompletion->id : 0;
+                }
+            }
+
+            $existingrecord = false;
+            if ($replace) {
+                /* The key stays (userid, annotationid). Adding completionid to it would separate a
+                   draft written before the completion row existed from the save that follows it,
+                   and the resume paths in local_ivh5pupload and local_ivpdfviewer read back the one
+                   row this replace exists to keep overwriting. */
+                // From the primary: this answer chooses between updating the learner's resume row and
+                // inserting a second one, and the row it looks for was written by an earlier request,
+                // so nothing pins it. There is no unique index here to catch the duplicate either.
+                $existingrecord = self::read_from_primary(
+                    function () use ($DB, $userid, $annotationid) {
+                        return $DB->get_record(
+                            'interactivevideo_log',
+                            ['userid' => $userid, 'annotationid' => $annotationid]
+                        );
+                    },
+                    'interactivevideo_log'
+                );
+            }
             if ($existingrecord) {
                 $record->id = $existingrecord->id;
-                $record->timemodified = time();
                 $DB->update_record('interactivevideo_log', $record);
-            } else {
+            } else if ($lock) {
                 $record->id = $DB->insert_record('interactivevideo_log', $record);
             }
-        } else {
-            $record->id = $DB->insert_record('interactivevideo_log', $record);
+            /* Falling through means there is no row to update and no lock to insert under. Inserting
+               is the only operation here that can mint a duplicate, so it is the only one worth
+               giving up: whoever holds the lock is writing this same pair, and the next save picks
+               the row up. The record comes back without an id, which is what says so. */
+        } finally {
+            if ($lock) {
+                $lock->release();
+            }
         }
         $record->formattedtimecreated = userdate($record->timecreated, get_string('strftimedatetime'));
         $record->formattedtimemodified = userdate($record->timemodified, get_string('strftimedatetime'));
@@ -1549,6 +2116,7 @@ class interactivevideo_util {
             $annotation->formattedtitle = format_string($annotation->title);
             $copied[] = $annotation;
         }
+        self::invalidate_items_cache($tocm);
 
         if (count($idmap) > 1) {
             foreach ($idmap as $newid) {
@@ -1616,6 +2184,95 @@ class interactivevideo_util {
     }
 
     /**
+     * Delete one completion row, its logs and their files, holding that learner's completion lock.
+     *
+     * The delete and a save for the same learner have to exclude each other. A save that commits
+     * after the row is gone leaves an interactivevideo_log row referring to a completion that no
+     * longer exists, and the reconciler reads exactly that as evidence and recreates the record —
+     * the teacher's deletion silently undone, and, on the privacy path, personal data written back
+     * after the erasure that was supposed to remove it.
+     *
+     * The activity completion state is deliberately not touched here: it derives from committed
+     * state, is idempotent, and can take seconds on a large course, so it belongs outside the lock.
+     *
+     * @param int $contextid The module context id, for the log file areas.
+     * @param int $recordid The interactivevideo_completion id to delete.
+     * @return array The user ids whose logs were removed.
+     * @throws \moodle_exception When the learner's completion lock cannot be acquired.
+     */
+    protected static function delete_completion_row($contextid, $recordid) {
+        global $DB;
+        $rec = $DB->get_record('interactivevideo_completion', ['id' => $recordid], 'cmid, userid');
+        $lock = null;
+        if ($rec) {
+            $lock = self::get_completion_lock($rec->cmid, $rec->userid);
+            if (!$lock) {
+                throw new \moodle_exception('locktimeout', 'mod_interactivevideo');
+            }
+        }
+        try {
+            $DB->delete_records('interactivevideo_completion', ['id' => $recordid]);
+            // Invalidate only after the row is gone: a concurrent read landing between an early
+            // invalidation and the delete would re-cache the record we are removing.
+            if ($rec) {
+                self::invalidate_userprogress_cache($rec->cmid, $rec->userid);
+            }
+            // Delete logs.
+            $logs = $DB->get_records('interactivevideo_log', ['completionid' => $recordid], 'id', 'id, userid');
+            // Delete associated files.
+            if ($logs) {
+                $fs = get_file_storage();
+                foreach ($logs as $log) {
+                    foreach (['attachments', 'text1', 'text2', 'text3'] as $area) {
+                        $fs->delete_area_files($contextid, 'mod_interactivevideo', $area, $log->id);
+                    }
+                }
+                $DB->delete_records('interactivevideo_log', ['completionid' => $recordid]);
+            }
+            return array_values(array_unique(array_column($logs, 'userid')));
+        } finally {
+            if ($lock) {
+                $lock->release();
+            }
+        }
+    }
+
+    /**
+     * Erase one learner's progress and logs in one activity, holding their completion lock.
+     *
+     * For the privacy paths, which erase a named user rather than a whole course. Everything is
+     * matched on (instance, user) rather than on the completion id, so a learner who has log rows
+     * but no completion record — a draft saved before their first answer — is erased as well.
+     *
+     * The lock closes the interleaving where a save is already in flight: without it that save
+     * commits its log row after the erasure and leaves personal data behind, which the reconciler
+     * can then read as evidence and rebuild a completion from. It cannot stop a save that *starts*
+     * afterwards from writing the learner's data again — nothing here can, short of making the
+     * activity unreachable — so the guarantee is "nothing in flight survives the erasure", not
+     * "no data can appear after it".
+     *
+     * @param int $interactivevideo The interactive video instance id (completion.cmid).
+     * @param int $userid The user whose data is being erased.
+     * @return void
+     * @throws \moodle_exception When the learner's completion lock cannot be acquired.
+     */
+    public static function delete_user_data_for_instance($interactivevideo, $userid) {
+        global $DB;
+        $lock = self::get_completion_lock($interactivevideo, $userid);
+        if (!$lock) {
+            throw new \moodle_exception('locktimeout', 'mod_interactivevideo');
+        }
+        try {
+            $DB->delete_records('interactivevideo_completion', ['cmid' => $interactivevideo, 'userid' => $userid]);
+            // After the delete, so a concurrent read cannot re-cache a row that is about to go.
+            self::invalidate_userprogress_cache($interactivevideo, $userid);
+            $DB->delete_records('interactivevideo_log', ['cmid' => $interactivevideo, 'userid' => $userid]);
+        } finally {
+            $lock->release();
+        }
+    }
+
+    /**
      * Delete progress by ID.
      *
      * @param int $contextid The context ID.
@@ -1626,31 +2283,7 @@ class interactivevideo_util {
      */
     public static function delete_progress_by_id($contextid, $recordid, $courseid, $cmid) {
         global $DB, $CFG;
-        $rec = $DB->get_record('interactivevideo_completion', ['id' => $recordid], 'cmid, userid');
-        // Delete completion record.
-        $DB->delete_records('interactivevideo_completion', ['id' => $recordid]);
-        // Invalidate only after the row is gone: a concurrent read landing between an early
-        // invalidation and the delete would re-cache the record we are removing.
-        if ($rec) {
-            self::invalidate_userprogress_cache($rec->cmid, $rec->userid);
-        }
-        // Delete logs.
-        $logs = $DB->get_records('interactivevideo_log', ['completionid' => $recordid], 'id', 'id, userid');
-        // Delete associated files.
-        if ($logs) {
-            $fs = get_file_storage();
-            foreach ($logs as $log) {
-                $fs->delete_area_files($contextid, 'mod_interactivevideo', 'attachments', $log->id);
-                $fs->delete_area_files($contextid, 'mod_interactivevideo', 'text1', $log->id);
-                $fs->delete_area_files($contextid, 'mod_interactivevideo', 'text2', $log->id);
-                $fs->delete_area_files($contextid, 'mod_interactivevideo', 'text3', $log->id);
-            }
-            $DB->delete_records('interactivevideo_log', ['completionid' => $recordid]);
-        }
-
-        $userids = array_column($logs, 'userid');
-        $userids = array_unique($userids);
-        $userids = array_values($userids);
+        $userids = self::delete_completion_row($contextid, $recordid);
 
         // Update completion state.
         $cm = get_coursemodule_from_instance('interactivevideo', $cmid);
@@ -1677,27 +2310,17 @@ class interactivevideo_util {
      * @return string The result of the deletion.
      */
     public static function delete_progress_by_ids($contextid, $recordids, $courseid, $cmid) {
-        global $DB, $CFG;
-        $recs = $DB->get_records_list('interactivevideo_completion', 'id', $recordids, '', 'id, cmid, userid');
-        // Delete completion record.
-        $DB->delete_records_list('interactivevideo_completion', 'id', $recordids);
-        // Invalidate only after the rows are gone, so a concurrent read cannot re-cache them.
-        foreach ($recs as $rec) {
-            self::invalidate_userprogress_cache($rec->cmid, $rec->userid);
+        global $CFG;
+        /* One lock per learner rather than one for the batch: the lock is per (instance, user), and
+           holding a whole class's worth at once is neither possible nor desirable. A row whose
+           learner is mid-save stops the run with locktimeout rather than being deleted unserialised,
+           so the teacher retries; the rows already removed stay removed, which is what a batch
+           without a transaction does either way. */
+        $userids = [];
+        foreach ($recordids as $recordid) {
+            $userids = array_merge($userids, self::delete_completion_row($contextid, $recordid));
         }
-        // Delete logs.
-        $logs = $DB->get_records_list('interactivevideo_log', 'completionid', $recordids, 'id', 'id, userid');
-        // Delete associated files.
-        if ($logs) {
-            $fs = get_file_storage();
-            foreach ($logs as $log) {
-                $fs->delete_area_files($contextid, 'mod_interactivevideo', 'attachments', $log->id);
-                $fs->delete_area_files($contextid, 'mod_interactivevideo', 'text1', $log->id);
-                $fs->delete_area_files($contextid, 'mod_interactivevideo', 'text2', $log->id);
-                $fs->delete_area_files($contextid, 'mod_interactivevideo', 'text3', $log->id);
-            }
-            $DB->delete_records_list('interactivevideo_log', 'completionid', $recordids);
-        }
+        $userids = array_values(array_unique($userids));
 
         // Update completion state.
         $cm = get_coursemodule_from_instance('interactivevideo', $cmid);
@@ -1706,9 +2329,6 @@ class interactivevideo_util {
             $course = new stdClass();
             $course->id = $courseid;
             $completion = new completion_info($course);
-            $userids = array_column($logs, 'userid');
-            $userids = array_unique($userids);
-            $userids = array_values($userids);
             foreach ($userids as $userid) {
                 $completion->update_state($cm, null, $userid);
             }
@@ -1725,10 +2345,8 @@ class interactivevideo_util {
      */
     public static function update_ivitems_cache($cmid) {
         global $DB;
-        $items = $DB->get_records('interactivevideo_items', ['annotationid' => $cmid]);
-        $cache = cache::make('mod_interactivevideo', 'iv_items_by_cmid');
-        $cache->set($cmid, $items);
-        return $items;
+        self::invalidate_items_cache($cmid);
+        return self::get_cached_items($cmid);
     }
 
     /**
@@ -2049,7 +2667,7 @@ class interactivevideo_util {
                 return json_encode($decoded);
             }, $completiondetails);
             $completion->completiondetails = json_encode(array_values($completiondetails));
-            $DB->update_record('interactivevideo_completion', $completion);
+            self::write_owned_completion_fields($completion, ['completeditems', 'completiondetails']);
             self::set_userprogress_cache($completion);
 
             // Delete associated logs.
@@ -2201,7 +2819,7 @@ class interactivevideo_util {
             $earned = \mod_interactivevideo\report_helper::sum_earned_xp($decodeddetails, $completeditems);
             $record->xp = $earned;
 
-            $DB->update_record('interactivevideo_completion', $record);
+            self::write_owned_completion_fields($record, ['completiondetails', 'xp']);
             self::set_userprogress_cache($record);
 
             /* Emitted here rather than at the caller because the value being replaced is only known

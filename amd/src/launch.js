@@ -378,7 +378,12 @@ export default {
                     details = null;
                     player = null;
 
-                    if ($card.find('.analytics.progress .progress-bar').length == 0) {
+                    // The card is null when the activity was launched from its plain course-page link
+                    // rather than from an inline card, and this line sits outside the guard above:
+                    // dereferencing it threw before playerModal.hide() could run, so the modal simply
+                    // did not close. With no card there is no analytics bar to keep the iframe alive
+                    // for, which is what the test below is asking.
+                    if (!$card || $card.find('.analytics.progress .progress-bar').length == 0) {
                         // Remove the iframe.
                         playerModal.hide();
                         iframeDoc = null;

@@ -80,15 +80,7 @@ class custom_completion extends activity_custom_completion {
             $start = $startendtimes[0];
             $end = $startendtimes[1];
 
-            $cache = \cache::make('mod_interactivevideo', 'iv_items_by_cmid');
-            $items = $cache->get($cm->instance);
-            if (empty($items)) {
-                $items = $DB->get_records(
-                    'interactivevideo_items',
-                    ['annotationid' => $cm->instance]
-                );
-                $cache->set($cm->instance, $items);
-            }
+            $items = \interactivevideo_util::get_cached_items($cm->instance);
 
             $relevantitems = array_filter($items, function ($item) use ($start, $end) {
                 return (($item->timestamp >= $start && $item->timestamp <= $end)

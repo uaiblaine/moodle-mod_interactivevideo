@@ -482,6 +482,7 @@ $string['subplugintype_ivplugin'] = 'Interactive Video Content Type';
 $string['subplugintype_ivplugin_plural'] = 'Interactive Video Content Types';
 $string['subtitle'] = 'Subtitle';
 $string['supportedlinks'] = '<b>Supported sources:</b> {$a}';
+$string['task_reconcile_completion'] = 'Repair interactive video progress records';
 $string['taskscompleted'] = 'Tasks completed';
 $string['thereisanissueloadingvideo'] = 'There is an issue loading the video.';
 $string['thisinteractionalreadyexists'] = 'You cannot add more than one <b>{$a}</b>.';

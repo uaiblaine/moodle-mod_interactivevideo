@@ -478,13 +478,18 @@ export default {
          */
         const updateTime = async(duration) => {
             duration = Number(duration);
-            let toUpdatetime = false;
-            if (!end || end == 0) {
-                toUpdatetime = true;
-            }
-            if (!start || start >= duration || start < 0 || start >= duration) {
-                toUpdatetime = true;
-            }
+            /* The same rule the player applies, and for a sharper reason. A start of zero is the
+               default and is already what is stored, so counting it as a change sent this on every
+               load of the authoring page — and the author reloads that page constantly. Unlike the
+               player's request this one is not a no-op server-side: an editor holds the capability
+               that skips the read-and-return branch, so it writes both columns back unchanged and
+               then purges the course module cache, which drops cacherev and rebuilds the cache for
+               every module in the course on the next course-page render.
+
+               Still awaited here, unlike in the player: with the guard fixed this fires once per
+               activity, when the duration is first resolved, and the editor goes straight on to read
+               and write the row it stores. */
+            const toUpdatetime = !end || start < 0 || start >= duration;
             start = start > duration ? 0 : start;
             if (toUpdatetime) {
                 await $.ajax({

@@ -177,6 +177,7 @@ $string['seekforward'] = 'Avançar';
 $string['seekpercentage'] = 'Procurar em {$a}%';
 $string['start'] = 'Tempo inicial';
 $string['startgreaterendtime'] = 'O tempo inicial deve ser menor que o tempo final.';
+$string['task_reconcile_completion'] = 'Reparar registros de progresso do vídeo interativo';
 $string['totaltime'] = 'Tempo total';
 $string['tracking'] = 'Rastreamento';
 $string['upload'] = 'Enviar';

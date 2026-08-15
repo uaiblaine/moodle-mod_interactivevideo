@@ -38,7 +38,7 @@ is silent: the row is inserted, `copy()` never runs, and every embedded file in 
 source context. Treat a lookup miss as an error to surface, not a branch to skip.
 
 **This plugin has dependants, and they inherit from it.** `mod_flexbook` declares
-`class util extends \interactivevideo_util` and overrides **18 of its methods**, and fourteen
+`class util extends \interactivevideo_util` and overrides **18 of its methods**, and all nineteen
 `local_iv*` content types extend `\mod_interactivevideo\form\base_form` or `\ivplugin_richtext\main`.
 So **changing the signature of any public method in `interactivevideo_util` is a fatal error in
 another plugin**, not a local one — PHP requires an override to accept everything the parent accepts,
@@ -46,8 +46,22 @@ so even adding an *optional* parameter breaks it, and the failure surfaces as
 `Declaration of ... must be compatible with ...` while the admin settings tree loads, which takes the
 whole site down rather than just this activity. Add a new method instead, as
 `save_defaults_for_course()` does, and delegate with `static::` so subclasses keep their behaviour.
-The dependants live at `~/dev/moodle-local_iv*` and `~/dev/moodle-mod_flexbook`; grep them before
-touching anything public, because none of them is in `plugins.conf` and CI will not tell you.
+The dependants live at `~/dev/moodle-local_iv*` and `~/dev/moodle-mod_flexbook`. They are mounted
+through `plugins.conf`, so a stack that starts is some evidence they still load — but this repo's own
+CI installs none of them, so grep them before touching anything public and do not expect a green
+matrix to have noticed.
+
+**The paid content types arrive as zips, and since 2026-08-14 each has a local git repository.**
+Eleven of them (`ivanalytics`, `ivaudiotrack`, `ivcourseactivity`, `ivform`, `ivplaylist`, `ivpoll`,
+`ivquestion`, `ivquiz`, `ivreaction`, `ivtranscript`, `ivvideotrack`) are delivered as archives
+rather than cloned, and a delivery used to replace the directory whole: on 2026-08-14 seven of them
+changed and the only evidence was an mtime, which is why they were re-audited from scratch rather
+than reviewed as a diff. Each now has a repository on `main` with no remote, whose first commit
+records the release it arrived as. **After a delivery, read
+`git -C ~/dev/moodle-local_<name> status` and review the diff before auditing anything** — and clear
+the working tree (keeping `.git`) before extracting, because unpacking over the directory leaves
+behind files the vendor removed. The free ones are clones of the author's public repos on `master`
+and already had history.
 
 **Not every key in the fragment `$arg` is a column.** The content types read `editmode` alongside the
 real columns, and `plugin`, neither of which is stored — `local_ivannotation`, `local_ivform` and
@@ -84,8 +98,24 @@ git clone <repo-url> interactivevideo
 
 **Grunt derives the component name from the directory name.** Running it against a differently-named
 directory rewrites every AMD module to `mod_<directory-name>/...` and breaks the plugin. A symlink does
-not help — grunt resolves it back to the real path. To rebuild, copy the plugin to a directory named
-`interactivevideo`, run grunt there, and copy back only the changed build files.
+not help — grunt resolves it back to the real path. Mounting the checkout at a path whose last segment
+is `interactivevideo` is enough, which is what lets a worktree be built without copying it:
+
+```bash
+docker run --rm -v ~/dev/moodle-501:/app \
+  -v <checkout>:/app/public/mod/interactivevideo \
+  -w /app node:22-bookworm bash -lc \
+  "npx grunt amd --root=public/mod/interactivevideo --max-lint-warnings=-1"
+```
+
+Verify afterwards with `grep -oE 'define\("mod_[a-z0-9_]+/' amd/build/type/base.min.js`, which must
+print `define("mod_interactivevideo/`.
+
+**`--max-lint-warnings=-1` is not optional there.** Plain `npx grunt amd` runs eslint in **quiet
+mode** and exits 0 having printed nothing — `.grunt/tasks/eslint.js` sets `quiet` whenever neither
+`--show-lint-warnings` nor `--max-lint-warnings` is given. Measured: the bare command printed zero
+eslint output while the identical task under `mdl ci` printed the 27 inherited warnings. So its
+silence is evidence of nothing; `-1` displays them without failing the build.
 
 **PHPUnit setup.** `admin/tool/phpunit/cli/init.php` fails at its composer step under PHP 8.5 (invalid
 platform package `lib-curl-boringssl`). Use the utility directly, and note the required ini value:
@@ -104,18 +134,25 @@ php -d max_input_vars=5000 vendor/bin/phpunit --no-configuration \
   public/mod/interactivevideo/tests/save_progress_test.php
 ```
 
-**Test portability.** CI covers Moodle 4.01 through 5.02, which spans PHPUnit 9 to 11 and PHP 7.4 to
-8.3. Assertions added in PHPUnit 10.1 (`assertObjectHasProperty` and friends) fail on the older
-branches — use `property_exists()` with `assertTrue`/`assertFalse`.
+**Test portability.** CI covers Moodle 4.05 through 5.02, which spans PHPUnit 9.6 to 11 and PHP 8.1 to
+8.3. Assertions added in PHPUnit 10.1 (`assertObjectHasProperty` and friends) fail on 4.5, which
+vendors PHPUnit 9.6 — use `property_exists()` with `assertTrue`/`assertFalse`. For the same reason
+test metadata stays in `@covers` **docblocks**: moodle-cs on the 4.05 leg cannot see PHP attributes,
+and reports `moodle.PHPUnit.TestCaseCovers.Missing` for every method in a file that carries only
+`#[CoversClass]`. Move to attributes in the commit that drops 405, not before.
 
-**Never import a `core\…` class name that the oldest supported branch lacks.** `use
-core\exception\moodle_exception;` sat at the top of `lib.php` from upstream `V1.1.0` and turned all
-seven `throw new moodle_exception(...)` in that file into a fatal *class not found* on Moodle 4.01
-through 4.04, where the `core\exception\` namespace does not exist yet — it arrives in 4.5, which is
-why the 4.05+ legs were green while eight older jobs were red. Use the **global** name: it is native
-before 4.5 and a `class_alias` after it, so it resolves on every branch. The same applies to
-`core\url`, `core\output\*` and the rest of the 4.5/5.0 namespace moves. `classes/courseformat/overview.php`
-imports `core\url` legitimately, because core only autoloads that file through the 5.0+ overview API.
+**Never import a `core\…` class name that the oldest supported branch lacks.** The rule outlived the
+case that produced it, so keep both. `use core\exception\moodle_exception;` sat at the top of
+`lib.php` from upstream `V1.1.0` and turned all seven `throw new moodle_exception(...)` in that file
+into a fatal *class not found* on Moodle 4.01 through 4.04, where the `core\exception\` namespace does
+not exist yet — it arrives in 4.5, which is why the 4.05+ legs were green while eight older jobs were
+red. That particular import is safe now that the floor is 4.5, but the **global** name is still the
+right habit: it is a `class_alias` on every supported branch and costs nothing.
+
+What is still live is the 5.0 half of the same move. `core\url`, `core\output\*` and the rest arrive
+after 4.5, so importing one of those breaks the 4.05 legs exactly as the old case broke the 4.01 ones.
+`classes/courseformat/overview.php` imports `core\url` legitimately, because core only autoloads that
+file through the 5.0+ overview API.
 
 The failure mode is nasty because **only a test that exercises the throw catches it**; every other
 gate is happy, and the seven call sites include the drag-and-drop upload handler and the quick-edit
@@ -139,6 +176,16 @@ your change.** The eslint leg carries 27 warnings inherited from upstream — `c
 in the eslint output; if it is not, the failure is the pre-existing baseline. Clearing it would mean
 refactoring upstream JS this fork has no other reason to touch, so it has been left alone. The
 stylelint leg *is* clean and must stay that way.
+
+**`mdl ci` reports a second inherited failure, `leftover: FAILED`, and that is also not your
+change.** The fleet runner adds the development-leftover gate; `gha.yml` has no such step, so
+GitHub never sees it. What it finds is upstream's own tracked build output — the source text
+embedded in `amd/build/*.min.js.map` carries the annotations that gate exists to catch, one of them
+in `manage.min.js.map` since release 1.9. Confirm rather than assume, the same way as for grunt:
+run the gate against the pristine checkout (`mdl ci moodle-mod_interactivevideo --only leftover`)
+and compare. Clearing it would mean editing upstream's minified output, so it stays. When adding
+gates to a verification run, use `--only` with the list you care about and read each failure
+against that baseline.
 
 ## What CI does and does not prove
 
