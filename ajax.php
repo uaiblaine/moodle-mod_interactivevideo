@@ -56,11 +56,19 @@ switch ($action) {
         break;
     case 'format_text':
         // The caller sends no instance, so the context cannot be derived. Constrain what it may send
-        // instead: the content is rendered with noclean and trusttext, so a caller who cannot edit in
-        // this activity must not reach it.
+        // instead: the content is rendered with noclean, so a caller who cannot edit in this activity
+        // must not reach it.
         if ($context->contextlevel != CONTEXT_MODULE) {
             throw new moodle_exception('invalidcontext');
         }
+        /* require_capability answers "may this role do this here", never "may this person reach this
+           activity at all": it does not evaluate uservisible, so a restricted-access rule, a group
+           restriction and a hidden activity all pass it. The context names a module, which is enough
+           to ask properly. Deliberately not asserting the module type — the content types of other
+           plugins reach this through base.js with their own activity's context, and nothing in the
+           formatting depends on which module it is. */
+        $formatcm = get_coursemodule_from_id('', $context->instanceid, 0, false, MUST_EXIST);
+        require_login($formatcm->course, false, $formatcm);
         // Learners reach this: the content-bank interaction renders its pass/fail feedback through
         // here, and that path runs only when the caller is NOT in edit mode. The rendered output goes
         // back to the requester alone and is never stored.
