@@ -49,10 +49,12 @@ class video_upload_form extends \core_form\dynamic_form {
      * Sets data for dynamic submission
      */
     public function set_data_for_dynamic_submission(): void {
+        global $USER;
         $data = new \stdClass();
         $data->id = $this->optional_param('id', 0, PARAM_INT);
         $data->contextid = $this->optional_param('contextid', null, PARAM_INT);
-        $data->usercontextid = $this->optional_param('usercontextid', null, PARAM_INT);
+        // Derived on the display leg too, so the hidden input the browser posts back already holds it.
+        $data->usercontextid = \context_user::instance($USER->id)->id;
         $this->set_data($data);
     }
 
@@ -62,8 +64,16 @@ class video_upload_form extends \core_form\dynamic_form {
      * @return \stdClass
      */
     public function process_dynamic_submission() {
+        global $USER;
 
         $fromform = $this->get_data();
+
+        /* The draft area belongs to whoever is uploading, so there is exactly one correct value and
+           it is not the one the browser posted. Harmless today only by accident — core validates the
+           required filemanager element against the caller's own user context before this method
+           runs, so a foreign id finds no files — and that is a property of the element, not of this
+           form. The same idiom the other upload forms here already use. */
+        $fromform->usercontextid = \context_user::instance($USER->id)->id;
 
         // Save files.
         if (!empty($fromform->video)) {
