@@ -34,6 +34,7 @@ require_once($CFG->dirroot . '/course/lib.php');
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  * @covers     \interactivevideo_util::save_progress
  * @covers     \interactivevideo_util::get_progress
+ * @covers     \interactivevideo_util::get_completion_lock
  * @covers     \interactivevideo_util::get_or_create_completion
  * @covers     \interactivevideo_util::get_completion_items
  * @covers     \interactivevideo_util::calculate_completion_percentage
@@ -1709,5 +1710,139 @@ final class save_progress_test extends \advanced_testcase {
         \interactivevideo_util::set_userprogress_cache($record);
 
         $this->assertFalse($cache->get($cachekey), 'a deleted completion was served from the cache');
+    }
+
+    /**
+     * The wait for the completion lock is budgeted by who is waiting for it.
+     *
+     * A learner's save is answered by someone sitting in front of it, so it gives up quickly and says
+     * so; a read only wants to fill a cache and gives up almost at once, because its degraded answer
+     * is already correct. The paths nobody is waiting on keep the long budget, because there giving
+     * up is worse than waiting — a privacy erasure that throws is one that did not happen.
+     *
+     * That last one is the control. Lowering the shared constant would satisfy the first two
+     * assertions just as well, and would be wrong; only the third one fails when it happens.
+     *
+     * @return void
+     */
+    public function test_lock_budgets_differ_by_who_is_waiting(): void {
+        global $CFG;
+
+        $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $item = $this->create_item($video, 10, 10);
+        $user = $this->getDataGenerator()->create_user();
+        $this->setUser($user);
+        $this->save_item($video, $user->id, $item, true, ['xp' => 10]);
+
+        $key = "completion_{$video->id}_{$user->id}";
+        $factory = '\\mod_interactivevideo\\tests\\fixtures\\recording_lock_factory';
+        require_once(__DIR__ . '/fixtures/recording_lock_factory.php');
+        $CFG->lock_factory = $factory;
+
+        // The read asks for the shortest wait of the three. It only takes the lock on a cache miss,
+        // so the entry has to be gone for the acquisition to happen at all.
+        \interactivevideo_util::invalidate_userprogress_cache($video->id, $user->id);
+        $factory::reset();
+        \interactivevideo_util::get_progress($video->id, $user->id);
+        $this->assertSame(
+            [\interactivevideo_util::READ_LOCK_TIMEOUT],
+            $factory::timeouts_for($key),
+            'the cache-filling read did not ask for the read budget'
+        );
+
+        $factory::reset();
+        $this->save_item($video, $user->id, $item, false);
+        $this->assertSame(
+            [\interactivevideo_util::SAVE_LOCK_TIMEOUT],
+            $factory::timeouts_for($key),
+            'the learner save did not ask for the save budget'
+        );
+
+        // Control: a writer no one is waiting on still asks for the full budget. Without this, the
+        // two assertions above would pass just as happily if the shared constant had been lowered.
+        $factory::reset();
+        \interactivevideo_util::delete_user_data_for_instance($video->id, $user->id);
+        $this->assertSame(
+            [\interactivevideo_util::COMPLETION_LOCK_TIMEOUT],
+            $factory::timeouts_for($key),
+            'the privacy erasure was shortened along with the learner paths'
+        );
+
+        // And the ordering the three numbers exist to express.
+        $this->assertLessThan(
+            \interactivevideo_util::SAVE_LOCK_TIMEOUT,
+            \interactivevideo_util::READ_LOCK_TIMEOUT,
+            'a read is willing to wait longer than a save'
+        );
+        $this->assertLessThan(
+            \interactivevideo_util::COMPLETION_LOCK_TIMEOUT,
+            \interactivevideo_util::SAVE_LOCK_TIMEOUT,
+            'a save is willing to wait as long as an erasure'
+        );
+    }
+
+    /**
+     * The browser outlasts the server on the save it is waiting for.
+     *
+     * These two numbers live in different languages and neither file mentions the other, which is
+     * how they came to be equal: the client aborted at the same instant the lock wait expired, so a
+     * save that was committing was reported as failed and the learner answered again. Nothing in the
+     * pipeline compares them — phpcs and eslint do not read across the boundary — so the comparison
+     * has to be a test or it is only a comment.
+     *
+     * What is asserted is the ordering, not the particular number: thirty seconds against three is a
+     * tuning choice, but a client that gives up before the server has stopped waiting is a defect at
+     * any pair of values. So raising the lock budget to meet the client fails this just as reverting
+     * the client would.
+     *
+     * The built bundle is checked as well as the source, and the two are required to agree, because
+     * Moodle serves amd/build: an edit to amd/src that was never rebuilt is a value nobody ships,
+     * and grunt is the only thing that keeps the pair in step.
+     *
+     * @return void
+     */
+    public function test_the_client_waits_longer_than_the_save_lock(): void {
+        $floor = \interactivevideo_util::SAVE_LOCK_TIMEOUT * 1000;
+
+        $sources = [
+            'amd/src/type/base.js' => __DIR__ . '/../amd/src/type/base.js',
+            'amd/build/type/base.min.js' => __DIR__ . '/../amd/build/type/base.min.js',
+        ];
+
+        $declared = [];
+        foreach ($sources as $label => $path) {
+            $this->assertFileExists($path);
+
+            // The bundle writes the same literal as 3e4, hence the exponent in the pattern.
+            $found = preg_match_all(
+                '/timeout:\s*([0-9]+(?:\.[0-9]+)?(?:[eE]\+?[0-9]+)?)/',
+                file_get_contents($path),
+                $matches
+            );
+
+            /* Without this the test passes by matching nothing, which is exactly what it would do if
+               the option were renamed or the bundle were minified into a shape the pattern misses. */
+            $this->assertGreaterThan(0, $found, "no ajax timeout was found in {$label} to check");
+
+            $values = array_map('floatval', $matches[1]);
+            foreach ($values as $ms) {
+                $this->assertGreaterThan(
+                    $floor,
+                    $ms,
+                    "the {$label} timeout of {$ms}ms does not outlast the {$floor}ms save lock"
+                );
+            }
+
+            sort($values);
+            $declared[$label] = $values;
+        }
+
+        $this->assertSame(
+            $declared['amd/src/type/base.js'],
+            $declared['amd/build/type/base.min.js'],
+            'the bundle does not carry the timeout the source declares — rebuild the AMD'
+        );
     }
 }

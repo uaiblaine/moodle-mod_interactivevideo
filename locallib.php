@@ -38,8 +38,42 @@ define('IV_REGISTRATION_PUBLICKEY', '8f9044c52040e89277e7658077690308');
 class interactivevideo_util {
     /**
      * Seconds to wait for the per-(instance, user) completion lock before giving up.
+     *
+     * The budget for the writers a person is not sitting in front of: a teacher deleting progress or
+     * overriding XP, a privacy erasure, the reconciler. All of those refuse rather than degrade when
+     * the lock does not arrive, and refusing them costs more than waiting does — a privacy erasure
+     * that throws is one that did not happen, and the batch delete has no transaction to roll back
+     * to. They are also rare, so the wait never accumulates. The learner's paths have their own,
+     * shorter budgets below.
      */
     public const COMPLETION_LOCK_TIMEOUT = 10;
+
+    /**
+     * Seconds a learner's save waits for the completion lock.
+     *
+     * The number matters less than the ordering: it has to sit well below the time the browser is
+     * willing to wait, which is why the client's budget moved to thirty seconds in the same change.
+     * With both at ten the browser gave up at the very moment the server was most likely to be
+     * committing, so the learner was shown a failure for a save that had happened, answered again,
+     * and produced a second write. Now the server always answers first, and a save that genuinely
+     * cannot have the lock comes back as locktimeout, which the player renders and rolls back.
+     *
+     * Three rather than two because the holder of this lock runs a transaction, core's activity
+     * completion and a gradebook update inside it, so a two-second waiter would give up on a holder
+     * that is merely working.
+     */
+    public const SAVE_LOCK_TIMEOUT = 3;
+
+    /**
+     * Seconds a read waits for the completion lock before answering from the database.
+     *
+     * get_progress only takes the lock to populate the cache, and its degraded path is already the
+     * right answer: read through, cache nothing. Waiting is therefore never necessary, only
+     * sometimes cheaper, and a read that waits the full completion budget pins a worker to warm a
+     * cache. One second still absorbs the sub-second holder, which is the common case and the one
+     * where filling the cache was worth having.
+     */
+    public const READ_LOCK_TIMEOUT = 1;
 
     /**
      * Seconds to wait for the completion lock before giving up on a draft log write.
@@ -632,7 +666,10 @@ class interactivevideo_util {
         // before a concurrent save could overwrite the fresher entry that save just wrote, and the
         // stale value would then be served for the rest of the TTL. When the lock is unavailable a
         // writer is mid-flight, so we serve a direct read and deliberately leave the cache alone.
-        $lock = self::get_completion_lock($interactivevideo, $userid);
+        // The wait is short because that degraded answer is a perfectly good one: this is the only
+        // caller that asks for the lock without needing it, and it runs on the player's start-up and
+        // inside the page render, where a long wait is a blank screen rather than a slow save.
+        $lock = self::get_completion_lock($interactivevideo, $userid, self::READ_LOCK_TIMEOUT);
         try {
             if ($lock) {
                 // We hold it, so the create path must not ask for it again: it may not be reentrant.
@@ -697,6 +734,12 @@ class interactivevideo_util {
         // holder only does a single insert, so contention is sub-second; the timeout is a safety cap.
         // If the lock can't be acquired ($lock === false), we degrade to a best-effort create — a rare
         // duplicate is then resolved by reconcile_completion_from_log().
+        //
+        // This branch keeps the full completion budget while the learner's own paths were shortened,
+        // and deliberately so. Giving up here does not refuse anything: it creates the row anyway,
+        // unserialised, which is how duplicates are made. Nothing in this plugin reaches it — every
+        // caller here already holds the lock and says so — so the wait costs nothing, and it should
+        // stay long until the dedupe pass runs on a schedule rather than only from the CLI.
         $lock = self::get_completion_lock($interactivevideo, $userid);
         try {
             // Re-check inside the lock: another request may have created it meanwhile.
@@ -852,7 +895,7 @@ class interactivevideo_util {
             $completiondetails = json_encode($completion);
         }
 
-        $lock = self::get_completion_lock($interactivevideo, $userid);
+        $lock = self::get_completion_lock($interactivevideo, $userid, self::SAVE_LOCK_TIMEOUT);
         if (!$lock) {
             throw new \moodle_exception('locktimeout', 'mod_interactivevideo');
         }
