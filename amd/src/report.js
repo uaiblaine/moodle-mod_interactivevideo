@@ -37,6 +37,7 @@ import './libraries/select2';
 import quickform from './quickform';
 import ModalEvents from 'core/modal_events';
 import Base from 'mod_interactivevideo/type/base';
+import {escapeHtml} from 'mod_interactivevideo/report_view';
 
 /**
  * Resolve the interaction type icon class from annotation prop JSON.
@@ -383,8 +384,11 @@ const init = async(cmid, groupid, grademax, itemids, completionpercentage, video
                                 data: data,
                             });
                         } else {
+                            /* Escaped: this branch runs when no content type module is registered
+                               for the column, and the string it renders is the learner's own. */
                             res = `<span class="completion-detail ${details.hasDetails ? 'cursor-pointer' : ''}"
-                                 data-id="${itemid}" data-userid="${row.id}" data-type="${ctype}">${reportView}</span>`;
+                                 data-id="${itemid}" data-userid="${row.id}"
+                                 data-type="${ctype}">${escapeHtml(reportView)}</span>`;
                             if (access.canedit == 1) {
                                 res += `<i class="bi bi-trash3 fs-unset text-danger cursor-pointer position-absolute delete-cell"
                                   title="${M.util.get_string('delete', 'mod_interactivevideo')}"></i>`;
