@@ -310,6 +310,44 @@ timer com fetch.
 
 ---
 
+## Estado da execução (2026-08-14)
+
+**P0 completo**, mais um item que só apareceu durante a execução (P0-2b). **P1 pela metade.** Tudo na
+branch `claude/plugin-race-conditions-performance-84eb10`, 84 testes verdes no 5.1 e no 4.01, cada
+teste novo com controle e mutation-testado.
+
+| Item | Estado | Commit |
+|---|---|---|
+| P0-1 write-back magro + saneamento do cache | feito | `6d9578f` |
+| P0-4 guard do reconciler (item graduável) | feito | `0c52a3b` |
+| P0-4 guard do reconciler (evidência = detalhe vivo) | feito | `81b418e` |
+| P0-2 lock nas deleções de progresso | feito | `b6054d4` |
+| P0-5 `get_progress` não cria linha sem lock | feito | `b6054d4` |
+| P0-3 `save_log` com lock + completionid server-side | feito | `708f0d2` |
+| P0-2b lock no privacy (dois caminhos por usuário) | feito | `708f0d2` |
+| Correções da revisão adversarial (5 defeitos) | feito | `b833d00` |
+| P1-1 `write_close` no `ajax.php` | feito | `ca92f61` |
+| P1-3 cache + timeout no `get_from_url` | feito | `4299b8f` |
+| P1-2 payloads do init embutidos no `view.php` | feito | `e814857` |
+| P1-4 invalidação do cache de itens + leitura unificada | feito | `e983884` |
+| P1-4 consolidação de queries do save (17→14 medido) | feito | `f70560d` |
+| **P1-5 orçamentos de lock** | **pendente** | — |
+| **`update_videotime`: guard no cliente** | **pendente** | — |
+| **`displayinline`: `$sort` → `$fields`** | **pendente** | — |
+| **P2 (external functions, task do reconciler, notas de deploy)** | **pendente** | — |
+
+Fora do plano, decididos durante a execução e registrados nos commits: a erasure de atividade inteira
+e o reset de curso continuam em massa (um lock por aluno numa coorte é um lock por linha, e não fecha
+a janela de um save que começa *depois*); a resolução duplicada do course module e a troca de
+`grade_update()` por `update_raw_grade()` não foram feitas — a primeira exigiria mudança de assinatura
+(fatal no `mod_flexbook`) ou um memo estático que sobrevive entre testes, a segunda mexeria no caminho
+de gravação de nota por uma query.
+
+Dois chips abertos: a lacuna de arquivos do privacy provider (apaga linhas, deixa os uploads no disco,
+e não os exporta) e o `mod_flexbook` — este último **já executado** numa sessão à parte, branch
+`security/authorisation-and-races`, 15 commits; os 65 testes dele passam contra esta branch, então as
+duas são compatíveis.
+
 ## Parte 3 — Plano priorizado
 
 ### P0 — Correção de dados (fecha o sintoma de sobrescrita)
