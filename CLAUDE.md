@@ -98,8 +98,24 @@ git clone <repo-url> interactivevideo
 
 **Grunt derives the component name from the directory name.** Running it against a differently-named
 directory rewrites every AMD module to `mod_<directory-name>/...` and breaks the plugin. A symlink does
-not help — grunt resolves it back to the real path. To rebuild, copy the plugin to a directory named
-`interactivevideo`, run grunt there, and copy back only the changed build files.
+not help — grunt resolves it back to the real path. Mounting the checkout at a path whose last segment
+is `interactivevideo` is enough, which is what lets a worktree be built without copying it:
+
+```bash
+docker run --rm -v ~/dev/moodle-501:/app \
+  -v <checkout>:/app/public/mod/interactivevideo \
+  -w /app node:22-bookworm bash -lc \
+  "npx grunt amd --root=public/mod/interactivevideo --max-lint-warnings=-1"
+```
+
+Verify afterwards with `grep -oE 'define\("mod_[a-z0-9_]+/' amd/build/type/base.min.js`, which must
+print `define("mod_interactivevideo/`.
+
+**`--max-lint-warnings=-1` is not optional there.** Plain `npx grunt amd` runs eslint in **quiet
+mode** and exits 0 having printed nothing — `.grunt/tasks/eslint.js` sets `quiet` whenever neither
+`--show-lint-warnings` nor `--max-lint-warnings` is given. Measured: the bare command printed zero
+eslint output while the identical task under `mdl ci` printed the 27 inherited warnings. So its
+silence is evidence of nothing; `-1` displays them without failing the build.
 
 **PHPUnit setup.** `admin/tool/phpunit/cli/init.php` fails at its composer step under PHP 8.5 (invalid
 platform package `lib-curl-boringssl`). Use the utility directly, and note the required ini value:
