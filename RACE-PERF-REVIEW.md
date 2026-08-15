@@ -216,9 +216,10 @@ tem `settimeout()`). Converte 100k saídas em ~1 por vídeo por TTL.
   release, **linha permanente em `lock_db` por par (instância, usuário)** — tabela core que
   normalmente tem dezenas de linhas — e um check-then-insert não atômico que pode fatalizar a
   requisição na primeira aquisição concorrente de uma chave nova.
-- A premissa "o site usa db_record" **não está comprovada** (PR #3 diz só "lock factory do banco");
-  a autodetecção do core prefere postgres/mysql. **Ação: confirmar `$CFG->lock_factory` do
-  cluster antes de dimensionar esta frente.**
+- A premissa "o site usa db_record" era falsa. **Respondido em 2026-08-15: o cluster fixa
+  `postgres_lock_factory`.** O ramo `db_record` acima não se aplica; o de Postgres sim, e a medição
+  no core dá média ~130 ms entre polls (`usleep(rand(10000, 250000))`), ~7,7 queries/s por waiter, na
+  mesma conexão `$DB`. Detalhe completo na nota de implantação 3.
 - Independente do factory: `get_progress` toma o lock com timeout cheio de 10 s em **todo** cache
   miss — leitores colidindo com um escritor (ou entre si) queimam até 10 s de worker para encher
   cache. O caminho degradado (`$lock === false` → leitura direta sem cachear) já existe e está
@@ -299,7 +300,7 @@ guest/preview ficam num function separado não-readonly ou permanecem no `ajax.p
 - Espaço de chaves advisory de 28 bits é compartilhado com cron/adhoc/caches do core: colisão
   falsa rara pode custar 10 s + `locktimeout` num save (~poucos por milhão). Só conhecimento de
   triage; retry resolve.
-- Confirmar `$CFG->lock_factory` (ver 2.6).
+- `$CFG->lock_factory` confirmado: `postgres_lock_factory` (ver 2.6 e a nota de implantação 3).
 
 ### 2.14 Invariante a preservar
 
@@ -414,19 +415,36 @@ entrega o que promete, e as duas primeiras falham **em silêncio**, que é o mot
    mode, ou `cachedir` local — `get_progress` serve progresso de outro nó por até 1 h. O risco é
    **só de leitura**: `save_progress` nunca lê o cache, relê o banco sob o lock, então nada
    armazenado corrompe. O que o aluno vê é progresso que "volta" ao trocar de nó.
-2. **PgBouncer em transaction pooling quebra o completion lock sem avisar.** Advisory locks do
-   Postgres são de sessão; em transaction pooling cada statement pode sair por uma conexão diferente
-   e o lock deixa de significar qualquer coisa — sem erro, sem log, sem sintoma além de exatamente as
-   corridas que este trabalho fecha. O Moodle já exige session pooling para a conexão principal, mas
-   sites que moveram a sessão para Redis e puseram transaction pooling veem só os locks deste plugin
-   falharem. Session pooling, ou `$CFG->lock_factory` numa família que não dependa da conexão.
-3. **Confirmar `$CFG->lock_factory` do cluster — ainda em aberto.** O PR #3 registrou "lock factory do
-   banco", mas a autodetecção do core prefere `postgres_lock_factory`, e os perfis são bem diferentes:
-   o de Postgres faz poll de `pg_try_advisory_lock` na mesma conexão `$DB` (~4–8 queries/s por
-   waiter), o `db_record` faz 3 queries por aquisição e deixa **linha permanente em `lock_db` por par
-   (instância, usuário)** numa tabela do core que normalmente tem dezenas de linhas. Os orçamentos
-   escolhidos em `cafa923` são seguros nos dois, mas dimensionar a frente de locking precisa desta
-   resposta.
+2. **PgBouncer em transaction pooling quebra o completion lock sem avisar — e com o factory
+   confirmado no item 3, esta é a condição de implantação mais importante da lista.** Advisory locks
+   do Postgres são de sessão, e `postgres_lock_factory` os toma na conexão `$DB` do request; em
+   transaction pooling cada statement pode sair por uma conexão diferente, então o `pg_advisory_unlock`
+   pode nem alcançar o backend que segurava o lock. O lock deixa de significar qualquer coisa — sem
+   erro, sem log, sem sintoma além de exatamente as corridas que este trabalho fecha, o que o faria
+   parecer não ter funcionado. O Moodle já exige session pooling para a conexão principal; o caso que
+   morde é o site que moveu a sessão para Redis e depois "otimizou" o pooler do banco. **Verificar
+   antes de medir qualquer coisa:** session pooling na conexão que o Moodle usa.
+3. **`$CFG->lock_factory` — respondido pelo mantenedor em 2026-08-15: `postgres_lock_factory`,**
+   fixado explicitamente em vez de `auto`. Fixar é o certo em cluster: o próprio `lock_config` avisa
+   que nós diferentes podem acabar com tipos de lock diferentes por erro de instalação. E não é
+   divergência do core — com `auto`, a autodetecção já escolhe `\core\lock\{dbfamily}_lock_factory`
+   primeiro; `file_lock_factory` só entra se essa classe não existir, e `db_record_lock_factory` só se
+   ela se declarar indisponível.
+
+   **O que isso tira do mapa:** todo o cenário `db_record` — 3 queries por aquisição, check-then-insert
+   não atômico e **linha permanente em `lock_db` por par (instância, usuário)**. Não se aplica.
+
+   **O que isso liga**, medido em `postgres_lock_factory::get_lock()` e não estimado: o waiter faz
+   `usleep(rand(10000, 250000))` entre tentativas — média ~130 ms, ~7,7 polls/s — e cada poll é um
+   `SELECT pg_try_advisory_lock(...)` real na **mesma conexão `$DB`** do request. É o que torna os
+   orçamentos de `cafa923` mais valiosos do que pareciam: em contenção, 10 s custavam até ~77 queries
+   de poll com o worker preso o tempo todo; 1 s (leitura) custa ~8 e 3 s (save) ~23. `timeout = 0`
+   seria tentativa única — o `$timeout > 0` guarda o sleep.
+
+   **Correção ao que o plano dizia sobre colisão de chaves:** o advisory lock é de dois inteiros —
+   `crc32` do *tipo* como locktype e `substr(sha1($key), 0, 7)` como token. Como o tipo aqui é
+   `mod_interactivevideo_completion`, nosso espaço fica namespaced e **não** disputa os 28 bits com o
+   cron e os caches do core. O risco de colisão falsa é bem menor do que 2.13 registrou.
 4. **Os dois orçamentos de lock andam juntos e são um par.** `SAVE_LOCK_TIMEOUT` (servidor) tem de
    ficar abaixo do `timeout` do `$.ajax` em `amd/src/type/base.js` (cliente). Mexer num sem o outro
    reabre a colisão original; há teste que falha nos dois sentidos, inclusive quando o bundle não foi
