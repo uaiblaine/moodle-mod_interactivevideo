@@ -29,11 +29,11 @@ use core\lock\lock_factory;
  *
  * Point $CFG->lock_factory at this class name, then take the lock as usual.
  *
- * The interface is not the same on every branch this plugin supports: 4.01 and 4.02 also declare
- * supports_recursion() and extend_lock(), which 4.03 dropped. A class that implements only what the
- * newest branch requires is a fatal error at load on the oldest two — and it would be raised by the
- * test file itself, so the whole PHPUnit leg dies rather than one test failing. Both are implemented
- * here; on the branches that no longer declare them they are simply unused public methods.
+ * The lock_factory interface is the same on every branch this plugin now supports. It was not always:
+ * 4.01 and 4.02 also declared supports_recursion() and extend_lock(), so a factory written against
+ * the newest branch was a fatal error at load on the oldest two — raised by the test file itself,
+ * which killed the whole PHPUnit leg rather than one test. That stopped mattering when the supported
+ * floor moved to 4.5, and the two stubs went with it.
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
@@ -73,26 +73,6 @@ class unavailable_lock_factory implements lock_factory {
      * @return bool
      */
     public function supports_auto_release() {
-        return false;
-    }
-
-    /**
-     * Declared by the lock_factory interface on Moodle 4.01 and 4.02 only.
-     *
-     * @return bool
-     */
-    public function supports_recursion() {
-        return false;
-    }
-
-    /**
-     * Declared by the lock_factory interface on Moodle 4.01 and 4.02 only.
-     *
-     * @param lock $lock The lock to extend.
-     * @param int $maxlifetime Seconds to extend it by, ignored.
-     * @return bool Always false: nothing was ever granted.
-     */
-    public function extend_lock(lock $lock, $maxlifetime = 86400) {
         return false;
     }
 
