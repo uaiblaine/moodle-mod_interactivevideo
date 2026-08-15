@@ -425,6 +425,13 @@ if (empty($moduleinstance->posterimage) && optional_param('mobileapp', 0, PARAM_
     $moduleinstance->posterimage = $OUTPUT->get_generated_image_for_id($cm->id);
 }
 
+/* The column is a URL and nothing else, but it has been stored through fields typed PARAM_TEXT and
+   PARAM_RAW, and it is frequently filled from a provider's oEmbed thumbnail rather than typed by the
+   author. Normalised once here so both consumers below — the start screen template and the hidden
+   img the player reads its poster from — get the same clean value; anything that is not a URL falls
+   back to the generated image rather than reaching an attribute. */
+$moduleinstance->posterimage = clean_param($moduleinstance->posterimage ?? '', PARAM_URL);
+
 if (!isset($moduleinstance->displayoptions['beforecompletion'])) {
     $defaultappearance = [
         'useoriginalvideocontrols' => $moduleinstance->displayoptions['useoriginalvideocontrols'],
@@ -557,5 +564,5 @@ echo '<textarea id="ivinitcontenttypes" style="display: none;">'
 echo '<textarea id="doptions" style="display: none;">' . json_encode($moduleinstance->displayoptions) . '</textarea>';
 echo '<textarea id="titlehidden" style="display: none;">' . format_string($moduleinstance->name) . '</textarea>';
 $posterurl = $moduleinstance->posterimage != "" ? $moduleinstance->posterimage : $OUTPUT->get_generated_image_for_id($cm->id);
-echo '<img id="posterimagehidden" style="display: none;" src="' . $posterurl . '">';
+echo '<img id="posterimagehidden" style="display: none;" src="' . s($posterurl) . '" alt="">';
 echo $OUTPUT->footer();

@@ -24,6 +24,7 @@ import $ from 'jquery';
 import Ajax from 'core/ajax';
 import ModalForm from 'core_form/modalform';
 import {get_string as getString} from 'core/str';
+import {escapeHtml, safeReportClass} from 'mod_interactivevideo/report_view';
 
 /**
  * Fetches content from the content bank and updates the target element if provided.
@@ -358,14 +359,20 @@ export const renderReportView = (annotation, details, data, superMethod) => {
     let rdata = details.reportView.split('|');
     rdata[0] = rdata[0].replace('##', '');
     let bsAffix = window.M && window.M.version > 405 ? '-bs' : '';
+    /* The learner's browser writes this string and the server stores it verbatim, so every segment
+       is escaped before it is interpolated. Three of them land inside a single-quoted tooltip title
+       on an element carrying data-html="true", and the fourth lands inside a double-quoted class
+       attribute — one quote in any of them was enough to get out and inject markup that runs in the
+       teacher's session. The class segment is additionally reduced to class-name characters, since
+       escaping alone would still let a learner pick which classes the report applies. */
     let reportview = `<span data${bsAffix}-toggle="tooltip" data${bsAffix}-html="true"
                     data${bsAffix}-title='<span class="d-flex flex-column align-items-start">
-                    <span><i class="bi bi-calendar iv-mr-2"></i>${rdata[0]}</span>
-                    <span><i class="bi bi-stopwatch iv-mr-2"></i>${rdata[1]}</span>
-                    <span><i class="bi bi-list-check iv-mr-2"></i>${rdata[2]}</span>
+                    <span><i class="bi bi-calendar iv-mr-2"></i>${escapeHtml(rdata[0])}</span>
+                    <span><i class="bi bi-stopwatch iv-mr-2"></i>${escapeHtml(rdata[1])}</span>
+                    <span><i class="bi bi-list-check iv-mr-2"></i>${escapeHtml(rdata[2])}</span>
                     </span>'>
-                    <i class="${rdata[3]}"></i>
-                    <br><span>${rdata[4]}</span>
+                    <i class="${escapeHtml(safeReportClass(rdata[3]))}"></i>
+                    <br><span>${escapeHtml(rdata[4])}</span>
                     </span>`;
     let res = `<span class="completion-detail ${details.hasDetails ? 'cursor-pointer' : ''}"` +
         ` data-id="${data.itemid}" data-userid="${data.row.id}" data-type="${data.ctype}">${reportview}</span>`;
