@@ -24,14 +24,10 @@
 
 namespace ivplugin_contentbank\external;
 
-use external_function_parameters;
-use external_single_structure;
-use external_api;
-use external_value;
-
-defined('MOODLE_INTERNAL') || die;
-
-require_once($CFG->libdir . '/externallib.php');
+use core_external\external_function_parameters;
+use core_external\external_single_structure;
+use core_external\external_api;
+use core_external\external_value;
 
 /**
  * Implementation of web service ivplugin_contentbank_getitem
@@ -49,15 +45,25 @@ class getitem extends external_api {
     public static function execute_parameters(): external_function_parameters {
         return new external_function_parameters([
             'id' => new external_value(PARAM_INT, 'Content bank item id'),
-            'contextid' => new external_value(PARAM_INT, 'Course context id'),
+            'contextid' => new external_value(PARAM_INT, 'Deprecated and ignored; the item is read from its own context'),
         ]);
     }
 
     /**
      * Implementation of web service ivplugin_contentbank_getitem
      *
+     * The capability used to be required on the contextid parameter while the item was fetched by
+     * its global id, which core resolves by primary key with no context predicate. Proving access to
+     * one content bank therefore returned an item from any of them — every course's, and the system
+     * and category banks that are normally manager-only — and a missing id threw, which made the
+     * same loop an existence oracle over the whole table.
+     *
+     * The item now decides. Its own context carries the capability check, is_view_allowed() is
+     * honoured as core's contentbank/view.php does, and the same context renders it, so $PAGE is not
+     * set to one context while the content is read from another.
+     *
      * @param int $id Content bank item id
-     * @param int $contextid Course context id
+     * @param int $contextid Ignored. Authorisation is derived from the item being read.
      * @return array
      */
     public static function execute($id, $contextid) {
@@ -69,12 +75,14 @@ class getitem extends external_api {
 
         require_login();
 
-        // Perform security checks.
-        $context = \context::instance_by_id($contextid);
+        /* Perform security checks against the item, not against the context the caller named. The
+           context is derived first so validate_context() sits between it and the capability, which
+           is the order the plugin's other endpoints follow. */
+        [$content, $context] = \ivplugin_contentbank\main::get_item_context($params['id']);
         self::validate_context($context);
-        require_capability('moodle/contentbank:access', $context);
+        \ivplugin_contentbank\main::require_view_access($content);
 
-        $item = \ivplugin_contentbank\main::get_contentbank_content($id, $contextid);
+        $item = \ivplugin_contentbank\main::get_contentbank_content($params['id'], $context->id);
         return [
             'item' => $item,
         ];
