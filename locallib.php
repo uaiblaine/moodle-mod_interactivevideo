@@ -234,12 +234,68 @@ class interactivevideo_util {
         global $PAGE;
         $context = context::instance_by_id($contextid);
         $PAGE->set_context($context);
+        /* format_text has no 'trusttext' option on any branch this supports — its spelling is
+           'trusted' — and it answers an unknown key by unsetting it and raising a developer
+           debugging message. So the key that used to sit here asked for nothing and produced a
+           warning for it on every call, invisible only because nothing exercised the path in a test.
+
+           It is a real option elsewhere, which is how it got here: the editor APIs in filelib.php do
+           honour 'trusttext', and this file passes it to file_save_draft_area_files legitimately.
+           Only format_text's vocabulary differs.
+
+           Not replaced with 'trusted' either. 'noclean' already carries the intent, and promoting an
+           option that has never once run into one that does is a behaviour change, not a fix. */
         return format_text($content, $format, [
             'noclean' => true,
             'overflowdiv' => false,
             'context' => $context,
-            'trusttext' => true,
         ]);
+    }
+
+    /**
+     * Format the pass/fail feedback an interaction is configured to show, if any.
+     *
+     * The text is an author's, stored on the interaction, and it does not depend on the attempt — so
+     * it can be formatted once when the interaction is rendered rather than in a request of its own
+     * the moment the learner answers.
+     *
+     * FORMAT_HTML rather than a stored format on purpose: the client that used to ask for this posted
+     * only the text and the server hard-coded the same 1, so honouring an editor format here would
+     * silently re-render every interaction whose author saved in another one.
+     *
+     * @param string $text1 The interaction's text1 column, which the content type stores its settings in.
+     * @param int $contextid The context the interaction belongs to.
+     * @return array ['onpassing' => string, 'onfailed' => string], each empty when not configured.
+     */
+    public static function format_passfail_feedback($text1, $contextid) {
+        $feedback = ['onpassing' => '', 'onfailed' => ''];
+        if (!is_string($text1) || $text1 === '') {
+            return $feedback;
+        }
+
+        /* The column holds whatever the content type put there, and for most types that is not this
+           shape at all. Anything unexpected means "no feedback configured", never an error.
+
+           What actually guarantees that is the null-safe isset() chain below, which answers false for
+           a string, a list or a null without raising anything — this early return is insurance for
+           the day someone reaches for the property directly, and a mutation test will report it as
+           removable because on its own it changes no outcome. */
+        $condition = json_decode($text1);
+        if (!is_object($condition)) {
+            return $feedback;
+        }
+
+        $onpassing = isset($condition->textonpassing->text) ? (string) $condition->textonpassing->text : '';
+        if (!empty($condition->showtextonpassing) && $onpassing !== '') {
+            $feedback['onpassing'] = self::format_content($onpassing, FORMAT_HTML, $contextid);
+        }
+
+        $onfailed = isset($condition->textonfailed->text) ? (string) $condition->textonfailed->text : '';
+        if (!empty($condition->showtextonfailed) && $onfailed !== '') {
+            $feedback['onfailed'] = self::format_content($onfailed, FORMAT_HTML, $contextid);
+        }
+
+        return $feedback;
     }
 
     /**
