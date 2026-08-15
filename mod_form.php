@@ -237,7 +237,10 @@ class mod_interactivevideo_mod_form extends moodleform_mod {
             null
         );
 
-        $mform->setType('posterimage', PARAM_TEXT);
+        /* Only ever a URL — either a provider's thumbnail or a pluginfile URL this plugin built.
+           PARAM_TEXT strips tags but keeps quotes, and the value is interpolated into a style
+           attribute and a data attribute on the player's start screen, where one quote is enough. */
+        $mform->setType('posterimage', PARAM_URL);
 
         // Adding the standard "name" field.
         $mform->addElement('text', 'name', get_string('interactivevideoname', 'mod_interactivevideo'), [

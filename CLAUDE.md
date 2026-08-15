@@ -229,6 +229,14 @@ duration still resolve. That second one is new because the provider lookups used
 `file_get_contents`, which sends no user agent, and now run on Moodle's curl, which sends MoodleBot —
 a provider that treats the two differently would fail silently, leaving the video with no metadata.
 
+Four more cases join that gate from `security/subplugin-ws-and-escaping`, all of them things no test
+here can reach: add a skip segment from the editor timeline and confirm it lands with its start and
+end times and its before/after force flags; preview a content bank item from the interaction edit
+modal; open the activity Report tab for a learner who completed a content bank interaction and
+confirm the tooltip still shows date, duration, score and the tick icon; and open a video whose
+poster came from a provider thumbnail, confirming the start screen background and the player's own
+poster both still appear.
+
 ### Fixed since
 
 - **`base_form`, the fifth and last of the family.** The class all nineteen `local_iv*` content types
@@ -335,26 +343,70 @@ before it. Full write-ups, with the verification for each, are at
 `~/dev/SECURITY-AUDIT-iv-companion-plugins-2026-08-11.md`; the second is for the original author and
 is deliberately not in any repository.
 
-Three of the audit's findings are now closed and described above: the mobile token exchange, the
-file-serving gap, and the four dynamic forms (which the audit counted as four). **21 of the 25 remain**, and
-`base_form` — which the audit raised only as a note beside the `bulk_upload_form` finding — is now closed
-too, on branch `security/base-form-authorisation`. Work them in this order, which is
-roughly by blast radius:
+Closed and described above: the mobile token exchange, the file-serving gap, the four dynamic forms,
+and `base_form` — which the audit raised only as a note beside the `bulk_upload_form` finding.
+Branch `security/subplugin-ws-and-escaping` then closed the two web services, the `reportView` XSS,
+the poster image and `video_upload_form`, leaving **the privacy, backup/restore and low tail**. Work
+them in this order, which is roughly by blast radius:
 
-1. **`plugins/skipsegment/classes/external/add_skip.php`** (high) and
-   **`plugins/contentbank/classes/external/getitem.php`** (medium) — the same caller-supplied-context
-   pattern in web services, which are reachable site-wide regardless of enrolment.
-2. **`plugins/contentbank/amd/src/util.js:354`** (high) — a learner-supplied `reportView` string is
-   rendered as HTML in the instructor's report.
-3. **`templates/player/startscreen.mustache:73`** (medium) — the poster image is interpolated
-   unescaped into two attributes, and `view.php:537` builds the same value into hand-written HTML. What
-   made it *stored* XSS was chaining it with the `quicksettings_form` cross-course write, which is now
-   closed, so what is left is a teacher injecting script into their own course — an accepted risk for a
-   `RISK_XSS` capability, but still worth escaping (`{{posterimage}}` / `s()`, and `PARAM_URL`, since the
-   value is only ever a URL).
-4. **Four privacy findings** and **four backup/restore robustness ones** (medium/low).
-5. The rest are low: `report.php` group id on trust, `view.php` honouring `preview=1` before the
+1. **Four privacy findings** and **four backup/restore robustness ones** (medium/low).
+2. The rest are low: `report.php` group id on trust, `view.php` honouring `preview=1` before the
    capability, unescaped content-bank names, `interactions.php` dereferencing a missing file.
+
+### What `security/subplugin-ws-and-escaping` closed, and what it left behind
+
+- **`add_skip` and `getitem`.** The dynamic-form shape again, in web services, which are reachable
+  site-wide from `lib/ajax/service.php` and by mobile token with no page in front of them. `add_skip`
+  now resolves its course module from the `annotationid` inside `skipdata` and builds the row from an
+  allowlist, with `type`, `hascompletion`, `xp` and the four location columns written from that
+  resolution; `getitem` derives the context from the content bank record and honours
+  `is_view_allowed()`, as core's own `contentbank/view.php` does. Both keep the `contextid` parameter
+  in their signature — the editor and any mobile client still send it — and ignore it.
+- **`reportView`.** Escaped at the interpolation, in all three in-repo renderers, plus the class
+  segment reduced to class-name characters. **Not filtered on the way in, and that was measured, not
+  assumed**: across the content types the stored value has three-, four-, five- and six-segment
+  formats, with and without the `##` prefix, one that is a JSON object (`local_ivvideotrack`) and two
+  that are spans of markup (`local_ivanalytics`, and the deleted-cell marker) — so anything that
+  escapes, purifies or splits the whole value on the way in breaks a legitimate one. `clean_text()`
+  is doubly wrong here: Moodle's purifier strips `data-*`, which is exactly what the tooltip markup
+  needs.
+- **The same interpolation lives in the dependants** — `local_ivh5pupload`, `local_ivquestion`,
+  `local_ivquiz`, `local_ivpoll`, `local_ivreaction` and `mod_flexbook` all render `reportView`
+  segments raw, several into a `class` attribute. They are handoff, and they are the reason the fix
+  had to be at render rather than at the choke point.
+- **The poster image.** `PARAM_URL` on both forms, normalised once in `view.php`, escaped at both
+  sinks. Escaping alone would not have done it: the style attribute is a CSS context, where the HTML
+  parser decodes the entity before the CSS parser sees it, so the server-side `PARAM_URL` is what
+  actually closes it.
+- **Left behind on purpose:** `lib.php`'s outline-report reaction cell was fixed in passing (the
+  learner's key reached `get_string()`, and core returns `[[key]]` unescaped for a missing id outside
+  developer debugging), but the `local_iv*` copies of every one of these sinks were not touched.
+
+### Traps this work turned up
+
+- **`lib/externallib.php` cannot be included under PHPUnit.** It opens with
+  `require_phpunit_isolation()`, so a class that reaches for the global `external_api` alias by
+  requiring it never finishes loading in a test — core then falls back to a
+  `plugins/<name>/externallib.php` that does not exist and throws `Cannot find file …`. All four
+  external classes here did that, which is why none of them had ever been unit tested. They now
+  `use core_external\…`, which has existed since 4.2, well below the oldest branch the matrix runs.
+  Removing the include means the `MOODLE_INTERNAL` guard has to go too — it was guarding the include,
+  and phpcs fails the build on the resulting warning.
+- **`call_external_function()` returns the exception as a `stdClass`, not the object.** Assert on
+  `$result['exception']->errorcode`, not `assertInstanceOf`. And `$_POST['sesskey'] = sesskey();` has
+  to be re-set after *every* `setUser()`, not once in `setUp()`.
+- **`PARAM_TEXT` on a web service parameter rejects rather than cleans.** `validate_parameters()`
+  throws `invalidparameter` when the value changes under cleaning, so markup never reaches `add_skip`
+  at all. The 2026-08-11 audit assumed core passed the cleaned value through; it does not on 5.2. The
+  integrity half of that finding needs no markup, so the finding stands.
+- **`contenttype_h5p::is_view_allowed()` requires a deployed H5P package**, so a content bank item
+  from the data generator is refused for reasons unrelated to authorisation. Use
+  `contenttype_testable` — `require_once($CFG->dirroot . '/contentbank/tests/fixtures/…')`, the same
+  two files core's own contentbank tests require, and `$CFG->dirroot` is the webroot on both layouts.
+  The generator's `$userid` parameter is not null-coalesced, so passing `0` sets `usercreated = 0`
+  rather than the current user, and `is_view_allowed()` answers on exactly that.
+- **Never `git checkout -- <file>` to revert a mutation while the fix is uncommitted.** It restores
+  from HEAD, which is the vulnerable version. Commit first; then mutation testing is safe.
 
 ### Open findings, not yet fixed
 
@@ -366,13 +418,13 @@ from upstream; none was introduced by our work.
   overridden. `xp_overridden` fires inside `override_completion_xp()` because the replaced value only
   exists there; the rest fire in `ajax.php`. Course defaults are deliberately not covered — recoverable
   configuration rather than learner data. A new mutating action should emit one too.
-- **`classes/form/video_upload_form.php` is the fifth form with the caller-supplied-context shape**, but
-  it writes nothing, so there is no cross-object primitive: it only resolves a draft file to a URL. Its
-  `usercontextid` comes from the payload (`:54`, read at `:71`) where `context_user::instance($USER->id)`
-  is the only correct value — the idiom `bulk_upload_form` already uses. Not exploitable today, because
-  core validates the required filemanager element against the caller's own user context before
-  `process_dynamic_submission()` runs, so a foreign user context simply finds no files. Worth tidying when
-  `base_form` is done.
+- **`video_upload_form` no longer reads `usercontextid` from the payload.** It was the fifth form with
+  the caller-supplied-context shape and the last one left. It writes nothing, so there was no
+  cross-object primitive, and it was harmless only by accident: core validates the required filemanager
+  element against the caller's own user context before `process_dynamic_submission()` runs, so a foreign
+  id happened to find no files. Its `contextid` is still the caller's, which is deliberate — the form
+  opens from `course/modedit.php`, where at creation time there is no course module to derive from, and
+  with the user context resolved there is nothing left for that parameter to reach.
 - Admin-only, in the 1.9.3 licensing code, worth raising upstream rather than patching here:
   `registration_client::post_json()` uses raw `curl_init()` instead of Moodle's `\curl`, so it ignores
   the proxy settings and has no connect timeout; the site URL and purchase email are POSTed to

@@ -17,10 +17,12 @@
 namespace mod_interactivevideo\event;
 
 /**
- * Fired when an interaction is copied into an interactive video.
+ * Fired when an interaction is created in an interactive video.
  *
  * Raised by the import and paste flows, which also copy the source interaction's files into the
  * destination context, so the log records where the content came from as well as what was made.
+ * Those two pass sourceitemid and sourceinstanceid; a plain creation, such as the skip segment
+ * endpoint adding a segment from the timeline, has no source and omits both.
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
@@ -53,6 +55,10 @@ class interaction_created extends \core\event\base {
      * @return string
      */
     public function get_description() {
+        if (!isset($this->other['sourceitemid'])) {
+            return "The user with id '$this->userid' created the interaction with id '$this->objectid' in the "
+                . "interactive video with course module id '$this->contextinstanceid'.";
+        }
         return "The user with id '$this->userid' copied the interaction with id '" . $this->other['sourceitemid']
             . "' from the interactive video instance with id '" . $this->other['sourceinstanceid']
             . "', creating the interaction with id '$this->objectid' in the interactive video with course module id "
@@ -71,16 +77,17 @@ class interaction_created extends \core\event\base {
     /**
      * Custom validation.
      *
+     * The two source values are optional as a pair, not individually: an event carrying one of them
+     * describes a copy whose origin is half recorded, which is worse than one that does not claim to
+     * be a copy at all.
+     *
      * @return void
      * @throws \coding_exception
      */
     protected function validate_data() {
         parent::validate_data();
-        if (!isset($this->other['sourceitemid'])) {
-            throw new \coding_exception('The \'sourceitemid\' value must be set in other.');
-        }
-        if (!isset($this->other['sourceinstanceid'])) {
-            throw new \coding_exception('The \'sourceinstanceid\' value must be set in other.');
+        if (isset($this->other['sourceitemid']) !== isset($this->other['sourceinstanceid'])) {
+            throw new \coding_exception('The \'sourceitemid\' and \'sourceinstanceid\' values must be set together.');
         }
     }
 

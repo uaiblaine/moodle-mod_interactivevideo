@@ -151,6 +151,50 @@ class main extends \ivplugin_richtext\main {
     }
 
     /**
+     * Resolve a content bank item and the context it actually lives in.
+     *
+     * The endpoints here take the item id and the context as two independent parameters, and core's
+     * get_content_from_id() resolves an item by primary key with no context predicate at all. So a
+     * capability proven against the context the caller named said nothing about the item they then
+     * read: any content bank on the site answered, including the system and category ones.
+     *
+     * Deriving the context from the record is the first half of the shape core uses for the same
+     * object in contentbank/view.php; require_view_access() below is the second. They are separate
+     * so that a web service can put validate_context() between them, which is the order the plugin's
+     * other endpoints follow.
+     *
+     * New methods rather than a guard inside get_contentbank_content(): that one is also the learner
+     * playback path, where the context it is passed is the interactive video's module context rather
+     * than the item's, and content types outside this repository call it.
+     *
+     * @param int $id The contentbank_content id.
+     * @return array [\core_contentbank\content $content, \context $context] The item and its own context.
+     */
+    public static function get_item_context($id) {
+        $cb = new contentbank();
+        $content = $cb->get_content_from_id($id);
+        return [$content, \context::instance_by_id((int) $content->get_contextid(), MUST_EXIST)];
+    }
+
+    /**
+     * Require that the caller may view one content bank item.
+     *
+     * is_view_allowed() is the check that hides an unlisted item from everyone but its author, and
+     * the reason the sibling getitems endpoint was never vulnerable: search_contents() applies it,
+     * while get_content_from_id() does not.
+     *
+     * @param \core_contentbank\content $content The item, as returned by get_item_context().
+     * @return void
+     * @throws \moodle_exception When the item exists but may not be viewed.
+     */
+    public static function require_view_access($content) {
+        require_capability('moodle/contentbank:access', \context::instance_by_id((int) $content->get_contextid()));
+        if (!$content->is_view_allowed()) {
+            throw new \moodle_exception('notavailable', 'core_contentbank');
+        }
+    }
+
+    /**
      * Get content from content bank item.
      *
      * @param int $id
