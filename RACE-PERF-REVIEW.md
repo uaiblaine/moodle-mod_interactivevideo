@@ -338,7 +338,7 @@ cada teste novo com controle e mutation-testado.
 | `displayinline`: `$sort` → `$fields` | feito | `586d058` |
 | P2-3 notas de implantação em cluster | feito | abaixo |
 | **P2-1 external functions + `readonlysession` + batching** | **pendente** | — |
-| P2-2 reconciler como task agendada (sem promover rascunho) | feito | `02d22ad` |
+| P2-2 reconciler como task agendada (sem promover rascunho) | feito | `2fa2e16` |
 | **P2-4 fusão `save_progress`+`save_log`; feedback pré-formatado no fragment** | **pendente** | — |
 
 Fora do plano, decididos durante a execução e registrados nos commits: a erasure de atividade inteira
