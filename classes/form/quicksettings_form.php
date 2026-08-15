@@ -437,7 +437,8 @@ class quicksettings_form extends \core_form\dynamic_form {
         $mform->addRule('name', null, 'required', null, 'client');
         $mform->addRule('name', get_string('maximumchars', '', 255), 'maxlength', 255, 'client');
         $mform->addElement('hidden', 'posterimage', '');
-        $mform->setType('posterimage', PARAM_RAW);
+        // A URL, and nothing else. See the same declaration in mod_form.php for why PARAM_RAW was wrong.
+        $mform->setType('posterimage', PARAM_URL);
 
         $mform->addElement(
             'advcheckbox',
