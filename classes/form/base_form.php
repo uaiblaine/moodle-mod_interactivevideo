@@ -24,24 +24,118 @@ namespace mod_interactivevideo\form;
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 class base_form extends \core_form\dynamic_form {
+    /** @var \stdClass|null Memoised course module the interaction belongs to. */
+    protected $targetcm = null;
+
+    /** @var \context_module|null Memoised module context of that course module. */
+    protected $targetcontext = null;
+
+    /**
+     * Resolve the interactive video this interaction belongs to, from the interaction itself.
+     *
+     * The form authorised against a contextid the caller sent and then wrote a row whose
+     * annotationid, courseid and cmid the caller also sent. Core does not resend the JS arguments on
+     * the submit leg — every one of those arrives as a hidden input the browser can edit — so an
+     * editing teacher could plant an interaction, with their own HTML, their own completion tracking
+     * and their own xp, into any interactive video on the site.
+     *
+     * There is exactly one input here that may carry authority, and which one depends on the leg.
+     * Editing an existing interaction, it is the row: its own annotationid decides where it lives,
+     * and a posted one is not consulted. Creating one, no row exists yet, so it is the annotationid —
+     * which is the interactivevideo instance id, not a course module id — and the capability is then
+     * checked against the activity it actually names.
+     *
+     * Memoised because this is reached from the constructor, from definition(), and once per editor
+     * element through editor_options(); a form with several editors would otherwise repeat the
+     * lookup a dozen times per request.
+     *
+     * @return \stdClass The course module record.
+     */
+    protected function get_target_cm(): \stdClass {
+        global $CFG;
+        if ($this->targetcm === null) {
+            // The interactivevideo_util class lives in locallib.php and is not autoloaded.
+            require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
+            $id = $this->optional_param('id', 0, PARAM_INT);
+            if ($id > 0) {
+                [, $this->targetcm, $this->targetcontext] = \interactivevideo_util::resolve_item_context($id);
+            } else {
+                $annotationid = $this->optional_param('annotationid', 0, PARAM_INT);
+                [$this->targetcm, $this->targetcontext] =
+                    \interactivevideo_util::resolve_instance_context($annotationid);
+            }
+        }
+        return $this->targetcm;
+    }
+
+    /**
+     * The values every write here must use, whatever the request asked for.
+     *
+     * The same four fields core's own restore rebuilds from scratch rather than trusting
+     * (backup/moodle2/restore_interactivevideo_stepslib.php). contextid is not decoration: it is a
+     * stored column, and the fragment that renders an interaction rewrites its pluginfile URLs
+     * against it, so a row written with a foreign context renders its files out of that context.
+     *
+     * @return array Field name => value, keyed as the interactivevideo_items columns.
+     */
+    protected function authoritative_fields(): array {
+        $cm = $this->get_target_cm();
+        return [
+            'annotationid' => (int) $cm->instance,
+            'cmid' => (int) $cm->id,
+            'courseid' => (int) $cm->course,
+            'contextid' => (int) $this->targetcontext->id,
+        ];
+    }
+
     /**
      * Returns form context
      *
-     * If context depends on the form data, it is available in $this->_ajaxformdata or
-     * by calling $this->optional_param()
+     * Derived from the interaction being written, never from a contextid in the request.
      *
      * @return \context
      */
     protected function get_context_for_dynamic_submission(): \context {
-        $contextid = $this->optional_param('contextid', null, PARAM_INT);
-        return \context::instance_by_id($contextid, MUST_EXIST);
+        $this->get_target_cm();
+        return $this->targetcontext;
     }
 
     /**
      * Checks access for dynamic submission
+     *
+     * mod/interactivevideo:edit rather than :addinstance, which is what the rest of the plugin
+     * requires of an authoring endpoint and what the page leading here already demands
+     * (interactions.php gates the whole editor on it). :addinstance is a course-level capability
+     * about creating activities; asking for it at a module context meant any module context on the
+     * site answered yes.
      */
     protected function check_access_for_dynamic_submission(): void {
-        require_capability('mod/interactivevideo:addinstance', $this->get_context_for_dynamic_submission());
+        require_capability('mod/interactivevideo:edit', $this->get_context_for_dynamic_submission());
+    }
+
+    /**
+     * Return the submitted data with the fields that decide where the row lands forced.
+     *
+     * Forcing this here rather than in process_dynamic_submission() is deliberate: five content
+     * types — including richtext, which is this plugin's default one — reimplement that method and
+     * never call parent, so a fix placed there would have looked like it worked while leaving the
+     * most common case open. All five start from get_data(), which is the one join point they share.
+     *
+     * This is an added override, not a changed signature: formslib declares get_data() with no
+     * parameters and no return type on every supported branch, and nothing in the content types
+     * overrides it.
+     *
+     * @return \stdClass|null The submitted data, or null when the form did not validate.
+     */
+    public function get_data() {
+        $data = parent::get_data();
+        if ($data === null) {
+            return null;
+        }
+        foreach ($this->authoritative_fields() as $field => $value) {
+            $data->{$field} = $value;
+        }
+        return $data;
     }
 
     /**
@@ -62,11 +156,17 @@ class base_form extends \core_form\dynamic_form {
         global $DB;
         $data = new \stdClass();
         $data->id = $this->optional_param('id', 0, PARAM_INT);
-        $data->contextid = $this->optional_param('contextid', null, PARAM_INT);
         $data->timestampassist = $this->optional_param('timestampassist', '00:00:00', PARAM_TEXT);
-        $data->courseid = $this->optional_param('courseid', null, PARAM_INT);
-        $data->cmid = $this->optional_param('cmid', null, PARAM_INT);
-        $data->annotationid = $this->optional_param('annotationid', null, PARAM_INT);
+
+        /* Derived, not posted, and derived on this leg too. The content types prepare their draft
+           file areas from $data->contextid while the form is being displayed — audiotrack and
+           videotrack directly, the rest through their helpers — so if the display leg kept the
+           posted value while the save leg used the resolved one, a legitimate save would write its
+           files into one context and look for them in another. standard_elements() renders these
+           back as the hidden inputs, so what the browser posts next is what was resolved here. */
+        foreach ($this->authoritative_fields() as $field => $value) {
+            $data->{$field} = $value;
+        }
         $data->contentform = $this->optional_param('content', '', PARAM_RAW);
         $data->iframeurl = $this->optional_param('iframeurl', '', PARAM_TEXT);
         $data->displayoptions = $this->optional_param('displayoptions', 'popup', PARAM_TEXT);
@@ -91,7 +191,12 @@ class base_form extends \core_form\dynamic_form {
             $data->requiremintimeview = $this->optional_param('requiremintime', 0, PARAM_INT);
             $data->requiremintime = 0;
         }
-        $advancedsettings = json_decode($this->optional_param('advanced', null, PARAM_RAW));
+        /* Guarded because the parameter is absent on every form opened without advanced settings,
+           which is most of them, and passing null to json_decode() is deprecated on every PHP this
+           supports. Behaviour is unchanged: json_decode(null) returned null too, and the consumer
+           below tests is_object(). Only ever seen now because this is the first test to reach here. */
+        $advanced = $this->optional_param('advanced', '', PARAM_RAW);
+        $advancedsettings = $advanced === '' ? null : json_decode($advanced);
         // Getting the course defaults if it is a new item.
         if ($data->id == 0) {
             $courseid = $data->courseid;
@@ -109,12 +214,22 @@ class base_form extends \core_form\dynamic_form {
             }
             $data->id = 0; // Reset id to 0 for new item.
             $advancedsettings = json_decode($defaults->advanced ?? '{}');
-            // Remove the advanced field from the data, it will be processed later.
-            if ($defaults->completiontracking == 'view') {
+            /* Null-coalesced because $defaults is false whenever the course has no defaults for this
+               type, which is the ordinary case for a course nobody has configured — and reading a
+               property off false is a warning on every supported PHP. Behaviour is unchanged: the
+               comparison was already false there. */
+            if (($defaults->completiontracking ?? '') == 'view') {
                 $data->requiremintimeview = $defaults->requiremintime;
                 $data->requiremintime = 0;
             }
             unset($data->advanced);
+
+            /* The course defaults are a record, so merging them writes back over any column they
+               share with an interaction — courseid today, and whatever is added to that table later.
+               These four are not the caller's to choose and not the defaults' either. */
+            foreach ($this->authoritative_fields() as $field => $value) {
+                $data->{$field} = $value;
+            }
         }
 
         $data->timestamp = $this->optional_param('timestamp', 1, PARAM_FLOAT);
