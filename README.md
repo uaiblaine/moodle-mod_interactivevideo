@@ -65,6 +65,44 @@ Alternatively, you can run
 
 to complete the installation from the command line.
 
+## Running this plugin on a cluster ##
+
+Everything below is about the environment, not the plugin's settings. Each item fails **silently** if
+it is wrong — the activity keeps working, and what breaks is a learner's stored progress.
+
+**1. The MUC stores for `userprogress` and `iv_items_by_cmid` must be shared between nodes**
+(Redis, or anything not per-node). Both are `MODE_APPLICATION`. With a per-node store — APCu, or a
+local `cachedir` — one node serves another node's learners progress that is up to an hour old.
+
+**2. If you put PgBouncer in front of PostgreSQL, the connection Moodle writes through must be in
+`session` pooling.** The plugin serialises every writer of a completion row with a lock, and with
+`$CFG->lock_factory` on `postgres_lock_factory` that lock is a PostgreSQL *session-level* advisory
+lock. Under `transaction` pooling the lock is taken on one backend and the release runs on whichever
+backend the pooler hands out next: the lock is never released, it excludes nothing, and nothing
+anywhere reports it. Moodle already requires session pooling for its own connection; the case to
+watch for is a site that moved sessions to Redis and then changed the pooler for unrelated reasons.
+
+**3. If you use read replicas (`$CFG->dboptions['readonly']`), exclude this plugin's tables.**
+
+    $CFG->dboptions['readonly']['exclude_tables'] = [
+        'interactivevideo_completion',
+        'interactivevideo_log',
+        'interactivevideo_items',
+    ];
+
+Names go **without** the table prefix. The lock itself is safe — the PostgreSQL driver forces every
+`pg_*lock` statement to the primary, and core has a regression test for it — but the lock only
+serialises the writers; it cannot make the row they *read* current. A completion row read from a
+replica that is behind by even a moment produces a second completion row for the learner, a progress
+percentage computed against the wrong set of interactions, or a correct answer refused as an unknown
+interaction. Excluding `interactivevideo_completion` also moves the report queries back to the
+primary, which may be the reason the replica exists; `interactivevideo_log` and
+`interactivevideo_items` are close to free.
+
+Until those tables are excluded, leave the **"Repair interactive video progress records"** scheduled
+task disabled. It is a repair job, and on a lagging replica it reads a learner's row as missing and
+creates a second one on every cron run.
+
 ## License ##
 
 2024 Sokunthearith Makara <sokunthearithmakara@gmail.com>

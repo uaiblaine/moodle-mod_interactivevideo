@@ -445,13 +445,47 @@ entrega o que promete, e as duas primeiras falham **em silêncio**, que é o mot
    `crc32` do *tipo* como locktype e `substr(sha1($key), 0, 7)` como token. Como o tipo aqui é
    `mod_interactivevideo_completion`, nosso espaço fica namespaced e **não** disputa os 28 bits com o
    cron e os caches do core. O risco de colisão falsa é bem menor do que 2.13 registrou.
-4. **Os dois orçamentos de lock andam juntos e são um par.** `SAVE_LOCK_TIMEOUT` (servidor) tem de
+4. **Réplicas de leitura: o lock está seguro, as leituras que ele serializa não estão.** Medido em
+   2026-08-15 contra um segundo Postgres real fazendo de réplica, nas duas pontas do range.
+
+   **O lock é seguro, e não por sorte.** O driver pgsql sobrescreve `can_use_readonly()` e abre com
+   `if (preg_match('/\bpg_\w*lock/', $sql)) { return false; }`
+   (`pgsql_native_moodle_database.php:320-333`, byte-idêntico em 4.5 e 5.2), então `pg_try_advisory_lock`
+   e `pg_advisory_unlock` vão sempre para o primário. O core ainda tem teste de regressão nomeado para
+   isso (`test_read_pg_lock_table()`). Sem esse guard iriam para a réplica — `table_names()` devolve
+   `[]` para essa SQL e a lógica genérica cairia em `return true`.
+
+   **O que falha é o resto.** Serialização + leitura obsoleta não é exclusão mútua. Medido, com a
+   réplica atrasada: `get_or_create_completion()` lê a linha pela réplica, não a encontra e **cria uma
+   segunda — segurando o lock corretamente**; `get_progress()` publica valores da réplica no cache
+   `userprogress`, que é `MODE_APPLICATION` com TTL de 1 h, então progresso zerado é servido a todos os
+   nós por uma hora; `custom_completion::get_state()` roda depois do `grade_update()`, que costuma
+   passar de 1 s e portanto do pin, e o core grava conclusão como incompleta; a recuperação de
+   `iv_items_by_cmid` recusa a resposta do aluno e **regrava a lista obsoleta num cache sem TTL**.
+
+   **Mitigação operacional, uma linha, fecha quase tudo:**
+   `$CFG->dboptions['readonly']['exclude_tables'] = ['interactivevideo_completion',
+   'interactivevideo_log', 'interactivevideo_items'];` (nomes sem prefixo; a chave é a mesma em 4.5 e
+   5.2). Custo honesto: `can_use_readonly()` recusa a réplica se **qualquer** tabela citada estiver na
+   lista, então as queries de relatório voltam ao primário junto com `interactivevideo_completion`.
+
+   **Correção no código, ainda pendente:** fixar as leituras decisivas no primário. `mark_tables_for_primary()`
+   existe **só na 5.2** — não há equivalente em 4.5/5.1 — então o caminho portátil é envolver a leitura
+   na transação que já existe, porque `can_use_readonly()` devolve false com transação aberta. Alvos:
+   `get_or_create_completion`, `save_log`, o par leitura+cache de `get_progress`, e o reconciler, que é
+   o pior caso por rodar minutos em cron, onde nenhum pin sobrevive.
+
+   **Consequência imediata para a task de `2fa2e16`:** enquanto as tabelas não estiverem excluídas,
+   **ela não deve ficar habilitada num cluster com réplica** — ela fabrica exatamente as duplicatas que
+   existe para juntar. Registrado no README.
+
+5. **Os dois orçamentos de lock andam juntos e são um par.** `SAVE_LOCK_TIMEOUT` (servidor) tem de
    ficar abaixo do `timeout` do `$.ajax` em `amd/src/type/base.js` (cliente). Mexer num sem o outro
    reabre a colisão original; há teste que falha nos dois sentidos, inclusive quando o bundle não foi
    reconstruído.
-5. **`$CFG->enable_read_only_sessions`** só é necessário para a metade estrutural do item 2.1 — o
+6. **`$CFG->enable_read_only_sessions`** só é necessário para a metade estrutural do item 2.1 — o
    `write_close()` que já está em `ca92f61` funciona em qualquer handler, sem opt-in.
-6. **O reconciler agora roda de madrugada por conta própria** (`db/tasks.php`, hora 3, minuto
+7. **O reconciler agora roda de madrugada por conta própria** (`db/tasks.php`, hora 3, minuto
    aleatório por site). A task passa `promotefromlogs = false`, então ela faz **o dedupe e a
    reparação baseada em evidência** — o id que voltou a `completeditems` porque o detalhe dele
    sobreviveu — e **não** promove linha de log sem detalhe, que é onde os content types guardam
@@ -459,6 +493,10 @@ entrega o que promete, e as duas primeiras falham **em silêncio**, que é o mot
    que continua existindo com as flags. Se o site preferir não reparar sozinho, é só desabilitar a
    task na administração; a decisão de habilitá-la por padrão é porque o defeito descrito em 1.5 é
    literalmente "ninguém lembra do CLI".
+
+   **Exceção, ver item 4:** num cluster com réplica de leitura e sem as tabelas excluídas, esta task
+   **fabrica** as duplicatas que existe para juntar. Ali ela tem de ficar desabilitada até as leituras
+   estarem fixadas no primário.
 
 ## Parte 3 — Plano priorizado
 
