@@ -30,16 +30,24 @@ class completion_reconciler {
     /**
      * Reconcile interactivevideo_completion records against interactivevideo_log.
      *
-     * A surviving log row means the item is currently completed (mark-undone deletes the log
-     * row), so any annotation id present in the log for a user/instance must appear in the
-     * matching completion's completeditems. This rebuilds completeditems/completiondetails and
-     * recomputes completionpercentage for records that drifted. It is idempotent.
+     * The drift this repairs is one shape: the historic race in which a stale client snapshot
+     * overwrote completeditems while completiondetails, which was merged per item, kept the entry.
+     * A completion detail is therefore the evidence, and by default an id is only put back into
+     * completeditems when the record already carries its detail. It is idempotent.
+     *
+     * A log row on its own is not that evidence. interactivevideo_log is also where content types
+     * keep per-user state: the H5P resume snapshot, the last PDF page, the analytics watch log are
+     * all written while the interaction is unfinished, and nothing in the row distinguishes them
+     * from an answer. Promoting them granted the interaction's full configured XP for having opened
+     * it, so $promotefromlogs asks for that behaviour explicitly rather than assuming it.
      *
      * @param int $cmidfilter Limit to a single interactive video instance (0 = all).
      * @param bool $dryrun When true, compute changes without writing them.
      * @param callable|null $report Optional callback invoked as $report(string $message) per changed record.
      * @param bool $updatecompletionstate When true, also refresh core activity completion state.
      * @param bool $backdatecompletion When true, backdate activity completion timestamp.
+     * @param bool $promotefromlogs When true, also treat a log row with no completion detail as a
+     *             completed interaction, inventing the detail and crediting the configured XP.
      * @return array Summary keys: scanned, changed, created, addeditems, deduped, stateupdated, backdated.
      */
     public static function run(
@@ -47,7 +55,8 @@ class completion_reconciler {
         $dryrun = false,
         ?callable $report = null,
         $updatecompletionstate = false,
-        $backdatecompletion = false
+        $backdatecompletion = false,
+        $promotefromlogs = false
     ) {
         global $DB, $CFG;
 
@@ -57,6 +66,52 @@ class completion_reconciler {
         if ($updatecompletionstate) {
             require_once($CFG->libdir . '/completionlib.php');
         }
+
+        /* This is a repair job, so a read it cannot trust is worse than not running. It scans for
+           rows that look wrong and then writes; answered by a replica that has not caught up, a
+           learner's row reads as missing and the repair creates the duplicate it exists to merge.
+
+           This asks only whether this branch CAN direct a read to the primary. It is not the pinning
+           itself: a pin lasts as long as the configured replica latency, about a second, and this
+           runs for minutes — so each decisive read re-arms it just before running, through
+           self::pin_reads() below. */
+        $replicaaware = !$dryrun && \interactivevideo_util::uses_read_replica();
+        if ($replicaaware) {
+            if (!\interactivevideo_util::pin_tables_to_primary('interactivevideo_completion')) {
+                if ($report) {
+                    $report(
+                        '[ABORT] this site reads through a database replica and this Moodle version cannot '
+                            . 'direct these reads to the primary. Exclude interactivevideo_completion, '
+                            . 'interactivevideo_log and interactivevideo_items from the replica in '
+                            . '$CFG->dboptions[\'readonly\'][\'exclude_tables\'], or run this from the CLI '
+                            . 'against a site without one. Repairing from a stale read creates duplicates.'
+                    );
+                }
+                return [
+                    'scanned' => 0,
+                    'changed' => 0,
+                    'created' => 0,
+                    'addeditems' => 0,
+                    'deduped' => 0,
+                    'stateupdated' => 0,
+                    'backdated' => 0,
+                ];
+            }
+        }
+
+        /* Re-arm before each decisive read. A no-op on the sites that have no replica, which is
+           almost all of them. */
+        $pinreads = function () use ($replicaaware) {
+            if ($replicaaware) {
+                \interactivevideo_util::pin_tables_to_primary(
+                    'interactivevideo_completion',
+                    'interactivevideo_log',
+                    'interactivevideo_items'
+                );
+            }
+        };
+        $pinreads();
+
         $cmcache = [];
 
         $params = [];
@@ -107,6 +162,9 @@ class completion_reconciler {
                 continue;
             }
             try {
+                // These rows are what the merge is computed from, and the pin expires in about a
+                // second, so it is re-armed per learner rather than once for the run.
+                $pinreads();
                 $rows = $DB->get_records(
                     'interactivevideo_completion',
                     ['cmid' => $dupe->cmid, 'userid' => $dupe->userid],
@@ -188,7 +246,13 @@ class completion_reconciler {
                     $keep->completionpercentage = $maxpct;
                     $keep->xp = $maxxp;
                     $keep->timecompleted = $tcompleted;
-                    $DB->update_record('interactivevideo_completion', $keep);
+                    \interactivevideo_util::write_owned_completion_fields($keep, [
+                        'completeditems',
+                        'completiondetails',
+                        'completionpercentage',
+                        'xp',
+                        'timecompleted',
+                    ]);
                     foreach ($rows as $extra) {
                         $DB->set_field('interactivevideo_log', 'completionid', $keep->id, ['completionid' => $extra->id]);
                         $DB->delete_records('interactivevideo_completion', ['id' => $extra->id]);
@@ -198,6 +262,15 @@ class completion_reconciler {
                     \interactivevideo_util::set_userprogress_cache($keep);
                 }
                 $summary['deduped'] += count($rows);
+            } catch (\Throwable $e) {
+                /* Roll back before the lock is released. A lock whose release is itself a database
+                   write — the db_record factory — has that release undone by the rollback while the
+                   factory has already forgotten about it, so the key stays held until it expires.
+                   save_progress carries the same guard for the same reason. */
+                if (isset($transaction) && !$transaction->is_disposed()) {
+                    $transaction->rollback($e);
+                }
+                throw $e;
             } finally {
                 if ($lock) {
                     $lock->release();
@@ -232,6 +305,10 @@ class completion_reconciler {
                 continue;
             }
             try {
+                /* Re-armed per learner. The completion read below is the one that matters most: a
+                   replica reporting no row makes $createrecord true, and the insert that follows is
+                   the duplicate this pass was written to clean up. */
+                $pinreads();
                 $logrows = $DB->get_records_sql(
                     "SELECT annotationid, MAX(timemodified) AS timemodified
                        FROM {interactivevideo_log}
@@ -269,10 +346,21 @@ class completion_reconciler {
                     $details = [];
                 }
                 $detailids = [];
+                $liveddetailids = [];
                 foreach ($details as $entry) {
                     $decoded = json_decode($entry);
                     if (isset($decoded->id)) {
                         $detailids[(string) $decoded->id] = true;
+                        /* delete_completion_data() does not remove the detail when a teacher clears
+                           one interaction for a learner: it replaces it with {id, deleted: true} and
+                           takes the id out of completeditems. That tombstone is a record of the
+                           deletion, not of a completion, so it must not read as evidence — the
+                           learner reopening the interaction writes a resume-state log row, and the
+                           id would go straight back into completeditems with the percentage behind
+                           it, undoing the deletion the tombstone exists to remember. */
+                        if (empty($decoded->deleted)) {
+                            $liveddetailids[(string) $decoded->id] = true;
+                        }
                     }
                 }
 
@@ -281,6 +369,22 @@ class completion_reconciler {
                 $missing = [];
                 foreach ($loggedids as $logid) {
                     $logid = (string) $logid;
+                    /* interactivevideo_log is not only a completion journal. Content types store
+                       per-user state in it for interactions that grade nothing — local_ivreaction
+                       keeps one row per comment on an interaction whose hascompletion is 0 — and a
+                       row there says nothing about completion. Promoting one put a phantom item into
+                       completeditems for every learner who had ever commented. Nothing outside the
+                       activity's own gradable interactions can be completed, so nothing else is
+                       evidence of a completion. */
+                    if (!isset($completionitems[$logid])) {
+                        continue;
+                    }
+                    /* A live completion detail is the evidence. Without one, this row may just as
+                       easily be the H5P resume state or the last PDF page, written while the
+                       interaction was unfinished and carrying no sign of which it is. */
+                    if (!$promotefromlogs && !isset($liveddetailids[$logid])) {
+                        continue;
+                    }
                     if (!in_array($logid, $completedset, true)) {
                         $completedset[] = $logid;
                         $missing[] = $logid;
@@ -301,7 +405,12 @@ class completion_reconciler {
                     }
                 }
 
-                if (empty($missing) && !$createrecord) {
+                /* Nothing to record. The create path is included deliberately: once the rows above
+                   have been filtered down to the activity's own gradable interactions, a learner can
+                   reach here with log rows and no completion of any kind — someone who only ever
+                   commented — and inserting an empty completion row for them records nothing that
+                   get_or_create_completion would not make on demand. */
+                if (empty($missing)) {
                     continue;
                 }
 
@@ -338,7 +447,12 @@ class completion_reconciler {
                     if ($createrecord) {
                         $record->id = $DB->insert_record('interactivevideo_completion', $record);
                     } else {
-                        $DB->update_record('interactivevideo_completion', $record);
+                        \interactivevideo_util::write_owned_completion_fields($record, [
+                            'completeditems',
+                            'completiondetails',
+                            'completionpercentage',
+                            'xp',
+                        ]);
                     }
                     $DB->execute(
                         'UPDATE {interactivevideo_log}
@@ -395,6 +509,12 @@ class completion_reconciler {
                 }
                 $summary['changed']++;
                 $summary['addeditems'] += count($missing);
+            } catch (\Throwable $e) {
+                // Roll back before the release, for the reason given in the dedupe pass above.
+                if (isset($transaction) && !$transaction->is_disposed()) {
+                    $transaction->rollback($e);
+                }
+                throw $e;
             } finally {
                 if ($lock) {
                     $lock->release();

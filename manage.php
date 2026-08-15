@@ -154,7 +154,6 @@ if ($tab === 'settings' && get_config('mod_interactivevideo', 'enablecoursesetti
         ];
     }, $activitytypes);
 
-    $cache = \cache::make('mod_interactivevideo', 'iv_items_by_cmid');
     $modinfo = get_fast_modinfo($course);
     $format = course_get_format($courseid);
     $cms = $modinfo->get_instances_of('interactivevideo');
@@ -224,14 +223,7 @@ if ($tab === 'settings' && get_config('mod_interactivevideo', 'enablecoursesetti
             }
             $item['posterimage'] = $item['posterimage'] == '' ?
                 $OUTPUT->get_generated_image_for_id($cm->id) : $item['posterimage']; // Fallback to default image.
-            $items = $cache->get($cm->instance);
-            if (empty($items)) {
-                $items = $DB->get_records(
-                    'interactivevideo_items',
-                    ['annotationid' => $cm->instance]
-                );
-                $cache->set($cm->instance, $items);
-            }
+            $items = interactivevideo_util::get_cached_items($cm->instance);
             [$starttime, $endtime] = explode('-', $cm->customdata['startendtime']);
             $items = array_values($items);
 

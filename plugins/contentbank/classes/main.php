@@ -121,10 +121,33 @@ class main extends \ivplugin_richtext\main {
      * @return string
      */
     public function get_content($arg) {
+        global $CFG;
+
         $id = $arg["contentid"];
         $contextid = $arg["contextid"];
+
+        /* The pass/fail feedback rides along, already formatted. The player used to ask for it in a
+           request of its own the moment the learner answered, which is a whole Moodle bootstrap for a
+           string that was decided when the interaction was authored.
+
+           Concatenated out here rather than inside get_contentbank_content(), because that method
+           runs str_replace('component', …) over everything it returns and would rewrite the carrier
+           along with the H5P markup. And gated on the plugin, because mod_flexbook's own fragment
+           resolves this same class and its player never reads the carrier. */
+        $carrier = '';
+        if (($arg['plugin'] ?? 'interactivevideo') === 'interactivevideo') {
+            require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
+            $feedback = \interactivevideo_util::format_passfail_feedback($arg['text1'] ?? '', $contextid);
+            if ($feedback['onpassing'] !== '' || $feedback['onfailed'] !== '') {
+                $carrier = '<div class="iv-passfail-source d-none">'
+                    . '<div data-passfail="onpassing">' . $feedback['onpassing'] . '</div>'
+                    . '<div data-passfail="onfailed">' . $feedback['onfailed'] . '</div>'
+                    . '</div>';
+            }
+        }
+
         return '<div class="h5p-player-wrapper p-3 w-100 h-100 overflow-visible">'
-            . $this->get_contentbank_content($id, $contextid) . '</div>';
+            . $this->get_contentbank_content($id, $contextid) . '</div>' . $carrier;
     }
 
     /**
@@ -189,7 +212,7 @@ class main extends \ivplugin_richtext\main {
      * @return mixed
      */
     public function copy($fromcourse, $tocourse, $fromcm, $tocm, $annotation, $oldcontextid) {
-        global $DB;
+        global $DB, $CFG;
         $newcoursecontext = \context_course::instance($tocourse);
         $annotation = parent::copy($fromcourse, $tocourse, $fromcm, $tocm, $annotation, $oldcontextid);
         if ($fromcourse == $tocourse) {
@@ -227,6 +250,9 @@ class main extends \ivplugin_richtext\main {
 
                     // Update the annotation with the new contentid.
                     $DB->update_record('interactivevideo_items', $annotation);
+                    // The interactivevideo_util class lives in locallib.php and is not autoloaded.
+                    require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
+                    \interactivevideo_util::invalidate_items_cache($annotation->annotationid);
 
                     // Change the context of the content.
                     $content->set_contextid($newcoursecontext->id);

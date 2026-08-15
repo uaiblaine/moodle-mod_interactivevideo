@@ -34,13 +34,19 @@ require_once($CFG->dirroot . '/course/lib.php');
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  * @covers     \interactivevideo_util::save_progress
  * @covers     \interactivevideo_util::get_progress
+ * @covers     \interactivevideo_util::get_completion_lock
+ * @covers     \interactivevideo_util::read_from_primary
  * @covers     \interactivevideo_util::get_or_create_completion
  * @covers     \interactivevideo_util::get_completion_items
  * @covers     \interactivevideo_util::calculate_completion_percentage
  * @covers     \interactivevideo_util::set_userprogress_cache
  * @covers     \interactivevideo_util::invalidate_userprogress_cache
+ * @covers     \interactivevideo_util::write_owned_completion_fields
+ * @covers     \interactivevideo_util::save_log
+ * @covers     \interactivevideo_util::delete_user_data_for_instance
  * @covers     \interactivevideo_util::reconcile_completion_from_log
  * @covers     \mod_interactivevideo\completion_reconciler
+ * @covers     \mod_interactivevideo\task\reconcile_completion
  */
 final class save_progress_test extends \advanced_testcase {
     /**
@@ -682,7 +688,7 @@ final class save_progress_test extends \advanced_testcase {
             'timemodified' => time(),
         ]);
 
-        $summary = \interactivevideo_util::reconcile_completion_from_log(0, false);
+        $summary = \interactivevideo_util::reconcile_completion_from_log(0, false, null, false, false, true);
         $this->assertEquals(1, $summary['scanned']);
         $this->assertEquals(1, $summary['changed']);
         $this->assertEquals(1, $summary['addeditems']);
@@ -694,7 +700,7 @@ final class save_progress_test extends \advanced_testcase {
         $this->assertEquals(12, (int) $record->xp);
 
         // Running again is a no-op.
-        $summary = \interactivevideo_util::reconcile_completion_from_log(0, false);
+        $summary = \interactivevideo_util::reconcile_completion_from_log(0, false, null, false, false, true);
         $this->assertEquals(0, $summary['changed']);
         $this->assertEquals(0, $summary['addeditems']);
     }
@@ -793,7 +799,7 @@ final class save_progress_test extends \advanced_testcase {
             'timemodified' => time(),
         ]);
 
-        $summary = \interactivevideo_util::reconcile_completion_from_log(0, false);
+        $summary = \interactivevideo_util::reconcile_completion_from_log(0, false, null, false, false, true);
         $this->assertEquals(1, $summary['created']);
 
         $record = $this->get_completion($video, $user->id);
@@ -836,7 +842,7 @@ final class save_progress_test extends \advanced_testcase {
             ]);
         }
 
-        $summary = \interactivevideo_util::reconcile_completion_from_log(0, false);
+        $summary = \interactivevideo_util::reconcile_completion_from_log(0, false, null, false, false, true);
         $this->assertEquals(2, $summary['scanned']);
         $this->assertEquals(2, $summary['created']);
 
@@ -947,5 +953,1156 @@ final class save_progress_test extends \advanced_testcase {
 
         \interactivevideo_util::invalidate_userprogress_cache($video->id, $user->id);
         $this->assertFalse($cache->get($cachekey));
+    }
+
+    /**
+     * Deleting a learner's progress removes the record, its logs and the cached copy.
+     *
+     * @return void
+     */
+    public function test_delete_progress_removes_record_logs_and_cache(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $item = $this->create_item($video, 10, 10);
+        $user = $this->getDataGenerator()->create_user();
+        $this->setUser($user);
+
+        $record = $this->save_item($video, $user->id, $item, true, ['xp' => 10]);
+        $this->assertTrue($DB->record_exists('interactivevideo_log', ['completionid' => $record->id]));
+        $cache = \interactivevideo_util::get_userprogress_cache();
+        $this->assertNotFalse($cache->get("{$video->id}_{$user->id}"));
+
+        $contextid = \context_module::instance($video->cmid)->id;
+        \interactivevideo_util::delete_progress_by_id($contextid, $record->id, $video->courseid, $video->id);
+
+        $this->assertFalse($DB->record_exists('interactivevideo_completion', ['id' => $record->id]));
+        $this->assertFalse($DB->record_exists('interactivevideo_log', ['completionid' => $record->id]));
+        $this->assertFalse($cache->get("{$video->id}_{$user->id}"));
+    }
+
+    /**
+     * A delete that cannot serialise against the learner's saves does not go ahead anyway.
+     *
+     * @return void
+     */
+    public function test_delete_progress_refuses_without_the_lock(): void {
+        global $CFG, $DB;
+
+        $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $item = $this->create_item($video, 10, 10);
+        $user = $this->getDataGenerator()->create_user();
+        $this->setUser($user);
+
+        $record = $this->save_item($video, $user->id, $item, true, ['xp' => 10]);
+        $contextid = \context_module::instance($video->cmid)->id;
+
+        require_once(__DIR__ . '/fixtures/unavailable_lock_factory.php');
+        $CFG->lock_factory = '\\mod_interactivevideo\\tests\\fixtures\\unavailable_lock_factory';
+
+        try {
+            \interactivevideo_util::delete_progress_by_id($contextid, $record->id, $video->courseid, $video->id);
+            $this->fail('the delete went ahead without the lock');
+        } catch (\moodle_exception $e) {
+            $this->assertStringContainsString('locktimeout', $e->errorcode);
+        }
+
+        // The row is still there: refusing means refusing, not deleting and then complaining.
+        $this->assertTrue($DB->record_exists('interactivevideo_completion', ['id' => $record->id]));
+    }
+
+    /**
+     * save_log decides which attempt a row belongs to; the caller's completionid is not consulted.
+     *
+     * The client sends the completion id it was handed at page load — zero when the page loaded
+     * before the row existed, and stale once a teacher has deleted that progress. save_progress
+     * looks its own row up by that column, so a wrong value there makes it insert a second row.
+     *
+     * @return void
+     */
+    public function test_save_log_resolves_the_completion_itself(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $item = $this->create_item($video, 10, 10);
+        $user = $this->getDataGenerator()->create_user();
+        $this->setUser($user);
+
+        $log = \interactivevideo_util::save_log(
+            $user->id,
+            $item,
+            $video->id,
+            json_encode(['text1' => 'draft state', 'char1' => 'h5pupload', 'completionid' => 999999]),
+            \context_module::instance($video->cmid)->id,
+            1
+        );
+
+        $completion = $DB->get_record(
+            'interactivevideo_completion',
+            ['cmid' => $video->id, 'userid' => $user->id],
+            '*',
+            MUST_EXIST
+        );
+        $stored = $DB->get_record('interactivevideo_log', ['id' => $log->id], '*', MUST_EXIST);
+        $this->assertEquals($completion->id, (int) $stored->completionid, 'the caller chose which attempt the row belongs to');
+        // Control: the row really was written from the payload, so the test is not passing on an empty save.
+        $this->assertEquals('draft state', $stored->text1);
+    }
+
+    /**
+     * Replacing keeps matching on (user, interaction), which is what the resume paths read back.
+     *
+     * local_ivh5pupload and local_ivpdfviewer write their draft state before the interaction is
+     * completed and read back the single row this replace keeps overwriting. Adding the completion
+     * id to the key would separate the pre-completion draft from everything saved after it.
+     *
+     * @return void
+     */
+    public function test_save_log_replace_keeps_one_row_across_the_completion(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $item = $this->create_item($video, 10, 10);
+        $user = $this->getDataGenerator()->create_user();
+        $this->setUser($user);
+
+        $contextid = \context_module::instance($video->cmid)->id;
+        $save = function ($text) use ($user, $item, $video, $contextid) {
+            return \interactivevideo_util::save_log(
+                $user->id,
+                $item,
+                $video->id,
+                json_encode(['text1' => $text, 'char1' => 'pdfviewer']),
+                $contextid,
+                1
+            );
+        };
+
+        $first = $save('page 3');
+        $this->save_item($video, $user->id, $item, true, ['xp' => 10]);
+        $second = $save('page 9');
+
+        $this->assertEquals($first->id, $second->id, 'the resume row was not the one that got replaced');
+        $rows = $DB->get_records('interactivevideo_log', ['userid' => $user->id, 'annotationid' => $item]);
+        $this->assertCount(1, $rows, 'a second row appeared for the same user and interaction');
+        $this->assertEquals('page 9', reset($rows)->text1);
+    }
+
+    /**
+     * Without the lock, a draft log write updates an existing row but never inserts a competing one.
+     *
+     * Inserting is the only operation here that can mint a duplicate, so it is the only one given
+     * up. Throwing instead would be worse than useless: the caller resolves whatever comes back
+     * without inspecting it, so the learner would lose the draft and never be told.
+     *
+     * @return void
+     */
+    public function test_save_log_without_the_lock_updates_but_never_inserts(): void {
+        global $CFG, $DB;
+
+        $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $existing = $this->create_item($video, 10, 10);
+        $fresh = $this->create_item($video, 20, 10);
+        $user = $this->getDataGenerator()->create_user();
+        $this->setUser($user);
+
+        $contextid = \context_module::instance($video->cmid)->id;
+        $save = function ($item, $text) use ($user, $video, $contextid) {
+            return \interactivevideo_util::save_log(
+                $user->id,
+                $item,
+                $video->id,
+                json_encode(['text1' => $text]),
+                $contextid,
+                1
+            );
+        };
+        $save($existing, 'first');
+
+        require_once(__DIR__ . '/fixtures/unavailable_lock_factory.php');
+        $CFG->lock_factory = '\\mod_interactivevideo\\tests\\fixtures\\unavailable_lock_factory';
+
+        // Control: an existing row is still updated, so the degraded path is doing something.
+        $save($existing, 'second');
+        $rows = $DB->get_records('interactivevideo_log', ['userid' => $user->id, 'annotationid' => $existing]);
+        $this->assertCount(1, $rows);
+        $this->assertEquals('second', reset($rows)->text1, 'the degraded path stopped updating rows it can update safely');
+
+        // An interaction with no row yet gets none: the insert is what could duplicate.
+        $save($fresh, 'draft');
+        $this->assertFalse(
+            $DB->record_exists('interactivevideo_log', ['userid' => $user->id, 'annotationid' => $fresh]),
+            'a row was inserted without the lock that serialises inserts'
+        );
+    }
+
+    /**
+     * A contended first read serves an unsaved record rather than inserting one unserialised.
+     *
+     * @return void
+     */
+    public function test_get_progress_creates_nothing_when_the_lock_is_unavailable(): void {
+        global $CFG, $DB;
+
+        $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $this->create_item($video, 10, 10);
+        $user = $this->getDataGenerator()->create_user();
+        $this->setUser($user);
+
+        require_once(__DIR__ . '/fixtures/unavailable_lock_factory.php');
+        $CFG->lock_factory = '\\mod_interactivevideo\\tests\\fixtures\\unavailable_lock_factory';
+
+        $record = \interactivevideo_util::get_progress($video->id, $user->id);
+
+        // Control: the caller still gets a usable record, it simply has nothing to attach to.
+        $this->assertEquals($video->id, (int) $record->cmid);
+        $this->assertEquals($user->id, (int) $record->userid);
+        $this->assertFalse(property_exists($record, 'id') && !empty($record->id), 'a stored row was handed back');
+        $this->assertFalse(
+            $DB->record_exists('interactivevideo_completion', ['cmid' => $video->id, 'userid' => $user->id]),
+            'a completion row was inserted without the lock that serialises inserts'
+        );
+    }
+
+    /**
+     * A teacher's deletion of one interaction is not evidence that it was completed.
+     *
+     * delete_completion_data leaves a {id, deleted} tombstone in completiondetails rather than
+     * removing the entry. Reading that as a surviving detail would let the next log row put the id
+     * back into completeditems and undo the deletion.
+     *
+     * @return void
+     */
+    public function test_reconciler_does_not_promote_a_deleted_interaction(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $deleted = $this->create_item($video, 10, 5);
+        $kept = $this->create_item($video, 20, 5);
+        $user = $this->getDataGenerator()->create_user();
+        $this->setUser($user);
+
+        $this->save_item($video, $user->id, $deleted, true, ['xp' => 5]);
+        $this->save_item($video, $user->id, $kept, true, ['xp' => 5]);
+        $record = $this->get_completion($video, $user->id);
+
+        // The teacher clears one interaction, which tombstones its detail and drops it from the list.
+        \interactivevideo_util::delete_completion_data(
+            $record->id,
+            $deleted,
+            $user->id,
+            \context_module::instance($video->cmid)->id
+        );
+        // The learner reopens it and a content type saves draft state against it.
+        $DB->insert_record('interactivevideo_log', (object) [
+            'userid' => $user->id,
+            'cmid' => $video->id,
+            'annotationid' => $deleted,
+            'completionid' => $record->id,
+            'timecreated' => time(),
+            'timemodified' => time(),
+        ]);
+
+        \interactivevideo_util::reconcile_completion_from_log(0, false);
+
+        $after = $this->get_completion($video, $user->id);
+        $this->assertEquals([$kept], $this->completed_ids($after), 'a teacher-deleted interaction was marked complete again');
+    }
+
+    /**
+     * Erasing one learner leaves every other learner's data in place.
+     *
+     * The privacy paths drive the erasure per (instance, user), so a learner who has log rows but
+     * never completed anything is erased too — the shape a draft save leaves behind.
+     *
+     * @return void
+     */
+    public function test_privacy_erasure_is_confined_to_the_named_learner(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $item = $this->create_item($video, 10, 10);
+        $erased = $this->getDataGenerator()->create_user();
+        $kept = $this->getDataGenerator()->create_user();
+
+        $this->setUser($erased);
+        $this->save_item($video, $erased->id, $item, true, ['xp' => 10]);
+        $this->setUser($kept);
+        $this->save_item($video, $kept->id, $item, true, ['xp' => 10]);
+
+        // A third learner with a draft and no completion at all.
+        $draftonly = $this->getDataGenerator()->create_user();
+        $DB->insert_record('interactivevideo_log', (object) [
+            'userid' => $draftonly->id,
+            'cmid' => $video->id,
+            'annotationid' => $item,
+            'completionid' => 0,
+            'timecreated' => time(),
+            'timemodified' => time(),
+        ]);
+
+        \interactivevideo_util::delete_user_data_for_instance($video->id, $erased->id);
+        \interactivevideo_util::delete_user_data_for_instance($video->id, $draftonly->id);
+
+        $this->assertFalse($DB->record_exists('interactivevideo_completion', ['cmid' => $video->id, 'userid' => $erased->id]));
+        $this->assertFalse($DB->record_exists('interactivevideo_log', ['cmid' => $video->id, 'userid' => $erased->id]));
+        $this->assertFalse(
+            $DB->record_exists('interactivevideo_log', ['cmid' => $video->id, 'userid' => $draftonly->id]),
+            'a learner with logs but no completion record was left behind'
+        );
+        // Control: the erasure was scoped, not a table sweep.
+        $this->assertTrue($DB->record_exists('interactivevideo_completion', ['cmid' => $video->id, 'userid' => $kept->id]));
+        $this->assertTrue($DB->record_exists('interactivevideo_log', ['cmid' => $video->id, 'userid' => $kept->id]));
+    }
+
+    /**
+     * A stale cache does not turn a real interaction into a refused one.
+     *
+     * The gradable list is served from a cache that content types in other plugins can leave behind:
+     * several create interactions from their own forms and web services without invalidating it. The
+     * saver asks the database before refusing, so the learner's answer to a newly added interaction
+     * is accepted rather than reported as invented.
+     *
+     * @return void
+     */
+    public function test_a_stale_cache_does_not_reject_a_real_interaction(): void {
+        $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $known = $this->create_item($video, 10, 5);
+        $user = $this->getDataGenerator()->create_user();
+        $this->setUser($user);
+
+        // Warm the cache, then add an interaction the way a plugin that does not invalidate would.
+        $this->assertCount(1, \interactivevideo_util::get_cached_items($video->id));
+        $unseen = $this->create_item($video, 20, 7);
+        $this->assertCount(1, \interactivevideo_util::get_cached_items($video->id), 'the cache was not stale');
+
+        $record = $this->save_item($video, $user->id, $unseen, true, ['xp' => 7]);
+        $this->assertEquals([$unseen], $this->completed_ids($record));
+
+        // Control: an id that belongs to nothing is still refused.
+        $this->assert_save_rejected(
+            $video,
+            $user->id,
+            json_encode(['id' => $known + $unseen + 1000, 'hasDetails' => false]),
+            'an invented interaction id was accepted'
+        );
+    }
+
+    /**
+     * An activity with no interactions caches that fact instead of asking again every time.
+     *
+     * The readers used to treat an empty result as a miss, so a zero-interaction activity queried
+     * the table and rewrote the cache on every player load, every course page that shows it inline,
+     * and every completion recompute.
+     *
+     * @return void
+     */
+    public function test_an_empty_interaction_list_is_cached(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $cache = \cache::make('mod_interactivevideo', 'iv_items_by_cmid');
+
+        $this->assertEquals([], \interactivevideo_util::get_cached_items($video->id));
+        $this->assertNotFalse($cache->get($video->id), 'the empty result was not remembered');
+
+        /* Control: the cache really is what answers now. A row inserted behind its back is not seen
+           until something invalidates, which is also what the writers exist to do. */
+        $this->create_item($video, 10, 5);
+        $this->assertEquals([], \interactivevideo_util::get_cached_items($video->id));
+        \interactivevideo_util::invalidate_items_cache($video->id);
+        $this->assertCount(1, \interactivevideo_util::get_cached_items($video->id));
+    }
+
+    /**
+     * Editing an interaction invalidates the cached list rather than leaving it to the browser.
+     *
+     * Freshness used to depend on the editor's JavaScript firing a second, fire-and-forget request
+     * after each save. The cache has no expiry, so a lost call left the stale list serving learners
+     * and deciding activity completion indefinitely.
+     *
+     * @return void
+     */
+    public function test_editing_an_interaction_invalidates_the_cached_list(): void {
+        $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $item = $this->create_item($video, 10, 5, 'textannotation', 1, 'Before');
+        $user = $this->getDataGenerator()->create_user();
+        $this->setUser($user);
+
+        // Warm it, so the test is about invalidation rather than about a cold read.
+        $items = \interactivevideo_util::get_cached_items($video->id);
+        $this->assertEquals('Before', $items[$item]->title);
+
+        \interactivevideo_util::quick_edit_field(
+            $item,
+            'title',
+            'After',
+            \context_module::instance($video->cmid)->id
+        );
+
+        $items = \interactivevideo_util::get_cached_items($video->id);
+        $this->assertEquals('After', $items[$item]->title, 'the cached list survived an edit to the row');
+    }
+
+    /**
+     * Provider metadata is answered from the shared cache instead of going out again.
+     *
+     * Around nine providers resolve their metadata server-side inside the player's load(), so this
+     * runs once per learner per page view; uncached, a cohort opening the same lecture becomes that
+     * many identical requests to the provider within minutes.
+     *
+     * @return void
+     */
+    public function test_provider_metadata_is_served_from_the_cache(): void {
+        $this->resetAfterTest();
+
+        $url = 'https://example.com/oembed?url=https%3A%2F%2Fexample.com%2Fvideo';
+        $cache = \cache::make('mod_interactivevideo', 'oembed_by_url');
+        $cache->set(sha1($url), '{"title":"cached"}');
+
+        $this->assertEquals('{"title":"cached"}', \interactivevideo_util::fetch_remote_metadata($url));
+
+        /* Control: with nothing cached it does go out, and says so when that fails. Without this the
+           test would pass against a helper that had stopped fetching altogether. */
+        $this->expectException(\moodle_exception::class);
+        \interactivevideo_util::fetch_remote_metadata('http://localhost:1/nothing-listens-here');
+    }
+
+    /**
+     * The drift the reconciler exists to repair: the detail survived, completeditems lost the id.
+     *
+     * That is the shape the historic race produced — the client's stale completeditems snapshot
+     * overwrote the stored one while completiondetails, merged per item, kept its entry.
+     *
+     * @return void
+     */
+    public function test_reconciler_readds_an_item_whose_detail_survived(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $one = $this->create_item($video, 10, 5);
+        $two = $this->create_item($video, 20, 7);
+        $user = $this->getDataGenerator()->create_user();
+
+        $completion = (object) [
+            'cmid' => $video->id,
+            'userid' => $user->id,
+            'timecreated' => time(),
+            'timecompleted' => 0,
+            'xp' => 5,
+            'completeditems' => json_encode([(string) $one]),
+            'completionpercentage' => 50,
+            'completiondetails' => json_encode([
+                json_encode(['id' => $one, 'hasDetails' => true, 'xp' => 5]),
+                json_encode(['id' => $two, 'hasDetails' => true, 'xp' => 7]),
+            ]),
+        ];
+        $completion->id = $DB->insert_record('interactivevideo_completion', $completion);
+
+        $DB->insert_record('interactivevideo_log', (object) [
+            'userid' => $user->id,
+            'cmid' => $video->id,
+            'annotationid' => $two,
+            'completionid' => $completion->id,
+            'timecreated' => time(),
+            'timemodified' => time(),
+        ]);
+
+        $summary = \interactivevideo_util::reconcile_completion_from_log(0, false);
+        $this->assertEquals(1, $summary['addeditems']);
+
+        $record = $DB->get_record('interactivevideo_completion', ['id' => $completion->id], '*', MUST_EXIST);
+        $this->assertEquals([$one, $two], $this->completed_ids($record));
+        $this->assertEquals(100, (int) $record->completionpercentage);
+        $this->assertEquals(12, (int) $record->xp);
+    }
+
+    /**
+     * A log row with no completion detail is left alone unless the operator asks otherwise.
+     *
+     * The H5P resume snapshot, the last PDF page and the analytics watch log are all written to
+     * interactivevideo_log while the interaction is unfinished, and nothing in the row separates
+     * them from an answer. Promoting them credited the interaction's full configured XP for having
+     * opened it.
+     *
+     * @return void
+     */
+    public function test_reconciler_leaves_a_draft_log_row_alone(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $answered = $this->create_item($video, 10, 5);
+        $draft = $this->create_item($video, 20, 7);
+        $user = $this->getDataGenerator()->create_user();
+
+        // The learner answered one interaction and only opened the other.
+        $completion = (object) [
+            'cmid' => $video->id,
+            'userid' => $user->id,
+            'timecreated' => time(),
+            'timecompleted' => 0,
+            'xp' => 5,
+            'completeditems' => json_encode([]),
+            'completionpercentage' => 0,
+            'completiondetails' => json_encode([json_encode(['id' => $answered, 'hasDetails' => true, 'xp' => 5])]),
+        ];
+        $completion->id = $DB->insert_record('interactivevideo_completion', $completion);
+
+        foreach ([$answered, $draft] as $annotationid) {
+            $DB->insert_record('interactivevideo_log', (object) [
+                'userid' => $user->id,
+                'cmid' => $video->id,
+                'annotationid' => $annotationid,
+                'completionid' => $completion->id,
+                'timecreated' => time(),
+                'timemodified' => time(),
+            ]);
+        }
+
+        \interactivevideo_util::reconcile_completion_from_log(0, false);
+
+        $record = $DB->get_record('interactivevideo_completion', ['id' => $completion->id], '*', MUST_EXIST);
+        // Control: the answered interaction is repaired in the same run, so the promotion did run.
+        $this->assertEquals([$answered], $this->completed_ids($record), 'an unfinished interaction was completed');
+        $this->assertEquals(5, (int) $record->xp, 'XP was credited for an interaction that was only opened');
+
+        // The operator can still ask for it, against data they have checked.
+        \interactivevideo_util::reconcile_completion_from_log(0, false, null, false, false, true);
+        $record = $DB->get_record('interactivevideo_completion', ['id' => $completion->id], '*', MUST_EXIST);
+        $this->assertEquals([$answered, $draft], $this->completed_ids($record));
+    }
+
+    /**
+     * A log row on an interaction that grades nothing is not evidence of a completion.
+     *
+     * interactivevideo_log doubles as per-user storage for content types: local_ivreaction keeps one
+     * row per comment, on an interaction whose hascompletion is 0. Promoting those put a phantom
+     * item into completeditems for every learner who had ever commented.
+     *
+     * @return void
+     */
+    public function test_reconciler_ignores_logs_on_non_gradable_interactions(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $gradable = $this->create_item($video, 10, 5);
+        $social = $this->create_item($video, -1, 0, 'reaction', 0, 'Comments');
+        $user = $this->getDataGenerator()->create_user();
+
+        foreach ([$gradable, $social] as $annotationid) {
+            $DB->insert_record('interactivevideo_log', (object) [
+                'userid' => $user->id,
+                'cmid' => $video->id,
+                'annotationid' => $annotationid,
+                'completionid' => 0,
+                'timecreated' => time(),
+                'timemodified' => time(),
+            ]);
+        }
+
+        \interactivevideo_util::reconcile_completion_from_log(0, false, null, false, false, true);
+
+        $record = $this->get_completion($video, $user->id);
+        // Control: the gradable interaction is still repaired, so the run did happen.
+        $this->assertEquals([$gradable], $this->completed_ids($record), 'a non-gradable interaction was marked complete');
+    }
+
+    /**
+     * A learner whose only log rows grade nothing gets no completion record invented for them.
+     *
+     * @return void
+     */
+    public function test_reconciler_creates_nothing_from_non_gradable_logs_alone(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $this->create_item($video, 10, 5);
+        $social = $this->create_item($video, -1, 0, 'reaction', 0, 'Comments');
+        $user = $this->getDataGenerator()->create_user();
+
+        $DB->insert_record('interactivevideo_log', (object) [
+            'userid' => $user->id,
+            'cmid' => $video->id,
+            'annotationid' => $social,
+            'completionid' => 0,
+            'timecreated' => time(),
+            'timemodified' => time(),
+        ]);
+
+        $summary = \interactivevideo_util::reconcile_completion_from_log(0, false, null, false, false, true);
+
+        // Control: the pair was scanned, so the run reached it and chose to record nothing.
+        $this->assertEquals(1, $summary['scanned']);
+        $this->assertEquals(0, $summary['created']);
+        $this->assertFalse(
+            $DB->record_exists('interactivevideo_completion', ['cmid' => $video->id, 'userid' => $user->id]),
+            'a completion record was invented from rows that grade nothing'
+        );
+    }
+
+    /**
+     * A locked writer leaves the columns written without the lock as it found them.
+     *
+     * update_watchedpoint and update_timeended set lastviewed and timeended without taking the
+     * completion lock, so a writer that holds the lock can still be handed a record read before
+     * those writes landed. Writing the record whole would put the old values back: the resume point
+     * regresses, and a timeended that has already satisfied watchtillend returns to zero, which
+     * revokes the activity completion it granted.
+     *
+     * @return void
+     */
+    public function test_locked_writer_leaves_the_unlocked_columns_alone(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $one = $this->create_item($video, 10, 10);
+        $two = $this->create_item($video, 20, 10);
+        $user = $this->getDataGenerator()->create_user();
+        $this->setUser($user);
+
+        $this->save_item($video, $user->id, $one, true, ['xp' => 10]);
+        $completion = $DB->get_record(
+            'interactivevideo_completion',
+            ['cmid' => $video->id, 'userid' => $user->id],
+            '*',
+            MUST_EXIST
+        );
+
+        // What the two unlocked endpoints do: one column each, no lock.
+        $DB->set_field('interactivevideo_completion', 'lastviewed', 120, ['id' => $completion->id]);
+        $DB->set_field('interactivevideo_completion', 'timeended', 1700000000, ['id' => $completion->id]);
+
+        /* The record a concurrent locked writer would be holding: read before those two writes, so
+           it still carries the values they replaced. */
+        $completion->lastviewed = 0;
+        $completion->timeended = 0;
+        $completion->completeditems = json_encode([(string) $one, (string) $two]);
+
+        \interactivevideo_util::write_owned_completion_fields($completion, ['completeditems']);
+
+        $stored = $DB->get_record('interactivevideo_completion', ['id' => $completion->id], '*', MUST_EXIST);
+        $this->assertEquals(120, (int) $stored->lastviewed, 'the watched point was written back to a stale value');
+        $this->assertEquals(1700000000, (int) $stored->timeended, 'timeended was written back to a stale value');
+        // Control: without this the test would pass on a writer that never wrote anything at all.
+        $this->assertEquals(
+            [$one, $two],
+            array_map('intval', (array) json_decode($stored->completeditems)),
+            'the column the writer owns was not written'
+        );
+    }
+
+    /**
+     * Claiming a column whose writers do not take the lock is a programming error, not a silent write.
+     *
+     * @return void
+     */
+    public function test_locked_writer_may_not_claim_an_unlocked_column(): void {
+        $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $item = $this->create_item($video, 10, 10);
+        $user = $this->getDataGenerator()->create_user();
+        $this->setUser($user);
+
+        $record = $this->save_item($video, $user->id, $item, true, ['xp' => 10]);
+
+        $this->expectException(\coding_exception::class);
+        \interactivevideo_util::write_owned_completion_fields($record, ['completeditems', 'lastviewed']);
+    }
+
+    /**
+     * The cache takes the unlocked columns from the row, not from the record it was handed.
+     *
+     * The writers of those columns invalidate the entry after writing. Publishing the values a
+     * locked writer read before that would undo the invalidation and serve the superseded resume
+     * point for the rest of the hour the entry lives.
+     *
+     * @return void
+     */
+    public function test_cache_takes_the_unlocked_columns_from_the_row(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $item = $this->create_item($video, 10, 10);
+        $user = $this->getDataGenerator()->create_user();
+        $this->setUser($user);
+
+        $record = $this->save_item($video, $user->id, $item, true, ['xp' => 10]);
+
+        // What update_watchedpoint does: write the column, then drop the cached entry.
+        $DB->set_field('interactivevideo_completion', 'lastviewed', 99, ['id' => $record->id]);
+        \interactivevideo_util::invalidate_userprogress_cache($video->id, $user->id);
+
+        /* The record the concurrent locked writer still holds: its lastviewed predates that write,
+           and its xp is the value it computed and does own. */
+        $record->lastviewed = 0;
+        $record->xp = 7;
+        \interactivevideo_util::set_userprogress_cache($record);
+
+        $cached = \interactivevideo_util::get_userprogress_cache()->get("{$video->id}_{$user->id}");
+        $this->assertNotFalse($cached);
+        $this->assertEquals(99, (int) $cached->lastviewed, 'the cache republished a superseded watched point');
+        // Control: the columns the writer does own still come from the record it was handed.
+        $this->assertEquals(7, (int) $cached->xp, 'the record the caller passed was not the source for its own columns');
+    }
+
+    /**
+     * A row that has been deleted is not republished into the cache.
+     *
+     * The deleting request and a save for the same learner do not exclude each other, so the saver
+     * can reach its cache write after the row is gone. Storing the record it holds would serve a
+     * ghost of the deleted progress until the entry expires.
+     *
+     * @return void
+     */
+    public function test_deleted_row_is_not_republished_into_the_cache(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $item = $this->create_item($video, 10, 10);
+        $user = $this->getDataGenerator()->create_user();
+        $this->setUser($user);
+
+        $record = $this->save_item($video, $user->id, $item, true, ['xp' => 10]);
+        $cache = \interactivevideo_util::get_userprogress_cache();
+        $cachekey = "{$video->id}_{$user->id}";
+
+        // Control: the same call populates the cache while the row is there.
+        \interactivevideo_util::invalidate_userprogress_cache($video->id, $user->id);
+        \interactivevideo_util::set_userprogress_cache($record);
+        $this->assertNotFalse($cache->get($cachekey), 'the record was not cached while its row existed');
+
+        $DB->delete_records('interactivevideo_completion', ['id' => $record->id]);
+        \interactivevideo_util::set_userprogress_cache($record);
+
+        $this->assertFalse($cache->get($cachekey), 'a deleted completion was served from the cache');
+    }
+
+    /**
+     * The wait for the completion lock is budgeted by who is waiting for it.
+     *
+     * A learner's save is answered by someone sitting in front of it, so it gives up quickly and says
+     * so; a read only wants to fill a cache and gives up almost at once, because its degraded answer
+     * is already correct. The paths nobody is waiting on keep the long budget, because there giving
+     * up is worse than waiting — a privacy erasure that throws is one that did not happen.
+     *
+     * That last one is the control. Lowering the shared constant would satisfy the first two
+     * assertions just as well, and would be wrong; only the third one fails when it happens.
+     *
+     * @return void
+     */
+    public function test_lock_budgets_differ_by_who_is_waiting(): void {
+        global $CFG;
+
+        $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $item = $this->create_item($video, 10, 10);
+        $user = $this->getDataGenerator()->create_user();
+        $this->setUser($user);
+        $this->save_item($video, $user->id, $item, true, ['xp' => 10]);
+
+        $key = "completion_{$video->id}_{$user->id}";
+        $factory = '\\mod_interactivevideo\\tests\\fixtures\\recording_lock_factory';
+        require_once(__DIR__ . '/fixtures/recording_lock_factory.php');
+        $CFG->lock_factory = $factory;
+
+        // The read asks for the shortest wait of the three. It only takes the lock on a cache miss,
+        // so the entry has to be gone for the acquisition to happen at all.
+        \interactivevideo_util::invalidate_userprogress_cache($video->id, $user->id);
+        $factory::reset();
+        \interactivevideo_util::get_progress($video->id, $user->id);
+        $this->assertSame(
+            [\interactivevideo_util::READ_LOCK_TIMEOUT],
+            $factory::timeouts_for($key),
+            'the cache-filling read did not ask for the read budget'
+        );
+
+        $factory::reset();
+        $this->save_item($video, $user->id, $item, false);
+        $this->assertSame(
+            [\interactivevideo_util::SAVE_LOCK_TIMEOUT],
+            $factory::timeouts_for($key),
+            'the learner save did not ask for the save budget'
+        );
+
+        // Control: a writer no one is waiting on still asks for the full budget. Without this, the
+        // two assertions above would pass just as happily if the shared constant had been lowered.
+        $factory::reset();
+        \interactivevideo_util::delete_user_data_for_instance($video->id, $user->id);
+        $this->assertSame(
+            [\interactivevideo_util::COMPLETION_LOCK_TIMEOUT],
+            $factory::timeouts_for($key),
+            'the privacy erasure was shortened along with the learner paths'
+        );
+
+        // And the ordering the three numbers exist to express.
+        $this->assertLessThan(
+            \interactivevideo_util::SAVE_LOCK_TIMEOUT,
+            \interactivevideo_util::READ_LOCK_TIMEOUT,
+            'a read is willing to wait longer than a save'
+        );
+        $this->assertLessThan(
+            \interactivevideo_util::COMPLETION_LOCK_TIMEOUT,
+            \interactivevideo_util::SAVE_LOCK_TIMEOUT,
+            'a save is willing to wait as long as an erasure'
+        );
+    }
+
+    /**
+     * The browser outlasts the server on the save it is waiting for.
+     *
+     * These two numbers live in different languages and neither file mentions the other, which is
+     * how they came to be equal: the client aborted at the same instant the lock wait expired, so a
+     * save that was committing was reported as failed and the learner answered again. Nothing in the
+     * pipeline compares them — phpcs and eslint do not read across the boundary — so the comparison
+     * has to be a test or it is only a comment.
+     *
+     * What is asserted is the ordering, not the particular number: thirty seconds against three is a
+     * tuning choice, but a client that gives up before the server has stopped waiting is a defect at
+     * any pair of values. So raising the lock budget to meet the client fails this just as reverting
+     * the client would.
+     *
+     * The built bundle is checked as well as the source, and the two are required to agree, because
+     * Moodle serves amd/build: an edit to amd/src that was never rebuilt is a value nobody ships,
+     * and grunt is the only thing that keeps the pair in step.
+     *
+     * @return void
+     */
+    public function test_the_client_waits_longer_than_the_save_lock(): void {
+        $floor = \interactivevideo_util::SAVE_LOCK_TIMEOUT * 1000;
+
+        $sources = [
+            'amd/src/type/base.js' => __DIR__ . '/../amd/src/type/base.js',
+            'amd/build/type/base.min.js' => __DIR__ . '/../amd/build/type/base.min.js',
+        ];
+
+        $declared = [];
+        foreach ($sources as $label => $path) {
+            $this->assertFileExists($path);
+
+            // The bundle writes the same literal as 3e4, hence the exponent in the pattern.
+            $found = preg_match_all(
+                '/timeout:\s*([0-9]+(?:\.[0-9]+)?(?:[eE]\+?[0-9]+)?)/',
+                file_get_contents($path),
+                $matches
+            );
+
+            /* Without this the test passes by matching nothing, which is exactly what it would do if
+               the option were renamed or the bundle were minified into a shape the pattern misses. */
+            $this->assertGreaterThan(0, $found, "no ajax timeout was found in {$label} to check");
+
+            $values = array_map('floatval', $matches[1]);
+            foreach ($values as $ms) {
+                $this->assertGreaterThan(
+                    $floor,
+                    $ms,
+                    "the {$label} timeout of {$ms}ms does not outlast the {$floor}ms save lock"
+                );
+            }
+
+            sort($values);
+            $declared[$label] = $values;
+        }
+
+        $this->assertSame(
+            $declared['amd/src/type/base.js'],
+            $declared['amd/build/type/base.min.js'],
+            'the bundle does not carry the timeout the source declares — rebuild the AMD'
+        );
+    }
+
+    /**
+     * Unattended, the reconciler repairs what the evidence supports and promotes nothing.
+     *
+     * The repair had to be remembered: it existed only as a CLI script, so on a site where nobody
+     * ran it the duplicates and the lost ids simply accumulated — and duplicates are minted by
+     * exactly the lock contention this work is deployed into. Running it on a schedule is only safe
+     * because the argument that would credit a draft is one the task declines to pass.
+     *
+     * Both halves are asserted together on purpose. The item whose detail survived is the control:
+     * if the task did not run the reconciler at all, or ran it over nothing, that assertion fails,
+     * and without it "the draft was not promoted" would be satisfied by a task that does nothing.
+     *
+     * @return void
+     */
+    public function test_the_scheduled_task_repairs_evidence_and_promotes_no_draft(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $answered = $this->create_item($video, 10, 5);
+        $draft = $this->create_item($video, 20, 7);
+        $user = $this->getDataGenerator()->create_user();
+
+        // The drift: the detail for $answered survived, completeditems lost its id.
+        $completion = (object) [
+            'cmid' => $video->id,
+            'userid' => $user->id,
+            'timecreated' => time(),
+            'timecompleted' => 0,
+            'xp' => 0,
+            'completeditems' => json_encode([]),
+            'completionpercentage' => 0,
+            'completiondetails' => json_encode([
+                json_encode(['id' => $answered, 'hasDetails' => true, 'xp' => 5]),
+            ]),
+        ];
+        $completion->id = $DB->insert_record('interactivevideo_completion', $completion);
+
+        // One log row for each: the answered interaction, and a draft that never finished — the
+        // shape an H5P resume snapshot or a stored PDF page leaves behind.
+        foreach ([$answered, $draft] as $itemid) {
+            $DB->insert_record('interactivevideo_log', (object) [
+                'userid' => $user->id,
+                'cmid' => $video->id,
+                'annotationid' => $itemid,
+                'completionid' => $completion->id,
+                'timecreated' => time(),
+                'timemodified' => time(),
+            ]);
+        }
+
+        ob_start();
+        (new \mod_interactivevideo\task\reconcile_completion())->execute();
+        $output = ob_get_clean();
+
+        $record = $DB->get_record('interactivevideo_completion', ['id' => $completion->id], '*', MUST_EXIST);
+        $completed = $this->completed_ids($record);
+
+        // Control: the repair the evidence supports did happen, so the reconciler really ran.
+        $this->assertContains($answered, $completed, 'the task did not repair the item whose detail survived');
+        $this->assertEquals(5, (int) $record->xp);
+
+        // And the draft, which has a log row and nothing else, was left where it was.
+        $this->assertNotContains($draft, $completed, 'the task credited an interaction that was never answered');
+        $this->assertStringContainsString('mod_interactivevideo:', $output);
+    }
+
+    /**
+     * The repair refuses to run where it cannot trust what it reads.
+     *
+     * It scans for rows that look wrong and then writes. Answered by a replica that has not caught
+     * up, a learner's row reads as missing and the repair inserts the duplicate it exists to merge —
+     * unattended, every cron run. Where the branch can point the reads at the primary it does that
+     * and proceeds; where it cannot, refusing is the only honest option, and it says why.
+     *
+     * The no-replica case is the control. Without it this would pass just as well against a repair
+     * that had simply stopped working.
+     *
+     * @return void
+     */
+    public function test_the_repair_refuses_a_replica_it_cannot_read_past(): void {
+        global $CFG, $DB;
+
+        $this->resetAfterTest();
+
+        $seed = function () use ($DB): array {
+            $video = $this->create_video();
+            $one = $this->create_item($video, 10, 5);
+            $two = $this->create_item($video, 20, 7);
+            $user = $this->getDataGenerator()->create_user();
+
+            $completion = (object) [
+                'cmid' => $video->id,
+                'userid' => $user->id,
+                'timecreated' => time(),
+                'timecompleted' => 0,
+                'xp' => 5,
+                'completeditems' => json_encode([(string) $one]),
+                'completionpercentage' => 50,
+                'completiondetails' => json_encode([
+                    json_encode(['id' => $one, 'hasDetails' => true, 'xp' => 5]),
+                    json_encode(['id' => $two, 'hasDetails' => true, 'xp' => 7]),
+                ]),
+            ];
+            $completion->id = $DB->insert_record('interactivevideo_completion', $completion);
+
+            // The second pass walks the distinct pairs in the log, so the drift needs one to be seen.
+            $DB->insert_record('interactivevideo_log', (object) [
+                'userid' => $user->id,
+                'cmid' => $video->id,
+                'annotationid' => $two,
+                'completionid' => $completion->id,
+                'timecreated' => time(),
+                'timemodified' => time(),
+            ]);
+
+            return [$video, $user, $completion, $two];
+        };
+
+        // Control: with no replica in the picture the repair does its work.
+        unset($CFG->dboptions['readonly']);
+        [$video, $user, $completion, $two] = $seed();
+        $summary = \mod_interactivevideo\completion_reconciler::run($video->id, false);
+        $this->assertEquals(1, $summary['addeditems'], 'the repair did nothing even without a replica');
+        $this->assertContains(
+            $two,
+            $this->completed_ids($DB->get_record('interactivevideo_completion', ['id' => $completion->id], '*', MUST_EXIST))
+        );
+
+        // And now with one. What should happen depends on whether this branch can read past it.
+        $CFG->dboptions['readonly'] = ['instance' => [['dbhost' => 'replica.invalid']]];
+        [$video2, $user2, $completion2, $two2] = $seed();
+        $said = [];
+        $summary = \mod_interactivevideo\completion_reconciler::run($video2->id, false, function ($message) use (&$said) {
+            $said[] = $message;
+        });
+        $repaired = $this->completed_ids(
+            $DB->get_record('interactivevideo_completion', ['id' => $completion2->id], '*', MUST_EXIST)
+        );
+
+        if (\interactivevideo_util::pin_tables_to_primary('interactivevideo_completion')) {
+            $this->assertEquals(1, $summary['addeditems'], 'the repair refused although it can read the primary');
+            $this->assertContains($two2, $repaired);
+        } else {
+            $this->assertSame(0, $summary['addeditems'], 'the repair went ahead on reads it cannot trust');
+            $this->assertNotContains($two2, $repaired);
+            $this->assertNotEmpty(
+                array_filter($said, function ($message) {
+                    return strpos($message, '[ABORT]') === 0;
+                }),
+                'the repair refused without saying why'
+            );
+        }
+    }
+
+    /**
+     * A pinned read hands back what it read, lets a failure out, and leaves the caller alone.
+     *
+     * Deliberately modest, because this suite cannot reach the interesting branch and saying
+     * otherwise would be worse than not testing it. What runs here is one of the two early returns —
+     * which one depends on the database, see below — and what is asserted is that it is transparent
+     * and that it does not disturb whatever transaction state the caller had.
+     *
+     * That last one is the property worth having. save_progress reaches this helper from inside its
+     * own delegated transaction, and a helper that opened a nested one and rolled it back would take
+     * the caller's with it, losing a learner's save to a failed read.
+     *
+     * The branch that opens a transaction is unreachable from any advanced_testcase, and the routing
+     * it exists for needs a replica to be visible at all. That half was measured separately against
+     * a second PostgreSQL standing in as one; a green suite on a single connection proves nothing
+     * about it, which is exactly how the defect reached production in the first place.
+     *
+     * @return void
+     */
+    public function test_a_pinned_read_is_transparent(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+
+        /* Read rather than asserted, because it is not the same on every database and an earlier
+           version of this test assumed it was: advanced_testcase wraps a test in a delegated
+           transaction only on postgres and mssql — "Database must allow rollback of DDL, so no mysql
+           here" — so on MariaDB there is none, and the helper takes its no-replica early return
+           instead of its already-in-a-transaction one. Both are early returns and both must be
+           transparent, so what follows holds either way. */
+        $before = $DB->is_transaction_started();
+
+        $record = \interactivevideo_util::read_from_primary(function () {
+            return (object) ['answer' => 42];
+        }, 'interactivevideo_completion');
+        $this->assertSame(42, $record->answer, 'the read did not pass its result back');
+
+        try {
+            \interactivevideo_util::read_from_primary(function () {
+                throw new \coding_exception('the read failed');
+            }, 'interactivevideo_completion');
+            $this->fail('a throwing read was swallowed');
+        } catch (\coding_exception $e) {
+            $this->assertStringContainsString('the read failed', $e->getMessage());
+        }
+
+        $this->assertSame(
+            $before,
+            $DB->is_transaction_started(),
+            'the read changed the transaction state of the code that called it'
+        );
+    }
+
+    /**
+     * Every read whose answer decides a write still goes through read_from_primary.
+     *
+     * This is the finding in one line: the completion lock serialises the writers of a row and can
+     * do nothing about the freshness of the row they read, so with replicas a request holds the lock
+     * correctly and still decides from a copy that predates the previous holder's commit.
+     *
+     * Six reads qualify, on two grounds. Four choose between updating a row and creating a second
+     * one. The other two are published: get_cached_items fills a shared cache that has no TTL at
+     * all, and get_completion_inputs supplies the numbers a stored percentage is computed from, so a
+     * moment's staleness in either outlives itself.
+     *
+     * Counted rather than described, because the behaviour needs a replica to be visible and this
+     * suite has one connection. An exact count is the point: it goes red when one is unwrapped, and
+     * equally when a seventh is added, which is the moment to decide whether that one belongs here.
+     *
+     * @return void
+     */
+    public function test_every_deciding_read_is_routed_to_the_primary(): void {
+        $source = file_get_contents(__DIR__ . '/../locallib.php');
+        $this->assertNotEmpty($source);
+
+        $this->assertSame(
+            6,
+            substr_count($source, 'self::read_from_primary('),
+            'a read that decides a write is no longer routed to the primary, or a new one was added'
+        );
+
+        // And they are the intended ones, not six of something else.
+        foreach (
+            [
+                'get_or_create_completion',
+                'set_userprogress_cache',
+                'save_log',
+                'get_cached_items',
+                'get_completion_inputs',
+            ] as $function
+        ) {
+            $start = strpos($source, "function {$function}(");
+            $this->assertNotFalse($start, "{$function}() has been renamed; this test needs updating");
+            $body = substr($source, $start, 4000);
+            $this->assertStringContainsString(
+                'self::read_from_primary(',
+                $body,
+                "the deciding read in {$function}() is no longer routed to the primary"
+            );
+        }
     }
 }
