@@ -231,6 +231,17 @@ a provider that treats the two differently would fail silently, leaving the vide
 
 ### Fixed since
 
+- **`base_form`, the fifth and last of the family.** The class all nineteen `local_iv*` content types
+  extend, fixed on branch `security/base-form-authorisation` after surveying every one of them. Same
+  shape as the four below, with one thing that shape did not have: **where the forcing lives decides
+  whether it works at all.** Five content types — `plugins/richtext` among them, which is the default
+  one — reimplement `process_dynamic_submission()` and never call `parent`, so forcing the fields
+  there protects everything except the most common case. All five begin at `get_data()`, so the
+  override goes there; it is an added method, not a changed signature, so the dependants trap does
+  not fire. `set_data_default()` derives the same four fields, because the content types prepare
+  their draft file areas from that contextid on the display leg and the two legs must agree or a
+  legitimate save loses its files. The capability moved to `:edit`, which `interactions.php` already
+  demands of the page that leads there.
 - **The four dynamic forms.** `quicksettings_form`, `reset_form`, `bulk_upload_form` and `settings_form` each
   checked a capability against a `contextid` the caller sent and then wrote to a different id the caller also
   sent. All four now derive the context from the object: the two module-scoped forms resolve their course
@@ -325,30 +336,24 @@ before it. Full write-ups, with the verification for each, are at
 is deliberately not in any repository.
 
 Three of the audit's findings are now closed and described above: the mobile token exchange, the
-file-serving gap, and the four dynamic forms (which the audit counted as four). **21 of the 25 remain**,
-plus `base_form`, which the audit raised only as a note beside the `bulk_upload_form` finding and which is
-now tracked as an item in its own right — **22 open**, none critical. Work them in this order, which is
+file-serving gap, and the four dynamic forms (which the audit counted as four). **21 of the 25 remain**, and
+`base_form` — which the audit raised only as a note beside the `bulk_upload_form` finding — is now closed
+too, on branch `security/base-form-authorisation`. Work them in this order, which is
 roughly by blast radius:
 
-1. **`classes/form/base_form.php:34-44`** (high) — the same shape as the four dynamic forms, sitting next
-   to them and not fixed with them. The capability is checked on the caller's `contextid` while
-   `annotationid`/`courseid` come from form data (`:66-68`) and are inserted at `:171-175`. It was left for
-   its own change because **this is the class the fourteen `local_iv*` content types extend**, so the fix
-   has to be verified against every one of them; see the dependants trap above. The four cousins now show
-   the shape of the fix, and `tests/dynamic_form_context_test.php` shows how to prove it.
-2. **`plugins/skipsegment/classes/external/add_skip.php`** (high) and
+1. **`plugins/skipsegment/classes/external/add_skip.php`** (high) and
    **`plugins/contentbank/classes/external/getitem.php`** (medium) — the same caller-supplied-context
    pattern in web services, which are reachable site-wide regardless of enrolment.
-3. **`plugins/contentbank/amd/src/util.js:354`** (high) — a learner-supplied `reportView` string is
+2. **`plugins/contentbank/amd/src/util.js:354`** (high) — a learner-supplied `reportView` string is
    rendered as HTML in the instructor's report.
-4. **`templates/player/startscreen.mustache:73`** (medium) — the poster image is interpolated
+3. **`templates/player/startscreen.mustache:73`** (medium) — the poster image is interpolated
    unescaped into two attributes, and `view.php:537` builds the same value into hand-written HTML. What
    made it *stored* XSS was chaining it with the `quicksettings_form` cross-course write, which is now
    closed, so what is left is a teacher injecting script into their own course — an accepted risk for a
    `RISK_XSS` capability, but still worth escaping (`{{posterimage}}` / `s()`, and `PARAM_URL`, since the
    value is only ever a URL).
-5. **Four privacy findings** and **four backup/restore robustness ones** (medium/low).
-6. The rest are low: `report.php` group id on trust, `view.php` honouring `preview=1` before the
+4. **Four privacy findings** and **four backup/restore robustness ones** (medium/low).
+5. The rest are low: `report.php` group id on trust, `view.php` honouring `preview=1` before the
    capability, unescaped content-bank names, `interactions.php` dereferencing a missing file.
 
 ### Open findings, not yet fixed
