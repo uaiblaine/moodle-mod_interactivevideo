@@ -335,7 +335,17 @@ class interactivevideo_util {
         $cache = \cache::make('mod_interactivevideo', 'iv_items_by_cmid');
         $items = $cache->get($interactivevideo);
         if ($items === false) {
-            $items = $DB->get_records('interactivevideo_items', ['annotationid' => $interactivevideo]);
+            /* From the primary, because what this reads is about to become the shared cache entry
+               and that definition has no TTL: a list read from a replica that had not yet caught up
+               would be served to every node until something invalidated it, which for an activity
+               nobody is editing is indefinitely. The same rule as set_userprogress_cache — never
+               publish into a shared cache from a read that was not pinned. */
+            $items = self::read_from_primary(
+                function () use ($DB, $interactivevideo) {
+                    return $DB->get_records('interactivevideo_items', ['annotationid' => $interactivevideo]);
+                },
+                'interactivevideo_items'
+            );
             $cache->set($interactivevideo, $items);
         }
         return (array) $items;
@@ -636,6 +646,46 @@ class interactivevideo_util {
     }
 
     /**
+     * Point the next reads of these tables at the primary, without owning the read.
+     *
+     * read_from_primary() wants the read in a callback, which is no use when the reader is core: the
+     * activity completion core re-derives after a save reads the row this plugin just wrote, and it
+     * cannot be handed a closure. What can be done is to restamp the tables as just-written right
+     * before core is called, so its reads land inside the replica-latency window and go to the
+     * primary.
+     *
+     * Only Moodle 5.2 can express this. Before it there is no way to say "prefer the primary" without
+     * owning the statement, and a transaction is not an option around core's completion work — it
+     * raises events, and observers in other plugins would end up inside it. So this reports whether
+     * it managed anything, and the callers that cannot proceed safely without it decide what to do.
+     *
+     * @param string ...$tables Unprefixed table names.
+     * @return bool True when the reads are now pinned, false when this branch cannot pin them.
+     */
+    public static function pin_tables_to_primary(string ...$tables) {
+        global $DB;
+
+        if (!method_exists($DB, 'mark_tables_for_primary')) {
+            return false;
+        }
+        $DB->mark_tables_for_primary(...$tables);
+        return true;
+    }
+
+    /**
+     * Whether this site reads through a database replica at all.
+     *
+     * Everything about replica staleness is conditional on this, and most sites answer no, so it is
+     * worth asking before paying for a defence against it.
+     *
+     * @return bool
+     */
+    public static function uses_read_replica() {
+        global $CFG;
+        return !empty($CFG->dboptions['readonly']);
+    }
+
+    /**
      * Get the items of an interactive video that count towards completion.
      *
      * Mirrors \mod_interactivevideo\completion\custom_completion::get_state(): interactions outside the
@@ -663,10 +713,19 @@ class interactivevideo_util {
     protected static function get_completion_inputs($interactivevideo) {
         global $DB;
 
-        $video = $DB->get_record(
-            'interactivevideo',
-            ['id' => $interactivevideo],
-            'id, starttime, endtime, completionpercentage'
+        /* From the primary: these two values are the completion calculation's inputs, and the result
+           is written back and drives the grade and the activity completion state. A threshold or a
+           trim window read a moment behind produces a percentage that is wrong and then stored,
+           which outlasts the staleness that caused it. */
+        $video = self::read_from_primary(
+            function () use ($DB, $interactivevideo) {
+                return $DB->get_record(
+                    'interactivevideo',
+                    ['id' => $interactivevideo],
+                    'id, starttime, endtime, completionpercentage'
+                );
+            },
+            'interactivevideo'
         );
         if (!$video) {
             return ['items' => [], 'threshold' => 0];
@@ -1216,6 +1275,23 @@ class interactivevideo_util {
             /* A real course record, not an id in a bare object: completion_info reads cacherev, and
                without it get_data fetches the course itself on every save. */
             $completioninfo = new completion_info(get_course($courseid));
+
+            /* Core is about to re-derive completion from the row committed above, and this plugin's
+               custom rules read that row directly. On a site with a replica the write pinned those
+               reads to the primary, but only for a second, and grade_update() above regularly takes
+               longer than that on a large course — so the pin has expired by the time core asks, the
+               replica answers with the pre-commit copy, and core records the activity as incomplete
+               for a learner who has just finished it. Restamping here puts core's reads back inside
+               the window.
+
+               Only 5.2 can say this. Earlier branches have no way to prefer the primary without
+               owning the statement, and a transaction is not an option around completion work that
+               raises events other plugins observe. Those sites need the tables excluded from the
+               replica in config; the README says so. */
+            if (self::uses_read_replica()) {
+                self::pin_tables_to_primary('interactivevideo_completion', 'course_modules_completion');
+            }
+
             /* Marking an interaction done can only move a criterion towards complete — none of this
                plugin's rules, nor a subplugin's, can regress on a markdone — so update_state can take
                its early exit instead of deriving the whole state to conclude nothing changed.

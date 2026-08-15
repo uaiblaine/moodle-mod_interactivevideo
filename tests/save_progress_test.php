@@ -1917,6 +1917,94 @@ final class save_progress_test extends \advanced_testcase {
     }
 
     /**
+     * The repair refuses to run where it cannot trust what it reads.
+     *
+     * It scans for rows that look wrong and then writes. Answered by a replica that has not caught
+     * up, a learner's row reads as missing and the repair inserts the duplicate it exists to merge —
+     * unattended, every cron run. Where the branch can point the reads at the primary it does that
+     * and proceeds; where it cannot, refusing is the only honest option, and it says why.
+     *
+     * The no-replica case is the control. Without it this would pass just as well against a repair
+     * that had simply stopped working.
+     *
+     * @return void
+     */
+    public function test_the_repair_refuses_a_replica_it_cannot_read_past(): void {
+        global $CFG, $DB;
+
+        $this->resetAfterTest();
+
+        $seed = function () use ($DB): array {
+            $video = $this->create_video();
+            $one = $this->create_item($video, 10, 5);
+            $two = $this->create_item($video, 20, 7);
+            $user = $this->getDataGenerator()->create_user();
+
+            $completion = (object) [
+                'cmid' => $video->id,
+                'userid' => $user->id,
+                'timecreated' => time(),
+                'timecompleted' => 0,
+                'xp' => 5,
+                'completeditems' => json_encode([(string) $one]),
+                'completionpercentage' => 50,
+                'completiondetails' => json_encode([
+                    json_encode(['id' => $one, 'hasDetails' => true, 'xp' => 5]),
+                    json_encode(['id' => $two, 'hasDetails' => true, 'xp' => 7]),
+                ]),
+            ];
+            $completion->id = $DB->insert_record('interactivevideo_completion', $completion);
+
+            // The second pass walks the distinct pairs in the log, so the drift needs one to be seen.
+            $DB->insert_record('interactivevideo_log', (object) [
+                'userid' => $user->id,
+                'cmid' => $video->id,
+                'annotationid' => $two,
+                'completionid' => $completion->id,
+                'timecreated' => time(),
+                'timemodified' => time(),
+            ]);
+
+            return [$video, $user, $completion, $two];
+        };
+
+        // Control: with no replica in the picture the repair does its work.
+        unset($CFG->dboptions['readonly']);
+        [$video, $user, $completion, $two] = $seed();
+        $summary = \mod_interactivevideo\completion_reconciler::run($video->id, false);
+        $this->assertEquals(1, $summary['addeditems'], 'the repair did nothing even without a replica');
+        $this->assertContains(
+            $two,
+            $this->completed_ids($DB->get_record('interactivevideo_completion', ['id' => $completion->id], '*', MUST_EXIST))
+        );
+
+        // And now with one. What should happen depends on whether this branch can read past it.
+        $CFG->dboptions['readonly'] = ['instance' => [['dbhost' => 'replica.invalid']]];
+        [$video2, $user2, $completion2, $two2] = $seed();
+        $said = [];
+        $summary = \mod_interactivevideo\completion_reconciler::run($video2->id, false, function ($message) use (&$said) {
+            $said[] = $message;
+        });
+        $repaired = $this->completed_ids(
+            $DB->get_record('interactivevideo_completion', ['id' => $completion2->id], '*', MUST_EXIST)
+        );
+
+        if (\interactivevideo_util::pin_tables_to_primary('interactivevideo_completion')) {
+            $this->assertEquals(1, $summary['addeditems'], 'the repair refused although it can read the primary');
+            $this->assertContains($two2, $repaired);
+        } else {
+            $this->assertSame(0, $summary['addeditems'], 'the repair went ahead on reads it cannot trust');
+            $this->assertNotContains($two2, $repaired);
+            $this->assertNotEmpty(
+                array_filter($said, function ($message) {
+                    return strpos($message, '[ABORT]') === 0;
+                }),
+                'the repair refused without saying why'
+            );
+        }
+    }
+
+    /**
      * A pinned read hands back what it read, and lets a failure out.
      *
      * Deliberately modest, because this suite cannot reach the interesting branch and saying
@@ -1968,12 +2056,16 @@ final class save_progress_test extends \advanced_testcase {
      *
      * This is the finding in one line: the completion lock serialises the writers of a row and can
      * do nothing about the freshness of the row they read, so with replicas a request holds the lock
-     * correctly and still decides from a copy that predates the previous holder's commit. Four reads
-     * choose between updating a row and creating a second one, and all four have to be routed.
+     * correctly and still decides from a copy that predates the previous holder's commit.
+     *
+     * Six reads qualify, on two grounds. Four choose between updating a row and creating a second
+     * one. The other two are published: get_cached_items fills a shared cache that has no TTL at
+     * all, and get_completion_inputs supplies the numbers a stored percentage is computed from, so a
+     * moment's staleness in either outlives itself.
      *
      * Counted rather than described, because the behaviour needs a replica to be visible and this
      * suite has one connection. An exact count is the point: it goes red when one is unwrapped, and
-     * equally when a fifth is added, which is the moment to decide whether that one belongs here.
+     * equally when a seventh is added, which is the moment to decide whether that one belongs here.
      *
      * @return void
      */
@@ -1982,17 +2074,19 @@ final class save_progress_test extends \advanced_testcase {
         $this->assertNotEmpty($source);
 
         $this->assertSame(
-            4,
+            6,
             substr_count($source, 'self::read_from_primary('),
             'a read that decides a write is no longer routed to the primary, or a new one was added'
         );
 
-        // And they are the four intended ones, not four of something else.
+        // And they are the intended ones, not six of something else.
         foreach (
             [
                 'get_or_create_completion',
                 'set_userprogress_cache',
                 'save_log',
+                'get_cached_items',
+                'get_completion_inputs',
             ] as $function
         ) {
             $start = strpos($source, "function {$function}(");

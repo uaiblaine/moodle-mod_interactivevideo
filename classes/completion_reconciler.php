@@ -66,6 +66,52 @@ class completion_reconciler {
         if ($updatecompletionstate) {
             require_once($CFG->libdir . '/completionlib.php');
         }
+
+        /* This is a repair job, so a read it cannot trust is worse than not running. It scans for
+           rows that look wrong and then writes; answered by a replica that has not caught up, a
+           learner's row reads as missing and the repair creates the duplicate it exists to merge.
+
+           This asks only whether this branch CAN direct a read to the primary. It is not the pinning
+           itself: a pin lasts as long as the configured replica latency, about a second, and this
+           runs for minutes — so each decisive read re-arms it just before running, through
+           self::pin_reads() below. */
+        $replicaaware = !$dryrun && \interactivevideo_util::uses_read_replica();
+        if ($replicaaware) {
+            if (!\interactivevideo_util::pin_tables_to_primary('interactivevideo_completion')) {
+                if ($report) {
+                    $report(
+                        '[ABORT] this site reads through a database replica and this Moodle version cannot '
+                            . 'direct these reads to the primary. Exclude interactivevideo_completion, '
+                            . 'interactivevideo_log and interactivevideo_items from the replica in '
+                            . '$CFG->dboptions[\'readonly\'][\'exclude_tables\'], or run this from the CLI '
+                            . 'against a site without one. Repairing from a stale read creates duplicates.'
+                    );
+                }
+                return [
+                    'scanned' => 0,
+                    'changed' => 0,
+                    'created' => 0,
+                    'addeditems' => 0,
+                    'deduped' => 0,
+                    'stateupdated' => 0,
+                    'backdated' => 0,
+                ];
+            }
+        }
+
+        /* Re-arm before each decisive read. A no-op on the sites that have no replica, which is
+           almost all of them. */
+        $pinreads = function () use ($replicaaware) {
+            if ($replicaaware) {
+                \interactivevideo_util::pin_tables_to_primary(
+                    'interactivevideo_completion',
+                    'interactivevideo_log',
+                    'interactivevideo_items'
+                );
+            }
+        };
+        $pinreads();
+
         $cmcache = [];
 
         $params = [];
@@ -116,6 +162,9 @@ class completion_reconciler {
                 continue;
             }
             try {
+                // These rows are what the merge is computed from, and the pin expires in about a
+                // second, so it is re-armed per learner rather than once for the run.
+                $pinreads();
                 $rows = $DB->get_records(
                     'interactivevideo_completion',
                     ['cmid' => $dupe->cmid, 'userid' => $dupe->userid],
@@ -256,6 +305,10 @@ class completion_reconciler {
                 continue;
             }
             try {
+                /* Re-armed per learner. The completion read below is the one that matters most: a
+                   replica reporting no row makes $createrecord true, and the insert that follows is
+                   the duplicate this pass was written to clean up. */
+                $pinreads();
                 $logrows = $DB->get_records_sql(
                     "SELECT annotationid, MAX(timemodified) AS timemodified
                        FROM {interactivevideo_log}
