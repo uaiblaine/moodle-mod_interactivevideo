@@ -776,16 +776,22 @@ define([
                 if (!Number.isFinite(duration) || duration <= 0) {
                     return {start, end};
                 }
-                let toUpdatetime = false;
-                if (!end || end == 0) {
-                    toUpdatetime = true;
-                }
-                if (!start || start >= duration || start < 0 || start >= duration) {
-                    toUpdatetime = true;
-                }
+                /* Only ask the server to store a window it does not already have. A start of zero is
+                   the default and is exactly what is already stored, so counting it as a change put
+                   a full Moodle bootstrap on every view of every activity nobody had trimmed — a
+                   request whose only outcome server-side is to read the row and write nothing. What
+                   is worth persisting is an end that was never resolved, which happens once per
+                   activity because providers do not always report a duration at creation time, and a
+                   start that cannot belong to this video. */
+                const toUpdatetime = !end || start < 0 || start >= duration;
                 start = start > duration ? 0 : start;
                 if (toUpdatetime) {
-                    await $.ajax({
+                    /* Deliberately not awaited. Everything below is computed here rather than read
+                       from the response, so waiting for the round trip only held the player back by
+                       it. Nothing later in the load depends on the row having been written either:
+                       the completion denominator treats an unresolved window as "not trimmed", so it
+                       is already right before this lands. */
+                    $.ajax({
                         url: M.cfg.wwwroot + '/mod/interactivevideo/ajax.php',
                         method: "POST",
                         dataType: "text",
