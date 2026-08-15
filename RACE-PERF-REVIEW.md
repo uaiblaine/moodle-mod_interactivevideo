@@ -337,7 +337,9 @@ cada teste novo com controle e mutation-testado.
 | `update_videotime`: a segunda cópia do guard, no editor | feito | `c476245` |
 | `displayinline`: `$sort` → `$fields` | feito | `586d058` |
 | P2-3 notas de implantação em cluster | feito | abaixo |
-| **P2-1 external functions + `readonlysession` + batching** | **pendente** | — |
+| P2-4 feedback pass/fail pré-formatado no fragment | feito | `1c374b6` |
+| P2-4 fusão `save_progress`+`save_log` | **recusado**, ver abaixo | — |
+| **P2-1 external functions + `readonlysession` + batching** | **pendente, prioridade caiu** | — |
 | P2-2 reconciler como task agendada (sem promover rascunho) | feito | `2fa2e16` |
 | **P2-4 fusão `save_progress`+`save_log`; feedback pré-formatado no fragment** | **pendente** | — |
 
@@ -365,6 +367,42 @@ Dois chips abertos: a lacuna de arquivos do privacy provider (apaga linhas, deix
 e não os exporta) e o `mod_flexbook` — este último **já executado** numa sessão à parte, branch
 `security/authorisation-and-races`, 15 commits; os 65 testes dele passam contra esta branch, então as
 duas são compatíveis.
+
+### O que a investigação do P2-4 mudou no plano (2026-08-15)
+
+Ao medir a cascata de requisições de **uma** interação respondida, três coisas do plano se mostraram
+desatualizadas ou erradas, e apareceram duas novas:
+
+- **A cascata não é de 4 requisições, e a ordem do plano está invertida.** Com `savecurrentstate`
+  ligado são até 6, e a primeira é um `get_logs_by_userids` **awaited** que bloqueia antes mesmo do
+  fragment — ele não estava na lista. Além disso o `format_text` sai **imediatamente** no evento xAPI,
+  enquanto o `save_progress` está atrás de um `setTimeout` de 1500 ms; com `forceonpassing` o
+  `save_log` chega antes dos dois.
+- **"Seguradas pelo lock de sessão" já não vale** para a maioria delas: o `write_close` do `ca92f61`
+  cobre tudo menos `save_progress`. O texto do 2.11 é anterior a esse commit.
+- **[NOVO] O `core_get_fragment` é o único que ainda segura o lock de sessão no caminho de render.**
+  Ele é declarado no core com `'ajax' => true` e **sem** `'readonlysession'`, e nunca passa pelo
+  `ajax.php`, então o `write_close` não o alcança. É o alvo mais gordo que sobrou nessa frente, e
+  corrigir exige mover o fragment para uma external function nossa — não dá para mudar o serviço do
+  core.
+- **[NOVO, handoff] `local_ivquestion` dispara um `format_text` por opção selecionada** dentro de um
+  `Promise.all` (`amd/src/question-behavior.js:160-176`), no caminho de resposta do aluno: N
+  bootstraps para uma resposta, contra 1 do contentbank. Mesmo armazenamento estático por anotação,
+  então o mesmo tratamento de fragment se aplica. É o lugar onde esse padrão realmente custa.
+
+**Por que a fusão `save_progress`+`save_log` foi recusada.** Ela é implementável — bastaria extrair o
+corpo travado do `save_progress` para um método protegido e expor um método público novo, sem mexer em
+assinatura nenhuma. Mas o ganho não existe do jeito que o plano supunha: o `save_progress` **já grava
+`interactivevideo_log` dentro da própria transação**. O `save_log` separado não é a mesma escrita nem
+o mesmo momento — ele dispara no *fechamento* da interação, o `save_progress` num timer de 1500 ms, e
+nos ramos forçados chegam em ordem inversa. Fundi-los mudaria **quando** o rascunho é persistido, que
+é comportamento de retomada visível para o aluno, em troca de uma requisição. Não compensa.
+
+**Sobre o modal do curso:** a segunda metade do item 2.11 ("recarregar só quando a conclusão mudou")
+**já está implementada na prática** — o `withavailability` só é aplicado quando a atividade estava
+incompleta ao abrir o modal, então o reload já é condicionado à transição incompleto→completo. O que
+sobra de desperdício é o POST `get_cm_completion` incondicional no fechamento. Prioridade baixa, e
+estreitar o reload errado esconde do aluno o conteúdo que ele acabou de desbloquear.
 
 ### P2-3 — Notas de implantação em cluster
 
