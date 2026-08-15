@@ -458,10 +458,20 @@ class interactivevideo_util {
         }
         $volatile = null;
         if (!empty($record->id)) {
-            $volatile = $DB->get_record(
-                'interactivevideo_completion',
-                ['id' => $record->id],
-                'id, ' . implode(', ', self::COMPLETION_VOLATILE_COLUMNS)
+            /* From the primary. This re-read exists so that a writer holding the lock cannot publish
+               a stale lastviewed or timeended — the two columns whose own writers deliberately do not
+               take the lock. Answered by a replica it does the opposite of its job, and what it
+               publishes goes into a shared cache with an hour of TTL, so one unlucky read is served
+               to every node for that hour. */
+            $volatile = self::read_from_primary(
+                function () use ($DB, $record) {
+                    return $DB->get_record(
+                        'interactivevideo_completion',
+                        ['id' => $record->id],
+                        'id, ' . implode(', ', self::COMPLETION_VOLATILE_COLUMNS)
+                    );
+                },
+                'interactivevideo_completion'
             );
             if (!$volatile) {
                 self::invalidate_userprogress_cache($record->cmid, $record->userid);
@@ -575,6 +585,54 @@ class interactivevideo_util {
     public static function get_completion_lock($interactivevideo, $userid, $timeout = self::COMPLETION_LOCK_TIMEOUT) {
         $lockfactory = \core\lock\lock_config::get_lock_factory('mod_interactivevideo_completion');
         return $lockfactory->get_lock("completion_{$interactivevideo}_{$userid}", $timeout);
+    }
+
+    /**
+     * Run a read against the primary database, never a read replica.
+     *
+     * The completion lock serialises the writers of a row; it cannot make the row they read current.
+     * On a site with $CFG->dboptions['readonly'] configured, a read-modify-write can hold the lock
+     * perfectly and still compute from a copy that predates the previous holder's commit — which is
+     * how a second completion row gets created for a learner who already has one, and how zeroed
+     * progress reaches a shared cache with an hour of TTL. Every read whose answer decides a write
+     * has to come from the primary.
+     *
+     * Moodle's own way to say this is mark_tables_for_primary(), which arrived in 5.2. This plugin
+     * supports 4.5, so the method is detected rather than the version — it lives on the database
+     * driver rather than on core, so it is present only when the read-replica trait is in play, and
+     * detecting it survives a backport that a version test would not.
+     *
+     * Where it is missing, a transaction does the same job, because a read inside one is never
+     * routed to a replica. That costs a real BEGIN/COMMIT, so it is only paid on the sites that have
+     * a replica at all; the 5.2 call needs no such guard, since it already returns immediately when
+     * no replica is configured.
+     *
+     * @param callable $read Performs the read and returns its result.
+     * @param string ...$tables Unprefixed names of the tables being read.
+     * @return mixed Whatever $read returned.
+     */
+    public static function read_from_primary(callable $read, string ...$tables) {
+        global $CFG, $DB;
+
+        if (method_exists($DB, 'mark_tables_for_primary')) {
+            $DB->mark_tables_for_primary(...$tables);
+            return $read();
+        }
+
+        if (empty($CFG->dboptions['readonly']) || $DB->is_transaction_started()) {
+            return $read();
+        }
+
+        $transaction = $DB->start_delegated_transaction();
+        try {
+            $result = $read();
+        } catch (\Throwable $e) {
+            // Rollback rethrows, so nothing after this line runs.
+            $transaction->rollback($e);
+            throw $e;
+        }
+        $transaction->allow_commit();
+        return $result;
     }
 
     /**
@@ -779,7 +837,16 @@ class interactivevideo_util {
      */
     public static function get_or_create_completion($interactivevideo, $userid, $lockheld = false) {
         global $DB;
-        $record = $DB->get_record('interactivevideo_completion', ['cmid' => $interactivevideo, 'userid' => $userid]);
+        /* From the primary, because the answer decides whether to insert. The lock above serialises
+           the writers, but a replica that is behind by a moment reports no row for a learner who
+           already has one, and the create path then mints the duplicate the lock exists to prevent —
+           while holding it. */
+        $record = self::read_from_primary(
+            function () use ($DB, $interactivevideo, $userid) {
+                return $DB->get_record('interactivevideo_completion', ['cmid' => $interactivevideo, 'userid' => $userid]);
+            },
+            'interactivevideo_completion'
+        );
         if ($record) {
             return $record;
         }
@@ -798,8 +865,14 @@ class interactivevideo_util {
         // stay long until the dedupe pass runs on a schedule rather than only from the CLI.
         $lock = self::get_completion_lock($interactivevideo, $userid);
         try {
-            // Re-check inside the lock: another request may have created it meanwhile.
-            $record = $DB->get_record('interactivevideo_completion', ['cmid' => $interactivevideo, 'userid' => $userid]);
+            // Re-check inside the lock: another request may have created it meanwhile. From the
+            // primary for the same reason as the first read — a replica cannot see that request.
+            $record = self::read_from_primary(
+                function () use ($DB, $interactivevideo, $userid) {
+                    return $DB->get_record('interactivevideo_completion', ['cmid' => $interactivevideo, 'userid' => $userid]);
+                },
+                'interactivevideo_completion'
+            );
             if (!$record) {
                 $record = self::create_completion($interactivevideo, $userid);
             }
@@ -1644,9 +1717,17 @@ class interactivevideo_util {
                    draft written before the completion row existed from the save that follows it,
                    and the resume paths in local_ivh5pupload and local_ivpdfviewer read back the one
                    row this replace exists to keep overwriting. */
-                $existingrecord = $DB->get_record(
-                    'interactivevideo_log',
-                    ['userid' => $userid, 'annotationid' => $annotationid]
+                // From the primary: this answer chooses between updating the learner's resume row and
+                // inserting a second one, and the row it looks for was written by an earlier request,
+                // so nothing pins it. There is no unique index here to catch the duplicate either.
+                $existingrecord = self::read_from_primary(
+                    function () use ($DB, $userid, $annotationid) {
+                        return $DB->get_record(
+                            'interactivevideo_log',
+                            ['userid' => $userid, 'annotationid' => $annotationid]
+                        );
+                    },
+                    'interactivevideo_log'
                 );
             }
             if ($existingrecord) {
