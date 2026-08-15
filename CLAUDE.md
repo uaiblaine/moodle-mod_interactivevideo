@@ -118,18 +118,25 @@ php -d max_input_vars=5000 vendor/bin/phpunit --no-configuration \
   public/mod/interactivevideo/tests/save_progress_test.php
 ```
 
-**Test portability.** CI covers Moodle 4.01 through 5.02, which spans PHPUnit 9 to 11 and PHP 7.4 to
-8.3. Assertions added in PHPUnit 10.1 (`assertObjectHasProperty` and friends) fail on the older
-branches — use `property_exists()` with `assertTrue`/`assertFalse`.
+**Test portability.** CI covers Moodle 4.05 through 5.02, which spans PHPUnit 9.6 to 11 and PHP 8.1 to
+8.3. Assertions added in PHPUnit 10.1 (`assertObjectHasProperty` and friends) fail on 4.5, which
+vendors PHPUnit 9.6 — use `property_exists()` with `assertTrue`/`assertFalse`. For the same reason
+test metadata stays in `@covers` **docblocks**: moodle-cs on the 4.05 leg cannot see PHP attributes,
+and reports `moodle.PHPUnit.TestCaseCovers.Missing` for every method in a file that carries only
+`#[CoversClass]`. Move to attributes in the commit that drops 405, not before.
 
-**Never import a `core\…` class name that the oldest supported branch lacks.** `use
-core\exception\moodle_exception;` sat at the top of `lib.php` from upstream `V1.1.0` and turned all
-seven `throw new moodle_exception(...)` in that file into a fatal *class not found* on Moodle 4.01
-through 4.04, where the `core\exception\` namespace does not exist yet — it arrives in 4.5, which is
-why the 4.05+ legs were green while eight older jobs were red. Use the **global** name: it is native
-before 4.5 and a `class_alias` after it, so it resolves on every branch. The same applies to
-`core\url`, `core\output\*` and the rest of the 4.5/5.0 namespace moves. `classes/courseformat/overview.php`
-imports `core\url` legitimately, because core only autoloads that file through the 5.0+ overview API.
+**Never import a `core\…` class name that the oldest supported branch lacks.** The rule outlived the
+case that produced it, so keep both. `use core\exception\moodle_exception;` sat at the top of
+`lib.php` from upstream `V1.1.0` and turned all seven `throw new moodle_exception(...)` in that file
+into a fatal *class not found* on Moodle 4.01 through 4.04, where the `core\exception\` namespace does
+not exist yet — it arrives in 4.5, which is why the 4.05+ legs were green while eight older jobs were
+red. That particular import is safe now that the floor is 4.5, but the **global** name is still the
+right habit: it is a `class_alias` on every supported branch and costs nothing.
+
+What is still live is the 5.0 half of the same move. `core\url`, `core\output\*` and the rest arrive
+after 4.5, so importing one of those breaks the 4.05 legs exactly as the old case broke the 4.01 ones.
+`classes/courseformat/overview.php` imports `core\url` legitimately, because core only autoloads that
+file through the 5.0+ overview API.
 
 The failure mode is nasty because **only a test that exercises the throw catches it**; every other
 gate is happy, and the seven call sites include the drag-and-drop upload handler and the quick-edit
