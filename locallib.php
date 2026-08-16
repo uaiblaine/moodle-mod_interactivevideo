@@ -779,6 +779,36 @@ class interactivevideo_util {
     }
 
     /**
+     * The course-level default settings for this activity, cache-first.
+     *
+     * The empty answer is cached too, as an empty array, so a course without a settings row keeps
+     * being answered from the cache instead of re-querying on every read — and stays
+     * distinguishable from a miss, which get() reports as false. The database read goes through
+     * read_from_primary() because what it returns is published into a cache with no TTL.
+     *
+     * @param int $courseid The course id.
+     * @return \stdClass The settings row, or an object with no properties when the course has none.
+     */
+    public static function get_course_settings($courseid) {
+        global $DB;
+
+        $cache = \cache::make('mod_interactivevideo', 'interactivevideo_settings');
+        $settings = $cache->get($courseid);
+        if ($settings === false) {
+            $settings = self::read_from_primary(
+                function () use ($DB, $courseid) {
+                    return $DB->get_record('interactivevideo_settings', ['courseid' => $courseid]);
+                },
+                'interactivevideo_settings'
+            );
+            $cache->set($courseid, $settings ?: []);
+        }
+
+        // A shallow copy, so a caller editing the result cannot corrupt the cached entry.
+        return (object) (array) ($settings ?: []);
+    }
+
+    /**
      * Get the items of an interactive video that count towards completion.
      *
      * Mirrors \mod_interactivevideo\completion\custom_completion::get_state(): interactions outside the
