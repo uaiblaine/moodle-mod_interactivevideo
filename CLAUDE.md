@@ -702,6 +702,16 @@ merged up to upstream `9dba837` (release 1.9.4) and is ahead of it by the securi
 the fork relationship when the repository became private, and only GitHub Support can restore it — which
 matters only when opening a pull request upstream, since that would need a fresh public fork.
 
+**Ask GitHub what the visibility is; do not read it here.** On 2026-08-16 this file said "private fork"
+while `gh repo view` answered `PUBLIC` — the repository had been opened deliberately and temporarily to
+test `mod_flexbook` against it, with the intent to close it again. Two things follow whenever it is
+open. This file and `RACE-PERF-REVIEW.md` are readable by anyone, and between them they enumerate the
+findings still unfixed here and upstream, which is the list the disclosure plan below exists to
+sequence. And `.gitattributes` does **not** help with that: `export-ignore` governs `git archive`, so it
+keeps both files out of the install zip and out of a tag's source archive, and leaves them in the tree
+and in the history exactly as before. The commit that added it says otherwise — it was written against
+this file's stale claim rather than against `gh`, and is left uncorrected because it is already pushed.
+
 Syncing is a plain `git merge upstream/main`. Expect conflicts only in the append-at-the-end files —
 `db/caches.php`, `db/upgrade.php`, the three `lang/` files — plus `version.php`; keep both sides in each
 and take the higher version number. Do not add fork entries to `CHANGELOG.md`: it is upstream's file and
