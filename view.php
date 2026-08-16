@@ -47,13 +47,28 @@ if ($id) {
 
 $getcompletion = true;
 $modulecontext = context_module::instance($cm->id);
-if ($iframe && !isloggedin()) {
-    // The app embeds this page in a web view that carries no session, so the key it was handed
-    // establishes one. It is single use, expires in a minute, and is bound to this course module and
-    // to the address that asked for it; the helper throws rather than returning a boolean, so there
-    // is no path where an unusable key falls through to require_login as an anonymous visitor.
-    $key = required_param('key', PARAM_ALPHANUMEXT);
-    \mod_interactivevideo\output\mobile::login_with_embed_key($key, $cm->id);
+
+/*
+ * Settled before require_login() so that a redirect to the login page stores this page's own URL in
+ * $SESSION->wantsurl rather than the whole incoming query string -- qualified_me() answers from
+ * $PAGE->url once one is set. The page sets its url again below with the display options; this
+ * early call exists only to keep the embed key out of the session and out of the login redirect.
+ */
+$PAGE->set_url('/mod/interactivevideo/view.php', ['id' => $cm->id]);
+
+if ($iframe) {
+    /*
+     * The app embeds this page in a web view that may carry no session, so the key it was handed
+     * establishes one. It is single use, expires in a minute, and is bound to this course module
+     * and to the address that asked for it.
+     *
+     * optional_param, not required_param: the app serves cached template HTML, so for a while after
+     * an upgrade the web view still requests this page with no key at all. Falling through to
+     * require_login() below sends those to the login page, which is recoverable; a missingparam
+     * exception is not.
+     */
+    $embedkey = optional_param('key', '', PARAM_ALPHANUMEXT);
+    \mod_interactivevideo\output\mobile::handle_embed_request($embedkey, $cm->id);
 }
 
 require_login($course, true, $cm);
@@ -99,6 +114,14 @@ if ($iframe) {
     $moduleinstance->displayoptions['distractionfreemode'] = 1;
     $PAGE->add_body_class('iframe mobiletheme');
     $getcompletion = false;
+    /*
+     * This is the one request that can carry a credential in its query string, and Moodle sends no
+     * Referrer-Policy by default, so every subresource the page loads would put that query string
+     * in a Referer header. Set before any output; core reads it in send_headers().
+     */
+    if (empty($CFG->referrerpolicy) || $CFG->referrerpolicy === 'default') {
+        $CFG->referrerpolicy = 'strict-origin';
+    }
 }
 
 if ($embed) {

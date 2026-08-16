@@ -148,4 +148,65 @@ class mobile {
         complete_user_login($user);
         \core\session\manager::apply_concurrent_login_limit($user->id, session_id());
     }
+
+    /**
+     * Consume an embed key that arrived on a request which already carries a session.
+     *
+     * Core's autologin.php burns the key before it considers whether a session exists, and so must
+     * this. The app's own auto-login runs on the first activity opened in each six-minute window,
+     * so a request that already holds a session is routine rather than theoretical; without this
+     * the key it also carried would sit unspent in the access log for the rest of its minute,
+     * replayable by anyone able to read that log.
+     *
+     * @param string $key The key from the request; an empty string when none was sent.
+     * @return void
+     */
+    public static function discard_embed_key($key) {
+        global $USER;
+
+        if ($key === '' || !isloggedin() || isguestuser()) {
+            return;
+        }
+
+        delete_user_key(self::EMBED_KEY_SCRIPT, $USER->id);
+    }
+
+    /**
+     * Settle an embedded request: open a session from its key, or spend the key, and never throw.
+     *
+     * This lives here rather than inline in view.php so that it can be tested; the behaviour it
+     * decides is not reachable from a unit test through a page script, and this plugin ships no
+     * Behat suite to reach it through a browser.
+     *
+     * A key the server will not redeem is not a reason to answer a learner with an exception page.
+     * The app caches the HTML a key was minted into and reloads it, so the second visit presents a
+     * key the first visit already spent -- which is the key working as designed, since it is single
+     * use. Every other refusal arrives here too: expired, another address, an administrator, plain
+     * http, web services switched off. For a learner the answer is the same in all of them, which
+     * is to fall through to the caller's require_login(): a web view holding a session renders the
+     * page, and one without gets the login page, which a learner can act on.
+     *
+     * The refusal is deliberately silent rather than reported through debugging(). That call means
+     * "a developer made a mistake", and both PHPUnit and Behat fail a test that triggers one, so a
+     * spent key on a second visit -- ordinary operation -- would turn every such visit into a
+     * failed test. The refusals worth shouting about are configuration, and an administrator sees
+     * those on the site itself rather than through a learner's page load.
+     *
+     * @param string $key The key from the request; an empty string when none was sent.
+     * @param int $cmid The course module being viewed.
+     * @return void
+     */
+    public static function handle_embed_request($key, $cmid) {
+        if (!isloggedin() && $key !== '') {
+            try {
+                self::login_with_embed_key($key, $cmid);
+            } catch (\moodle_exception $e) {
+                unset($e);
+            }
+            return;
+        }
+
+        // Spend it anyway. An unspent key stays replayable from the access log for its full minute.
+        self::discard_embed_key($key);
+    }
 }
