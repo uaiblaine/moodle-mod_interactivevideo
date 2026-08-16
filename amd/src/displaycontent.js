@@ -22,7 +22,7 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 import $ from 'jquery';
-import Fragment from 'core/fragment';
+import Ajax from 'core/ajax';
 import {dispatchEvent} from 'core/event_dispatcher';
 import ModalEvents from 'core/modal_events';
 import Templates from 'core/templates';
@@ -31,25 +31,41 @@ import {get_string as getString} from 'core/str';
 let ModalFactory;
 /**
  * Return main formatted content of the annotation
+ *
+ * This used to go through core/fragment. That service is declared without 'readonlysession', so it
+ * held this user's session write lock for the whole render and every other player request queued
+ * behind it; it is also the one player request that never passed through ajax.php, so the write_close
+ * there could not reach it. The plugin's own web service does both.
+ *
+ * Only the id and the edit-mode flag are sent. The server never read anything else off this object
+ * anyway: it rebuilds the content type's arguments from the row, because the fragment API hands a
+ * callback whatever the caller posted. The JavaScript the server collects while rendering is returned
+ * beside the HTML, exactly as core's fragment returned it, and is ignored here — Fragment.loadFragment
+ * resolved its promise with two values and awaiting it only ever took the first, so no content type
+ * has ever received it.
+ *
  * @param {Object} annotation - The annotation object
  * @param {String} [format='html'] - The format of the content, either 'html' or 'json'
  * @returns {Promise<String|Object>} - The formatted content as a string or parsed JSON object
  */
 const renderContent = async function(annotation, format = 'html') {
-    const annotationArgs = {
-        ...annotation,
-        contextid: annotation.contextid
-    };
-    let fragment;
+    let content;
     try {
-        fragment = await Fragment.loadFragment('mod_interactivevideo', 'getcontent', annotation.contextid, annotationArgs);
+        const response = await Ajax.call([{
+            methodname: 'mod_interactivevideo_get_interaction_content',
+            args: {
+                id: annotation.id,
+                editmode: annotation.editmode ? 1 : 0,
+            },
+        }])[0];
+        content = response.html;
     } catch (error) {
         throw new Error(JSON.stringify(error));
     }
     if (format === 'html') {
-        return fragment;
+        return content;
     } else {
-        return JSON.parse(fragment);
+        return JSON.parse(content);
     }
 };
 

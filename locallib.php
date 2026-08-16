@@ -549,6 +549,70 @@ class interactivevideo_util {
     }
 
     /**
+     * Resolve the whole interaction row, its course module and its module context.
+     *
+     * The sibling of resolve_item_context() for the callers that render the interaction, which need
+     * every column: the arguments handed to a content type are rebuilt from the row rather than taken
+     * from the request. A separate method rather than a field list on that one, because widening an
+     * existing public signature here is a fatal error in mod_flexbook, which extends this class.
+     *
+     * @param int $itemid The interactivevideo_items record id.
+     * @return array [stdClass $item, stdClass $cm, \context_module $context]
+     */
+    public static function resolve_interaction_for_render($itemid) {
+        global $DB;
+        if ((int) $itemid <= 0) {
+            throw new \moodle_exception('invalidaccess', 'error');
+        }
+        $item = $DB->get_record('interactivevideo_items', ['id' => $itemid], '*', MUST_EXIST);
+        [$cm, $context] = self::resolve_instance_context($item->annotationid);
+        return [$item, $cm, $context];
+    }
+
+    /**
+     * Render one interaction's content through the content type its own row names.
+     *
+     * Shared by the two entry points that render an interaction: core's get_fragment callback in
+     * lib.php, and the plugin's own external function. Everything the content type receives is built
+     * here, from the row, so neither entry point can be talked into rendering something else.
+     *
+     * The caller is responsible for having authorised the render against $context first. This method
+     * only decides what gets rendered, never whether it may be.
+     *
+     * @param \stdClass $item The interactivevideo_items record, read whole.
+     * @param \context $context The module context the interaction belongs to.
+     * @param bool $wantseditmode Whether the caller asked for the draft file area.
+     * @return string The rendered content, or the arguments as JSON when no content type answers.
+     */
+    public static function render_interaction($item, $context, $wantseditmode = false) {
+        /* Rebuild the arguments from the row rather than trusting the ones posted. The content types
+           read id, content, char1, contentid and contextid out of this array, and contentid is the one
+           that mattered: taking it from the request let any learner render any content bank item on
+           the site by naming its id alongside an interaction they could legitimately see. */
+        $arg = (array) $item;
+        $arg['plugin'] = 'interactivevideo';
+
+        /* editmode is the one argument that is legitimately not a column: several content types
+           (local_ivannotation, local_ivform, local_ivinlineannotation) set it in their own JS to ask
+           for the draft file area instead of the permanent one while their edit form is open. It
+           survives the rebuild, but only for someone who may actually edit here — a learner asserting
+           it would otherwise decide a server-side file path for themselves. */
+        $arg['editmode'] = $wantseditmode && has_capability('mod/interactivevideo:edit', $context);
+
+        /* The handler comes from the row's own type. The class name used to be read out of the posted
+           prop blob, which is a client-side decoration rather than a stored column, so a crafted
+           payload could name any autoloadable class. */
+        $classmap = self::get_contenttype_class_map();
+        $class = $classmap[$item->type] ?? '';
+        if ($class === '' || !class_exists($class)) {
+            return json_encode($arg);
+        }
+
+        $contenttype = new $class($arg);
+        return $contenttype->get_content($arg);
+    }
+
+    /**
      * Resolve the completion record, course module and module context for a completion record id.
      *
      * @param int $recordid The interactivevideo_completion record id.
