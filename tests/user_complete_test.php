@@ -199,6 +199,27 @@ final class user_complete_test extends \advanced_testcase {
     }
 
     /**
+     * Details stored as objects rather than as strings render instead of fatalling.
+     *
+     * save_progress() pushes each detail in already encoded, so the column normally holds an array
+     * of JSON strings. A row encoded once — an older row, a restore from elsewhere, a hand edit —
+     * reached json_decode() with an array, which is a TypeError in PHP 8 and the same dead page as
+     * an undecodable column.
+     *
+     * @return void
+     */
+    public function test_details_that_were_encoded_only_once_still_render(): void {
+        $this->resetAfterTest();
+
+        $user = $this->getDataGenerator()->create_user();
+        $this->insert_completion($user->id, json_encode([['id' => 1, 'percentage' => 50]]));
+
+        $html = $this->render($user->id);
+        $this->assertStringContainsString(get_string('watchedpercentage', 'mod_interactivevideo'), $html);
+        $this->assertStringContainsString('50%', $html);
+    }
+
+    /**
      * A learner who has never started gets the not-started line rather than an empty table.
      *
      * @return void
