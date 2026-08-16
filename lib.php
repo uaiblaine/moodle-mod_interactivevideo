@@ -2905,10 +2905,17 @@ function interactivevideo_user_complete($course, $user, $mod, $iv) {
         return;
     }
 
-    $details = json_decode($completion->completiondetails, true);
+    /* The column is nullable and has no default, and one creation path stores an empty string, so a
+       row whose details never decode is ordinary rather than exotic. array_map() over the null that
+       came back was a fatal on the teacher's report page — the rest of the table is readable without
+       the details, so an undecodable value renders as no details instead of as no page. */
+    $details = json_decode($completion->completiondetails ?? '', true);
+    if (!is_array($details)) {
+        $details = [];
+    }
     $details = array_map(function ($item) {
-        $item = json_decode($item, true);
-        return (object)$item;
+        $item = is_string($item) ? json_decode($item, true) : $item;
+        return (object)(is_array($item) ? $item : []);
     }, $details);
     // Has analytics?
     $analytics = array_filter($details, function ($item) {
@@ -2934,8 +2941,12 @@ function interactivevideo_user_complete($course, $user, $mod, $iv) {
     if ($analytics) {
         $requiredpercentage = null;
         $extendedcompletion = json_decode($iv->extendedcompletion ?? '[]', true);
-        if (isset($extendedcompletion['watchedpercentage'])) {
-            $requiredpercentage = $extendedcompletion['watchedpercentage'];
+        /* Author-supplied rather than learner-supplied, so this is the quieter half of the same
+           defect below: extendedcompletion is a JSON blob assembled by a content type's own form and
+           stored whole, and this echoes a value out of it into a page. Constrained to the number the
+           column heading claims to be showing. */
+        if (isset($extendedcompletion['watchedpercentage']) && is_numeric($extendedcompletion['watchedpercentage'])) {
+            $requiredpercentage = (float) $extendedcompletion['watchedpercentage'];
         }
         echo '<th>' . get_string('watchedpercentage', 'mod_interactivevideo')
             . ($requiredpercentage ? ' (' . $requiredpercentage . '%)' : '') . '</th>';
@@ -2955,7 +2966,16 @@ function interactivevideo_user_complete($course, $user, $mod, $iv) {
         : '-') . '</td>';
     echo '<td>' . ($completion->timeended ? get_string('yes') : get_string('no')) . '</td>';
     if ($analytics) {
-        echo '<td>' . $analytics->percentage . '%</td>';
+        /* This is the learner's own string. save_progress() validates the interaction id and clamps
+           the xp, and stores every other key of the completion detail verbatim — without an xp in
+           the payload the client's JSON is not even re-encoded — so anything a learner sends under
+           this name arrives here and is echoed into a teacher's session.
+
+           local_ivanalytics writes Math.round(), so the legitimate value is always a number and a
+           numeric constraint costs nothing. Anything else renders as an empty cell rather than as
+           its own markup, which is what the reaction branch below already does. */
+        $watched = is_numeric($analytics->percentage) ? (float) $analytics->percentage . '%' : '';
+        echo '<td>' . $watched . '</td>';
     }
     if ($reaction) {
         global $OUTPUT;
