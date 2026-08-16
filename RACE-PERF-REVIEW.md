@@ -342,7 +342,6 @@ cada teste novo com controle e mutation-testado.
 | P2-4 fusão `save_progress`+`save_log` | **recusado**, ver abaixo | — |
 | **P2-1 external functions + `readonlysession` + batching** | **pendente, prioridade caiu** | — |
 | P2-2 reconciler como task agendada (sem promover rascunho) | feito | `2fa2e16` |
-| **P2-4 fusão `save_progress`+`save_log`; feedback pré-formatado no fragment** | **pendente** | — |
 
 Fora do plano, decididos durante a execução e registrados nos commits: a erasure de atividade inteira
 e o reset de curso continuam em massa (um lock por aluno numa coorte é um lock por linha, e não fecha
