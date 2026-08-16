@@ -207,11 +207,13 @@ stylelint leg *is* clean and must stay that way.
 
 **`mdl ci` reports a second inherited failure, `leftover: FAILED`, and that is also not your
 change.** The fleet runner adds the development-leftover gate; `gha.yml` has no such step, so
-GitHub never sees it. What it finds is upstream's own tracked build output — the source text
-embedded in `amd/build/*.min.js.map` carries the annotations that gate exists to catch, one of them
-in `manage.min.js.map` since release 1.9. Confirm rather than assume, the same way as for grunt:
-run the gate against the pristine checkout (`mdl ci moodle-mod_interactivevideo --only leftover`)
-and compare. Clearing it would mean editing upstream's minified output, so it stays. When adding
+GitHub never sees it. Measured 2026-08-15, the baseline is **16 findings** and every one is an
+unfilled docblock placeholder upstream shipped: fourteen `templates/**.mustache` headers and the two
+`backup/moodle2/*_course_settings.php` file docblocks. (An earlier note here blamed the source text
+embedded in `amd/build/*.min.js.map`; that was wrong — the gate does not read them.) Confirm rather
+than assume, the same way as for grunt: run the gate against the pristine checkout
+(`mdl ci moodle-mod_interactivevideo --only leftover`) and diff the two lists, which should be
+byte-identical. Clearing it would mean rewriting upstream's template headers, so it stays. When adding
 gates to a verification run, use `--only` with the list you care about and read each failure
 against that baseline.
 
