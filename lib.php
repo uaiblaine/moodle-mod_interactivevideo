@@ -1970,15 +1970,13 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
     $behaviorsettings = get_config('mod_interactivevideo', 'defaultbehavior');
     $behaviorsettings = explode(',', $behaviorsettings);
 
-    // Let's get the default settings specific to the course.
-    $cache = \cache::make('mod_interactivevideo', 'interactivevideo_settings');
-    $courseid = $uploadinfo->course->id;
-    $defaultsettings = (object)$cache->get($courseid);
-
-    if (!$defaultsettings) {
-        $defaultsettings = $DB->get_record('interactivevideo_settings', ['course' => $courseid]);
-        $cache->set($courseid, $defaultsettings);
-    }
+    /* The default settings specific to the course, cache-first with the DB fallback inside the
+       helper. The inline version this replaces carried two stacked bugs, each hiding the other: it
+       cast the cache answer to an object before testing it, so a miss never reached the fallback —
+       and the fallback queried a column this table does not have, so it would have thrown had it
+       ever run. On a cold cache the course defaults were silently not applied. */
+    require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
+    $defaultsettings = interactivevideo_util::get_course_settings($uploadinfo->course->id);
 
     $displayoptions = [];
     if (isset($defaultsettings->displayoptions) && get_config('mod_interactivevideo', 'enablecoursesettings')) {
