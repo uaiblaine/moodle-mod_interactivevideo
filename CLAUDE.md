@@ -614,8 +614,11 @@ bulk-delete ownership filter, and `course_modules_completion` pins before every 
 `update_state`. Inventory tests count the wraps per file (14 in locallib.php, 3 in ajax.php, 2 in the
 provider, 3 re-arms in `derive_state`) and go red when one is unwrapped. The README now demotes
 `exclude_tables` to last resort — what still justifies it is the paid `local_iv*` companions
-(statements of their own, unreachable from here) and the reconciler task on 4.5/5.1, which refuses to
-run against a replica without it. Verified facts worth keeping: replica routing is fully active under
+(statements of their own, unreachable from here). The reconciler no longer refuses pre-5.2 replica
+sites: its four decisive reads (dupe-merge sources, per-pair log rows, create-or-update, backdate
+gate) go through `read_from_primary()`, its scans stay replica-tolerant on purpose (a stale scan
+postpones a repair, the acted-on rows are re-read from the primary under the lock), and the ABORT
+path is gone. Verified facts worth keeping: replica routing is fully active under
 cron; the written-table map is per-connection memory only; core documents no PgBouncer pooling
 requirement (the README's old claim that it did was removed); `canuselocalstore` is advisory UI text,
 not a gate. `mod_flexbook`'s parallel completion class still carries both defects this branch fixed —
