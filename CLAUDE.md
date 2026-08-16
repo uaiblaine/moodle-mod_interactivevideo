@@ -218,6 +218,17 @@ in the eslint output; if it is not, the failure is the pre-existing baseline. Cl
 refactoring upstream JS this fork has no other reason to touch, so it has been left alone. The
 stylelint leg *is* clean and must stay that way.
 
+**But "grunt is inherited-red, ignore it" hides a gate that is real, and it is the one that catches a
+stale bundle.** Read `/opt/mci/src/Command/GruntCommand.php` in the runner image: the command deletes
+`amd/build`, re-runs `npx grunt`, and **only when that exits 0** calls `validatePluginFiles()`, which
+sha1-compares every rebuilt file against a backup and fails with `File is stale and needs to be
+rebuilt: <path>`. `gha.yml` runs a bare `moodle-plugin-ci grunt`, so eslint runs quiet, exits 0, and
+that comparison happens — **an `amd/src` edit pushed without its rebuilt bundle fails GitHub.**
+`mdl ci` adds `--max-lint-warnings 0`, the 27 warnings make grunt exit 1, and `validatePluginFiles()`
+is **skipped**. So the local runner is silent on exactly the failure the fleet standard singles out.
+Rebuild the bundle and confirm it yourself (`grep -o 'get_interaction_content' amd/build/*.min.js`);
+do not expect the local grunt line to tell you.
+
 **`mdl ci` reports a second inherited failure, `leftover: FAILED`, and that is also not your
 change.** The fleet runner adds the development-leftover gate; `gha.yml` has no such step, so
 GitHub never sees it. Measured 2026-08-15, the baseline is **16 findings** and every one is an
