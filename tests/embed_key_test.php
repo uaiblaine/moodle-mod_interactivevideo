@@ -32,14 +32,17 @@ use mod_interactivevideo\output\mobile;
  * it: a single-use key, bound to one activity and one address, that expires, and that refuses an
  * account which is no longer allowed to log in.
  *
- * They also cover the app callback that mints one, which has to establish that the caller may see the
- * activity it was asked about before handing out a credential for it.
+ * They also cover the two ends the key hangs between: the app callback that mints one, which has to
+ * establish that the caller may see the activity it is asked about, and the handler view.php runs on
+ * an embedded request, which has to answer a learner with a page rather than with an exception.
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  * @covers     \mod_interactivevideo\output\mobile::create_embed_key
  * @covers     \mod_interactivevideo\output\mobile::login_with_embed_key
+ * @covers     \mod_interactivevideo\output\mobile::discard_embed_key
+ * @covers     \mod_interactivevideo\output\mobile::handle_embed_request
  * @covers     \mod_interactivevideo\output\mobile::mobile_module_view
  */
 final class embed_key_test extends \advanced_testcase {
@@ -331,6 +334,172 @@ final class embed_key_test extends \advanced_testcase {
         $this->setUser(null);
         $this->expectException(\moodle_exception::class);
         mobile::login_with_embed_key($value, $video->cmid);
+    }
+
+    /**
+     * A key that arrives on a request which already has a session is spent, not left lying around.
+     *
+     * The app logs its own web view in on the first activity opened in each six-minute window, so
+     * this is the ordinary case rather than an edge one. Nothing else would consume the key, and it
+     * stays replayable from the access log for the rest of its minute.
+     *
+     * @return void
+     */
+    public function test_a_key_is_discarded_when_a_session_already_exists(): void {
+        global $DB;
+        $this->resetAfterTest();
+        $this->enable_embedding();
+
+        $video = $this->create_video();
+        $student = $this->getDataGenerator()->create_user();
+        $this->setUser($student);
+        $value = mobile::create_embed_key($video->cmid);
+
+        // The control: it really is there before the call, so its absence after means it was spent.
+        $this->assertTrue($DB->record_exists('user_private_key', ['value' => $value]));
+
+        mobile::discard_embed_key($value);
+
+        $this->assertFalse($DB->record_exists('user_private_key', ['value' => $value]));
+    }
+
+    /**
+     * Discarding is a no-op when no key was sent, so an ordinary page load costs nothing.
+     *
+     * @return void
+     */
+    public function test_discarding_nothing_leaves_a_live_key_alone(): void {
+        global $DB;
+        $this->resetAfterTest();
+        $this->enable_embedding();
+
+        $video = $this->create_video();
+        $student = $this->getDataGenerator()->create_user();
+        $this->setUser($student);
+        $value = mobile::create_embed_key($video->cmid);
+
+        mobile::discard_embed_key('');
+
+        $this->assertTrue($DB->record_exists('user_private_key', ['value' => $value]));
+    }
+
+    /**
+     * The embedded request handler redeems a good key.
+     *
+     * This is the control for the two refusal tests below: without it they would both keep passing
+     * on a handler that had been emptied out, since a method that does nothing also throws nothing.
+     *
+     * @return void
+     */
+    public function test_the_embed_handler_redeems_a_valid_key(): void {
+        global $USER;
+        $this->resetAfterTest();
+        $this->enable_embedding();
+
+        $video = $this->create_video();
+        $student = $this->getDataGenerator()->create_user();
+        $this->getDataGenerator()->enrol_user($student->id, $video->courseid, 'student');
+        $this->setUser($student);
+        $value = mobile::create_embed_key($video->cmid);
+
+        $this->setUser(null);
+        /* Suppressed the way core's own test_complete_user_login does: session_regenerate_id() warns
+           under CLI because there is no active session to regenerate. */
+        @mobile::handle_embed_request($value, $video->cmid);
+
+        $this->assertSame((int) $student->id, (int) $USER->id);
+    }
+
+    /**
+     * A key the server will not redeem leaves the request anonymous instead of raising an exception.
+     *
+     * Found by driving the real app rather than by reading the code, which is the only way it shows
+     * up: the app caches the HTML a key was minted into and reloads it, so the second visit presents
+     * a key the first visit already spent. That is the key working as designed. view.php goes on to
+     * require_login(), which renders the page for a web view holding a session and shows the login
+     * page to one without -- either of which a learner can act on, unlike an exception page.
+     *
+     * @return void
+     */
+    public function test_the_embed_handler_survives_a_key_it_cannot_redeem(): void {
+        $this->resetAfterTest();
+        $this->enable_embedding();
+
+        $video = $this->create_video();
+        $student = $this->getDataGenerator()->create_user();
+        $this->getDataGenerator()->enrol_user($student->id, $video->courseid, 'student');
+        $this->setUser($student);
+        $value = mobile::create_embed_key($video->cmid);
+
+        // The app's first visit spends the key.
+        $this->setUser(null);
+        @mobile::login_with_embed_key($value, $video->cmid);
+
+        // Its reload presents the same key, now spent.
+        $this->setUser(null);
+        mobile::handle_embed_request($value, $video->cmid);
+
+        $this->assertFalse(isloggedin());
+    }
+
+    /**
+     * The handler spends a key that arrived on a request which already carries a session.
+     *
+     * Separate from the discard_embed_key test above, and not redundant with it: that one proves the
+     * helper works, this one proves the handler still calls it. Removing the call passed every other
+     * test in this file, which is how the gap was found.
+     *
+     * @return void
+     */
+    public function test_the_embed_handler_spends_a_key_on_a_request_that_is_already_logged_in(): void {
+        global $DB, $USER;
+        $this->resetAfterTest();
+        $this->enable_embedding();
+
+        $video = $this->create_video();
+        $student = $this->getDataGenerator()->create_user();
+        $this->getDataGenerator()->enrol_user($student->id, $video->courseid, 'student');
+        $this->setUser($student);
+        $value = mobile::create_embed_key($video->cmid);
+
+        // The control: the key really is live before the call, so its absence after means it was spent.
+        $this->assertTrue($DB->record_exists('user_private_key', ['value' => $value]));
+
+        mobile::handle_embed_request($value, $video->cmid);
+
+        $this->assertFalse($DB->record_exists('user_private_key', ['value' => $value]));
+        // Still the session it arrived with: the key was spent, not traded for a second login.
+        $this->assertSame((int) $student->id, (int) $USER->id);
+    }
+
+    /**
+     * A request carrying no key at all is not an error either.
+     *
+     * The app serves cached template HTML, so for a while after an upgrade the web view still asks
+     * for this page with no key. require_param would answer that with missingparam; the learner has
+     * no way out of that, and a login page they do.
+     *
+     * @return void
+     */
+    public function test_the_embed_handler_survives_a_request_with_no_key(): void {
+        global $DB;
+        $this->resetAfterTest();
+        $this->enable_embedding();
+
+        $video = $this->create_video();
+        $student = $this->getDataGenerator()->create_user();
+        $this->getDataGenerator()->enrol_user($student->id, $video->courseid, 'student');
+        $this->setUser($student);
+        $value = mobile::create_embed_key($video->cmid);
+
+        // Logged in and no key sent: nothing to spend, and a live key is not collateral damage.
+        mobile::handle_embed_request('', $video->cmid);
+        $this->assertTrue($DB->record_exists('user_private_key', ['value' => $value]));
+
+        // Logged out and no key sent: the request stays anonymous, and require_login() takes over.
+        $this->setUser(null);
+        mobile::handle_embed_request('', $video->cmid);
+        $this->assertFalse(isloggedin());
     }
 
     /**
