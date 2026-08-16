@@ -26,6 +26,18 @@
 defined('MOODLE_INTERNAL') || die();
 
 $functions = [
+    'mod_interactivevideo_get_interaction_content' => [
+        'classname' => mod_interactivevideo\external\get_interaction_content::class,
+        'description' => 'Render one interaction\'s content for the player',
+        'type' => 'read',
+        'ajax' => true,
+        /* Declared so that a site setting $CFG->enable_read_only_sessions never takes the write lock
+           for this call at all. Without that setting core re-acquires it and the write_close() inside
+           execute() is what releases it, so the declaration is the better half of the same fix rather
+           than the only one. Deliberately not offered to any service: the player is the only caller,
+           and the fragment it replaces was never reachable by token either. */
+        'readonlysession' => true,
+    ],
     'mod_interactivevideo_get_plugins_catalog' => [
         'classname' => mod_interactivevideo\external\get_plugins_catalog::class,
         'description' => 'Fetch available content type plugins catalog',

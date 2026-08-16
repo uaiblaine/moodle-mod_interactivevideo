@@ -38,18 +38,33 @@ is silent: the row is inserted, `copy()` never runs, and every embedded file in 
 source context. Treat a lookup miss as an error to surface, not a branch to skip.
 
 **This plugin has dependants, and they inherit from it.** `mod_flexbook` declares
-`class util extends \interactivevideo_util` and overrides **18 of its methods**, and all nineteen
+`class util extends \interactivevideo_util` and redeclares **30 of its methods** (measured
+2026-08-15; the figure was 18 when first written), adding 20 more of its own, and all nineteen
 `local_iv*` content types extend `\mod_interactivevideo\form\base_form` or `\ivplugin_richtext\main`.
 So **changing the signature of any public method in `interactivevideo_util` is a fatal error in
 another plugin**, not a local one — PHP requires an override to accept everything the parent accepts,
 so even adding an *optional* parameter breaks it, and the failure surfaces as
 `Declaration of ... must be compatible with ...` while the admin settings tree loads, which takes the
 whole site down rather than just this activity. Add a new method instead, as
-`save_defaults_for_course()` does, and delegate with `static::` so subclasses keep their behaviour.
+`save_defaults_for_course()` does. None of flexbook's 30 overrides calls `parent::`, and this class
+dispatches internally through `self::` 78 times against a single `static::`, so those overrides are
+reached only when flexbook's own code enters at them — do not assume a change here propagates there,
+in either direction.
 The dependants live at `~/dev/moodle-local_iv*` and `~/dev/moodle-mod_flexbook`. They are mounted
 through `plugins.conf`, so a stack that starts is some evidence they still load — but this repo's own
 CI installs none of them, so grep them before touching anything public and do not expect a green
 matrix to have noticed.
+
+**Five dependants ship no `amd/src` at all** — `local_ivanalytics`, `ivaudiotrack`, `ivplaylist`,
+`ivtranscript`, `ivvideotrack` carry only `amd/build`. Their bundles name
+`mod_interactivevideo/type/base` in the AMD header, so anything inherited reaches them at runtime with
+no rebuild; anything needing an edit on their side **cannot be made here at all**. That asymmetry is
+the deciding constraint on every client-side change: a change to the *transport* inside
+`renderContent()`/`Base.render()` is free across all nineteen, a change to the *shape* those return —
+or to the `$arg` array `get_content()` receives — breaks all nineteen at once and is unfixable for
+those five. The keys the fourteen overriding `get_content()` implementations actually read are
+`id, content, contextid, title, xp, char1, char2, text1, text2, intg1, advanced, iframeurl` plus the
+two synthesised ones, `plugin` and `editmode`.
 
 **The paid content types arrive as zips, and since 2026-08-14 each has a local git repository.**
 Eleven of them (`ivanalytics`, `ivaudiotrack`, `ivcourseactivity`, `ivform`, `ivplaylist`, `ivpoll`,
@@ -72,7 +87,33 @@ asked for.
 
 **Moodle AJAX errors return HTTP 200.** `AJAX_SCRIPT` plus `core_renderer_ajax::fatal_error()` means a
 thrown exception reaches jQuery's `success` handler. Any JS calling `ajax.php` must inspect the body
-for the `error`/`errorcode` shape before treating a response as success.
+for the `error`/`errorcode` shape before treating a response as success. The interaction render is the
+one player call that does **not** go through `ajax.php` any more — it is the web service
+`mod_interactivevideo_get_interaction_content`, so `core/ajax` gives it the standard envelope and
+`renderContent()` needs no sniffing.
+
+**`ajax.php` declares `READ_ONLY_SESSION`, so two actions are special.** Anything reading or writing
+`$SESSION` from an action other than `get_progress` and `save_progress` is silently dropped on a site
+with `$CFG->enable_read_only_sessions`, and `error_log`ged as "defined READ_ONLY_SESSION but the
+following SESSION attributes were changed". Those two call
+`\core\session\manager::restart_with_write_lock(false)` at the top of the file — **before**
+`require_login()`, because the restart re-reads the session and would otherwise discard what
+`require_login()` put in `$USER`. A new action that needs `$SESSION` joins that list, which is the
+same list the `write_close()` below already excludes. Nothing in PHPUnit observes any of this: sessions
+are inactive there, so the two calls are unfalsifiable by the suite and only a real request tells you.
+
+**The `$SESSION` write that breaks a read-only session is core's, in `require_login()` itself.** With
+`$preventredirect` false it runs `user_not_fully_set_up($USER, true)` — the **strict** arm — which
+memoises its own result as `$SESSION->fullysetupstrict = time()` (`lib/moodlelib.php:3057`, and the
+branch that selects it at `:2407`). So a script declaring `READ_ONLY_SESSION` and calling
+`require_login()` plainly writes the session on **every** request: an `error_log` line each time, and
+a memo that can never persist, so the required-custom-fields query runs per request instead of hourly.
+The declaration then makes the site slower, which is the opposite of the point. Core's own services
+never meet it because `external_api::validate_context()` always passes `preventredirect`. Pass it here
+too — but only when the caller already has a session, because without one `preventredirect` returns
+before the `pre_loginpage_hook()` auth sequence, and that caller is reachable wherever guest access is
+on. **A sweep of the plugin for `$SESSION` is not the check that matters; the check is what core does
+between `config.php` and the `write_close()`.**
 
 **Authorisation must come from the object.** `ajax.php` receives a `contextid` chosen by the caller.
 Derive the course module and context from the instance, item or completion record being acted on, using
@@ -177,13 +218,26 @@ in the eslint output; if it is not, the failure is the pre-existing baseline. Cl
 refactoring upstream JS this fork has no other reason to touch, so it has been left alone. The
 stylelint leg *is* clean and must stay that way.
 
+**But "grunt is inherited-red, ignore it" hides a gate that is real, and it is the one that catches a
+stale bundle.** Read `/opt/mci/src/Command/GruntCommand.php` in the runner image: the command deletes
+`amd/build`, re-runs `npx grunt`, and **only when that exits 0** calls `validatePluginFiles()`, which
+sha1-compares every rebuilt file against a backup and fails with `File is stale and needs to be
+rebuilt: <path>`. `gha.yml` runs a bare `moodle-plugin-ci grunt`, so eslint runs quiet, exits 0, and
+that comparison happens — **an `amd/src` edit pushed without its rebuilt bundle fails GitHub.**
+`mdl ci` adds `--max-lint-warnings 0`, the 27 warnings make grunt exit 1, and `validatePluginFiles()`
+is **skipped**. So the local runner is silent on exactly the failure the fleet standard singles out.
+Rebuild the bundle and confirm it yourself (`grep -o 'get_interaction_content' amd/build/*.min.js`);
+do not expect the local grunt line to tell you.
+
 **`mdl ci` reports a second inherited failure, `leftover: FAILED`, and that is also not your
 change.** The fleet runner adds the development-leftover gate; `gha.yml` has no such step, so
-GitHub never sees it. What it finds is upstream's own tracked build output — the source text
-embedded in `amd/build/*.min.js.map` carries the annotations that gate exists to catch, one of them
-in `manage.min.js.map` since release 1.9. Confirm rather than assume, the same way as for grunt:
-run the gate against the pristine checkout (`mdl ci moodle-mod_interactivevideo --only leftover`)
-and compare. Clearing it would mean editing upstream's minified output, so it stays. When adding
+GitHub never sees it. Measured 2026-08-15, the baseline is **16 findings** and every one is an
+unfilled docblock placeholder upstream shipped: fourteen `templates/**.mustache` headers and the two
+`backup/moodle2/*_course_settings.php` file docblocks. (An earlier note here blamed the source text
+embedded in `amd/build/*.min.js.map`; that was wrong — the gate does not read them.) Confirm rather
+than assume, the same way as for grunt: run the gate against the pristine checkout
+(`mdl ci moodle-mod_interactivevideo --only leftover`) and diff the two lists, which should be
+byte-identical. Clearing it would mean rewriting upstream's template headers, so it stays. When adding
 gates to a verification run, use `--only` with the list you care about and read each failure
 against that baseline.
 
@@ -478,6 +532,42 @@ them in this order, which is roughly by blast radius:
   Both passed against the mutation they were written for.
 - **Never `git checkout -- <file>` to revert a mutation while the fix is uncommitted.** It restores
   from HEAD, which is the vulnerable version. Commit first; then mutation testing is safe.
+
+### The race/performance stream, and where it stopped
+
+P0 and P1 landed in PRs #7 and #8; `RACE-PERF-REVIEW.md` in the repo root maps every item to the
+commit that carries it, and the "Estado da execução" table is the index — read it rather than the
+commits. What P2 closed on `perf/fragment-and-external-functions`, and the traps in it:
+
+- **The interaction render is a web service now, not `core_get_fragment`.** That service is declared
+  in `lib/db/services.php` with `'ajax' => true` and **no** `'readonlysession'`, and it never passes
+  through `ajax.php`, so it was the last player request holding the session write lock across real
+  work. `mod_interactivevideo_get_interaction_content` takes an id and a flag; the fragment callback
+  stays registered and both now share `interactivevideo_util::render_interaction()`.
+- **Core's fragment recipe is not reproducible in a testable function, and does not need to be.**
+  `$PAGE->start_collecting_javascript_requirements()` **throws** unless `$OUTPUT->header()` ran first,
+  and core's `get_fragment` never calls the matching `end_` — so it cannot be invoked twice in one
+  request, which also rules out ever batching two renders. `header()` on a non-AJAX renderer advances
+  the page state, which is what makes the sequence untestable under PHPUnit. Skipping the collection
+  costs nothing measurable: `Fragment.loadFragment` resolves its promise with **two** values and the
+  player `await`ed it, which takes only the first, so no content type's JavaScript ever reached the
+  browser — and none of the nineteen dependants calls `$PAGE->requires` inside `get_content()` anyway.
+- **`write_close()` before the render gives up one thing.** `\core_h5p\framework` queues its
+  deployment messages in `$SESSION` for display on a later page, and those are dropped. A site setting
+  `$CFG->enable_read_only_sessions` drops them regardless, and under debugging the shutdown check
+  `check_mutated_closed_session()` reports a post-close `$SESSION` write as a `debugging()` notice —
+  worth remembering before adding a `write_close()` anywhere a package might deploy.
+- **`readonlysession` is not something only a web service can have.** In core it resolves to the
+  `READ_ONLY_SESSION` constant that `lib/ajax/service.php` defines before `config.php`, plus
+  `restart_with_write_lock()` for every function that did not declare it. A plain script can do both,
+  which is how `ajax.php` got the whole session half of the external-function migration without
+  migrating anything. Both halves depend on `$CFG->enable_read_only_sessions`, commented out in
+  `config-dist.php` — so does the web service declaration.
+- **Declining an item is an outcome.** Two are recorded as refused with their measurements rather than
+  half-built: migrating the rest of `ajax.php` (the batching it would fuse no longer exists, and the
+  error envelope would cost 18 call sites here plus 7 in dependants that cannot all be rebuilt), and
+  narrowing the modal's completion POST (the response refreshes the card's per-condition list, while
+  every client-side signal reports only the overall flag).
 
 ### Open findings, not yet fixed
 
