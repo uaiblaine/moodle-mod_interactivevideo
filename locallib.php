@@ -153,9 +153,13 @@ class interactivevideo_util {
      *
      * These hold what the learner submitted — uploads and editor images that content types such as
      * local_ivform write against the log row's id — so every path that deletes a log row owes them a
-     * delete_area_files too. The list was copied at four call sites and missed at the fifth, which is
-     * the one that mattered: the privacy provider, where the omission means an approved erasure
-     * leaves the learner's documents on disk with no code path that will ever collect them.
+     * delete_area_files too, and once the row is gone nothing in the plugin enumerates that itemid
+     * again. The list was spelled out at each site and missed at two of them: the privacy provider,
+     * where an approved erasure left the learner's documents on disk, and save_progress(), which is
+     * worse per hour because a learner reaches it every time they un-mark an interaction.
+     *
+     * Deleting the whole activity is the one deletion that owes nothing here: core's context::delete()
+     * calls delete_content(), which removes every file in the module context.
      */
     public const LOG_FILE_AREAS = [
         'attachments',
@@ -1261,10 +1265,19 @@ class interactivevideo_util {
             // Add/delete details to interactivevideo_log table.
             if ($completion->hasDetails) { // We don't want to query the database if there is no details.
                 if (!$markdone) {
-                    $DB->delete_records_select('interactivevideo_log', "annotationid = :annotationid AND userid = :userid", [
+                    /* Un-marking an interaction drops the learner's log row for it, and the files that
+                       row owns go with it. This is the one deletion site a learner reaches on their
+                       own, several times a session, so an omission here accumulates orphans far
+                       faster than the privacy paths do — and once the row is gone nothing enumerates
+                       the itemid again. */
+                    $params = [
                         'annotationid' => $completion->id,
                         'userid' => $userid,
-                    ]);
+                    ];
+                    $select = "annotationid = :annotationid AND userid = :userid";
+                    $logids = $DB->get_fieldset_select('interactivevideo_log', 'id', $select, $params);
+                    self::delete_log_files($interactivevideo, $logids);
+                    $DB->delete_records_select('interactivevideo_log', $select, $params);
                 } else {
                     // Check if the log already exists.
                     $existing = $DB->get_record('interactivevideo_log', [
