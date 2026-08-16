@@ -100,13 +100,16 @@ class completion_reconciler {
         }
 
         /* Re-arm before each decisive read. A no-op on the sites that have no replica, which is
-           almost all of them. */
+           almost all of them. course_modules_completion is in the list for the update_state and
+           backdate legs below: core reads the stored state it compares against, and that is the
+           one read in this run the plugin cannot own. */
         $pinreads = function () use ($replicaaware) {
             if ($replicaaware) {
                 \interactivevideo_util::pin_tables_to_primary(
                     'interactivevideo_completion',
                     'interactivevideo_log',
-                    'interactivevideo_items'
+                    'interactivevideo_items',
+                    'course_modules_completion'
                 );
             }
         };
@@ -475,6 +478,10 @@ class completion_reconciler {
                         if ($cm && $cm->completion == COMPLETION_TRACKING_AUTOMATIC) {
                             $course = (object) ['id' => $cm->course];
                             $completion = new completion_info($course);
+                            /* The plugin's own reads inside the re-derivation defend themselves;
+                               this re-arm is for core's read of course_modules_completion, and for
+                               the backdate read below. */
+                            $pinreads();
                             $completion->update_state($cm, null, $userid);
                             $summary['stateupdated']++;
 

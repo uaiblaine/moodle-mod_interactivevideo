@@ -2073,6 +2073,9 @@ final class save_progress_test extends \advanced_testcase {
      * suite has one connection. An exact count is the point: it goes red when one is unwrapped, and
      * equally when a seventh is added, which is the moment to decide whether that one belongs here.
      *
+     * A seventh routed read does exist, in another file: custom_completion::get_state() wraps its
+     * whole derivation, and tests/completion/custom_completion_test.php guards that one.
+     *
      * @return void
      */
     public function test_every_deciding_read_is_routed_to_the_primary(): void {

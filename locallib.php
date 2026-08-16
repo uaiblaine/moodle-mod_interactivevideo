@@ -1371,18 +1371,14 @@ class interactivevideo_util {
                without it get_data fetches the course itself on every save. */
             $completioninfo = new completion_info(get_course($courseid));
 
-            /* Core is about to re-derive completion from the row committed above, and this plugin's
-               custom rules read that row directly. On a site with a replica the write pinned those
-               reads to the primary, but only for a second, and grade_update() above regularly takes
-               longer than that on a large course — so the pin has expired by the time core asks, the
-               replica answers with the pre-commit copy, and core records the activity as incomplete
-               for a learner who has just finished it. Restamping here puts core's reads back inside
-               the window.
-
-               Only 5.2 can say this. Earlier branches have no way to prefer the primary without
-               owning the statement, and a transaction is not an option around completion work that
-               raises events other plugins observe. Those sites need the tables excluded from the
-               replica in config; the README says so. */
+            /* Core is about to re-derive completion from the row committed above. The plugin's
+               custom rules defend their own reads on every branch — custom_completion::get_state()
+               routes its whole derivation through read_from_primary() — so what this restamp is for
+               is core's read of course_modules_completion, the stored state update_state compares
+               against, which the plugin cannot own and which only 5.2 can pin from outside the
+               statement. Restamping the completion row as well is free and keeps every read of this
+               re-derivation inside one window; grade_update() above regularly outlasts the ~1 s
+               write-stamp on a large course, which is why this is re-armed here at all. */
             if (self::uses_read_replica()) {
                 self::pin_tables_to_primary('interactivevideo_completion', 'course_modules_completion');
             }
