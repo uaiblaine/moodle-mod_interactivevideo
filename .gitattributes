@@ -1,0 +1,20 @@
+# Release hygiene — `git archive HEAD` builds the install zip, and GitHub builds
+# the source archive attached to every tag the same way, so every tracked path
+# lands in the package unless it is export-ignore'd here. These paths are
+# versioned for development and collaboration but are NOT needed to run the
+# plugin on a Moodle site.
+# Note: tests/ SHIPS in the release (Moodle convention) — do not ignore it.
+#
+# Verify with:  git check-attr export-ignore -- <path>
+# (a path marked "set" is excluded from the archive; "unspecified" ships).
+#
+# Two of these are not merely noise. CLAUDE.md is this fork's working record of
+# the security findings, including the ones still open here and upstream, and
+# RACE-PERF-REVIEW.md is the review they came out of. Shipping either publishes
+# an itemised list of unfixed vulnerabilities in every installation of the
+# plugin, which is the opposite of what the disclosure plan in CLAUDE.md intends.
+
+/.gitattributes       export-ignore
+/.github              export-ignore
+/CLAUDE.md            export-ignore
+/RACE-PERF-REVIEW.md  export-ignore
