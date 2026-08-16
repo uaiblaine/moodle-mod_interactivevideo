@@ -442,12 +442,28 @@ is deliberately not in any repository.
 Closed and described above: the mobile token exchange, the file-serving gap, the four dynamic forms,
 and `base_form` — which the audit raised only as a note beside the `bulk_upload_form` finding.
 Branch `security/subplugin-ws-and-escaping` then closed the two web services, the `reportView` XSS,
-the poster image and `video_upload_form`, leaving **the privacy, backup/restore and low tail**. Work
-them in this order, which is roughly by blast radius:
+the poster image and `video_upload_form`; branch `security/privacy-and-backup-robustness` then closed
+the three medium ones (see below). **What is left is the low tail:**
 
-1. **Four privacy findings** and **four backup/restore robustness ones** (medium/low).
-2. The rest are low: `report.php` group id on trust, `view.php` honouring `preview=1` before the
-   capability, unescaped content-bank names, `interactions.php` dereferencing a missing file.
+- Privacy, both low: `export_user_data` exports the log's file *references* but never the files and
+  never rewrites `@@PLUGINFILE@@`; `get_metadata` omits seven columns of `interactivevideo_log` and
+  `lastviewed` on `interactivevideo_completion`. Core's privacy compliance test cannot see either —
+  it validates at table level, never at column level.
+- Backup/restore robustness, four: `process_completiondata()` fatals on a completed item with no
+  matching `completiondetails` entry, aborting the whole restore; restore leaves `contentid` pointing
+  at the source site's content bank when the source row is missing; content bank author ids are
+  written as `0` when the backup excludes user data; an item stored outside the course context aborts
+  with `unknown_context_mapping`.
+- The rest: `report.php` group id on trust, `view.php` honouring `preview=1` before the capability,
+  unescaped content-bank names, `interactions.php` dereferencing a missing file, `contentid` never
+  proved to belong to the activity's course, and `manage.php` serialising every interaction of every
+  activity in the course into the page.
+- **Found while fixing the above, not in the audit:** `interactivevideo_reset_userdata()` builds a
+  raw `'instanceid IN (' . implode(',', $ids) . ')'`, which is a SQL syntax error when the list is
+  empty (`lib.php`, the course-reset file cleanup). Narrower than it looks: core skips a module with
+  no instances in the course (`reset_course_userdata()` does `continue` on
+  `count_records($modname, ['course' => …])`), so it needs an `interactivevideo` row whose
+  `course_modules` row is gone. Latent, one line, `get_in_or_equal()`.
 
 ### What `security/subplugin-ws-and-escaping` closed, and what it left behind
 
@@ -569,6 +585,58 @@ commits. What P2 closed on `perf/fragment-and-external-functions`, and the traps
   narrowing the modal's completion POST (the response refreshes the card's per-condition list, while
   every client-side signal reports only the overall flag).
 
+### What `security/privacy-and-backup-robustness` closed
+
+- **A privacy erasure could delete another activity's data.** `delete_data_for_all_users_in_context`
+  trusted the context it was handed, and core calls it for **every** registered component on **every**
+  context it is asked to erase, with no filtering by level — `tool_dataprivacy`'s expired-contexts
+  purge drives it with course contexts, with a user context and with every child of one. Both
+  statements joined `{course_modules}` on nothing but raw id equality, so a context whose `instanceid`
+  matched a course module id resolved to whichever activity carried that number and then to whichever
+  interactive video shared that module's `instance`. **Measured against a live 5.1 database: nine
+  context ids matched for instance 1, eight of them wrong**, including a forum's module context. Ids
+  from separate sequences collide as a matter of course, so this was ordinary rather than exotic.
+  It now refuses anything that is not a module context and resolves through
+  `instance_ids_in_contexts()`, which already carried both restrictions. `export_user_data` got them
+  too, as hardening — its contexts can only come from this provider's own filtered lookup, but an
+  export and an erasure disagreeing about which rows are the user's is worse than either alone.
+- **Every deletion path left the learner's files behind.** The three provider methods deleted the log
+  rows and never the files keyed by those log ids — `local_ivform` writes uploads and editor images
+  against the log id — and nothing in the plugin ever enumerates an orphaned itemid, so an approved
+  erasure left them on disk for good, still fetchable through `pluginfile.php`. Every *other* deletion
+  path already cleaned them: the provider was the fifth copy of a four-line loop and the one that
+  missed it. There is now a `LOG_FILE_AREAS` constant and one helper pair, and all four call sites use
+  it. **Files are deleted before rows** — rows without files can be retried from, files without rows
+  cannot.
+- **The backup/restore statics were process-lifetime, not operation-lifetime.** The course-settings
+  step hangs off a per-activity task, so the plugin dedups it — correctly, or a course with two
+  interactive videos would emit `interactivevideo_settings.xml` twice. But a plain function static
+  outlives the controller, and **cron runs many adhoc backup, restore and copy tasks in one unforked
+  PHP process**: the first course carried its settings and every course after it silently did not. The
+  memoised controller *type* was worse, latching from whichever controller came first, so a process
+  opening with an activity backup skipped the step for every course afterwards without even setting
+  the flag. The two task-level flags are keyed by backupid/restoreid, which is core's own idiom
+  (`restore_step::apply_date_offset`); the type comes from `$this->plan->get_type()` /
+  `$this->get_info()->type` in memory rather than a `backup_controllers` query per activity; and the
+  two step-level statics became instance properties, which is the scope they always wanted.
+  **One guard the audit did not name**: an activity deselected in the backup form still defines its
+  steps, claims the slot, and is then skipped whole by `backup_activity_task::execute()` — so a course
+  with two interactive videos loses its settings while the second is backed up perfectly, and the
+  backup ends `FINISHED_OK`. That failure needs one operation, not two.
+  **A task's steps are defined at execute time, not when the controller is constructed**, and that is
+  worth knowing before reasoning about any of this: `load_plan()` only builds the *plan*, and
+  `backup_plan_builder` does nothing but `add_task()`; each task's own `build()` — and therefore
+  `define_my_steps()` — runs inside `base_plan::execute()`, by which point the user has chosen. Read
+  the wrong way round it looks as though settings there are always at their defaults, which led to
+  this guard being written, removed as dead code, and restored.
+- **This branch ships the repository's first backup coverage.** Three tests, each running two
+  operations in one process, because that is the only way any of it is reachable. `MODE_IMPORT` so the
+  package stays a directory (`get_plan()->get_basepath()` is only walkable before the archive step),
+  and `$CFG->keeptempdirectoriesonbackup = true` before a second restore reads the same directory.
+  **PHPUnit cannot reset a function static either**, so these statics leak between test *methods* as
+  well as between the two controllers inside one — when repeating the mutation testing, run one method
+  at a time or the kills attribute to the wrong test.
+
 ### Open findings, not yet fixed
 
 An adversarial review of the consolidated tree confirmed these. All are pre-existing and inherited
@@ -586,6 +654,26 @@ from upstream; none was introduced by our work.
   id happened to find no files. Its `contextid` is still the caller's, which is deliberate — the form
   opens from `course/modedit.php`, where at creation time there is no course module to derive from, and
   with the user context resolved there is nothing left for that parameter to reach.
+- **`local_ivdecision` offers the learner destinations the player means to hide.** It filters its
+  destination list client-side against `isSkipped()` — inside a skip segment, or outside the trimmed
+  start/end — deep-clones the annotation, writes the filtered list into `content` and renders that.
+  The server has rebuilt `$arg` from the row since the fragment was hardened, so the response carries
+  **every** destination and a button is painted for each; clicking one seeks into a region the
+  activity is configured to skip. Pre-existing, and the client-side re-send was never going to work:
+  the filter has to move server-side, where the skip segments are rows in the same table reachable
+  from `$item->annotationid`.
+- **The fragment cache is never invalidated here, and it is in `mod_flexbook`.** `Base.cache` is a
+  per-instance object keyed by annotation id, and nothing in this repo ever deletes an entry — the
+  `#message #refresh` button removes the message and re-runs the interaction against the cached HTML,
+  so a refresh does not refetch. `mod_flexbook` deletes the entry on the same button and after a
+  progress deletion, as do `local_ivpoll` and `local_ivform`. The two products behave differently on
+  the same control.
+- **`report_base.js` builds its `action` from a variable, not a literal.** `action: ajaxAction` and
+  `action: config.ajaxAction || 'delete_progress_by_id'`, fed from `report.js`. Any sweep of the
+  client for `action: '<literal>'` — which is how the endpoint inventory was built — misses those two
+  live callers of `delete_progress_by_id` and `delete_progress_by_ids`. Neither is student-reachable,
+  so conclusions about the learner path survive; a dispatch table or an allowlist built from that
+  grep would not.
 - Admin-only, in the 1.9.3 licensing code, worth raising upstream rather than patching here:
   `registration_client::post_json()` uses raw `curl_init()` instead of Moodle's `\curl`, so it ignores
   the proxy settings and has no connect timeout; the site URL and purchase email are POSTed to

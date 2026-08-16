@@ -38,31 +38,40 @@ class restore_interactivevideo_activity_task extends restore_activity_task {
      * Define (add) particular steps this activity can have
      */
     protected function define_my_steps() {
-        static $processed = false;
-
+        // Every activity gets its own structure step, before any of the guards below.
         $this->add_step(new restore_interactivevideo_activity_structure_step('interactivevideo_structure', 'interactivevideo.xml'));
 
-        if ($processed) {
+        // Read from the plan's own info rather than re-queried from backup_controllers: same value,
+        // in memory, and the query ran once per activity in the course.
+        if ($this->get_info()->type !== backup::TYPE_1COURSE) {
             return;
         }
-        global $DB;
+
+        /* Keyed by the restore this task belongs to; see the note on the backup side. Course copies
+           are queued as adhoc tasks and cron runs them sequentially in one process, so an unkeyed
+           flag meant the second copied course silently came out with no course-level interaction
+           settings and no per-type defaults.
+
+           No 'included' guard here, unlike the backup side: the file lives in exactly one activity
+           directory, so there is no second task that could carry it instead. */
+        static $emitted = [];
+
         $restoreid = $this->get_restoreid();
-        // Get the type from the controller.
-        $type = $DB->get_field('backup_controllers', 'type', ['backupid' => $restoreid]);
-        if ($type !== 'course') {
-            // If the type is not course, we don't need to restore the settings.
+        if (!empty($emitted[$restoreid])) {
             return;
         }
 
         $fullpath = $this->get_taskbasepath() . '/interactivevideo_settings.xml';
 
-        // 4. Only add the step if the file actually exists in the backup package.
+        /* Only add the step if the file is actually in the package — restore_structure_step::execute()
+           throws on a missing one. Checked after the key lookup and before the slot is claimed, so a
+           task whose directory lacks the file does not consume it. */
         if (file_exists($fullpath)) {
             $this->add_step(new restore_interactivevideo_course_settings(
                 'interactivevideosettings_structure',
                 'interactivevideo_settings.xml'
             ));
-            $processed = true;
+            $emitted[$restoreid] = true;
         }
     }
 

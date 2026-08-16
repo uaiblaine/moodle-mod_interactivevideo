@@ -22,21 +22,23 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 class restore_interactivevideo_course_settings extends restore_activity_structure_step {
+    /** @var bool Whether the one course-settings row in this restore has been processed. */
+    private $settingdone = false;
+
+    /** @var array The content types whose defaults this restore has already processed. */
+    private $defaultsdone = [];
+
     /**
      * Structure step to restore one interactivevideo activity
      *
      * @return array
      */
     protected function define_structure() {
-        global $DB;
         $paths = [];
-        $restoreid = $this->get_restoreid();
-        // Get the type from the controller.
-        $type = $DB->get_field('backup_controllers', 'type', ['backupid' => $restoreid]);
-        if ($type !== 'course') {
-            // If the type is not course, we don't need to restore the settings.
-            return $this->prepare_activity_structure($paths);
-        }
+
+        /* The controller type is deliberately not re-checked here. This step is only ever added by
+           restore_interactivevideo_activity_task, which has already answered that question, so the
+           query this method used to run was one per restore for an answer it was handed. */
 
         // Restore course settings.
         $paths[] = new restore_path_element(
@@ -60,16 +62,18 @@ class restore_interactivevideo_course_settings extends restore_activity_structur
      * @return void
      */
     protected function process_interactivevideosetting($data) {
-        static $process = false;
-
         if (empty($data)) {
             return;
         }
 
-        if ($process) {
+        /* An instance property, not a function static. The step object is built per restore, so the
+           scope the dedup wants is exactly this object's lifetime; as a static it outlived the
+           controller and suppressed the insert for every later restore in the same cron process. The
+           real idempotence guard is the record_exists() below — this only avoids repeating the work. */
+        if ($this->settingdone) {
             return;
         }
-        $process = true;
+        $this->settingdone = true;
 
         // If the courseid is the same as the current course, we don't need to restore it.
         if ($data['courseid'] == $this->get_courseid()) {
@@ -103,8 +107,6 @@ class restore_interactivevideo_course_settings extends restore_activity_structur
      * @return void
      */
     protected function process_defaultinfos($data) {
-        static $processestype = [];
-
         if (empty($data)) {
             return;
         }
@@ -114,10 +116,13 @@ class restore_interactivevideo_course_settings extends restore_activity_structur
             return;
         }
 
-        if (in_array($data['type'], $processestype)) {
+        /* An instance property for the same reason as above. As a static the list accumulated across
+           restores in one cron process, so the second course copy skipped every content type the
+           first one had already seen. */
+        if (in_array($data['type'], $this->defaultsdone)) {
             return;
         }
-        $processestype[] = $data['type'];
+        $this->defaultsdone[] = $data['type'];
 
         global $DB;
         // If the current course already has the defaults for this type, we don't need to restore it.
