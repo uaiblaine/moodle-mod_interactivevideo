@@ -330,7 +330,20 @@ poster both still appear.
   - **The key is spent even when the request already has a session.** The app auto-logins its own web
     view on the first activity opened in each six-minute window, so both states are routine and both
     have to work; without `discard_embed_key()` the key the same request carried stayed usable for
-    the rest of its minute to anyone reading the access log.
+    the rest of its minute to anyone reading the access log. **What it spends is the session user's
+    key, not the row the URL names** — the app's web view carries its own session beside its own key,
+    so those are the same row, and keying on the session means it can never be pointed at anyone
+    else's. Core is looser: `autologin.php` deletes by a `userid` taken straight from the request.
+  - **A guest cookie is not a session here, which is core's own reading.** `autologin.php` guards its
+    already-logged-in branch on `isloggedin() and !isguestuser()`. It matters because the
+    fall-through below reaches `require_login($course, true, $cm)` — autologinguest on — so a site
+    with `$CFG->autologinguests` set answers a refused key with a guest cookie, and counting that as
+    a session would block every later key from opening the learner's real one while leaving each
+    unspent. **That setting defaults to off, but the path does not need it**: the login page the
+    fall-through lands on renders "Log in as a guest" whenever `$CFG->guestloginbutton` is set, which
+    defaults to `'1'`, so one tap inside the app's web view is enough. Measured on 5.1 both ways —
+    guest session and a live key: user stays guest and the key survives; guest admitted to
+    redemption: user becomes the learner and the key is gone.
   - **A key the server refuses no longer answers with an exception page.** The app caches the HTML a
     key was minted into and reloads it, so the second visit presents a key the first already spent —
     the key working as designed. Measured on the sibling against the real app: same key three times,
@@ -434,6 +447,35 @@ them in this order, which is roughly by blast radius:
   two files core's own contentbank tests require, and `$CFG->dirroot` is the webroot on both layouts.
   The generator's `$userid` parameter is not null-coalesced, so passing `0` sets `usercreated = 0`
   rather than the current user, and `is_view_allowed()` answers on exactly that.
+- **`$PAGE->set_url()` before `require_login()` rewrites every visitor's return URL.**
+  `qualified_me()` answers from `$PAGE->url` as soon as one is set, and `require_login()` builds
+  `$SESSION->wantsurl` from it — so an early `set_url` carrying only `id` drops `t`, `dm`, `df`,
+  `embed`, `preview` and `forcetheme`, and a share link to a moment in a video comes back pointing at
+  the start. `view.php` does it only inside `if ($iframe)`, where the query string can hold a
+  credential, and carries the parameters that shape that render. `mod_flexbook` still does it
+  unconditionally.
+- **Raising `$CFG->referrerpolicy` needs an allowlist, not a test for "unset".** Six of the nine
+  values `admin/settings/security.php` offers still send the whole URL to a **same-origin**
+  subresource — which every asset on a Moodle page is — `strict-origin-when-cross-origin`,
+  `same-origin` and `origin-when-cross-origin` included. Only `no-referrer`, `origin` and
+  `strict-origin` withhold the path. A guard that only fires when nothing is configured leaves the
+  leak in place on exactly the sites whose admin thought about it. On the embed this is defence in
+  depth rather than a live leak — the key is spent before anything renders on most paths — but the
+  exceptions are real: a session presenting somebody else's key, and a refusal raised before the key
+  is validated at all.
+- **An unexpected `debugging()` fails the build on the 4.05 leg only.** `advanced_testcase` reports
+  it as an `E_USER_NOTICE`, and Moodle's `phpunit.xml.dist` sets `failOnDeprecation` and
+  `failOnWarning` but not `failOnNotice` from 5.0 on; only 4.05 still carries
+  `convertNoticesToExceptions`. So "this must stay silent" is not enforced by the runner where it
+  matters most — assert it with `assertDebuggingNotCalled()`.
+- **A test whose actor holds both sides of the thing under test cannot fail.** Two in one review of
+  the embed branch. Minting an embed key for the same user who holds the session made "the request
+  spent the key rather than redeeming it" unfalsifiable, because redeeming produces the same two
+  observations — that user logged in, that key gone; the fix is to mint it for someone else, which
+  also turns the test into the session-takeover assertion it should always have been. And a guest
+  discard test that minted the key as a *learner* proved nothing, because `delete_user_key()` deletes
+  by script and userid, so the learner's key survives whether the guest clause is there or not.
+  Both passed against the mutation they were written for.
 - **Never `git checkout -- <file>` to revert a mutation while the fix is uncommitted.** It restores
   from HEAD, which is the vulnerable version. Commit first; then mutation testing is safe.
 
