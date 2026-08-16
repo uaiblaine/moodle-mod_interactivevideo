@@ -54,6 +54,26 @@ use mod_interactivevideo\privacy\provider;
  */
 final class privacy_provider_test extends \advanced_testcase {
     /**
+     * The learner-owned file areas, named here rather than read from the code under test.
+     *
+     * @var array
+     */
+    private const EXPECTED_LOG_FILE_AREAS = ['attachments', 'text1', 'text2', 'text3'];
+
+    /**
+     * The constant the production code deletes by still names every learner-owned area.
+     *
+     * Dropping one from LOG_FILE_AREAS is otherwise invisible: the deletion stops reaching it and so
+     * does every test that walks the same constant, while a learner's upload in that area survives
+     * their own erasure.
+     *
+     * @return void
+     */
+    public function test_the_log_file_areas_are_the_four_learner_owned_ones(): void {
+        $this->assertSame(self::EXPECTED_LOG_FILE_AREAS, \interactivevideo_util::LOG_FILE_AREAS);
+    }
+
+    /**
      * Create a real interactive video activity with its course module.
      *
      * There is no mod_interactivevideo test generator, so create_module() cannot be used; this
@@ -150,11 +170,11 @@ final class privacy_provider_test extends \advanced_testcase {
      * @return void
      */
     private function store_submission_file(int $contextid, int $logid, string $filename): void {
-        /* One file in every area the constant names, not just the first. Writing only text1 would
-           leave the other three unasserted, and shrinking LOG_FILE_AREAS to ['text1'] would keep the
-           whole suite green while the learner's attachment stayed on disk -- which is the defect
-           these tests exist for. */
-        foreach (\interactivevideo_util::LOG_FILE_AREAS as $area) {
+        /* Spelled out rather than read from LOG_FILE_AREAS. Deriving both the writing and the counting
+           from the constant makes the pair self-consistent: shrink it to ['text1'] and one file is
+           written, one is counted, and every assertion still balances while the learner's attachment
+           stays on disk. The literal list is what turns that shrink into a failure. */
+        foreach (self::EXPECTED_LOG_FILE_AREAS as $area) {
             get_file_storage()->create_file_from_string([
                 'contextid' => $contextid,
                 'component' => 'mod_interactivevideo',
@@ -176,7 +196,7 @@ final class privacy_provider_test extends \advanced_testcase {
     private function count_submission_areas(int $contextid, int $logid): int {
         $fs = get_file_storage();
         $found = 0;
-        foreach (\interactivevideo_util::LOG_FILE_AREAS as $area) {
+        foreach (self::EXPECTED_LOG_FILE_AREAS as $area) {
             if (!empty($fs->get_area_files($contextid, 'mod_interactivevideo', $area, $logid, 'id', false))) {
                 $found++;
             }
@@ -322,8 +342,8 @@ final class privacy_provider_test extends \advanced_testcase {
         $otherlogid = $this->seed_learner($other, (int) $learner->id);
         $this->store_submission_file($othercontextid, $otherlogid, 'cv.pdf');
 
-        // Every area the constant names, so shrinking it is not silently green.
-        $areas = count(\interactivevideo_util::LOG_FILE_AREAS);
+        // The literal count, so a shrunk LOG_FILE_AREAS fails here rather than balancing itself out.
+        $areas = count(self::EXPECTED_LOG_FILE_AREAS);
         $this->assertSame($areas, $this->count_submission_areas($contextid, $logid));
 
         provider::delete_data_for_all_users_in_context(\context_module::instance($video->cmid));
