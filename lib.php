@@ -1365,47 +1365,17 @@ function interactivevideo_reset_userdata($data) {
  * @throws required_capability_exception When the caller may not view the interaction's activity.
  */
 function interactivevideo_output_fragment_getcontent($arg) {
-    global $CFG, $DB;
+    global $CFG;
 
     require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
 
     $id = isset($arg['id']) ? (int) $arg['id'] : 0;
-    if ($id <= 0) {
-        throw new moodle_exception('invalidaccess', 'error');
-    }
-
-    $item = $DB->get_record('interactivevideo_items', ['id' => $id], '*', MUST_EXIST);
-    [$cm, $modulecontext] = interactivevideo_util::resolve_instance_context($item->annotationid);
+    [$item, $cm, $modulecontext] = interactivevideo_util::resolve_interaction_for_render($id);
     // Preventredirect is on because this runs inside a web service, the form validate_context uses.
     require_login($cm->course, false, $cm, false, true);
     require_capability('mod/interactivevideo:view', $modulecontext);
 
-    /* Rebuild the arguments from the row rather than trusting the ones posted. The content types read
-       id, content, char1, contentid and contextid out of this array, and contentid is the one that
-       mattered: taking it from the request let any learner render any content bank item on the site
-       by naming its id alongside an interaction they could legitimately see. */
-    $wantseditmode = !empty($arg['editmode']);
-    $arg = (array) $item;
-    $arg['plugin'] = 'interactivevideo';
-
-    /* editmode is the one argument that is legitimately not a column: several content types
-       (local_ivannotation, local_ivform, local_ivinlineannotation) set it in their own JS to ask for
-       the draft file area instead of the permanent one while their edit form is open. It survives the
-       rebuild, but only for someone who may actually edit here — a learner asserting it would
-       otherwise decide a server-side file path for themselves. */
-    $arg['editmode'] = $wantseditmode && has_capability('mod/interactivevideo:edit', $modulecontext);
-
-    /* The handler comes from the row's own type. The class name used to be read out of the posted
-       prop blob, which is a client-side decoration rather than a stored column, so a crafted payload
-       could name any autoloadable class. */
-    $classmap = interactivevideo_util::get_contenttype_class_map();
-    $class = $classmap[$item->type] ?? '';
-    if ($class === '' || !class_exists($class)) {
-        return json_encode($arg);
-    }
-
-    $contenttype = new $class($arg);
-    return $contenttype->get_content($arg);
+    return interactivevideo_util::render_interaction($item, $modulecontext, !empty($arg['editmode']));
 }
 
 /**
