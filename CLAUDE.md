@@ -102,6 +102,19 @@ following SESSION attributes were changed". Those two call
 same list the `write_close()` below already excludes. Nothing in PHPUnit observes any of this: sessions
 are inactive there, so the two calls are unfalsifiable by the suite and only a real request tells you.
 
+**The `$SESSION` write that breaks a read-only session is core's, in `require_login()` itself.** With
+`$preventredirect` false it runs `user_not_fully_set_up($USER, true)` — the **strict** arm — which
+memoises its own result as `$SESSION->fullysetupstrict = time()` (`lib/moodlelib.php:3057`, and the
+branch that selects it at `:2407`). So a script declaring `READ_ONLY_SESSION` and calling
+`require_login()` plainly writes the session on **every** request: an `error_log` line each time, and
+a memo that can never persist, so the required-custom-fields query runs per request instead of hourly.
+The declaration then makes the site slower, which is the opposite of the point. Core's own services
+never meet it because `external_api::validate_context()` always passes `preventredirect`. Pass it here
+too — but only when the caller already has a session, because without one `preventredirect` returns
+before the `pre_loginpage_hook()` auth sequence, and that caller is reachable wherever guest access is
+on. **A sweep of the plugin for `$SESSION` is not the check that matters; the check is what core does
+between `config.php` and the `write_close()`.**
+
 **Authorisation must come from the object.** `ajax.php` receives a `contextid` chosen by the caller.
 Derive the course module and context from the instance, item or completion record being acted on, using
 the helpers in `locallib.php`: `resolve_instance_context()`, `resolve_item_context()`,
