@@ -586,6 +586,26 @@ from upstream; none was introduced by our work.
   id happened to find no files. Its `contextid` is still the caller's, which is deliberate — the form
   opens from `course/modedit.php`, where at creation time there is no course module to derive from, and
   with the user context resolved there is nothing left for that parameter to reach.
+- **`local_ivdecision` offers the learner destinations the player means to hide.** It filters its
+  destination list client-side against `isSkipped()` — inside a skip segment, or outside the trimmed
+  start/end — deep-clones the annotation, writes the filtered list into `content` and renders that.
+  The server has rebuilt `$arg` from the row since the fragment was hardened, so the response carries
+  **every** destination and a button is painted for each; clicking one seeks into a region the
+  activity is configured to skip. Pre-existing, and the client-side re-send was never going to work:
+  the filter has to move server-side, where the skip segments are rows in the same table reachable
+  from `$item->annotationid`.
+- **The fragment cache is never invalidated here, and it is in `mod_flexbook`.** `Base.cache` is a
+  per-instance object keyed by annotation id, and nothing in this repo ever deletes an entry — the
+  `#message #refresh` button removes the message and re-runs the interaction against the cached HTML,
+  so a refresh does not refetch. `mod_flexbook` deletes the entry on the same button and after a
+  progress deletion, as do `local_ivpoll` and `local_ivform`. The two products behave differently on
+  the same control.
+- **`report_base.js` builds its `action` from a variable, not a literal.** `action: ajaxAction` and
+  `action: config.ajaxAction || 'delete_progress_by_id'`, fed from `report.js`. Any sweep of the
+  client for `action: '<literal>'` — which is how the endpoint inventory was built — misses those two
+  live callers of `delete_progress_by_id` and `delete_progress_by_ids`. Neither is student-reachable,
+  so conclusions about the learner path survive; a dispatch table or an allowlist built from that
+  grep would not.
 - Admin-only, in the 1.9.3 licensing code, worth raising upstream rather than patching here:
   `registration_client::post_json()` uses raw `curl_init()` instead of Moodle's `\curl`, so it ignores
   the proxy settings and has no connect timeout; the site URL and purchase email are POSTed to
