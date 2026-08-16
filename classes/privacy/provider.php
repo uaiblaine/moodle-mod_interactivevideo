@@ -315,12 +315,19 @@ class provider implements
         }
         [$insql, $inparams] = $DB->get_in_or_equal($instanceids, SQL_PARAMS_NAMED);
 
-        $completions = $DB->get_records_select(
-            'interactivevideo_completion',
-            "cmid $insql",
-            $inparams,
-            '',
-            'id, cmid, userid'
+        /* From the primary: rows written within the replica-latency window would otherwise survive
+           an approved erasure, and their cache entries would never be invalidated. */
+        $completions = \interactivevideo_util::read_from_primary(
+            function () use ($DB, $insql, $inparams) {
+                return $DB->get_records_select(
+                    'interactivevideo_completion',
+                    "cmid $insql",
+                    $inparams,
+                    '',
+                    'id, cmid, userid'
+                );
+            },
+            'interactivevideo_completion'
         );
         /* Erasing a whole activity stays a bulk delete, unlike the two user-scoped methods below.
            Taking one lock per learner would mean a lock per row on a cohort-sized activity, and it
@@ -336,7 +343,14 @@ class provider implements
             }
         }
 
-        $logids = $DB->get_fieldset_select('interactivevideo_log', 'id', "cmid $insql", $inparams);
+        /* From the primary: this list gates both deletes below, and a log id the replica has not
+           seen means the learner's upload outlives the erasure as an unenumerable orphan. */
+        $logids = \interactivevideo_util::read_from_primary(
+            function () use ($DB, $insql, $inparams) {
+                return $DB->get_fieldset_select('interactivevideo_log', 'id', "cmid $insql", $inparams);
+            },
+            'interactivevideo_log'
+        );
         if (!empty($logids)) {
             /* Files first, rows second. The learner's uploads are keyed by the log id, and nothing in
                the plugin ever enumerates an orphaned itemid, so a failure between the two steps has to

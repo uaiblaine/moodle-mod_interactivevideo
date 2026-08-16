@@ -67,50 +67,15 @@ class completion_reconciler {
             require_once($CFG->libdir . '/completionlib.php');
         }
 
-        /* This is a repair job, so a read it cannot trust is worse than not running. It scans for
-           rows that look wrong and then writes; answered by a replica that has not caught up, a
-           learner's row reads as missing and the repair creates the duplicate it exists to merge.
-
-           This asks only whether this branch CAN direct a read to the primary. It is not the pinning
-           itself: a pin lasts as long as the configured replica latency, about a second, and this
-           runs for minutes — so each decisive read re-arms it just before running, through
-           self::pin_reads() below. */
-        $replicaaware = !$dryrun && \interactivevideo_util::uses_read_replica();
-        if ($replicaaware) {
-            if (!\interactivevideo_util::pin_tables_to_primary('interactivevideo_completion')) {
-                if ($report) {
-                    $report(
-                        '[ABORT] this site reads through a database replica and this Moodle version cannot '
-                            . 'direct these reads to the primary. Exclude interactivevideo_completion, '
-                            . 'interactivevideo_log and interactivevideo_items from the replica in '
-                            . '$CFG->dboptions[\'readonly\'][\'exclude_tables\'], or run this from the CLI '
-                            . 'against a site without one. Repairing from a stale read creates duplicates.'
-                    );
-                }
-                return [
-                    'scanned' => 0,
-                    'changed' => 0,
-                    'created' => 0,
-                    'addeditems' => 0,
-                    'deduped' => 0,
-                    'stateupdated' => 0,
-                    'backdated' => 0,
-                ];
-            }
-        }
-
-        /* Re-arm before each decisive read. A no-op on the sites that have no replica, which is
-           almost all of them. */
-        $pinreads = function () use ($replicaaware) {
-            if ($replicaaware) {
-                \interactivevideo_util::pin_tables_to_primary(
-                    'interactivevideo_completion',
-                    'interactivevideo_log',
-                    'interactivevideo_items'
-                );
-            }
-        };
-        $pinreads();
+        /* This is a repair job, so a read it cannot trust is worse than not running: answered by a
+           replica that has not caught up, a learner's row reads as missing and the repair creates
+           the duplicate it exists to merge. Every read a write is computed from therefore goes
+           through read_from_primary(), which owns the statement on every branch — a pin on 5.2, a
+           per-read transaction before it — so the run no longer refuses replica sites anywhere.
+           The two scans stay wherever the driver routes them: a stale scan postpones a repair, it
+           cannot cause a bad write, because the rows acted on are re-read from the primary under
+           the learner's lock. Dry runs take the same routed reads, so a preview reports what a
+           live run would actually do. */
 
         $cmcache = [];
 
@@ -162,13 +127,16 @@ class completion_reconciler {
                 continue;
             }
             try {
-                // These rows are what the merge is computed from, and the pin expires in about a
-                // second, so it is re-armed per learner rather than once for the run.
-                $pinreads();
-                $rows = $DB->get_records(
-                    'interactivevideo_completion',
-                    ['cmid' => $dupe->cmid, 'userid' => $dupe->userid],
-                    'id ASC'
+                // These rows are what the merge is computed from.
+                $rows = \interactivevideo_util::read_from_primary(
+                    function () use ($DB, $dupe) {
+                        return $DB->get_records(
+                            'interactivevideo_completion',
+                            ['cmid' => $dupe->cmid, 'userid' => $dupe->userid],
+                            'id ASC'
+                        );
+                    },
+                    'interactivevideo_completion'
                 );
                 if (count($rows) < 2) {
                     // Another process already merged these while we queued for the lock.
@@ -305,23 +273,32 @@ class completion_reconciler {
                 continue;
             }
             try {
-                /* Re-armed per learner. The completion read below is the one that matters most: a
-                   replica reporting no row makes $createrecord true, and the insert that follows is
-                   the duplicate this pass was written to clean up. */
-                $pinreads();
-                $logrows = $DB->get_records_sql(
-                    "SELECT annotationid, MAX(timemodified) AS timemodified
-                       FROM {interactivevideo_log}
-                      WHERE userid = :userid AND cmid = :cmid
-                   GROUP BY annotationid",
-                    ['userid' => $userid, 'cmid' => $cmid]
+                $logrows = \interactivevideo_util::read_from_primary(
+                    function () use ($DB, $userid, $cmid) {
+                        return $DB->get_records_sql(
+                            "SELECT annotationid, MAX(timemodified) AS timemodified
+                               FROM {interactivevideo_log}
+                              WHERE userid = :userid AND cmid = :cmid
+                           GROUP BY annotationid",
+                            ['userid' => $userid, 'cmid' => $cmid]
+                        );
+                    },
+                    'interactivevideo_log'
                 );
                 if (empty($logrows)) {
                     continue;
                 }
                 $loggedids = array_keys($logrows);
 
-                $record = $DB->get_record('interactivevideo_completion', ['cmid' => $cmid, 'userid' => $userid]);
+                /* The completion read is the one that matters most: a replica reporting no row
+                   makes $createrecord true, and the insert that follows is the duplicate this pass
+                   was written to clean up. */
+                $record = \interactivevideo_util::read_from_primary(
+                    function () use ($DB, $cmid, $userid) {
+                        return $DB->get_record('interactivevideo_completion', ['cmid' => $cmid, 'userid' => $userid]);
+                    },
+                    'interactivevideo_completion'
+                );
                 $createrecord = false;
                 if (!$record) {
                     $record = new stdClass();
@@ -475,6 +452,13 @@ class completion_reconciler {
                         if ($cm && $cm->completion == COMPLETION_TRACKING_AUTOMATIC) {
                             $course = (object) ['id' => $cm->course];
                             $completion = new completion_info($course);
+                            /* The plugin's own reads inside the re-derivation defend themselves;
+                               this pin is for core's read of course_modules_completion, which only
+                               5.2 can route from outside the statement. */
+                            \interactivevideo_util::pin_tables_to_primary(
+                                'interactivevideo_completion',
+                                'course_modules_completion'
+                            );
                             $completion->update_state($cm, null, $userid);
                             $summary['stateupdated']++;
 
@@ -488,10 +472,16 @@ class completion_reconciler {
                                         }
                                     }
                                 }
-                                $cmc = $DB->get_record('course_modules_completion', [
-                                    'coursemoduleid' => $cm->id,
-                                    'userid' => $userid,
-                                ]);
+                                // This answer gates the timemodified write below, so it is routed too.
+                                $cmc = \interactivevideo_util::read_from_primary(
+                                    function () use ($DB, $cm, $userid) {
+                                        return $DB->get_record('course_modules_completion', [
+                                            'coursemoduleid' => $cm->id,
+                                            'userid' => $userid,
+                                        ]);
+                                    },
+                                    'course_modules_completion'
+                                );
                                 if (
                                     $cmc && $cmc->completionstate >= COMPLETION_COMPLETE
                                     && $tcomplete > 0 && $tcomplete < $cmc->timemodified

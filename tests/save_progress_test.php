@@ -1917,19 +1917,19 @@ final class save_progress_test extends \advanced_testcase {
     }
 
     /**
-     * The repair refuses to run where it cannot trust what it reads.
+     * The repair runs on a replica site, on every branch, because it owns its decisive reads.
      *
-     * It scans for rows that look wrong and then writes. Answered by a replica that has not caught
-     * up, a learner's row reads as missing and the repair inserts the duplicate it exists to merge —
-     * unattended, every cron run. Where the branch can point the reads at the primary it does that
-     * and proceeds; where it cannot, refusing is the only honest option, and it says why.
+     * It used to refuse on branches without mark_tables_for_primary(); now every read a write is
+     * computed from goes through read_from_primary(), which owns the statement everywhere — a pin
+     * on 5.2, a per-read transaction before it — so a replica in the configuration must not stop
+     * it, and no abort message may appear.
      *
      * The no-replica case is the control. Without it this would pass just as well against a repair
      * that had simply stopped working.
      *
      * @return void
      */
-    public function test_the_repair_refuses_a_replica_it_cannot_read_past(): void {
+    public function test_the_repair_reads_past_a_replica_and_runs(): void {
         global $CFG, $DB;
 
         $this->resetAfterTest();
@@ -1978,7 +1978,7 @@ final class save_progress_test extends \advanced_testcase {
             $this->completed_ids($DB->get_record('interactivevideo_completion', ['id' => $completion->id], '*', MUST_EXIST))
         );
 
-        // And now with one. What should happen depends on whether this branch can read past it.
+        // And now with one: the routed reads make the branch irrelevant, so the repair still runs.
         $CFG->dboptions['readonly'] = ['instance' => [['dbhost' => 'replica.invalid']]];
         [$video2, $user2, $completion2, $two2] = $seed();
         $said = [];
@@ -1989,19 +1989,11 @@ final class save_progress_test extends \advanced_testcase {
             $DB->get_record('interactivevideo_completion', ['id' => $completion2->id], '*', MUST_EXIST)
         );
 
-        if (\interactivevideo_util::pin_tables_to_primary('interactivevideo_completion')) {
-            $this->assertEquals(1, $summary['addeditems'], 'the repair refused although it can read the primary');
-            $this->assertContains($two2, $repaired);
-        } else {
-            $this->assertSame(0, $summary['addeditems'], 'the repair went ahead on reads it cannot trust');
-            $this->assertNotContains($two2, $repaired);
-            $this->assertNotEmpty(
-                array_filter($said, function ($message) {
-                    return strpos($message, '[ABORT]') === 0;
-                }),
-                'the repair refused without saying why'
-            );
-        }
+        $this->assertEquals(1, $summary['addeditems'], 'the repair refused a replica site it can read past');
+        $this->assertContains($two2, $repaired);
+        $this->assertSame([], array_values(array_filter($said, function ($message) {
+            return strpos($message, '[ABORT]') === 0;
+        })), 'the repair aborted although its reads are routed to the primary');
     }
 
     /**
@@ -2064,14 +2056,21 @@ final class save_progress_test extends \advanced_testcase {
      * do nothing about the freshness of the row they read, so with replicas a request holds the lock
      * correctly and still decides from a copy that predates the previous holder's commit.
      *
-     * Six reads qualify, on two grounds. Four choose between updating a row and creating a second
-     * one. The other two are published: get_cached_items fills a shared cache that has no TTL at
-     * all, and get_completion_inputs supplies the numbers a stored percentage is computed from, so a
-     * moment's staleness in either outlives itself.
+     * Fourteen reads in locallib.php qualify, on three grounds. Some choose between updating a row
+     * and creating a second one. Some are published: get_cached_items fills a shared cache that has
+     * no TTL at all, get_completion_inputs supplies the numbers a stored percentage is computed
+     * from, and the two teacher-side read-modify-writes rewrite the row from the copy they read and
+     * then cache it. The rest gate deletions: a stale-empty list of log ids silently skips removing
+     * rows and files that look unconditionally removed, which on the erasure paths is personal data
+     * surviving an approved deletion.
      *
      * Counted rather than described, because the behaviour needs a replica to be visible and this
      * suite has one connection. An exact count is the point: it goes red when one is unwrapped, and
-     * equally when a seventh is added, which is the moment to decide whether that one belongs here.
+     * equally when a fifteenth is added, which is the moment to decide whether it belongs here.
+     *
+     * Routed reads outside this file are guarded separately: custom_completion::get_state() by
+     * tests/completion/custom_completion_test.php, ajax.php and the privacy provider by the sibling
+     * test below.
      *
      * @return void
      */
@@ -2080,12 +2079,12 @@ final class save_progress_test extends \advanced_testcase {
         $this->assertNotEmpty($source);
 
         $this->assertSame(
-            6,
+            14,
             substr_count($source, 'self::read_from_primary('),
             'a read that decides a write is no longer routed to the primary, or a new one was added'
         );
 
-        // And they are the intended ones, not six of something else.
+        // And they are the intended ones, not fourteen of something else.
         foreach (
             [
                 'get_or_create_completion',
@@ -2093,6 +2092,11 @@ final class save_progress_test extends \advanced_testcase {
                 'save_log',
                 'get_cached_items',
                 'get_completion_inputs',
+                'copy_item',
+                'delete_completion_row',
+                'delete_user_data_for_instance',
+                'delete_completion_data',
+                'override_completion_xp',
             ] as $function
         ) {
             $start = strpos($source, "function {$function}(");
@@ -2104,5 +2108,45 @@ final class save_progress_test extends \advanced_testcase {
                 "the deciding read in {$function}() is no longer routed to the primary"
             );
         }
+    }
+
+    /**
+     * The deciding reads outside locallib.php are routed too.
+     *
+     * Same rule, other files: in ajax.php the delete_item log lookup, the bulk-delete ownership
+     * filter and the import source rows; in the privacy provider the two lists that an approved
+     * erasure deletes by. Each is a read whose stale-empty answer makes a write silently not happen
+     * — on the provider that is personal data surviving the erasure. Structural for the same reason
+     * as the count above: the behaviour needs a replica this suite does not have.
+     *
+     * @return void
+     */
+    public function test_deciding_reads_outside_locallib_are_routed_to_the_primary(): void {
+        $ajax = file_get_contents(__DIR__ . '/../ajax.php');
+        $this->assertNotEmpty($ajax);
+        $this->assertSame(
+            3,
+            substr_count($ajax, 'interactivevideo_util::read_from_primary('),
+            'a deciding read in ajax.php is no longer routed to the primary, or a new one was added'
+        );
+
+        $provider = file_get_contents(__DIR__ . '/../classes/privacy/provider.php');
+        $this->assertNotEmpty($provider);
+        $this->assertSame(
+            2,
+            substr_count($provider, '\interactivevideo_util::read_from_primary('),
+            'a deciding read in the privacy provider is no longer routed to the primary, or a new one was added'
+        );
+
+        // The reconciler's four: the dupe-merge source rows, the per-pair log rows, the
+        // create-or-update completion read, and the backdate gate. What lets it run on replica
+        // sites on every branch instead of refusing pre-5.2.
+        $reconciler = file_get_contents(__DIR__ . '/../classes/completion_reconciler.php');
+        $this->assertNotEmpty($reconciler);
+        $this->assertSame(
+            4,
+            substr_count($reconciler, '\interactivevideo_util::read_from_primary('),
+            'a deciding read in the reconciler is no longer routed to the primary, or a new one was added'
+        );
     }
 }

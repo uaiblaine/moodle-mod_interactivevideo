@@ -217,7 +217,14 @@ class interactivevideo_util {
      */
     public static function copy_item($id, $contextid, $timestamp): mixed {
         global $DB, $CFG;
-        $record = $DB->get_record('interactivevideo_items', ['id' => $id]);
+        /* From the primary: this row becomes the insert payload below, and an author frequently
+           copies an interaction created or edited a moment ago — inside the replica-latency window. */
+        $record = self::read_from_primary(
+            function () use ($DB, $id) {
+                return $DB->get_record('interactivevideo_items', ['id' => $id]);
+            },
+            'interactivevideo_items'
+        );
         if ($timestamp == $record->timestamp) {
             $record->timestamp = $record->timestamp + 0.01; // Make sure the timestamp isn't the same.
         } else {
@@ -1371,18 +1378,14 @@ class interactivevideo_util {
                without it get_data fetches the course itself on every save. */
             $completioninfo = new completion_info(get_course($courseid));
 
-            /* Core is about to re-derive completion from the row committed above, and this plugin's
-               custom rules read that row directly. On a site with a replica the write pinned those
-               reads to the primary, but only for a second, and grade_update() above regularly takes
-               longer than that on a large course — so the pin has expired by the time core asks, the
-               replica answers with the pre-commit copy, and core records the activity as incomplete
-               for a learner who has just finished it. Restamping here puts core's reads back inside
-               the window.
-
-               Only 5.2 can say this. Earlier branches have no way to prefer the primary without
-               owning the statement, and a transaction is not an option around completion work that
-               raises events other plugins observe. Those sites need the tables excluded from the
-               replica in config; the README says so. */
+            /* Core is about to re-derive completion from the row committed above. The plugin's
+               custom rules defend their own reads on every branch — custom_completion::get_state()
+               routes its whole derivation through read_from_primary() — so what this restamp is for
+               is core's read of course_modules_completion, the stored state update_state compares
+               against, which the plugin cannot own and which only 5.2 can pin from outside the
+               statement. Restamping the completion row as well is free and keeps every read of this
+               re-derivation inside one window; grade_update() above regularly outlasts the ~1 s
+               write-stamp on a large course, which is why this is re-armed here at all. */
             if (self::uses_read_replica()) {
                 self::pin_tables_to_primary('interactivevideo_completion', 'course_modules_completion');
             }
@@ -1872,11 +1875,18 @@ class interactivevideo_util {
                 if ($lock) {
                     $record->completionid = (int) self::get_or_create_completion($cmid, $userid, true)->id;
                 } else {
-                    // Without the lock, read what is there rather than create a competing row.
-                    $existingcompletion = $DB->get_record(
-                        'interactivevideo_completion',
-                        ['cmid' => $cmid, 'userid' => $userid],
-                        'id'
+                    /* Without the lock, read what is there rather than create a competing row — and
+                       from the primary, or a lagging replica stamps completionid 0 on the draft,
+                       the exact mis-keying the reconciler exists to repair. */
+                    $existingcompletion = self::read_from_primary(
+                        function () use ($DB, $cmid, $userid) {
+                            return $DB->get_record(
+                                'interactivevideo_completion',
+                                ['cmid' => $cmid, 'userid' => $userid],
+                                'id'
+                            );
+                        },
+                        'interactivevideo_completion'
                     );
                     $record->completionid = $existingcompletion ? (int) $existingcompletion->id : 0;
                 }
@@ -2297,7 +2307,15 @@ class interactivevideo_util {
      */
     protected static function delete_completion_row($contextid, $recordid) {
         global $DB;
-        $rec = $DB->get_record('interactivevideo_completion', ['id' => $recordid], 'cmid, userid');
+        /* From the primary: this answer decides whether the delete runs under the learner's lock
+           and whether their cache entry is invalidated — a replica that has not seen the row yet
+           would let the delete proceed unserialised. */
+        $rec = self::read_from_primary(
+            function () use ($DB, $recordid) {
+                return $DB->get_record('interactivevideo_completion', ['id' => $recordid], 'cmid, userid');
+            },
+            'interactivevideo_completion'
+        );
         $lock = null;
         if ($rec) {
             $lock = self::get_completion_lock($rec->cmid, $rec->userid);
@@ -2312,8 +2330,15 @@ class interactivevideo_util {
             if ($rec) {
                 self::invalidate_userprogress_cache($rec->cmid, $rec->userid);
             }
-            // Delete logs.
-            $logs = $DB->get_records('interactivevideo_log', ['completionid' => $recordid], 'id', 'id, userid');
+            /* Delete logs. From the primary: an empty answer silently skips the file and row
+               deletes below, and log rows written within the replica-latency window would survive
+               the progress deletion, files included. */
+            $logs = self::read_from_primary(
+                function () use ($DB, $recordid) {
+                    return $DB->get_records('interactivevideo_log', ['completionid' => $recordid], 'id', 'id, userid');
+                },
+                'interactivevideo_log'
+            );
             // Delete associated files.
             if ($logs) {
                 self::delete_log_files_in_context($contextid, array_keys($logs));
@@ -2360,11 +2385,19 @@ class interactivevideo_util {
             $DB->delete_records('interactivevideo_completion', ['cmid' => $interactivevideo, 'userid' => $userid]);
             // After the delete, so a concurrent read cannot re-cache a row that is about to go.
             self::invalidate_userprogress_cache($interactivevideo, $userid);
-            $logids = $DB->get_fieldset_select(
-                'interactivevideo_log',
-                'id',
-                'cmid = :cmid AND userid = :userid',
-                ['cmid' => $interactivevideo, 'userid' => $userid]
+            /* From the primary: this list drives the file deletion, and an id a lagging replica has
+               not seen yet means the learner's upload survives an approved erasure, permanently —
+               nothing else ever enumerates an orphaned itemid. */
+            $logids = self::read_from_primary(
+                function () use ($DB, $interactivevideo, $userid) {
+                    return $DB->get_fieldset_select(
+                        'interactivevideo_log',
+                        'id',
+                        'cmid = :cmid AND userid = :userid',
+                        ['cmid' => $interactivevideo, 'userid' => $userid]
+                    );
+                },
+                'interactivevideo_log'
             );
             // Files before rows: rows without files can be retried from, files without rows cannot.
             self::delete_log_files($interactivevideo, $logids);
@@ -2440,6 +2473,9 @@ class interactivevideo_util {
             $course->id = $courseid;
             $completion = new completion_info($course);
             foreach ($userids as $userid) {
+                /* Re-armed per user: the plugin's reads defend themselves inside get_state; this is
+                   for core's read of the stored state it compares against. */
+                self::pin_tables_to_primary('interactivevideo_completion', 'course_modules_completion');
                 $completion->update_state($cm, null, $userid);
             }
         }
@@ -2477,6 +2513,8 @@ class interactivevideo_util {
             $course->id = $courseid;
             $completion = new completion_info($course);
             foreach ($userids as $userid) {
+                // Re-armed per user, as in delete_progress_by_id above.
+                self::pin_tables_to_primary('interactivevideo_completion', 'course_modules_completion');
                 $completion->update_state($cm, null, $userid);
             }
         }
@@ -2793,7 +2831,16 @@ class interactivevideo_util {
             throw new \moodle_exception('locktimeout', 'mod_interactivevideo');
         }
         try {
-            $completion = $DB->get_record('interactivevideo_completion', ['id' => $id]);
+            /* From the primary: this is the base of a read-modify-write that is written back whole
+               and published into the shared userprogress cache — the lock serialises the writers
+               but cannot freshen the read, and a stale base silently erases progress the learner
+               committed within the replica-latency window, then serves it cache-wide for an hour. */
+            $completion = self::read_from_primary(
+                function () use ($DB, $id) {
+                    return $DB->get_record('interactivevideo_completion', ['id' => $id]);
+                },
+                'interactivevideo_completion'
+            );
             $completeditems = json_decode($completion->completeditems);
             $key = array_search($itemid, $completeditems);
             if ($key !== false) {
@@ -2817,8 +2864,14 @@ class interactivevideo_util {
             self::write_owned_completion_fields($completion, ['completeditems', 'completiondetails']);
             self::set_userprogress_cache($completion);
 
-            // Delete associated logs.
-            $logs = $DB->get_records('interactivevideo_log', ['userid' => $userid, 'annotationid' => $itemid]);
+            /* Delete associated logs. From the primary, for the same reason as the log read in
+               delete_completion_row: an empty answer skips the deletes entirely. */
+            $logs = self::read_from_primary(
+                function () use ($DB, $userid, $itemid) {
+                    return $DB->get_records('interactivevideo_log', ['userid' => $userid, 'annotationid' => $itemid]);
+                },
+                'interactivevideo_log'
+            );
             if ($logs) {
                 self::delete_log_files_in_context($contextid, array_keys($logs));
                 $DB->delete_records('interactivevideo_log', ['userid' => $userid, 'annotationid' => $itemid]);
@@ -2870,7 +2923,15 @@ class interactivevideo_util {
             throw new \moodle_exception('locktimeout', 'mod_interactivevideo');
         }
         try {
-            $record = $DB->get_record('interactivevideo_completion', ['id' => $id]);
+            /* From the primary: same read-modify-write shape as delete_completion_data — the row is
+               rewritten from this copy, published to the userprogress cache and pushed into the
+               gradebook, so a stale base regresses every other detail entry and mis-grades. */
+            $record = self::read_from_primary(
+                function () use ($DB, $id) {
+                    return $DB->get_record('interactivevideo_completion', ['id' => $id]);
+                },
+                'interactivevideo_completion'
+            );
 
             // Gradable items for this activity (cmid here is the module instance id).
             $items = (array) self::get_items($cmid, $contextid, true);
