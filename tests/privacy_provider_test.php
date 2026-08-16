@@ -38,6 +38,12 @@ use mod_interactivevideo\privacy\provider;
  * ordinary in production and unreproducible in a fixture: ids there are assigned in one order and
  * the test cannot choose them. What is built is the shape, not the odds.
  *
+ * export_user_data received the same two restrictions and is deliberately not tested here. Its
+ * contexts can only come from this provider's own get_contexts_for_userid(), so the state a test
+ * would have to build is one production cannot reach — and building it breaks core before the query
+ * runs: pointing a course module at a foreign instance makes helper::get_context_data(), which the
+ * export calls first, fail on modinfo. That change is asserted by reading it, not by running it.
+ *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
@@ -221,6 +227,14 @@ final class privacy_provider_test extends \advanced_testcase {
         $DB->set_field('course_modules', 'instance', $video->id, ['id' => $page->cmid]);
         rebuild_course_cache($course->id, true);
 
+        /* The precondition, asserted rather than assumed: if the collision were not built the test
+           would pass against the unfixed code and prove nothing. */
+        $this->assertSame(
+            (int) $video->id,
+            (int) $DB->get_field('course_modules', 'instance', ['id' => $page->cmid]),
+            'the collision this test needs was not built'
+        );
+
         provider::delete_data_for_all_users_in_context(\context_module::instance($page->cmid));
 
         $this->assertTrue(
@@ -253,8 +267,13 @@ final class privacy_provider_test extends \advanced_testcase {
         $coursecontext = \context_course::instance($course->id);
         $DB->set_field('context', 'instanceid', $video->cmid, ['id' => $coursecontext->id]);
         \context_helper::reset_caches();
+        $crafted = \context::instance_by_id($coursecontext->id);
 
-        provider::delete_data_for_all_users_in_context(\context::instance_by_id($coursecontext->id));
+        // The precondition: a course context whose instanceid is the activity's course module id.
+        $this->assertSame(CONTEXT_COURSE, (int) $crafted->contextlevel);
+        $this->assertSame($video->cmid, (int) $crafted->instanceid, 'the collision this test needs was not built');
+
+        provider::delete_data_for_all_users_in_context($crafted);
 
         $this->assertTrue(
             $DB->record_exists('interactivevideo_completion', ['cmid' => $video->id]),
