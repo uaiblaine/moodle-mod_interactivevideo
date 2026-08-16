@@ -411,6 +411,39 @@ final class embed_key_test extends \advanced_testcase {
     }
 
     /**
+     * A guest session does not stand in the way of a key opening the learner's real session.
+     *
+     * Reachable because of the fall-through this branch introduced: a refused key now reaches
+     * require_login() with autologinguest on, so a site with $CFG->autologinguests set answers it
+     * with a guest cookie. Treating that cookie as a session would block every later key and leave
+     * each one unspent. Core reads it the same way -- autologin.php takes its already-logged-in
+     * branch on "isloggedin() and !isguestuser()".
+     *
+     * @return void
+     */
+    public function test_the_embed_handler_redeems_a_valid_key_over_a_guest_session(): void {
+        global $USER;
+        $this->resetAfterTest();
+        $this->enable_embedding();
+
+        $video = $this->create_video();
+        $student = $this->getDataGenerator()->create_user();
+        $this->getDataGenerator()->enrol_user($student->id, $video->courseid, 'student');
+        $this->setUser($student);
+        $value = mobile::create_embed_key($video->cmid);
+
+        $this->setGuestUser();
+        // The control: the request really does arrive holding a session, just not a usable one.
+        $this->assertTrue(isloggedin());
+
+        /* Suppressed the way core's own test_complete_user_login does: session_regenerate_id() warns
+           under CLI because there is no active session to regenerate. */
+        @mobile::handle_embed_request($value, $video->cmid);
+
+        $this->assertSame((int) $student->id, (int) $USER->id);
+    }
+
+    /**
      * A key the server will not redeem leaves the request anonymous instead of raising an exception.
      *
      * Found by driving the real app rather than by reading the code, which is the only way it shows

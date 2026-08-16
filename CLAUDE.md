@@ -315,8 +315,37 @@ poster both still appear.
   it — and the token is permanent, so one leaked from a log or a history was worth the account. It is
   now a `user_private_key`, the credential core uses for this in `tool_mobile`'s autologin: single
   use, sixty seconds, bound to the requesting address and to one `cmid`, with administrators refused
-  because the session it opens is site-wide. The sixty seconds bound the page load, not the activity;
-  once the session cookie exists the `!isloggedin()` guard skips the key path entirely.
+  because the session it opens is site-wide. The sixty seconds bound the page load, not the activity.
+- **The app embed around that key, which is where the rest of it went wrong.** Four defects, on
+  branch `security/app-embed-authorisation`; the sibling `mod_flexbook` carries the same fixes, and
+  three of the four were found there first.
+  - **`mobile_module_view()` authorised nothing.** `tool_mobile` hands the callback a `cmid` straight
+    out of the request and validates none of it — core's own docblock makes the callback responsible
+    — and it minted an embed key for whatever it was named. It now resolves the course module, loads
+    the course, calls `require_login()` with both and requires `mod/interactivevideo:view`. **That
+    capability refusal arrives as `require_login_exception`, not `required_capability_exception`**:
+    `cm_info::is_user_access_restricted_by_capability()` consults `mod/<modname>:view`, so
+    `require_login` declines first. Keep the `require_capability` call anyway — it becomes
+    load-bearing the moment the course module stops being passed to `require_login`.
+  - **The key is spent even when the request already has a session.** The app auto-logins its own web
+    view on the first activity opened in each six-minute window, so both states are routine and both
+    have to work; without `discard_embed_key()` the key the same request carried stayed usable for
+    the rest of its minute to anyone reading the access log.
+  - **A key the server refuses no longer answers with an exception page.** The app caches the HTML a
+    key was minted into and reloads it, so the second visit presents a key the first already spent —
+    the key working as designed. Measured on the sibling against the real app: same key three times,
+    `200`, `500`, `500`. **Found by running the app, not by reading the code**, and the code here
+    documented the opposite conclusion in a comment. Refusals now fall through to `require_login()`,
+    and **silently**: `debugging()` means "a developer made a mistake" and both PHPUnit and Behat
+    fail a test that triggers one, so reporting it that way turns every second visit into a red test.
+  - **`optional_param`, not `required_param`, for the key.** Cached template HTML asks for this page
+    with no key at all for a while after an upgrade; `missingparam` is a dead end for a learner and a
+    login page is not.
+  The decision logic lives in `\mod_interactivevideo\output\mobile::handle_embed_request()` rather
+  than inline in `view.php`, which is where the sibling put it: **there is no Behat suite here**, so
+  inline would have meant untestable. Mutation testing found the gap that mattered — deleting the
+  `discard_embed_key()` call from the handler passed every test that existed until a test was added
+  for the wiring rather than for the helper.
 - **File serving.** `interactivevideo_pluginfile()` served every area on the same terms, but
   `attachments` and `text1..3` are keyed by log id and hold a learner's uploaded answer, so any
   classmate could read them. The areas are now split by what their item id means, and there is an
