@@ -556,11 +556,24 @@ entrega o que promete, e as duas primeiras falham **em silêncio**, que é o mot
    topo de um run de minutos não faz nada. Ele é re-armado antes de cada leitura decisiva; a checagem
    no topo pergunta só se este branch *consegue* fixar.
 
-   **Fica de fora, por natureza:** o core rederiva conclusão dessas tabelas fora do save também, no
+   ~~**Fica de fora, por natureza:** o core rederiva conclusão dessas tabelas fora do save também, no
    ritmo dele, e nenhum plugin alcança isso. Por isso o `exclude_tables` continua recomendado — e em
    4.5/5.1 é a única defesa possível, já que ali não há como preferir o primário sem ser dono do
-   statement. `interactivevideo_card_progress` também segue sem pin de propósito: é leitura de
-   exibição, não cacheia, e se corrige no próximo carregamento.
+   statement.~~ **Corrigido em 2026-08-16 (branch `perf/replica-read-ownership`): o parágrafo acima
+   estava errado.** Os statements que a rederivação do core executa são do próprio plugin —
+   `custom_completion::get_state()` — e agora a derivação inteira passa por `read_from_primary()` em
+   todos os branches (transação no 4.5/5.1, pin no 5.2, rearmado antes de cada leitura decisiva,
+   inclusive para o dispatch aos subplugins). Na mesma branch a cauda de leituras decisivas foi
+   roteada (os dois RMWs de professor, os deletes condicionais incluindo as duas listas de erasure
+   do privacy provider, o fallback sem lock do `save_log`, os payloads de copy/import e o filtro do
+   bulk delete), e os `update_state` restantes carimbam `course_modules_completion` como o save path
+   já fazia. Com isso o README rebaixou o `exclude_tables` a último recurso; o que ainda o justifica
+   são os content types pagos (statements próprios, fora do alcance daqui). O reconciler — que
+   recusava rodar com réplica em 4.5/5.1, inclusive no item 7 acima — agora roteia cada leitura
+   decisiva por `read_from_primary()` e roda em qualquer branch; a recusa e a mensagem de ABORT não
+   existem mais.
+   `interactivevideo_card_progress` segue sem pin de propósito: é leitura de exibição, não cacheia,
+   e se corrige no próximo carregamento.
 
    **Consequência imediata para a task de `2fa2e16`:** enquanto as tabelas não estiverem excluídas,
    **ela não deve ficar habilitada num cluster com réplica** — ela fabrica exatamente as duplicatas que
