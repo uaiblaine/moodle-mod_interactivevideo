@@ -150,33 +150,49 @@ final class privacy_provider_test extends \advanced_testcase {
      * @return void
      */
     private function store_submission_file(int $contextid, int $logid, string $filename): void {
-        get_file_storage()->create_file_from_string([
-            'contextid' => $contextid,
-            'component' => 'mod_interactivevideo',
-            'filearea' => 'text1',
-            'itemid' => $logid,
-            'filepath' => '/',
-            'filename' => $filename,
-        ], 'submitted content');
+        /* One file in every area the constant names, not just the first. Writing only text1 would
+           leave the other three unasserted, and shrinking LOG_FILE_AREAS to ['text1'] would keep the
+           whole suite green while the learner's attachment stayed on disk -- which is the defect
+           these tests exist for. */
+        foreach (\interactivevideo_util::LOG_FILE_AREAS as $area) {
+            get_file_storage()->create_file_from_string([
+                'contextid' => $contextid,
+                'component' => 'mod_interactivevideo',
+                'filearea' => $area,
+                'itemid' => $logid,
+                'filepath' => '/',
+                'filename' => $filename,
+            ], 'submitted content');
+        }
     }
 
     /**
-     * Whether any file remains in the learner-submission area of one log row.
+     * How many of the learner-submission areas still hold a file for one log row.
+     *
+     * @param int $contextid The module context id.
+     * @param int $logid The interactivevideo_log id.
+     * @return int The number of areas with at least one file, out of the four.
+     */
+    private function count_submission_areas(int $contextid, int $logid): int {
+        $fs = get_file_storage();
+        $found = 0;
+        foreach (\interactivevideo_util::LOG_FILE_AREAS as $area) {
+            if (!empty($fs->get_area_files($contextid, 'mod_interactivevideo', $area, $logid, 'id', false))) {
+                $found++;
+            }
+        }
+        return $found;
+    }
+
+    /**
+     * Whether any file remains in any learner-submission area of one log row.
      *
      * @param int $contextid The module context id.
      * @param int $logid The interactivevideo_log id.
      * @return bool
      */
     private function has_submission_files(int $contextid, int $logid): bool {
-        $files = get_file_storage()->get_area_files(
-            $contextid,
-            'mod_interactivevideo',
-            'text1',
-            $logid,
-            'id',
-            false
-        );
-        return !empty($files);
+        return $this->count_submission_areas($contextid, $logid) > 0;
     }
 
     /**
@@ -306,17 +322,95 @@ final class privacy_provider_test extends \advanced_testcase {
         $otherlogid = $this->seed_learner($other, (int) $learner->id);
         $this->store_submission_file($othercontextid, $otherlogid, 'cv.pdf');
 
-        $this->assertTrue($this->has_submission_files($contextid, $logid));
+        // Every area the constant names, so shrinking it is not silently green.
+        $areas = count(\interactivevideo_util::LOG_FILE_AREAS);
+        $this->assertSame($areas, $this->count_submission_areas($contextid, $logid));
 
         provider::delete_data_for_all_users_in_context(\context_module::instance($video->cmid));
 
-        $this->assertFalse(
-            $this->has_submission_files($contextid, $logid),
+        $this->assertSame(
+            0,
+            $this->count_submission_areas($contextid, $logid),
             'the log rows were erased and the learner\'s uploads were left on disk'
         );
-        $this->assertTrue(
-            $this->has_submission_files($othercontextid, $otherlogid),
+        $this->assertSame(
+            $areas,
+            $this->count_submission_areas($othercontextid, $otherlogid),
             'the erasure reached another activity\'s files'
+        );
+    }
+
+    /**
+     * Un-marking an interaction takes the learner's files with the log row it drops.
+     *
+     * The deletion site a learner reaches on their own, several times a session, and the one the
+     * original sweep missed: it is not a privacy path at all, so nothing in the audit pointed at it,
+     * but it drops a log row and the files keyed by it accumulate far faster here than anywhere else.
+     *
+     * @return void
+     */
+    public function test_unmarking_an_interaction_deletes_its_files(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $contextid = (int) \context_module::instance($video->cmid)->id;
+        $learner = $this->getDataGenerator()->create_user();
+        $this->setUser($learner);
+
+        $itemid = (int) $DB->insert_record('interactivevideo_items', (object) [
+            'timecreated' => time(),
+            'timemodified' => time(),
+            'courseid' => $video->courseid,
+            'cmid' => $video->cmid,
+            'annotationid' => $video->id,
+            'timestamp' => 10.0,
+            'title' => 'Interaction',
+            'content' => '',
+            'xp' => 5,
+            'displayoptions' => 'popup',
+            'type' => 'richtext',
+            'hascompletion' => 1,
+            'completiontracking' => 'manual',
+            'contentid' => 0,
+            'contextid' => $contextid,
+        ]);
+
+        /* hasDetails is what makes save_progress touch the log table at all, and the detail has to
+           carry the interaction's own id -- validate_parameters refuses anything else. */
+        $detail = json_encode(['id' => $itemid, 'hasDetails' => true]);
+
+        // Mark it done, which writes the log row the learner's upload hangs off.
+        \interactivevideo_util::save_progress(
+            $video->id,
+            $learner->id,
+            json_encode([(string) $itemid]),
+            $detail,
+            true,
+            'richtext',
+            'answer text'
+        );
+        $logid = (int) $DB->get_field('interactivevideo_log', 'id', ['annotationid' => $itemid, 'userid' => $learner->id]);
+        $this->assertGreaterThan(0, $logid, 'marking the interaction wrote no log row, so this test proves nothing');
+        $this->store_submission_file($contextid, $logid, 'answer.pdf');
+
+        // Un-mark it: the row goes, and the files must go with it.
+        \interactivevideo_util::save_progress(
+            $video->id,
+            $learner->id,
+            json_encode([]),
+            $detail,
+            false,
+            'richtext',
+            'answer text'
+        );
+
+        $this->assertFalse($DB->record_exists('interactivevideo_log', ['id' => $logid]));
+        $this->assertSame(
+            0,
+            $this->count_submission_areas($contextid, $logid),
+            'un-marking dropped the log row and left the learner\'s upload on disk'
         );
     }
 
