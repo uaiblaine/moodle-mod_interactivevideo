@@ -101,11 +101,18 @@ class get_interaction_content extends external_api {
            a /h5p/embed.php URL, so the deployment that queues messages in $SESSION belongs to that
            separate request.
 
-           What it does mean is that a content type which starts writing $SESSION gets a
-           debugging() at shutdown rather than a silent loss: write_close() registers
-           check_mutated_closed_session() whenever debugging is on. In production that is the silent
-           loss; under PHPUnit or Behat it is a failing test, which is the better of the two places to
-           find out. A new content type arriving as a zip is the case to watch. */
+           What it does mean is that a content type which starts writing $SESSION loses the write, and
+           loses it quietly. write_close() registers check_mutated_closed_session() to report exactly
+           that, but only when a session is active, and under PHPUnit there is none -- so no test can
+           be made to fail on it here. A new content type arriving as a zip is the case to watch, and
+           the check is to read its get_content() rather than to run anything.
+
+           One more property this has and the declaration alone would not: write_close() marks the
+           session inactive for the rest of the request, and restart_with_write_lock() early-returns
+           on that, so a later function in the same core/ajax batch could not get a session back. The
+           player sends one call per request, and core does the same thing in backup/externallib.php,
+           so this is a note rather than a hazard -- but it is the reason not to batch this call with
+           a writer. */
         \core\session\manager::write_close();
 
         /* Core's get_fragment brackets the callback with $OUTPUT->header() and

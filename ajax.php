@@ -57,10 +57,18 @@ require_sesskey();
    and $SESSION->lang.
 
    The lock is taken back here rather than later because the restart re-reads the session, so doing
-   it after require_login() would discard what require_login() had established. */
+   it after require_login() would discard what require_login() had established.
+
+   Two flags, not one, because the two questions have different answers. A caller arriving without a
+   session needs the lock for require_login() and not for a byte longer: write_close() below writes
+   the session before releasing it, so the guest login persists either way. Folding it into one flag
+   would have run that caller's whole action under the lock — every concurrent call of a guest's
+   first player burst sees no session, so they would all take it and serialise for their full
+   duration, on the outbound provider lookup in get_from_url and on the completion lock in save_log.
+   That is the queueing this file exists to remove. */
 $hassession = isloggedin();
-$needssessionwrite = in_array($action, ['get_progress', 'save_progress'], true) || !$hassession;
-if ($needssessionwrite) {
+$keepssessionwrite = in_array($action, ['get_progress', 'save_progress'], true);
+if ($keepssessionwrite || !$hassession) {
     \core\session\manager::restart_with_write_lock(false);
 }
 
@@ -81,8 +89,9 @@ require_login(null, true, null, false, $hassession);
 
 /* get_progress closes the session itself once it knows which branch it is on. save_progress keeps
    the lock throughout: it drives core activity completion, which raises events, and an observer in
-   another plugin may write to the session. */
-if (!$needssessionwrite) {
+   another plugin may write to the session. Everything else, including the guest whose session was
+   just created above, is written out and released here. */
+if (!$keepssessionwrite) {
     \core\session\manager::write_close();
 }
 

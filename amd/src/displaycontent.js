@@ -39,10 +39,11 @@ let ModalFactory;
  *
  * Only the id and the edit-mode flag are sent. The server never read anything else off this object
  * anyway: it rebuilds the content type's arguments from the row, because the fragment API hands a
- * callback whatever the caller posted. The JavaScript the server collects while rendering is returned
- * beside the HTML, exactly as core's fragment returned it, and is ignored here — Fragment.loadFragment
- * resolved its promise with two values and awaiting it only ever took the first, so no content type
- * has ever received it.
+ * callback whatever the caller posted. The response carries html and nothing else — core's fragment
+ * also returned the JavaScript it collected while rendering, but Fragment.loadFragment resolved its
+ * promise with two values and awaiting it only ever took the first, so no content type has ever
+ * received it. Anything a content type registers through $PAGE->requires is now discarded with the
+ * request instead, which is where it effectively went before.
  *
  * @param {Object} annotation - The annotation object
  * @param {String} [format='html'] - The format of the content, either 'html' or 'json'

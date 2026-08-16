@@ -30,10 +30,12 @@ require_once($CFG->dirroot . '/course/lib.php');
  * API hands a callback whatever was posted, so the callback had to rebuild everything from the row,
  * whereas here the request is an id and a flag and the context that authorises it is derived.
  *
- * The tests below pin both halves. What is deliberately not asserted is the session close itself:
- * PHPUnit runs with no active session, so write_close() has nothing observable to do. The
- * declaration that goes with it is asserted instead, because that one does silently stop working if
- * the function is renamed.
+ * The tests below pin both halves. The session work is the part no behavioural test can reach --
+ * PHPUnit runs with no active session, so write_close() has nothing observable to do there -- and
+ * the two mechanisms are disjoint, so both are pinned by reading the source rather than one standing
+ * in for the other: the 'readonlysession' declaration is inert unless a site sets
+ * $CFG->enable_read_only_sessions, and write_close() is what releases the lock on every site that
+ * does not.
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
@@ -220,6 +222,39 @@ final class interaction_content_ws_test extends \advanced_testcase {
     }
 
     /**
+     * A learner enrolled in the course cannot render an interaction from a hidden activity.
+     *
+     * This is the test that holds validate_context() in place, and the only one that can: every other
+     * refusal here uses an actor with no role in the target course, so require_capability() would
+     * turn them away on its own. Hiding an activity changes no capability -- a student enrolled in
+     * the course still holds mod/interactivevideo:view at the module context -- so what refuses is
+     * cm_info::uservisible, which only require_login() consults, and which validate_context() is the
+     * only call here that reaches. Availability, date and group restrictions arrive the same way.
+     *
+     * @return void
+     */
+    public function test_learner_is_refused_a_hidden_activity(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+        set_config('enablecontenttypes', 'ivplugin_richtext', 'mod_interactivevideo');
+
+        $video = $this->create_video((int) $this->getDataGenerator()->create_course()->id);
+        $itemid = $this->create_item($video);
+        $student = $this->login_enrolled($video->courseid);
+
+        // The capability is untouched and still held; only the module's visibility changes.
+        $this->assertTrue(has_capability('mod/interactivevideo:view', \context_module::instance($video->cmid), $student));
+        $DB->set_field('course_modules', 'visible', 0, ['id' => $video->cmid]);
+        rebuild_course_cache($video->courseid, true);
+
+        $result = $this->call_endpoint($itemid);
+
+        $this->assertTrue($result['error']);
+        $this->assertSame('requireloginerror', $result['exception']->errorcode);
+    }
+
+    /**
      * The content type receives the stored row, not anything the caller can influence.
      *
      * An unmapped type is used so the render falls through to echoing its own arguments, which is
@@ -382,11 +417,20 @@ final class interaction_content_ws_test extends \advanced_testcase {
             $CFG->dirroot . '/mod/interactivevideo/classes/external/get_interaction_content.php'
         );
 
-        $closes = strpos($source, '\core\session\manager::write_close();');
+        /* Anchored at the start of a line so that commenting the call out -- the likeliest way it
+           ever gets disabled, while chasing a content type that mutates $SESSION -- fails here
+           instead of passing as a substring match. */
+        $found = preg_match(
+            '/^[ \t]*\\\\core\\\\session\\\\manager::write_close\(\);$/m',
+            $source,
+            $closes,
+            PREG_OFFSET_CAPTURE
+        );
+
+        $this->assertSame(1, $found, 'The endpoint no longer closes the session.');
         $renders = strpos($source, 'render_interaction(');
-        $this->assertNotFalse($closes, 'The endpoint no longer closes the session.');
         $this->assertNotFalse($renders);
-        $this->assertLessThan($renders, $closes, 'The session is closed after the render, which frees nothing.');
+        $this->assertLessThan($renders, $closes[0][1], 'The session is closed after the render, which frees nothing.');
     }
 
     /**
@@ -402,7 +446,8 @@ final class interaction_content_ws_test extends \advanced_testcase {
 
         $functions = [];
         require($CFG->dirroot . '/mod/interactivevideo/db/services.php');
-        $source = file_get_contents($CFG->dirroot . '/mod/interactivevideo/amd/src/displaycontent.js');
+        $amd = $CFG->dirroot . '/mod/interactivevideo/amd';
+        $source = file_get_contents($amd . '/src/displaycontent.js');
 
         $this->assertSame(
             1,
@@ -410,29 +455,50 @@ final class interaction_content_ws_test extends \advanced_testcase {
             'The render no longer names a web service.'
         );
         $this->assertArrayHasKey($matches[1], $functions);
+
+        /* And the same name in the bundle, because that is the file Moodle serves. A source edit
+           shipped without its rebuild leaves the player on the old transport with every gate green
+           -- including this test, if it only ever read amd/src. */
+        $this->assertStringContainsString($matches[1], file_get_contents($amd . '/build/displaycontent.min.js'));
     }
 
     /**
-     * ajax.php asks for a lock-free session and writes to none of it.
+     * ajax.php asks for a lock-free session, and only two of its actions can write to one.
      *
      * The declaration is what makes every action there lock-free on a site with
      * $CFG->enable_read_only_sessions, and the price is that a $SESSION write from any action other
-     * than the two that take the lock back is silently dropped. Nothing in a test run observes either
-     * half, so both are pinned by reading the file.
+     * than the two that take the lock back is silently dropped -- no exception, one error_log line.
+     * Nothing in a test run observes any of that, so it is pinned by reading the files.
      *
      * @return void
      */
     public function test_the_ajax_script_declares_a_read_only_session(): void {
         global $CFG;
 
-        $source = file_get_contents($CFG->dirroot . '/mod/interactivevideo/ajax.php');
+        $root = $CFG->dirroot . '/mod/interactivevideo';
+        $source = file_get_contents($root . '/ajax.php');
 
         $this->assertStringContainsString("define('READ_ONLY_SESSION', true);", $source);
         $this->assertStringContainsString('restart_with_write_lock(false)', $source);
         // The lax arm of user_not_fully_set_up is the one that does not memoise itself into $SESSION.
         $this->assertStringContainsString('require_login(null, true, null, false, $hassession);', $source);
-        // Anything reaching $SESSION from an action would need to join the list that takes the lock back.
-        $this->assertSame(0, preg_match('/\$SESSION->\w+\s*=/', $source));
+
+        /* Scanning ajax.php for $SESSION would prove nothing: it is a dispatcher and holds no session
+           code by construction. Every write this plugin makes is in the two locallib functions the
+           exempt actions call, so that is where the count belongs. The subscript form is the one that
+           matters -- two of the three writes take it, and a regex that only matched a bare property
+           would have been blind to them. A fourth write means somebody added session state, and it
+           has to be reachable only from get_progress or save_progress or it is lost on a read-only
+           site. */
+        $writes = [];
+        foreach (['/locallib.php', '/lib.php', '/ajax.php', '/view.php'] as $file) {
+            $writes[$file] = preg_match_all('/\$SESSION->\w+(\[[^\]]*\])*\s*=[^=]/', file_get_contents($root . $file));
+        }
+
+        $this->assertSame(3, $writes['/locallib.php'], 'The set of session writes changed; check the exempt action list.');
+        $this->assertSame(0, $writes['/lib.php']);
+        $this->assertSame(0, $writes['/ajax.php']);
+        $this->assertSame(0, $writes['/view.php']);
     }
 
     /**
@@ -441,9 +507,10 @@ final class interaction_content_ws_test extends \advanced_testcase {
      * The fragment callback stays registered because other components may still reach it, and it now
      * shares its whole body with the endpoint. This is what would fail if the two drifted apart.
      *
-     * The actor may edit and the type is unmapped on purpose, so the compared value is the whole
-     * argument array including editmode. With a learner, or with a type that renders, the two sides
-     * would agree even if the endpoint had stopped passing the flag through.
+     * The actor may edit, the type is unmapped, and BOTH sides ask for edit mode -- all three are
+     * needed for the comparison to see anything. With a learner or a rendering type the compared
+     * value carries no flag at all; and with neither side asking, both compute false and an endpoint
+     * that had stopped forwarding the parameter would compare equal.
      *
      * @return void
      */
@@ -458,10 +525,10 @@ final class interaction_content_ws_test extends \advanced_testcase {
         $itemid = $this->create_item($video, 'nosuchtype');
         $this->login_enrolled($video->courseid, 'editingteacher');
 
-        $result = $this->call_endpoint($itemid);
+        $result = $this->call_endpoint($itemid, true);
 
         $this->assertSame(
-            interactivevideo_output_fragment_getcontent(['id' => $itemid]),
+            interactivevideo_output_fragment_getcontent(['id' => $itemid, 'editmode' => true]),
             $result['data']['html']
         );
     }
