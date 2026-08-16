@@ -95,11 +95,17 @@ class get_interaction_content extends external_api {
            exists for — the render is the slow half, and holding the lock across it serialises every
            other request this learner's player makes.
 
-           One known write is given up by doing so: core's H5P framework queues its deployment
-           messages in $SESSION, to be printed on some later page. Those are lost here. They are lost
-           on any site that sets $CFG->enable_read_only_sessions too, since the declaration in
-           db/services.php means the lock is never taken in the first place there, so this is the
-           behaviour Moodle already expects of a read service rather than something new. */
+           Nothing measurable is given up today: no content type in this repository or in the nineteen
+           local_iv* dependants touches $SESSION inside get_content(), and the H5P path does not
+           either — contenttype_h5p reaches the STATIC \core_h5p\player::display(), which only builds
+           a /h5p/embed.php URL, so the deployment that queues messages in $SESSION belongs to that
+           separate request.
+
+           What it does mean is that a content type which starts writing $SESSION gets a
+           debugging() at shutdown rather than a silent loss: write_close() registers
+           check_mutated_closed_session() whenever debugging is on. In production that is the silent
+           loss; under PHPUnit or Behat it is a failing test, which is the better of the two places to
+           find out. A new content type arriving as a zip is the case to watch. */
         \core\session\manager::write_close();
 
         /* Core's get_fragment brackets the callback with $OUTPUT->header() and
