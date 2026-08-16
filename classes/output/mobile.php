@@ -192,12 +192,19 @@ class mobile {
      * failed test. The refusals worth shouting about are configuration, and an administrator sees
      * those on the site itself rather than through a learner's page load.
      *
+     * A guest session does not count as a session, which is core's own reading: autologin.php takes
+     * its already-logged-in branch on "isloggedin() and !isguestuser()" and lets a guest fall
+     * through to redemption. That matters here because the fall-through below reaches
+     * require_login() with autologinguest on, so a site with $CFG->autologinguests set answers a
+     * refused key with a guest cookie -- and treating that cookie as a session would then block the
+     * learner's next key from opening their real one, while leaving it unspent.
+     *
      * @param string $key The key from the request; an empty string when none was sent.
      * @param int $cmid The course module being viewed.
      * @return void
      */
     public static function handle_embed_request($key, $cmid) {
-        if (!isloggedin() && $key !== '') {
+        if ((!isloggedin() || isguestuser()) && $key !== '') {
             try {
                 self::login_with_embed_key($key, $cmid);
             } catch (\moodle_exception $e) {
