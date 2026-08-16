@@ -56,10 +56,49 @@ class custom_completion extends activity_custom_completion {
     /**
      * Fetches the completion state for a given completion rule.
      *
+     * The derivation itself lives in derive_state(). This wrapper directs every read the rule
+     * performs at the primary database: core calls this while re-deriving activity completion —
+     * on save, on view, on grade change, on a bulk recalculation — and the answer decides what
+     * core stores in course_modules_completion. On a site with a read replica, a copy that
+     * predates the learner's last save would revoke a completion they earned. Defending at the
+     * read covers every trigger at once, on every supported branch: 5.2 pins the tables through
+     * the driver, earlier branches wrap the derivation in a transaction. The wrap encloses the
+     * whole body on purpose — the companion content types dispatched from derive_state() read
+     * interactivevideo_log and interactivevideo_items directly in their ivcompletion classes.
+     * A 5.2 pin lasts only the configured replica latency, so derive_state() re-arms it before
+     * each decisive read; the transaction on earlier branches covers the body for its whole
+     * duration and needs no re-arming.
+     *
      * @param string $rule The completion rule.
      * @return int The completion state.
      */
     public function get_state(string $rule): int {
+        global $CFG;
+
+        // Not autoloaded, and not every path that re-derives completion has loaded it already.
+        require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
+
+        return \interactivevideo_util::read_from_primary(
+            function () use ($rule) {
+                return $this->derive_state($rule);
+            },
+            'interactivevideo_completion',
+            'interactivevideo_log',
+            'interactivevideo_items'
+        );
+    }
+
+    /**
+     * Derive the state for one rule, reading whatever the rule needs.
+     *
+     * Only ever called through get_state(), which routes the reads made here — and by the
+     * subplugin classes this dispatches to — at the primary database.
+     *
+     * @param string $rule The completion rule.
+     * @return int The completion state.
+     * @throws \moodle_exception When the rule is not used by this activity.
+     */
+    private function derive_state(string $rule): int {
         global $DB;
 
         if (!$this->is_defined($rule)) {
@@ -67,7 +106,7 @@ class custom_completion extends activity_custom_completion {
         }
 
         if (!$this->is_available($rule)) {
-            throw new moodle_exception("Custom completion rule '$rule' is not used by this activity.");
+            throw new \moodle_exception("Custom completion rule '$rule' is not used by this activity.");
         }
 
         if ($rule === 'completionpercentage') {
@@ -107,6 +146,9 @@ class custom_completion extends activity_custom_completion {
                 return $item->id;
             }, $relevantitems);
 
+            /* A pin lasts only the configured replica latency, and the cache round-trip above can
+               outlive it; the transaction on pre-5.2 branches needs no re-arming. */
+            \interactivevideo_util::pin_tables_to_primary('interactivevideo_completion');
             $usercompletion = $DB->get_field(
                 'interactivevideo_completion',
                 'completeditems',
@@ -130,6 +172,8 @@ class custom_completion extends activity_custom_completion {
         } else if ($rule === 'watchtillend') {
             $userid = $this->userid;
             $cm = $this->cm;
+            // Re-armed for the same reason as the completionpercentage read above.
+            \interactivevideo_util::pin_tables_to_primary('interactivevideo_completion');
             $usercompletion = $DB->get_field(
                 'interactivevideo_completion',
                 'timeended',
@@ -143,6 +187,12 @@ class custom_completion extends activity_custom_completion {
             }
             return COMPLETION_INCOMPLETE;
         } else {
+            // The companion classes read the log and items tables directly; re-arm for them too.
+            \interactivevideo_util::pin_tables_to_primary(
+                'interactivevideo_completion',
+                'interactivevideo_log',
+                'interactivevideo_items'
+            );
             foreach ($this->subplugins as $class) {
                 if ($class::get_state($rule, $this->cm, $this->userid)) {
                     return COMPLETION_COMPLETE;
