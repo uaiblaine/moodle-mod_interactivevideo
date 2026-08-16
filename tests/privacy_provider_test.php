@@ -1,0 +1,362 @@
+<?php
+// This file is part of Moodle - http://moodle.org/
+//
+// Moodle is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Moodle is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
+
+namespace mod_interactivevideo;
+
+defined('MOODLE_INTERNAL') || die();
+
+global $CFG;
+require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
+require_once($CFG->dirroot . '/course/lib.php');
+
+use core_privacy\local\request\approved_userlist;
+use mod_interactivevideo\privacy\provider;
+
+/**
+ * Tests for the privacy provider's deletion paths.
+ *
+ * Two defects, both of them about what the erasure reaches. Core hands
+ * delete_data_for_all_users_in_context every context it is asked to erase, for every component and
+ * with no filtering by level, so a method that trusts the context it is given will act on whatever
+ * activity the join happens to land on. And every deletion path here removed the log rows while
+ * leaving the files those rows own, which nothing else will ever collect.
+ *
+ * The negative tests build their collisions by hand, because a collision between id sequences is
+ * ordinary in production and unreproducible in a fixture: ids there are assigned in one order and
+ * the test cannot choose them. What is built is the shape, not the odds.
+ *
+ * @package    mod_interactivevideo
+ * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
+ * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ * @covers     \mod_interactivevideo\privacy\provider::delete_data_for_all_users_in_context
+ * @covers     \interactivevideo_util::delete_user_data_for_instance
+ * @covers     \interactivevideo_util::delete_log_files
+ * @covers     \interactivevideo_util::delete_log_files_in_context
+ */
+final class privacy_provider_test extends \advanced_testcase {
+    /**
+     * Create a real interactive video activity with its course module.
+     *
+     * There is no mod_interactivevideo test generator, so create_module() cannot be used; this
+     * mirrors testing_module_generator the same way save_progress_test does.
+     *
+     * @param \stdClass|null $course The course to create it in. A new one is made when null.
+     * @return \stdClass The instance record, plus cmid and courseid.
+     */
+    private function create_video(?\stdClass $course = null): \stdClass {
+        global $DB;
+
+        $course = $course ?? $this->getDataGenerator()->create_course();
+        $moduleid = $DB->get_field('modules', 'id', ['name' => 'interactivevideo'], MUST_EXIST);
+
+        $cmid = $DB->insert_record('course_modules', (object) [
+            'course' => $course->id,
+            'module' => $moduleid,
+            'instance' => 0,
+            'section' => 0,
+            'idnumber' => '',
+            'added' => time(),
+            'visible' => 1,
+            'completion' => 0,
+        ]);
+        course_add_cm_to_section($course->id, $cmid, 0, null, 'interactivevideo');
+
+        $instance = (object) [
+            'course' => $course->id,
+            'name' => 'Interactive video',
+            'timecreated' => time(),
+            'timemodified' => time(),
+            'intro' => '',
+            'introformat' => FORMAT_HTML,
+            'source' => 'url',
+            'videourl' => 'https://example.com/video.mp4',
+            'type' => 'html5video',
+            'video' => '',
+            'endscreentext' => '',
+            'displayasstartscreen' => 0,
+            'starttime' => 0,
+            'endtime' => 0,
+            'completionpercentage' => 0,
+            'grade' => 0,
+            'displayoptions' => '{}',
+        ];
+        $instance->id = $DB->insert_record('interactivevideo', $instance);
+
+        $DB->set_field('course_modules', 'instance', $instance->id, ['id' => $cmid]);
+        \context_module::instance($cmid);
+        rebuild_course_cache($course->id, true);
+
+        $instance->cmid = (int) $cmid;
+        $instance->courseid = (int) $course->id;
+        return $instance;
+    }
+
+    /**
+     * Give a learner a completion record and a log row in an activity.
+     *
+     * @param \stdClass $video The activity as returned by create_video().
+     * @param int $userid The learner.
+     * @return int The interactivevideo_log id.
+     */
+    private function seed_learner(\stdClass $video, int $userid): int {
+        global $DB;
+
+        $completionid = $DB->insert_record('interactivevideo_completion', (object) [
+            'userid' => $userid,
+            'cmid' => $video->id,
+            'completeditems' => '[]',
+            'completionpercentage' => 0,
+            'xp' => 0,
+            'completiondetails' => '[]',
+            'timecreated' => time(),
+            'timecompleted' => 0,
+        ]);
+
+        return (int) $DB->insert_record('interactivevideo_log', (object) [
+            'userid' => $userid,
+            'cmid' => $video->id,
+            'annotationid' => 0,
+            'completionid' => $completionid,
+            'timecreated' => time(),
+            'timemodified' => time(),
+        ]);
+    }
+
+    /**
+     * Store a file the way a content type stores a learner's upload: keyed by the log row id.
+     *
+     * @param int $contextid The module context id.
+     * @param int $logid The interactivevideo_log id that owns the file.
+     * @param string $filename The file name.
+     * @return void
+     */
+    private function store_submission_file(int $contextid, int $logid, string $filename): void {
+        get_file_storage()->create_file_from_string([
+            'contextid' => $contextid,
+            'component' => 'mod_interactivevideo',
+            'filearea' => 'text1',
+            'itemid' => $logid,
+            'filepath' => '/',
+            'filename' => $filename,
+        ], 'submitted content');
+    }
+
+    /**
+     * Whether any file remains in the learner-submission area of one log row.
+     *
+     * @param int $contextid The module context id.
+     * @param int $logid The interactivevideo_log id.
+     * @return bool
+     */
+    private function has_submission_files(int $contextid, int $logid): bool {
+        $files = get_file_storage()->get_area_files(
+            $contextid,
+            'mod_interactivevideo',
+            'text1',
+            $logid,
+            'id',
+            false
+        );
+        return !empty($files);
+    }
+
+    /**
+     * Erasing an interactive video activity removes its learners' rows.
+     *
+     * The control for the two refusal tests below, which would both pass against a method that had
+     * stopped deleting anything at all.
+     *
+     * @return void
+     */
+    public function test_erasing_the_activitys_own_context_deletes_its_data(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $learner = $this->getDataGenerator()->create_user();
+        $this->seed_learner($video, (int) $learner->id);
+
+        provider::delete_data_for_all_users_in_context(\context_module::instance($video->cmid));
+
+        $this->assertFalse($DB->record_exists('interactivevideo_completion', ['cmid' => $video->id]));
+        $this->assertFalse($DB->record_exists('interactivevideo_log', ['cmid' => $video->id]));
+    }
+
+    /**
+     * A module context of another activity type does not erase an interactive video.
+     *
+     * The join went {course_modules} cm ON cm.instance = iv.id with no restriction on the module
+     * type, so any activity whose instance id happened to equal an interactivevideo id resolved to
+     * that video and deleted every learner's progress and answers in it. The collision is forced
+     * here; in production it is what two independent id sequences do.
+     *
+     * @return void
+     */
+    public function test_another_modules_context_does_not_delete_our_data(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+
+        $course = $this->getDataGenerator()->create_course();
+        $video = $this->create_video($course);
+        $learner = $this->getDataGenerator()->create_user();
+        $this->seed_learner($video, (int) $learner->id);
+
+        // A page in the same course, made to carry the interactive video's instance id.
+        $page = $this->getDataGenerator()->create_module('page', ['course' => $course->id]);
+        $DB->set_field('course_modules', 'instance', $video->id, ['id' => $page->cmid]);
+        rebuild_course_cache($course->id, true);
+
+        provider::delete_data_for_all_users_in_context(\context_module::instance($page->cmid));
+
+        $this->assertTrue(
+            $DB->record_exists('interactivevideo_completion', ['cmid' => $video->id]),
+            'erasing a page deleted an interactive video\'s completion records'
+        );
+        $this->assertTrue($DB->record_exists('interactivevideo_log', ['cmid' => $video->id]));
+    }
+
+    /**
+     * A context that is not a module context erases nothing.
+     *
+     * tool_dataprivacy drives this method with course contexts, with a user context and with every
+     * child of one, so the level has to be checked rather than assumed. The course context's
+     * instanceid is pointed at the activity's course module here, which is the collision the missing
+     * check turned into a deletion.
+     *
+     * @return void
+     */
+    public function test_a_course_context_deletes_nothing(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+
+        $course = $this->getDataGenerator()->create_course();
+        $video = $this->create_video($course);
+        $learner = $this->getDataGenerator()->create_user();
+        $this->seed_learner($video, (int) $learner->id);
+
+        $coursecontext = \context_course::instance($course->id);
+        $DB->set_field('context', 'instanceid', $video->cmid, ['id' => $coursecontext->id]);
+        \context_helper::reset_caches();
+
+        provider::delete_data_for_all_users_in_context(\context::instance_by_id($coursecontext->id));
+
+        $this->assertTrue(
+            $DB->record_exists('interactivevideo_completion', ['cmid' => $video->id]),
+            'a course context erased an activity\'s completion records'
+        );
+        $this->assertTrue($DB->record_exists('interactivevideo_log', ['cmid' => $video->id]));
+    }
+
+    /**
+     * Erasing an activity takes the learners' uploaded files with the rows.
+     *
+     * The files are keyed by the log row id, and nothing in the plugin ever enumerates an orphaned
+     * itemid, so a row deleted without them leaves them on disk for good — still fetchable through
+     * pluginfile.php by anyone who can enter the activity and reconstruct the URL.
+     *
+     * @return void
+     */
+    public function test_erasing_an_activity_deletes_the_submitted_files(): void {
+        $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $contextid = (int) \context_module::instance($video->cmid)->id;
+        $learner = $this->getDataGenerator()->create_user();
+        $logid = $this->seed_learner($video, (int) $learner->id);
+        $this->store_submission_file($contextid, $logid, 'cv.pdf');
+
+        // A second activity, whose files must not be touched by the first one's erasure.
+        $other = $this->create_video();
+        $othercontextid = (int) \context_module::instance($other->cmid)->id;
+        $otherlogid = $this->seed_learner($other, (int) $learner->id);
+        $this->store_submission_file($othercontextid, $otherlogid, 'cv.pdf');
+
+        $this->assertTrue($this->has_submission_files($contextid, $logid));
+
+        provider::delete_data_for_all_users_in_context(\context_module::instance($video->cmid));
+
+        $this->assertFalse(
+            $this->has_submission_files($contextid, $logid),
+            'the log rows were erased and the learner\'s uploads were left on disk'
+        );
+        $this->assertTrue(
+            $this->has_submission_files($othercontextid, $otherlogid),
+            'the erasure reached another activity\'s files'
+        );
+    }
+
+    /**
+     * Erasing one learner takes their files and nobody else's.
+     *
+     * The user-scoped paths share delete_user_data_for_instance(), which had the same omission. The
+     * second learner is the control: their file has a different log id in the same area of the same
+     * context, so a deletion that swept the area rather than the itemid would take it too.
+     *
+     * @return void
+     */
+    public function test_erasing_one_learner_deletes_only_their_files(): void {
+        $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $contextid = (int) \context_module::instance($video->cmid)->id;
+        $erased = $this->getDataGenerator()->create_user();
+        $kept = $this->getDataGenerator()->create_user();
+        $erasedlog = $this->seed_learner($video, (int) $erased->id);
+        $keptlog = $this->seed_learner($video, (int) $kept->id);
+        $this->store_submission_file($contextid, $erasedlog, 'erased.pdf');
+        $this->store_submission_file($contextid, $keptlog, 'kept.pdf');
+
+        \interactivevideo_util::delete_user_data_for_instance($video->id, $erased->id);
+
+        $this->assertFalse(
+            $this->has_submission_files($contextid, $erasedlog),
+            'the erased learner\'s uploads were left on disk'
+        );
+        $this->assertTrue(
+            $this->has_submission_files($contextid, $keptlog),
+            'another learner\'s uploads were deleted'
+        );
+    }
+
+    /**
+     * The approved-userlist path erases the named learner's files too.
+     *
+     * It reaches the same helper, but through the context rather than the instance id, so this is
+     * what proves the two agree.
+     *
+     * @return void
+     */
+    public function test_the_userlist_path_deletes_the_submitted_files(): void {
+        $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $context = \context_module::instance($video->cmid);
+        $erased = $this->getDataGenerator()->create_user();
+        $kept = $this->getDataGenerator()->create_user();
+        $erasedlog = $this->seed_learner($video, (int) $erased->id);
+        $keptlog = $this->seed_learner($video, (int) $kept->id);
+        $this->store_submission_file((int) $context->id, $erasedlog, 'erased.pdf');
+        $this->store_submission_file((int) $context->id, $keptlog, 'kept.pdf');
+
+        provider::delete_data_for_users(new approved_userlist($context, 'mod_interactivevideo', [$erased->id]));
+
+        $this->assertFalse($this->has_submission_files((int) $context->id, $erasedlog));
+        $this->assertTrue($this->has_submission_files((int) $context->id, $keptlog));
+    }
+}
