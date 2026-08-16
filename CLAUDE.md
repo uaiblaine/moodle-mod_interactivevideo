@@ -619,15 +619,23 @@ commits. What P2 closed on `perf/fragment-and-external-functions`, and the traps
   (`restore_step::apply_date_offset`); the type comes from `$this->plan->get_type()` /
   `$this->get_info()->type` in memory rather than a `backup_controllers` query per activity; and the
   two step-level statics became instance properties, which is the scope they always wanted.
-  **One guard the audit did not name**: an activity deselected in the backup form still has its plan
-  built — `backup_activity_task` overrides `execute()` to skip on the `included` setting — so it could
-  claim the slot and drop the settings from a backup that does contain other interactive videos. That
-  one needs a single operation, not two.
+  **One guard the audit did not name**: an activity deselected in the backup form still defines its
+  steps, claims the slot, and is then skipped whole by `backup_activity_task::execute()` — so a course
+  with two interactive videos loses its settings while the second is backed up perfectly, and the
+  backup ends `FINISHED_OK`. That failure needs one operation, not two.
+  **A task's steps are defined at execute time, not when the controller is constructed**, and that is
+  worth knowing before reasoning about any of this: `load_plan()` only builds the *plan*, and
+  `backup_plan_builder` does nothing but `add_task()`; each task's own `build()` — and therefore
+  `define_my_steps()` — runs inside `base_plan::execute()`, by which point the user has chosen. Read
+  the wrong way round it looks as though settings there are always at their defaults, which led to
+  this guard being written, removed as dead code, and restored.
 - **This branch ships the repository's first backup coverage.** Three tests, each running two
   operations in one process, because that is the only way any of it is reachable. `MODE_IMPORT` so the
   package stays a directory (`get_plan()->get_basepath()` is only walkable before the archive step),
   and `$CFG->keeptempdirectoriesonbackup = true` before a second restore reads the same directory.
-  All four statics were mutation-tested and each is killed by exactly one test.
+  **PHPUnit cannot reset a function static either**, so these statics leak between test *methods* as
+  well as between the two controllers inside one — when repeating the mutation testing, run one method
+  at a time or the kills attribute to the wrong test.
 
 ### Open findings, not yet fixed
 
