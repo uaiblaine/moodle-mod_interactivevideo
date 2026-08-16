@@ -147,6 +147,28 @@ class interactivevideo_util {
     ];
 
     /**
+     * The file areas keyed by an interactivevideo_log id.
+     *
+     * @var array
+     *
+     * These hold what the learner submitted — uploads and editor images that content types such as
+     * local_ivform write against the log row's id — so every path that deletes a log row owes them a
+     * delete_area_files too, and once the row is gone nothing in the plugin enumerates that itemid
+     * again. The list was spelled out at each site and missed at two of them: the privacy provider,
+     * where an approved erasure left the learner's documents on disk, and save_progress(), which is
+     * worse per hour because a learner reaches it every time they un-mark an interaction.
+     *
+     * Deleting the whole activity is the one deletion that owes nothing here: core's context::delete()
+     * calls delete_content(), which removes every file in the module context.
+     */
+    public const LOG_FILE_AREAS = [
+        'attachments',
+        'text1',
+        'text2',
+        'text3',
+    ];
+
+    /**
      * Get all interactions in one interactive video module.
      *
      * @param int $interactivevideo
@@ -1243,10 +1265,19 @@ class interactivevideo_util {
             // Add/delete details to interactivevideo_log table.
             if ($completion->hasDetails) { // We don't want to query the database if there is no details.
                 if (!$markdone) {
-                    $DB->delete_records_select('interactivevideo_log', "annotationid = :annotationid AND userid = :userid", [
+                    /* Un-marking an interaction drops the learner's log row for it, and the files that
+                       row owns go with it. This is the one deletion site a learner reaches on their
+                       own, several times a session, so an omission here accumulates orphans far
+                       faster than the privacy paths do — and once the row is gone nothing enumerates
+                       the itemid again. */
+                    $params = [
                         'annotationid' => $completion->id,
                         'userid' => $userid,
-                    ]);
+                    ];
+                    $select = "annotationid = :annotationid AND userid = :userid";
+                    $logids = $DB->get_fieldset_select('interactivevideo_log', 'id', $select, $params);
+                    self::delete_log_files($interactivevideo, $logids);
+                    $DB->delete_records_select('interactivevideo_log', $select, $params);
                 } else {
                     // Check if the log already exists.
                     $existing = $DB->get_record('interactivevideo_log', [
@@ -2285,12 +2316,7 @@ class interactivevideo_util {
             $logs = $DB->get_records('interactivevideo_log', ['completionid' => $recordid], 'id', 'id, userid');
             // Delete associated files.
             if ($logs) {
-                $fs = get_file_storage();
-                foreach ($logs as $log) {
-                    foreach (['attachments', 'text1', 'text2', 'text3'] as $area) {
-                        $fs->delete_area_files($contextid, 'mod_interactivevideo', $area, $log->id);
-                    }
-                }
+                self::delete_log_files_in_context($contextid, array_keys($logs));
                 $DB->delete_records('interactivevideo_log', ['completionid' => $recordid]);
             }
             return array_values(array_unique(array_column($logs, 'userid')));
@@ -2315,6 +2341,10 @@ class interactivevideo_util {
      * activity unreachable — so the guarantee is "nothing in flight survives the erasure", not
      * "no data can appear after it".
      *
+     * The learner's uploaded files go with the rows. They are keyed by the log id, so the ids have to
+     * be read before the delete; nothing else in the plugin ever enumerates an orphaned itemid, so a
+     * row deleted without them leaves the files on disk for good.
+     *
      * @param int $interactivevideo The interactive video instance id (completion.cmid).
      * @param int $userid The user whose data is being erased.
      * @return void
@@ -2330,9 +2360,62 @@ class interactivevideo_util {
             $DB->delete_records('interactivevideo_completion', ['cmid' => $interactivevideo, 'userid' => $userid]);
             // After the delete, so a concurrent read cannot re-cache a row that is about to go.
             self::invalidate_userprogress_cache($interactivevideo, $userid);
+            $logids = $DB->get_fieldset_select(
+                'interactivevideo_log',
+                'id',
+                'cmid = :cmid AND userid = :userid',
+                ['cmid' => $interactivevideo, 'userid' => $userid]
+            );
+            // Files before rows: rows without files can be retried from, files without rows cannot.
+            self::delete_log_files($interactivevideo, $logids);
             $DB->delete_records('interactivevideo_log', ['cmid' => $interactivevideo, 'userid' => $userid]);
         } finally {
             $lock->release();
+        }
+    }
+
+    /**
+     * Delete the learner-submitted files owned by a set of interactivevideo_log rows.
+     *
+     * The context is derived from the instance rather than accepted, so a caller cannot aim the
+     * deletion at another activity's files, and resolved tolerantly: the course module is already
+     * gone by the time core deletes an activity's data, and a missing one means there is no module
+     * context left to hold files either.
+     *
+     * @param int $interactivevideo The interactive video instance id the log rows belong to.
+     * @param array $logids The interactivevideo_log ids whose files are to be removed.
+     * @return void
+     */
+    public static function delete_log_files($interactivevideo, array $logids) {
+        if (empty($logids)) {
+            return;
+        }
+        $cm = get_coursemodule_from_instance('interactivevideo', $interactivevideo, 0, false, IGNORE_MISSING);
+        if (!$cm) {
+            return;
+        }
+        self::delete_log_files_in_context(\context_module::instance($cm->id)->id, $logids);
+    }
+
+    /**
+     * Delete the learner-submitted files owned by a set of log rows, in a context already resolved.
+     *
+     * The sibling of delete_log_files() for the callers that hold the module context already and
+     * would otherwise resolve it a second time.
+     *
+     * @param int $contextid The module context id the files live in.
+     * @param array $logids The interactivevideo_log ids whose files are to be removed.
+     * @return void
+     */
+    public static function delete_log_files_in_context($contextid, array $logids) {
+        if (empty($logids)) {
+            return;
+        }
+        $fs = get_file_storage();
+        foreach ($logids as $logid) {
+            foreach (self::LOG_FILE_AREAS as $area) {
+                $fs->delete_area_files($contextid, 'mod_interactivevideo', $area, $logid);
+            }
         }
     }
 
@@ -2736,14 +2819,8 @@ class interactivevideo_util {
 
             // Delete associated logs.
             $logs = $DB->get_records('interactivevideo_log', ['userid' => $userid, 'annotationid' => $itemid]);
-            $fs = get_file_storage();
             if ($logs) {
-                foreach ($logs as $log) {
-                    $fs->delete_area_files($contextid, 'mod_interactivevideo', 'attachments', $log->id);
-                    $fs->delete_area_files($contextid, 'mod_interactivevideo', 'text1', $log->id);
-                    $fs->delete_area_files($contextid, 'mod_interactivevideo', 'text2', $log->id);
-                    $fs->delete_area_files($contextid, 'mod_interactivevideo', 'text3', $log->id);
-                }
+                self::delete_log_files_in_context($contextid, array_keys($logs));
                 $DB->delete_records('interactivevideo_log', ['userid' => $userid, 'annotationid' => $itemid]);
             }
             return json_encode(['id' => $id, 'itemid' => $itemid]);

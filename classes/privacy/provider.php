@@ -180,15 +180,29 @@ class provider implements
 
         [$insql, $inparams] = $DB->get_in_or_equal($contexts, SQL_PARAMS_NAMED);
 
+        /* The same two restrictions the deletion path needs, for the same reason: cm.instance and
+           iv.id are ids from different sequences, so joining them on equality alone matches whichever
+           interactive video happens to carry another module's instance number. Not exploitable here —
+           the contexts can only have come from this provider's own get_contexts_for_userid(), which
+           has always filtered properly — so this is the export agreeing with the deletion rather than
+           a leak being closed. It matters that they agree: a subject access request that exported one
+           set of rows while an erasure removed another would be worse than either alone. */
+        $restrict = "JOIN {modules} m ON m.id = cm.module AND m.name = :modname";
+
         // Export completion data.
         $sql = "SELECT c.id AS contextid, ivc.*
                 FROM {context} c
-                JOIN {course_modules} cm ON cm.id = c.instanceid
+                JOIN {course_modules} cm ON cm.id = c.instanceid AND c.contextlevel = :contextlevel
+                $restrict
                 JOIN {interactivevideo} iv ON iv.id = cm.instance
                 JOIN {interactivevideo_completion} ivc ON ivc.cmid = iv.id
                 WHERE ivc.userid = :userid AND
                     c.id $insql";
-        $params = array_merge($inparams, ['userid' => $userid]);
+        $params = array_merge($inparams, [
+            'userid' => $userid,
+            'modname' => 'interactivevideo',
+            'contextlevel' => CONTEXT_MODULE,
+        ]);
 
         $alldata = [];
         $completiondata = $DB->get_recordset_sql($sql, $params);
@@ -221,12 +235,17 @@ class provider implements
         // Export log data.
         $sql = "SELECT c.id AS contextid, ivl.*
                 FROM {context} c
-                JOIN {course_modules} cm ON cm.id = c.instanceid
+                JOIN {course_modules} cm ON cm.id = c.instanceid AND c.contextlevel = :contextlevel
+                $restrict
                 JOIN {interactivevideo} iv ON iv.id = cm.instance
                 JOIN {interactivevideo_log} ivl ON ivl.cmid = iv.id
                 WHERE ivl.userid = :userid AND
                     c.id $insql";
-        $params = array_merge($inparams, ['userid' => $userid]);
+        $params = array_merge($inparams, [
+            'userid' => $userid,
+            'modname' => 'interactivevideo',
+            'contextlevel' => CONTEXT_MODULE,
+        ]);
 
         $alldata = [];
         $logdata = $DB->get_recordset_sql($sql, $params);
@@ -274,17 +293,35 @@ class provider implements
         global $CFG, $DB;
         require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
 
-        $params = [
-            'contextid' => $context->id,
-        ];
+        /* Core hands this method every context it is asked to erase, for every registered component
+           and with no filtering by level: tool_dataprivacy's expired-contexts purge drives it with
+           course contexts, with a user context, and with every child of one. The two statements below
+           used to join {course_modules} on nothing but raw id equality, so a user context whose
+           instanceid happened to match a course module id resolved to whichever activity carried that
+           number, and then to whichever interactive video shared that module's instance value — and
+           deleted every learner's progress and answers in it. Ids from different sequences collide as
+           a matter of course, so that was the ordinary case rather than an exotic one.
 
-        $sql = "SELECT ivc.id, ivc.cmid, ivc.userid
-                FROM {interactivevideo_completion} ivc
-                JOIN {interactivevideo} iv ON iv.id = ivc.cmid
-                JOIN {course_modules} cm ON cm.instance = iv.id
-                JOIN {context} c ON c.instanceid = cm.id
-                WHERE c.id = :contextid";
-        $completions = $DB->get_records_sql($sql, $params);
+           The guard and the helper below are the same two restrictions get_users_in_context() and
+           get_contexts_for_userid() have always applied: the context must be a module context, and
+           the module must be an interactive video. */
+        if (!is_a($context, \context_module::class)) {
+            return;
+        }
+
+        $instanceids = self::instance_ids_in_contexts([$context->id]);
+        if (empty($instanceids)) {
+            return;
+        }
+        [$insql, $inparams] = $DB->get_in_or_equal($instanceids, SQL_PARAMS_NAMED);
+
+        $completions = $DB->get_records_select(
+            'interactivevideo_completion',
+            "cmid $insql",
+            $inparams,
+            '',
+            'id, cmid, userid'
+        );
         /* Erasing a whole activity stays a bulk delete, unlike the two user-scoped methods below.
            Taking one lock per learner would mean a lock per row on a cohort-sized activity, and it
            would buy less than it does there: this runs when the activity itself is being torn down,
@@ -299,14 +336,14 @@ class provider implements
             }
         }
 
-        $sql = "SELECT ivl.id
-                FROM {interactivevideo_log} ivl
-                JOIN {interactivevideo} iv ON iv.id = ivl.cmid
-                JOIN {course_modules} cm ON cm.instance = iv.id
-                JOIN {context} c ON c.instanceid = cm.id
-                WHERE c.id = :contextid";
-        $logids = $DB->get_fieldset_sql($sql, $params);
+        $logids = $DB->get_fieldset_select('interactivevideo_log', 'id', "cmid $insql", $inparams);
         if (!empty($logids)) {
+            /* Files first, rows second. The learner's uploads are keyed by the log id, and nothing in
+               the plugin ever enumerates an orphaned itemid, so a failure between the two steps has to
+               leave the recoverable half: rows without their files can be retried from, files without
+               their rows are lost for good. The context is the one already proved to own these
+               instances, so it needs no second lookup. */
+            \interactivevideo_util::delete_log_files_in_context($context->id, $logids);
             $DB->delete_records_list('interactivevideo_log', 'id', $logids);
         }
     }
