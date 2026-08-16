@@ -36,27 +36,42 @@ class backup_interactivevideo_activity_task extends backup_activity_task {
      * Defines a backup step to store the instance data in the interactivevideo.xml file
      */
     protected function define_my_steps() {
-        global $DB;
+        // Every activity gets its own structure step, before any of the guards below.
         $this->add_step(new backup_interactivevideo_activity_structure_step('interactivevideo_structure', 'interactivevideo.xml'));
 
-        static $type = null;
-        static $processed = false;
-        if ($processed) {
+        // The course settings belong to the course, not to an activity, so only a course backup
+        // carries them. Read from the plan rather than re-queried from backup_controllers: it is the
+        // same value, in memory, and the query ran once per activity in the course.
+        if ($this->plan->get_type() !== backup::TYPE_1COURSE) {
             return;
         }
 
-        if ($type === null) {
-            $backupid = $this->get_backupid();
-            $type = $DB->get_field('backup_controllers', 'type', ['backupid' => $backupid]);
+        /* An activity deselected in the backup form still has its plan built — backup_activity_task
+           overrides execute() to skip the whole task on the 'included' setting — so without this it
+           could claim the slot below and the course settings would be dropped from a backup that does
+           contain other interactive videos. That failure needs only one operation, not two. */
+        if (!$this->get_setting_value('included')) {
+            return;
         }
-        if ($type === 'course') {
-            // If this is a course backup, we need to add the course settings step.
-            $this->add_step(new backup_interactivevideo_course_settings(
-                'interactivevideosettings_structure',
-                'interactivevideo_settings.xml'
-            ));
-            $processed = true;
+
+        /* The settings step hangs off a per-activity task, so a course with two interactive videos
+           would otherwise write interactivevideo_settings.xml twice; the flag is what stops that, and
+           it is wanted. What was wrong is that a plain function static outlives the controller: cron
+           runs many adhoc backup tasks in one unforked PHP process, so the first course carried its
+           settings and every course after it in that process silently did not. Keyed by the backup,
+           which is core's own idiom for the same problem (restore_step::apply_date_offset). */
+        static $emitted = [];
+
+        $backupid = $this->get_backupid();
+        if (!empty($emitted[$backupid])) {
+            return;
         }
+
+        $this->add_step(new backup_interactivevideo_course_settings(
+            'interactivevideosettings_structure',
+            'interactivevideo_settings.xml'
+        ));
+        $emitted[$backupid] = true;
     }
 
     /**
