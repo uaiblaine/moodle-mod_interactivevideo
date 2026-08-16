@@ -158,6 +158,11 @@ class mobile {
      * the key it also carried would sit unspent in the access log for the rest of its minute,
      * replayable by anyone able to read that log.
      *
+     * What it spends is the session user's key, not the row named by $key -- the app's web view
+     * carries its own session alongside its own key, so those are the same row, and keying on the
+     * session means this can never be pointed at somebody else's. Core is looser here: autologin.php
+     * deletes by a userid taken straight from the request, before validating anything.
+     *
      * @param string $key The key from the request; an empty string when none was sent.
      * @return void
      */
