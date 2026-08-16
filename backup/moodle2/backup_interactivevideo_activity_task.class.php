@@ -46,10 +46,16 @@ class backup_interactivevideo_activity_task extends backup_activity_task {
             return;
         }
 
-        /* An activity deselected in the backup form still has its plan built — backup_activity_task
-           overrides execute() to skip the whole task on the 'included' setting — so without this it
-           could claim the slot below and the course settings would be dropped from a backup that does
-           contain other interactive videos. That failure needs only one operation, not two. */
+        /* An activity deselected in the backup form still has its plan built — base_plan::execute()
+           calls build() then execute() on every task it holds, and backup_activity_task::execute()
+           is what skips a deselected one — so without this it would claim the slot below and the
+           course settings would be dropped from a backup that does contain other interactive videos.
+           That failure needs one operation, not two.
+
+           The setting is readable here because a task's steps are defined at execute time, not when
+           the controller is constructed: load_plan() only builds the plan, which adds the tasks
+           (backup_plan_builder does nothing but add_task), and each task builds itself inside
+           base_plan::execute(), by which point the user has chosen. */
         if (!$this->get_setting_value('included')) {
             return;
         }

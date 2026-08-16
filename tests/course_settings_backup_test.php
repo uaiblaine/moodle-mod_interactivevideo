@@ -117,6 +117,20 @@ final class course_settings_backup_test extends \advanced_testcase {
             'timemodified' => time(),
         ]);
 
+        /* Two per-type defaults as well as the settings row. The step guards the two with separate
+           state, so a fixture carrying only the settings row leaves the defaults half of the restore
+           unreached -- and that is the half a course author notices, since it is what makes a copied
+           course open its interaction forms with the wrong values. */
+        foreach (['richtext', 'chapter'] as $type) {
+            $DB->insert_record('interactivevideo_defaults', (object) [
+                'courseid' => $course->id,
+                'type' => $type,
+                'xp' => $percentage,
+                'timecreated' => time(),
+                'timemodified' => time(),
+            ]);
+        }
+
         $course->cmid = (int) $cmid;
         $course->instanceid = (int) $instance->id;
         return $course;
@@ -213,6 +227,58 @@ final class course_settings_backup_test extends \advanced_testcase {
     }
 
     /**
+     * A deselected activity does not take the settings slot with it.
+     *
+     * The one failure here that needs a single operation rather than two. A task builds its steps at
+     * execute time — base_plan::execute() calls build() then execute() on each — so a deselected
+     * activity still defines its steps, claims the slot, and is then skipped whole by
+     * backup_activity_task::execute(). Without the guard the settings file is written nowhere while
+     * the second interactive video is backed up perfectly, and the backup ends FINISHED_OK.
+     *
+     * @return void
+     */
+    public function test_a_deselected_activity_does_not_take_the_settings_slot(): void {
+        global $DB, $USER;
+
+        $course = $this->create_course_with_settings(55);
+
+        // A second interactive video in the same course, which must end up carrying the settings.
+        $second = $this->create_course_with_settings(55);
+        $DB->set_field('course_modules', 'course', $course->id, ['id' => $second->cmid]);
+        $DB->set_field('interactivevideo', 'course', $course->id, ['id' => $second->instanceid]);
+        course_add_cm_to_section($course->id, $second->cmid, 0, null, 'interactivevideo');
+        rebuild_course_cache($course->id, true);
+
+        $bc = new \backup_controller(
+            \backup::TYPE_1COURSE,
+            $course->id,
+            \backup::FORMAT_MOODLE,
+            \backup::INTERACTIVE_NO,
+            \backup::MODE_IMPORT,
+            $USER->id
+        );
+        $basepath = $bc->get_plan()->get_basepath();
+
+        // Deselect the first activity, the one that would otherwise claim the slot.
+        $setting = $bc->get_plan()->get_setting('interactivevideo_' . $course->cmid . '_included');
+        $setting->set_status(\base_setting::NOT_LOCKED);
+        $setting->set_value(false);
+        $this->assertFalse((bool) $bc->get_plan()->get_setting('interactivevideo_' . $course->cmid . '_included')->get_value());
+
+        $bc->execute_plan();
+        $bc->destroy();
+
+        $this->assertFalse(
+            $this->has_settings_file($basepath, $course->cmid),
+            'the deselected activity wrote a settings file that will never be executed'
+        );
+        $this->assertTrue(
+            $this->has_settings_file($basepath, $second->cmid),
+            'the deselected activity took the settings slot and the course backup carries none'
+        );
+    }
+
+    /**
      * The second course restored in the same process still gets its settings row.
      *
      * keeptempdirectoriesonbackup, because the first restore deletes the extracted directory on its
@@ -254,6 +320,19 @@ final class course_settings_backup_test extends \advanced_testcase {
             63,
             $DB->get_field('interactivevideo_settings', 'completionpercentage', ['courseid' => $secondtarget->id]),
             'the second course restored in this process silently lost its interaction settings'
+        );
+
+        /* The per-type defaults are guarded by their own state inside the step, so they need their own
+           assertion: the settings row can arrive while every default is suppressed. */
+        $this->assertCount(
+            2,
+            $DB->get_records('interactivevideo_defaults', ['courseid' => $firsttarget->id]),
+            'the first restore did not create the per-type defaults'
+        );
+        $this->assertCount(
+            2,
+            $DB->get_records('interactivevideo_defaults', ['courseid' => $secondtarget->id]),
+            'the second course restored in this process silently lost its per-type defaults'
         );
     }
 }
