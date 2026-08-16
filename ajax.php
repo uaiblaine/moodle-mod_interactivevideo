@@ -211,7 +211,14 @@ switch ($action) {
         // Read the type before the row goes: it is what makes the log entry legible afterwards.
         $deletedtype = (string) $DB->get_field('interactivevideo_items', 'type', ['id' => $id]);
         $DB->delete_records('interactivevideo_items', ['id' => $id]);
-        $logs = $DB->get_records('interactivevideo_log', ['annotationid' => $id]);
+        /* From the primary: an empty answer skips the log file and row deletes below, leaving rows
+           that reference an interaction that no longer exists, plus their files. */
+        $logs = interactivevideo_util::read_from_primary(
+            function () use ($DB, $id) {
+                return $DB->get_records('interactivevideo_log', ['annotationid' => $id]);
+            },
+            'interactivevideo_log'
+        );
         $fs = get_file_storage();
         // Delete files.
         $fs->delete_area_files($itemcontextid, 'mod_interactivevideo', 'content', $id);
@@ -400,11 +407,19 @@ switch ($action) {
         [$firstrec, $cm, $modulecontext] = interactivevideo_util::resolve_completion_context(reset($ids));
         require_login($cm->course, false, $cm);
         require_capability('mod/interactivevideo:editreport', $modulecontext);
-        $owned = $DB->get_fieldset_select(
-            'interactivevideo_completion',
-            'id',
-            'cmid = :cmid',
-            ['cmid' => $firstrec->cmid]
+        /* From the primary: this filter decides which requested ids survive into the delete, and a
+           row a lagging replica has not seen is silently dropped from a bulk delete that reports
+           success. */
+        $owned = interactivevideo_util::read_from_primary(
+            function () use ($DB, $firstrec) {
+                return $DB->get_fieldset_select(
+                    'interactivevideo_completion',
+                    'id',
+                    'cmid = :cmid',
+                    ['cmid' => $firstrec->cmid]
+                );
+            },
+            'interactivevideo_completion'
         );
         $ids = array_values(array_intersect($ids, array_map('intval', $owned)));
         // Owners read before the delete, so the log can name whose data each record held.
@@ -463,7 +478,14 @@ switch ($action) {
             echo json_encode([]);
             break;
         }
-        $rows = $DB->get_records_list('interactivevideo_items', 'id', array_unique($requestedids));
+        /* From the primary: these rows become the insert payload of the import and drive the
+           cross-context file copy, and an author often imports something edited moments ago. */
+        $rows = interactivevideo_util::read_from_primary(
+            function () use ($DB, $requestedids) {
+                return $DB->get_records_list('interactivevideo_items', 'id', array_unique($requestedids));
+            },
+            'interactivevideo_items'
+        );
         if (empty($rows)) {
             echo json_encode([]);
             break;
@@ -595,6 +617,9 @@ switch ($action) {
             $course = new stdClass();
             $course->id = $cm->course;
             $completion = new completion_info($course);
+            /* The plugin's reads defend themselves inside get_state; this pin is for core's read of
+               the stored state it compares against, same as the save path. */
+            interactivevideo_util::pin_tables_to_primary('interactivevideo_completion', 'course_modules_completion');
             $completion->update_state($cm, COMPLETION_UNKNOWN, $userid);
             $overallcomplete = $completion->internal_get_state($cm, $userid, null);
         }
