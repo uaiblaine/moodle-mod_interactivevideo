@@ -2064,17 +2064,21 @@ final class save_progress_test extends \advanced_testcase {
      * do nothing about the freshness of the row they read, so with replicas a request holds the lock
      * correctly and still decides from a copy that predates the previous holder's commit.
      *
-     * Six reads qualify, on two grounds. Four choose between updating a row and creating a second
-     * one. The other two are published: get_cached_items fills a shared cache that has no TTL at
-     * all, and get_completion_inputs supplies the numbers a stored percentage is computed from, so a
-     * moment's staleness in either outlives itself.
+     * Fourteen reads in locallib.php qualify, on three grounds. Some choose between updating a row
+     * and creating a second one. Some are published: get_cached_items fills a shared cache that has
+     * no TTL at all, get_completion_inputs supplies the numbers a stored percentage is computed
+     * from, and the two teacher-side read-modify-writes rewrite the row from the copy they read and
+     * then cache it. The rest gate deletions: a stale-empty list of log ids silently skips removing
+     * rows and files that look unconditionally removed, which on the erasure paths is personal data
+     * surviving an approved deletion.
      *
      * Counted rather than described, because the behaviour needs a replica to be visible and this
      * suite has one connection. An exact count is the point: it goes red when one is unwrapped, and
-     * equally when a seventh is added, which is the moment to decide whether that one belongs here.
+     * equally when a fifteenth is added, which is the moment to decide whether it belongs here.
      *
-     * A seventh routed read does exist, in another file: custom_completion::get_state() wraps its
-     * whole derivation, and tests/completion/custom_completion_test.php guards that one.
+     * Routed reads outside this file are guarded separately: custom_completion::get_state() by
+     * tests/completion/custom_completion_test.php, ajax.php and the privacy provider by the sibling
+     * test below.
      *
      * @return void
      */
@@ -2083,12 +2087,12 @@ final class save_progress_test extends \advanced_testcase {
         $this->assertNotEmpty($source);
 
         $this->assertSame(
-            6,
+            14,
             substr_count($source, 'self::read_from_primary('),
             'a read that decides a write is no longer routed to the primary, or a new one was added'
         );
 
-        // And they are the intended ones, not six of something else.
+        // And they are the intended ones, not fourteen of something else.
         foreach (
             [
                 'get_or_create_completion',
@@ -2096,6 +2100,11 @@ final class save_progress_test extends \advanced_testcase {
                 'save_log',
                 'get_cached_items',
                 'get_completion_inputs',
+                'copy_item',
+                'delete_completion_row',
+                'delete_user_data_for_instance',
+                'delete_completion_data',
+                'override_completion_xp',
             ] as $function
         ) {
             $start = strpos($source, "function {$function}(");
@@ -2107,5 +2116,34 @@ final class save_progress_test extends \advanced_testcase {
                 "the deciding read in {$function}() is no longer routed to the primary"
             );
         }
+    }
+
+    /**
+     * The deciding reads outside locallib.php are routed too.
+     *
+     * Same rule, other files: in ajax.php the delete_item log lookup, the bulk-delete ownership
+     * filter and the import source rows; in the privacy provider the two lists that an approved
+     * erasure deletes by. Each is a read whose stale-empty answer makes a write silently not happen
+     * — on the provider that is personal data surviving the erasure. Structural for the same reason
+     * as the count above: the behaviour needs a replica this suite does not have.
+     *
+     * @return void
+     */
+    public function test_deciding_reads_outside_locallib_are_routed_to_the_primary(): void {
+        $ajax = file_get_contents(__DIR__ . '/../ajax.php');
+        $this->assertNotEmpty($ajax);
+        $this->assertSame(
+            3,
+            substr_count($ajax, 'interactivevideo_util::read_from_primary('),
+            'a deciding read in ajax.php is no longer routed to the primary, or a new one was added'
+        );
+
+        $provider = file_get_contents(__DIR__ . '/../classes/privacy/provider.php');
+        $this->assertNotEmpty($provider);
+        $this->assertSame(
+            2,
+            substr_count($provider, '\interactivevideo_util::read_from_primary('),
+            'a deciding read in the privacy provider is no longer routed to the primary, or a new one was added'
+        );
     }
 }
