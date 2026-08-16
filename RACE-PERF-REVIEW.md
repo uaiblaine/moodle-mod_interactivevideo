@@ -340,8 +340,11 @@ cada teste novo com controle e mutation-testado.
 | P2-3 notas de implantação em cluster | feito | abaixo |
 | P2-4 feedback pass/fail pré-formatado no fragment | feito | `1c374b6` |
 | P2-4 fusão `save_progress`+`save_log` | **recusado**, ver abaixo | — |
-| **P2-1 external functions + `readonlysession` + batching** | **pendente, prioridade caiu** | — |
+| P2-1 render da interação fora do lock de sessão (o `core_get_fragment`) | feito | `e5366ed` |
+| P2-1 `READ_ONLY_SESSION` no `ajax.php` (a metade de sessão da migração) | feito | `28fd928` |
+| P2-1 migração do resto do `ajax.php` para external functions | **recusado**, ver abaixo | — |
 | P2-2 reconciler como task agendada (sem promover rascunho) | feito | `2fa2e16` |
+| 2.11 `get_cm_completion` no fechamento do modal | **recusado**, ver abaixo | — |
 
 Fora do plano, decididos durante a execução e registrados nos commits: a erasure de atividade inteira
 e o reset de curso continuam em massa (um lock por aluno numa coorte é um lock por linha, e não fecha
@@ -403,6 +406,68 @@ nos ramos forçados chegam em ordem inversa. Fundi-los mudaria **quando** o rasc
 incompleta ao abrir o modal, então o reload já é condicionado à transição incompleto→completo. O que
 sobra de desperdício é o POST `get_cm_completion` incondicional no fechamento. Prioridade baixa, e
 estreitar o reload errado esconde do aluno o conteúdo que ele acabou de desbloquear.
+
+### O que o P2-1 vale hoje, medido (2026-08-15)
+
+O plano prometia três coisas à migração do hot path para external functions. Duas delas foram
+entregues por outros itens antes de a migração acontecer, e a terceira ficou mais cara do que parecia.
+Cada afirmação abaixo foi medida contra o código, não estimada.
+
+**Batching: já não há burst para fundir.** O `view.php` embute `#ivinititems`, `#ivinitprogress` e
+`#ivinitcontenttypes` (P1-2), e o `viewannotation.js` os prefere — o fallback para o `ajax.php` só roda
+quando um bloco falta ou não parseia. O estado estacionário de um page view, num provedor sem oEmbed e
+com a janela do vídeo já resolvida, é **uma requisição dinâmica**. O único par sequencial que sobrou é
+`get_logs_by_userids` seguido do render, na abertura de uma interação (`base.js:1487` é *awaited*
+antes do fragment). E fundi-los tem contraindicação: o `lib/ajax/service.php` **interrompe o lote no
+primeiro erro** quando há cookies, e o `core/ajax` rejeita a chamada que falhou **e todas as
+seguintes** com a mesma exceção. Trocar um round trip por um modo de falha compartilhado entre duas
+chamadas independentes não é troca boa.
+
+**Sessão read-only: comprada sem migrar nada.** O `readonlysession` do `db/services.php` resolve, no
+core, para duas coisas: o `READ_ONLY_SESSION` que o `lib/ajax/service.php` declara antes do
+`config.php`, e o `restart_with_write_lock()` que o `external_api::call_external_function` chama para
+toda função que não declarou a chave. As duas estão disponíveis para um script comum, e é o que o
+`ajax.php` faz agora — 30 das 32 ações deixam de tomar o lock, as duas que escrevem em `$SESSION` o
+retomam. A varredura que autoriza isso: no plugin inteiro e nos cinco subplugins, as **únicas**
+escritas em `$SESSION` são `locallib.php:874-892` (`get_progress`) e `locallib.php:1087-1116`
+(`save_progress`), ambas no ramo guest/preview. Vale nos dois casos lembrar que esse ganho depende de
+`$CFG->enable_read_only_sessions`, que vem comentado no `config-dist.php` — a migração tinha
+exatamente a mesma condição.
+
+**Envelope de erro padrão: o único ganho incondicional, e o caro.** Aposentar o sniffing de
+erro-em-HTTP-200 do `base.js` exige mover **18 call sites** neste repo mais **7 em seis dependentes**
+(três deles dentro de bundles que não têm `amd/src`, e **cinco dependentes não têm `amd/src` nenhum** —
+`ivanalytics`, `ivaudiotrack`, `ivplaylist`, `ivtranscript`, `ivvideotrack`), e reescrever o retorno de
+cada ação como allowlist. O consumo hoje é estreito — o `save_progress` devolve a linha de conclusão
+inteira e o JS lê só `overallcomplete`; os retornos de `update_watchedpoint` e `update_videotime` não
+são lidos por ninguém — mas "estreito neste repo" não é a restrição: o `local_ivpdfviewer` já lê do
+`save_log` um campo que aquele endpoint nunca emitiu, que é exatamente a forma como uma allowlist
+falha, em silêncio.
+
+**Decisão.** Migrado o render da interação, que era o único endpoint inalcançável de outra forma;
+comprada a metade de sessão pela constante; o resto do `ajax.php` fica onde está. Revisitar quando o
+fork puder reconstruir o AMD de todos os dependentes — o `mod_flexbook` já fez essa migração inteira
+(vinte external functions, sem `ajax.php`), e o que a torna barata lá é ele ser dono do JS dos próprios
+content types.
+
+### Por que o POST do modal não foi estreitado (2026-08-15)
+
+O POST é incondicional no sentido do plano, mas três condições já o limitam: precisa de `$card` (o
+link pelo nome da atividade passa `null` e nunca posta), precisa de `.automatic-completion-conditions`
+no card — que o core só emite em `{{#isautomatic}}`, portanto **conclusão manual nunca posta** — e
+retorna cedo quando o player não ficou pronto. Ele também **já roda sem o lock de sessão**, porque
+`get_cm_completion` não está na lista de exceção do `write_close`.
+
+O que impede o estreitamento é o que a resposta atualiza: não é só a flag geral, é a **lista de
+condições** do card. Todo sinal disponível no cliente reporta a flag geral — `save_progress` e
+`update_timeended` devolvem `overallcomplete`, e o player já o lê — então um guard construído sobre
+eles pularia o POST exatamente quando uma condição foi cumprida sem a atividade completar, deixando o
+card mostrando estado velho. E o primeiro fechamento não é pulável de jeito nenhum: o `completionview`
+dispara durante o carregamento do próprio embed, **depois** de o card ter sido renderizado.
+
+Sobra o segundo fechamento do mesmo modal sem escrita nenhuma entre eles. Fechar esse caso pede um
+flag de sujeira cobrindo os 18 sites que postam, em dois arquivos, para economizar uma requisição que
+já não segura lock — registrado, não construído.
 
 ### P2-3 — Notas de implantação em cluster
 
