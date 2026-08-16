@@ -1917,19 +1917,19 @@ final class save_progress_test extends \advanced_testcase {
     }
 
     /**
-     * The repair refuses to run where it cannot trust what it reads.
+     * The repair runs on a replica site, on every branch, because it owns its decisive reads.
      *
-     * It scans for rows that look wrong and then writes. Answered by a replica that has not caught
-     * up, a learner's row reads as missing and the repair inserts the duplicate it exists to merge —
-     * unattended, every cron run. Where the branch can point the reads at the primary it does that
-     * and proceeds; where it cannot, refusing is the only honest option, and it says why.
+     * It used to refuse on branches without mark_tables_for_primary(); now every read a write is
+     * computed from goes through read_from_primary(), which owns the statement everywhere — a pin
+     * on 5.2, a per-read transaction before it — so a replica in the configuration must not stop
+     * it, and no abort message may appear.
      *
      * The no-replica case is the control. Without it this would pass just as well against a repair
      * that had simply stopped working.
      *
      * @return void
      */
-    public function test_the_repair_refuses_a_replica_it_cannot_read_past(): void {
+    public function test_the_repair_reads_past_a_replica_and_runs(): void {
         global $CFG, $DB;
 
         $this->resetAfterTest();
@@ -1978,7 +1978,7 @@ final class save_progress_test extends \advanced_testcase {
             $this->completed_ids($DB->get_record('interactivevideo_completion', ['id' => $completion->id], '*', MUST_EXIST))
         );
 
-        // And now with one. What should happen depends on whether this branch can read past it.
+        // And now with one: the routed reads make the branch irrelevant, so the repair still runs.
         $CFG->dboptions['readonly'] = ['instance' => [['dbhost' => 'replica.invalid']]];
         [$video2, $user2, $completion2, $two2] = $seed();
         $said = [];
@@ -1989,19 +1989,11 @@ final class save_progress_test extends \advanced_testcase {
             $DB->get_record('interactivevideo_completion', ['id' => $completion2->id], '*', MUST_EXIST)
         );
 
-        if (\interactivevideo_util::pin_tables_to_primary('interactivevideo_completion')) {
-            $this->assertEquals(1, $summary['addeditems'], 'the repair refused although it can read the primary');
-            $this->assertContains($two2, $repaired);
-        } else {
-            $this->assertSame(0, $summary['addeditems'], 'the repair went ahead on reads it cannot trust');
-            $this->assertNotContains($two2, $repaired);
-            $this->assertNotEmpty(
-                array_filter($said, function ($message) {
-                    return strpos($message, '[ABORT]') === 0;
-                }),
-                'the repair refused without saying why'
-            );
-        }
+        $this->assertEquals(1, $summary['addeditems'], 'the repair refused a replica site it can read past');
+        $this->assertContains($two2, $repaired);
+        $this->assertSame([], array_values(array_filter($said, function ($message) {
+            return strpos($message, '[ABORT]') === 0;
+        })), 'the repair aborted although its reads are routed to the primary');
     }
 
     /**
@@ -2144,6 +2136,17 @@ final class save_progress_test extends \advanced_testcase {
             2,
             substr_count($provider, '\interactivevideo_util::read_from_primary('),
             'a deciding read in the privacy provider is no longer routed to the primary, or a new one was added'
+        );
+
+        // The reconciler's four: the dupe-merge source rows, the per-pair log rows, the
+        // create-or-update completion read, and the backdate gate. What lets it run on replica
+        // sites on every branch instead of refusing pre-5.2.
+        $reconciler = file_get_contents(__DIR__ . '/../classes/completion_reconciler.php');
+        $this->assertNotEmpty($reconciler);
+        $this->assertSame(
+            4,
+            substr_count($reconciler, '\interactivevideo_util::read_from_primary('),
+            'a deciding read in the reconciler is no longer routed to the primary, or a new one was added'
         );
     }
 }

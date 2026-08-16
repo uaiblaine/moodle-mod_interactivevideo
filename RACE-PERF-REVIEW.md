@@ -568,8 +568,10 @@ entrega o que promete, e as duas primeiras falham **em silêncio**, que é o mot
    do privacy provider, o fallback sem lock do `save_log`, os payloads de copy/import e o filtro do
    bulk delete), e os `update_state` restantes carimbam `course_modules_completion` como o save path
    já fazia. Com isso o README rebaixou o `exclude_tables` a último recurso; o que ainda o justifica
-   são os content types pagos (statements próprios, fora do alcance daqui) e a task do reconciler em
-   4.5/5.1, que recusa rodar com réplica sem a exclusão.
+   são os content types pagos (statements próprios, fora do alcance daqui). O reconciler — que
+   recusava rodar com réplica em 4.5/5.1, inclusive no item 7 acima — agora roteia cada leitura
+   decisiva por `read_from_primary()` e roda em qualquer branch; a recusa e a mensagem de ABORT não
+   existem mais.
    `interactivevideo_card_progress` segue sem pin de propósito: é leitura de exibição, não cacheia,
    e se corrige no próximo carregamento.
 

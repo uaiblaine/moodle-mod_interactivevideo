@@ -108,7 +108,7 @@ Leaving `exclude_tables` unset keeps the report query — the heaviest read of
 replica exists. That matches core's own advice for the setting ("should not be used, unless ...
 some area of the system is malfunctioning").
 
-Two situations still justify the exclusion (names go **without** the table prefix):
+One situation still justifies the exclusion (names go **without** the table prefix):
 
     $CFG->dboptions['readonly']['exclude_tables'] = [
         'interactivevideo_completion',
@@ -116,13 +116,11 @@ Two situations still justify the exclusion (names go **without** the table prefi
         'interactivevideo_items',
     ];
 
-- **The optional paid content types (`local_iv*`).** Several read and write these tables through
-  endpoints of their own, outside this plugin's routing — including read-modify-writes of the
-  completion row — and nothing here can direct those statements. Until they adopt the same
-  discipline, the exclusion is their only defence on a replica site.
-- **The nightly repair task on Moodle 4.5/5.1.** A repair must not run from reads it cannot trust,
-  so on those branches the task refuses to run on a replica site unless the tables are excluded,
-  and says so in the cron log. On 5.2 it pins its own reads and runs.
+**The optional paid content types (`local_iv*`).** Several read and write these tables through
+endpoints of their own, outside this plugin's routing — including read-modify-writes of the
+completion row — and nothing here can direct those statements. Until they adopt the same
+discipline, the exclusion is their only defence on a replica site. The nightly repair task needs no
+special treatment: it routes each of its decisive reads to the primary and runs on every branch.
 
 ## License ##
 
