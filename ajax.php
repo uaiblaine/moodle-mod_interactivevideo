@@ -38,28 +38,46 @@ require_once('../../config.php');
 require_once('locallib.php');
 
 $action = required_param('action', PARAM_TEXT);
-
-/* Moodle otherwise opens the session read-write and holds that lock for the whole request, so calls
-   from one player queue behind one another on this user's session rather than running in parallel,
-   each holding a PHP-FPM worker for the wait — and a slow action, an outbound provider lookup or a
-   wait for the completion lock, delays every later call from the same player.
-
-   Only two actions reach a $SESSION write, and only on their guest and preview branches, which is
-   where the progress of a user who has no completion record is kept (locallib.php get_progress and
-   save_progress). Both take the lock back here, before anything has read the session: the restart
-   re-reads it, so doing this later would discard whatever require_login() had put in $USER. */
-$needssessionwrite = in_array($action, ['get_progress', 'save_progress'], true);
-if ($needssessionwrite) {
-    \core\session\manager::restart_with_write_lock(false);
-}
-
 $token = optional_param('token', '', PARAM_TEXT);
 $cmid = optional_param('cmid', 0, PARAM_INT);
 $contextid = required_param('contextid', PARAM_INT);
 $context = context::instance_by_id($contextid);
 
 require_sesskey();
-require_login();
+
+/* Moodle otherwise opens the session read-write and holds that lock for the whole request, so calls
+   from one player queue behind one another on this user's session rather than running in parallel,
+   each holding a PHP-FPM worker for the wait — and a slow action, an outbound provider lookup or a
+   wait for the completion lock, delays every later call from the same player.
+
+   Two actions reach a $SESSION write, and only on their guest and preview branches, which is where
+   the progress of a user who has no completion record is kept (locallib.php get_progress and
+   save_progress). A request that arrives without a session joins them: require_login() below may
+   admit the guest account where $CFG->autologinguests is on, and that writes both a new session id
+   and $SESSION->lang.
+
+   The lock is taken back here rather than later because the restart re-reads the session, so doing
+   it after require_login() would discard what require_login() had established. */
+$hassession = isloggedin();
+$needssessionwrite = in_array($action, ['get_progress', 'save_progress'], true) || !$hassession;
+if ($needssessionwrite) {
+    \core\session\manager::restart_with_write_lock(false);
+}
+
+/* preventredirect, though nothing here redirects: it is what selects the LAX arm of
+   user_not_fully_set_up(), and the strict arm memoises itself by writing $SESSION->fullysetupstrict.
+   That write is core's, not the plugin's, and it lands on every single request — so without this the
+   declaration above would log "SESSION attributes were changed" for each of them and, because the
+   memo can never persist, would run the required-custom-fields query every time instead of once an
+   hour. It would have made the sites it targets slower. Core's own read-only services never meet
+   this because external_api::validate_context() always passes preventredirect.
+
+   Asked for only where it buys that, which is a caller who already has a session: for one who does
+   not, preventredirect returns before the pre_loginpage_hook() sequence, and an auth plugin that
+   authenticates without redirecting would stop working. That caller is reachable on a site with
+   guest access — every page carries a sesskey, so the check above passes — and the branch is already
+   holding the write lock, so it has nothing to gain from the flag either. */
+require_login(null, true, null, false, $hassession);
 
 /* get_progress closes the session itself once it knows which branch it is on. save_progress keeps
    the lock throughout: it drives core activity completion, which raises events, and an observer in

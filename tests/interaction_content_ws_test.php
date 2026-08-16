@@ -211,6 +211,12 @@ final class interaction_content_ws_test extends \advanced_testcase {
         $result = $this->call_endpoint($itemid);
 
         $this->assertTrue($result['error']);
+        /* Named rather than left as "some error": the refusal arrives from the require_login() inside
+           validate_context(), not from the require_capability() after it, because that call is given
+           the course module and cm_info::is_user_access_restricted_by_capability() consults
+           mod/interactivevideo:view first. Asserting the code is what distinguishes a refusal for the
+           right reason from an endpoint that has started refusing everything. */
+        $this->assertSame('requireloginerror', $result['exception']->errorcode);
     }
 
     /**
@@ -316,6 +322,7 @@ final class interaction_content_ws_test extends \advanced_testcase {
         $result = $this->call_endpoint(0);
 
         $this->assertTrue($result['error']);
+        $this->assertSame('invalidaccess', $result['exception']->errorcode);
     }
 
     /**
@@ -333,6 +340,9 @@ final class interaction_content_ws_test extends \advanced_testcase {
         $result = $this->call_endpoint($itemid + 1000);
 
         $this->assertTrue($result['error']);
+        /* A prefix rather than the whole code: dml_missing_record_exception drops the table name, and
+           with it says invalidrecordunknown instead of invalidrecord, when debugging is off. */
+        $this->assertStringStartsWith('invalidrecord', $result['exception']->errorcode);
     }
 
     /**
@@ -354,6 +364,75 @@ final class interaction_content_ws_test extends \advanced_testcase {
         $declaration = $functions['mod_interactivevideo_get_interaction_content'];
         $this->assertTrue($declaration['ajax']);
         $this->assertTrue($declaration['readonlysession']);
+    }
+
+    /**
+     * The endpoint still closes the session before it renders.
+     *
+     * A source scan, because there is nothing to observe: PHPUnit runs with no active session, so
+     * write_close() is a no-op there and deleting it leaves every other test in this file green. That
+     * one line is the reason the class exists, so it gets the only control available to it.
+     *
+     * @return void
+     */
+    public function test_the_endpoint_closes_the_session_before_rendering(): void {
+        global $CFG;
+
+        $source = file_get_contents(
+            $CFG->dirroot . '/mod/interactivevideo/classes/external/get_interaction_content.php'
+        );
+
+        $closes = strpos($source, '\core\session\manager::write_close();');
+        $renders = strpos($source, 'render_interaction(');
+        $this->assertNotFalse($closes, 'The endpoint no longer closes the session.');
+        $this->assertNotFalse($renders);
+        $this->assertLessThan($renders, $closes, 'The session is closed after the render, which frees nothing.');
+    }
+
+    /**
+     * The JavaScript calls a web service this plugin actually declares.
+     *
+     * Nothing else pins the two together: rename the function in db/services.php and the player keeps
+     * asking for the old name, which fails at runtime with every gate green.
+     *
+     * @return void
+     */
+    public function test_the_player_names_a_declared_web_service(): void {
+        global $CFG;
+
+        $functions = [];
+        require($CFG->dirroot . '/mod/interactivevideo/db/services.php');
+        $source = file_get_contents($CFG->dirroot . '/mod/interactivevideo/amd/src/displaycontent.js');
+
+        $this->assertSame(
+            1,
+            preg_match("/methodname: '([a-z0-9_]+)'/", $source, $matches),
+            'The render no longer names a web service.'
+        );
+        $this->assertArrayHasKey($matches[1], $functions);
+    }
+
+    /**
+     * ajax.php asks for a lock-free session and writes to none of it.
+     *
+     * The declaration is what makes every action there lock-free on a site with
+     * $CFG->enable_read_only_sessions, and the price is that a $SESSION write from any action other
+     * than the two that take the lock back is silently dropped. Nothing in a test run observes either
+     * half, so both are pinned by reading the file.
+     *
+     * @return void
+     */
+    public function test_the_ajax_script_declares_a_read_only_session(): void {
+        global $CFG;
+
+        $source = file_get_contents($CFG->dirroot . '/mod/interactivevideo/ajax.php');
+
+        $this->assertStringContainsString("define('READ_ONLY_SESSION', true);", $source);
+        $this->assertStringContainsString('restart_with_write_lock(false)', $source);
+        // The lax arm of user_not_fully_set_up is the one that does not memoise itself into $SESSION.
+        $this->assertStringContainsString('require_login(null, true, null, false, $hassession);', $source);
+        // Anything reaching $SESSION from an action would need to join the list that takes the lock back.
+        $this->assertSame(0, preg_match('/\$SESSION->\w+\s*=/', $source));
     }
 
     /**
