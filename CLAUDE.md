@@ -231,15 +231,26 @@ do not expect the local grunt line to tell you.
 
 **`mdl ci` reports a second inherited failure, `leftover: FAILED`, and that is also not your
 change.** The fleet runner adds the development-leftover gate; `gha.yml` has no such step, so
-GitHub never sees it. Measured 2026-08-15, the baseline is **16 findings** and every one is an
-unfilled docblock placeholder upstream shipped: fourteen `templates/**.mustache` headers and the two
-`backup/moodle2/*_course_settings.php` file docblocks. (An earlier note here blamed the source text
-embedded in `amd/build/*.min.js.map`; that was wrong — the gate does not read them.) Confirm rather
-than assume, the same way as for grunt: run the gate against the pristine checkout
-(`mdl ci moodle-mod_interactivevideo --only leftover`) and diff the two lists, which should be
-byte-identical. Clearing it would mean rewriting upstream's template headers, so it stays. When adding
-gates to a verification run, use `--only` with the list you care about and read each failure
-against that baseline.
+GitHub never sees it. Measured 2026-08-16 on the 4.05 leg, the baseline is **66 findings**, in two
+groups. Thirty are unfilled docblock placeholders upstream shipped: twenty-seven
+`templates/**.mustache` headers, plus `manage.php` and the two
+`backup/moodle2/*_course_settings.php` file docblocks. The other thirty-six are matches inside
+JavaScript — the vendored libraries under `amd/src/libraries/` (jquery-ui alone accounts for
+thirteen), `amd/src/player/dash.js`, three of upstream's own modules, and the original source text
+embedded in seven `amd/build/**.min.js.map` files.
+
+**The gate does read the source maps.** A note here previously said it does not, and that note was
+itself a correction of an earlier one that had it right — so the file has now been wrong in both
+directions on the same question. Seven of the sixty-six come from `sourcesContent`; that is measured,
+not reasoned.
+
+Which is the argument for the method rather than the number: **never compare counts, diff the sorted
+list.** Run the gate against the pristine checkout
+(`mdl ci moodle-mod_interactivevideo --only leftover`), sort both lists and diff them, and expect
+byte-identical. A count tells you nothing about which finding moved, and this figure has now been
+recorded wrongly twice. Clearing the baseline would mean rewriting upstream's template headers and
+editing vendored third-party libraries, so it stays. When adding gates to a verification run, use
+`--only` with the list you care about and read each failure against that baseline.
 
 ## What CI does and does not prove
 
@@ -690,6 +701,16 @@ round of changes repeats the same cycle.
 merged up to upstream `9dba837` (release 1.9.4) and is ahead of it by the security work. GitHub severed
 the fork relationship when the repository became private, and only GitHub Support can restore it — which
 matters only when opening a pull request upstream, since that would need a fresh public fork.
+
+**Ask GitHub what the visibility is; do not read it here.** On 2026-08-16 this file said "private fork"
+while `gh repo view` answered `PUBLIC` — the repository had been opened deliberately and temporarily to
+test `mod_flexbook` against it, with the intent to close it again. Two things follow whenever it is
+open. This file and `RACE-PERF-REVIEW.md` are readable by anyone, and between them they enumerate the
+findings still unfixed here and upstream, which is the list the disclosure plan below exists to
+sequence. And `.gitattributes` does **not** help with that: `export-ignore` governs `git archive`, so it
+keeps both files out of the install zip and out of a tag's source archive, and leaves them in the tree
+and in the history exactly as before. The commit that added it says otherwise — it was written against
+this file's stale claim rather than against `gh`, and is left uncorrected because it is already pushed.
 
 Syncing is a plain `git merge upstream/main`. Expect conflicts only in the append-at-the-end files —
 `db/caches.php`, `db/upgrade.php`, the three `lang/` files — plus `version.php`; keep both sides in each
