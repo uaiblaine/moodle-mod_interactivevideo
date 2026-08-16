@@ -596,6 +596,31 @@ commits. What P2 closed on `perf/fragment-and-external-functions`, and the traps
   narrowing the modal's completion POST (the response refreshes the card's per-condition list, while
   every client-side signal reports only the overall flag).
 
+### What `perf/replica-read-ownership` closed (2026-08-16)
+
+The replica follow-up. A four-agent verification against the 4.5/5.1/5.2/5.3-dev checkouts found the
+README's rationale for recommending `exclude_tables` was false: every statement core's completion
+re-derivation runs against this plugin's tables lives in plugin code — `custom_completion::get_state()`
+— so the defence moved to the read. `get_state()` now routes its whole derivation (subplugin dispatch
+included) through `read_from_primary()`: a delegated transaction on 4.5/5.1, `mark_tables_for_primary()`
+on 5.2+ (MDL-87703, first shipped 5.2.0, feature-detected). **A 5.2 pin lasts only the configured
+replica latency (default 1 s), so it is re-armed before each decisive read** — the entry mark alone
+was found insufficient by adversarial review, because the MUC round-trip in `get_cached_items()` can
+outlive it; the pre-5.2 transaction needs no re-arming. The uncovered tail went in the second commit:
+the two teacher RMWs that publish into the userprogress cache, the conditional deletes (a stale-empty
+log list silently skips file+row removal — on the privacy erasure paths that is personal data
+surviving an approved deletion), `save_log`'s no-lock fallback, the copy/import payload reads, the
+bulk-delete ownership filter, and `course_modules_completion` pins before every remaining
+`update_state`. Inventory tests count the wraps per file (14 in locallib.php, 3 in ajax.php, 2 in the
+provider, 3 re-arms in `derive_state`) and go red when one is unwrapped. The README now demotes
+`exclude_tables` to last resort — what still justifies it is the paid `local_iv*` companions
+(statements of their own, unreachable from here) and the reconciler task on 4.5/5.1, which refuses to
+run against a replica without it. Verified facts worth keeping: replica routing is fully active under
+cron; the written-table map is per-connection memory only; core documents no PgBouncer pooling
+requirement (the README's old claim that it did was removed); `canuselocalstore` is advisory UI text,
+not a gate. `mod_flexbook`'s parallel completion class still carries both defects this branch fixed —
+spawned as its own task.
+
 ### What `security/privacy-and-backup-robustness` closed
 
 - **A privacy erasure could delete another activity's data.** `delete_data_for_all_users_in_context`
