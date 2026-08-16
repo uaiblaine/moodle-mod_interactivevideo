@@ -473,6 +473,124 @@ final class embed_key_test extends \advanced_testcase {
         mobile::handle_embed_request($value, $video->cmid);
 
         $this->assertFalse(isloggedin());
+        /*
+         * And it stays quiet about it. debugging() means a developer made a mistake; a spent key on
+         * a second visit is ordinary operation, and reporting it that way would fail every Behat
+         * scenario and PHPUnit test that reloads an embedded page. Asserted rather than left to the
+         * runner: only the 4.05 leg turns a notice into a failure, so on 5.1 and 5.2 a debugging()
+         * added here later would ship green.
+         */
+        $this->assertDebuggingNotCalled();
+    }
+
+    /**
+     * A request that already has a session spends the key it carries; it never redeems one.
+     *
+     * Mint the key for someone other than the session holder, because minting it for the same person
+     * makes the test unable to fail: redeeming would log in that same user and would delete that same
+     * key, so both assertions would hold in either world. With two people, dropping the session guard
+     * turns an embedded request into session takeover -- present A's key while holding B's session and
+     * the page answers as A.
+     *
+     * @return void
+     */
+    public function test_the_embed_handler_does_not_trade_another_users_key_for_a_session(): void {
+        global $DB, $USER;
+        $this->resetAfterTest();
+        $this->enable_embedding();
+
+        $video = $this->create_video();
+        $owner = $this->getDataGenerator()->create_user();
+        $bystander = $this->getDataGenerator()->create_user();
+        $this->getDataGenerator()->enrol_user($owner->id, $video->courseid, 'student');
+        $this->getDataGenerator()->enrol_user($bystander->id, $video->courseid, 'student');
+
+        $this->setUser($owner);
+        $value = mobile::create_embed_key($video->cmid);
+
+        $this->setUser($bystander);
+        mobile::handle_embed_request($value, $video->cmid);
+
+        $this->assertSame((int) $bystander->id, (int) $USER->id);
+        // The control: the key really was redeemable, so this did not pass on a dead one.
+        $this->assertTrue($DB->record_exists('user_private_key', ['value' => $value]));
+    }
+
+    /**
+     * Discarding does nothing under a guest session, because that account is shared site-wide.
+     *
+     * Spending "the guest's key" would revoke it for every concurrent guest. The clause is otherwise
+     * unreachable through view.php, since a guest now takes the redemption branch, so nothing but
+     * this test says whether it is load-bearing or leftover.
+     *
+     * @return void
+     */
+    public function test_discarding_under_a_guest_session_leaves_the_key_alone(): void {
+        global $DB;
+        $this->resetAfterTest();
+        $this->enable_embedding();
+
+        $video = $this->create_video();
+
+        /*
+         * The key has to belong to the guest account for this to test anything: delete_user_key()
+         * deletes by script and userid, so a key owned by a real learner survives a guest discard
+         * whether the clause is there or not. A first draft did exactly that and passed with the
+         * clause removed.
+         */
+        $this->setGuestUser();
+        $value = mobile::create_embed_key($video->cmid);
+        $this->assertTrue($DB->record_exists('user_private_key', ['value' => $value]));
+
+        mobile::discard_embed_key($value);
+
+        $this->assertTrue($DB->record_exists('user_private_key', ['value' => $value]));
+    }
+
+    /**
+     * view.php hands the embedded request to the helper, before require_login, and without demanding
+     * a key.
+     *
+     * A source check rather than a render, the way test_view_escapes_the_hidden_poster_image already
+     * does it here: view.php is a page script and cannot be invoked from a unit test, and this plugin
+     * ships no Behat suite. Everything the helper decides is tested above; what this pins is that the
+     * page still calls it, still calls it early enough, and still tolerates a request with no key --
+     * three edits that would otherwise revert with the whole suite green.
+     *
+     * @return void
+     */
+    public function test_view_hands_the_embedded_request_to_the_helper(): void {
+        global $CFG;
+
+        $view = file_get_contents($CFG->dirroot . '/mod/interactivevideo/view.php');
+        $this->assertNotFalse($view);
+
+        $this->assertStringContainsString(
+            "optional_param('key', '', PARAM_ALPHANUMEXT)",
+            $view,
+            'view.php must tolerate an embedded request with no key; cached app HTML sends none'
+        );
+        $this->assertStringNotContainsString(
+            "required_param('key'",
+            $view,
+            'a missing key must not be a missingparam exception a learner cannot act on'
+        );
+
+        $handled = strpos($view, 'mobile::handle_embed_request(');
+        $this->assertNotFalse($handled, 'view.php must hand the embedded request to the helper');
+        $requirelogin = strpos($view, 'require_login($course, true, $cm)');
+        $this->assertNotFalse($requirelogin);
+        $this->assertLessThan(
+            $requirelogin,
+            $handled,
+            'the key must be settled before require_login, which is what the fall-through falls to'
+        );
+
+        $this->assertStringContainsString(
+            "['no-referrer', 'origin', 'strict-origin']",
+            $view,
+            'an embedded request must raise the referrer policy unless it already withholds the path'
+        );
     }
 
     /**
