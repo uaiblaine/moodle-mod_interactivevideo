@@ -362,6 +362,10 @@ final class interaction_content_ws_test extends \advanced_testcase {
      * The fragment callback stays registered because other components may still reach it, and it now
      * shares its whole body with the endpoint. This is what would fail if the two drifted apart.
      *
+     * The actor may edit and the type is unmapped on purpose, so the compared value is the whole
+     * argument array including editmode. With a learner, or with a type that renders, the two sides
+     * would agree even if the endpoint had stopped passing the flag through.
+     *
      * @return void
      */
     public function test_the_fragment_callback_renders_the_same_content(): void {
@@ -372,8 +376,8 @@ final class interaction_content_ws_test extends \advanced_testcase {
         set_config('enablecontenttypes', 'ivplugin_richtext', 'mod_interactivevideo');
 
         $video = $this->create_video((int) $this->getDataGenerator()->create_course()->id);
-        $itemid = $this->create_item($video);
-        $this->login_enrolled($video->courseid);
+        $itemid = $this->create_item($video, 'nosuchtype');
+        $this->login_enrolled($video->courseid, 'editingteacher');
 
         $result = $this->call_endpoint($itemid);
 
