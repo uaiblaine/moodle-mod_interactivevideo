@@ -32,11 +32,15 @@ use mod_interactivevideo\output\mobile;
  * it: a single-use key, bound to one activity and one address, that expires, and that refuses an
  * account which is no longer allowed to log in.
  *
+ * They also cover the app callback that mints one, which has to establish that the caller may see the
+ * activity it was asked about before handing out a credential for it.
+ *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  * @covers     \mod_interactivevideo\output\mobile::create_embed_key
  * @covers     \mod_interactivevideo\output\mobile::login_with_embed_key
+ * @covers     \mod_interactivevideo\output\mobile::mobile_module_view
  */
 final class embed_key_test extends \advanced_testcase {
     /**
@@ -327,5 +331,107 @@ final class embed_key_test extends \advanced_testcase {
         $this->setUser(null);
         $this->expectException(\moodle_exception::class);
         mobile::login_with_embed_key($value, $video->cmid);
+    }
+
+    /**
+     * The app callback refuses someone with no access to the course.
+     *
+     * tool_mobile passes it a cmid straight from the request and validates none of it, so before
+     * this the callback minted a session credential for whatever activity it was named.
+     *
+     * @return void
+     */
+    public function test_module_view_refuses_a_user_who_is_not_enrolled(): void {
+        $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $outsider = $this->getDataGenerator()->create_user();
+        $this->setUser($outsider);
+
+        $this->expectException(\require_login_exception::class);
+        mobile::mobile_module_view(['cmid' => $video->cmid, 'applang' => 'en']);
+    }
+
+    /**
+     * An enrolled user still needs the capability the activity is gated on.
+     *
+     * @return void
+     */
+    public function test_module_view_refuses_a_user_without_the_view_capability(): void {
+        global $DB;
+        $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $student = $this->getDataGenerator()->create_user();
+        $this->getDataGenerator()->enrol_user($student->id, $video->courseid, 'student');
+        $studentrole = $DB->get_field('role', 'id', ['shortname' => 'student'], MUST_EXIST);
+        assign_capability(
+            'mod/interactivevideo:view',
+            CAP_PREVENT,
+            $studentrole,
+            \context_module::instance($video->cmid)->id,
+            true
+        );
+        $this->setUser($student);
+
+        /*
+         * require_login_exception, not required_capability_exception, and that is not a slip.
+         * cm_info::is_user_access_restricted_by_capability() consults mod/interactivevideo:view, so
+         * require_login() refuses first and the explicit require_capability() in the callback is
+         * never reached for this capability. That call stays because it is what the rest of the
+         * plugin does and because it becomes load-bearing the moment the course module stops being
+         * passed to require_login(); what this test pins down is that the callback refuses, not
+         * which of its lines does the refusing.
+         */
+        $this->expectException(\require_login_exception::class);
+        mobile::mobile_module_view(['cmid' => $video->cmid, 'applang' => 'en']);
+    }
+
+    /**
+     * The callback does not accept a course module belonging to another module type.
+     *
+     * @return void
+     */
+    public function test_module_view_refuses_another_modules_course_module(): void {
+        $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $page = $this->getDataGenerator()->create_module('page', ['course' => $video->courseid]);
+        $this->setAdminUser();
+
+        $this->expectException(\dml_missing_record_exception::class);
+        mobile::mobile_module_view(['cmid' => $page->cmid, 'applang' => 'en']);
+    }
+
+    /**
+     * A user who may see the activity is served, and gets a key minted for that activity.
+     *
+     * The control for the three refusals above. Without it they would all keep passing on a callback
+     * that refused everyone, and a test suite that only proves a door is shut has not shown it is a
+     * door.
+     *
+     * @return void
+     */
+    public function test_module_view_serves_a_user_who_may_see_the_activity(): void {
+        global $DB;
+        $this->resetAfterTest();
+        $this->enable_embedding();
+
+        $video = $this->create_video();
+        $student = $this->getDataGenerator()->create_user();
+        $this->getDataGenerator()->enrol_user($student->id, $video->courseid, 'student');
+        $this->setUser($student);
+
+        $result = mobile::mobile_module_view(['cmid' => $video->cmid, 'applang' => 'en']);
+
+        $this->assertArrayHasKey('templates', $result);
+        $this->assertSame('main', $result['templates'][0]['id']);
+        $this->assertStringContainsString('id=' . $video->cmid, $result['templates'][0]['html']);
+
+        $key = $DB->get_record('user_private_key', [
+            'script' => mobile::EMBED_KEY_SCRIPT,
+            'userid' => $student->id,
+        ], '*', MUST_EXIST);
+        $this->assertSame((int) $video->cmid, (int) $key->instance);
     }
 }

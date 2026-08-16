@@ -41,12 +41,24 @@ class mobile {
      * @return array The templates to render in the app.
      */
     public static function mobile_module_view($args) {
-        global $OUTPUT;
+        global $DB, $OUTPUT;
         $args = (object)$args;
+
+        /*
+         * tool_mobile hands this callback a cmid straight out of the request and validates none of
+         * it; core's own docblock makes the callback responsible. Authorise before doing anything
+         * else, and in particular before minting the key below, which is a session credential.
+         */
+        $cm = get_coursemodule_from_id('interactivevideo', $args->cmid, 0, false, MUST_EXIST);
+        $course = $DB->get_record('course', ['id' => $cm->course], '*', MUST_EXIST);
+        require_login($course, false, $cm, false, true);
+        require_capability('mod/interactivevideo:view', \context_module::instance($cm->id));
+
+        // Everything below follows from the resolved course module rather than from the request.
         $data = [
             'lang' => $args->applang,
-            'cmid' => $args->cmid,
-            'key' => self::create_embed_key($args->cmid),
+            'cmid' => $cm->id,
+            'key' => self::create_embed_key($cm->id),
         ];
 
         return [
