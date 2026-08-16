@@ -70,19 +70,45 @@ to complete the installation from the command line.
 Everything below is about the environment, not the plugin's settings. Each item fails **silently** if
 it is wrong — the activity keeps working, and what breaks is a learner's stored progress.
 
-**1. The MUC stores for `userprogress` and `iv_items_by_cmid` must be shared between nodes**
-(Redis, or anything not per-node). Both are `MODE_APPLICATION`. With a per-node store — APCu, or a
-local `cachedir` — one node serves another node's learners progress that is up to an hour old.
+**1. The MUC stores for this plugin's application caches must be shared between nodes**
+(Redis, or anything not per-node). All of its definitions are `MODE_APPLICATION`. The ones that
+bite: `userprogress` (a node serves another node's learners progress up to an hour old) and
+`iv_items_by_cmid` (a stale interaction list, with no TTL to age it out), then `oembed_by_url`,
+`interactivevideo_settings` (course defaults served stale indefinitely) and `iv_activation`
+(per-node licensing state, plus redundant calls to the licence server). Moodle will not stop you:
+`canuselocalstore` is advisory text in the mapping UI, not a gate, and cache invalidation never
+crosses nodes. With `$CFG->cachedir` on shared storage — its documented contract — the default
+file store is already shared; the failure mode is the common performance advice of moving cachedir
+to node-local disk, or mapping APCu.
 
 **2. If you put PgBouncer in front of PostgreSQL, the connection Moodle writes through must be in
 `session` pooling.** The plugin serialises every writer of a completion row with a lock, and with
 `$CFG->lock_factory` on `postgres_lock_factory` that lock is a PostgreSQL *session-level* advisory
 lock. Under `transaction` pooling the lock is taken on one backend and the release runs on whichever
 backend the pooler hands out next: the lock is never released, it excludes nothing, and nothing
-anywhere reports it. Moodle already requires session pooling for its own connection; the case to
-watch for is a site that moved sessions to Redis and then changed the pooler for unrelated reasons.
+anywhere reports it. Core's own lock factory and its DB-session locking rely on the same mechanism,
+but Moodle documents no pooling requirement anywhere (its only PgBouncer note concerns
+`dbhandlesoptions`), so nothing warns you at install time — this is a property of session-level
+advisory locks under pooling, not a setting core checks. The case to watch for is a site that moved
+sessions to Redis and then changed the pooler for unrelated reasons.
 
-**3. If you use read replicas (`$CFG->dboptions['readonly']`), exclude this plugin's tables.**
+**3. If you use read replicas (`$CFG->dboptions['readonly']`), the plugin routes its own reads —
+excluding its tables is a last resort, not a requirement.**
+
+Every read whose answer decides a write, whose result is published into a shared cache, or that
+feeds a completion re-derivation is directed at the primary — on Moodle 5.2 through
+`mark_tables_for_primary()`, on 4.5/5.1 by wrapping the read in a transaction, and only on sites
+that actually have a replica configured. That includes the custom completion rules themselves, so
+core re-deriving activity completion — on save, on view, on grade change, on a bulk recalculation —
+computes from the primary on every supported branch. The lock is safe too: the PostgreSQL driver
+forces every `pg_*lock` statement to the primary, and core has a regression test for it.
+
+Leaving `exclude_tables` unset keeps the report query — the heaviest read of
+`interactivevideo_completion`, and display-only — on the replica, which may be the reason the
+replica exists. That matches core's own advice for the setting ("should not be used, unless ...
+some area of the system is malfunctioning").
+
+Two situations still justify the exclusion (names go **without** the table prefix):
 
     $CFG->dboptions['readonly']['exclude_tables'] = [
         'interactivevideo_completion',
@@ -90,25 +116,13 @@ watch for is a site that moved sessions to Redis and then changed the pooler for
         'interactivevideo_items',
     ];
 
-Names go **without** the table prefix. The lock itself is safe — the PostgreSQL driver forces every
-`pg_*lock` statement to the primary, and core has a regression test for it — but the lock only
-serialises the writers; it cannot make the row they *read* current.
-
-The plugin handles the reads it controls. Every read whose answer decides a write, and every read
-whose result is published into a shared cache, is directed at the primary — on Moodle 5.2 through
-`mark_tables_for_primary()`, on earlier branches by wrapping it in a transaction, and only on sites
-that actually have a replica configured. The repair task refuses to run rather than repair from reads
-it cannot trust, and says so in the cron log.
-
-The exclusion is still recommended, for the part no plugin can reach: core re-derives activity
-completion from these tables on its own schedule, not only during a save, and a re-derivation served
-by a lagging replica can record an activity as incomplete for a learner who finished it. On Moodle
-4.5 and 5.1 that is the only defence available, because those branches offer no way to prefer the
-primary without owning the statement.
-
-Excluding `interactivevideo_completion` also moves the report queries back to the primary, which may
-be the reason the replica exists; `interactivevideo_log` and `interactivevideo_items` are close to
-free.
+- **The optional paid content types (`local_iv*`).** Several read and write these tables through
+  endpoints of their own, outside this plugin's routing — including read-modify-writes of the
+  completion row — and nothing here can direct those statements. Until they adopt the same
+  discipline, the exclusion is their only defence on a replica site.
+- **The nightly repair task on Moodle 4.5/5.1.** A repair must not run from reads it cannot trust,
+  so on those branches the task refuses to run on a replica site unless the tables are excluded,
+  and says so in the cron log. On 5.2 it pins its own reads and runs.
 
 ## License ##
 
