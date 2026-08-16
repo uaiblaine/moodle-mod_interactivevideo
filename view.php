@@ -47,13 +47,35 @@ if ($id) {
 
 $getcompletion = true;
 $modulecontext = context_module::instance($cm->id);
-if ($iframe && !isloggedin()) {
-    // The app embeds this page in a web view that carries no session, so the key it was handed
-    // establishes one. It is single use, expires in a minute, and is bound to this course module and
-    // to the address that asked for it; the helper throws rather than returning a boolean, so there
-    // is no path where an unusable key falls through to require_login as an anonymous visitor.
-    $key = required_param('key', PARAM_ALPHANUMEXT);
-    \mod_interactivevideo\output\mobile::login_with_embed_key($key, $cm->id);
+
+if ($iframe) {
+    /*
+     * Settled before require_login() so that, if it redirects to the login page, $SESSION->wantsurl
+     * holds this page rather than the whole incoming query string: qualified_me() answers from
+     * $PAGE->url once one is set, and this is the one request that can carry a credential. Scoped to
+     * the embedded request on purpose -- doing it unconditionally would truncate the return URL of
+     * every ordinary visitor, dropping t, dm, df, embed, preview and forcetheme, which the page
+     * reads further down. The parameters that shape an embedded render are carried across; the key
+     * is what gets left behind. The page sets its url again below, after the display options.
+     */
+    $embedurl = new moodle_url('/mod/interactivevideo/view.php', ['id' => $cm->id, 'iframe' => 1]);
+    if (optional_param('mobileapp', 0, PARAM_INT)) {
+        $embedurl->param('mobileapp', 1);
+    }
+    $PAGE->set_url($embedurl);
+
+    /*
+     * The app embeds this page in a web view that may carry no session, so the key it was handed
+     * establishes one. It is single use, expires in a minute, and is bound to this course module
+     * and to the address that asked for it.
+     *
+     * optional_param, not required_param: the app serves cached template HTML, so for a while after
+     * an upgrade the web view still requests this page with no key at all. Falling through to
+     * require_login() below sends those to the login page, which is recoverable; a missingparam
+     * exception is not.
+     */
+    $embedkey = optional_param('key', '', PARAM_ALPHANUMEXT);
+    \mod_interactivevideo\output\mobile::handle_embed_request($embedkey, $cm->id);
 }
 
 require_login($course, true, $cm);
@@ -99,6 +121,25 @@ if ($iframe) {
     $moduleinstance->displayoptions['distractionfreemode'] = 1;
     $PAGE->add_body_class('iframe mobiletheme');
     $getcompletion = false;
+    /*
+     * This is the one request that can carry a credential in its query string, and Moodle sends no
+     * Referrer-Policy by default, so every subresource the page loads would put that query string
+     * in a Referer header. Set before any output; core reads it in send_headers().
+     *
+     * An allowlist rather than a test for "unset", because most of the values core offers still
+     * send the whole URL to a same-origin subresource -- which every asset on this page is. Of the
+     * nine in admin/settings/security.php only these three withhold the path; the other six,
+     * strict-origin-when-cross-origin among them, would look configured and leak anyway. Raising
+     * the policy is per-request and only ever upward, so an admin's choice stands everywhere except
+     * on the one page that can carry a credential.
+     *
+     * Defence in depth: on most paths the key is already spent by the time anything renders. The
+     * ones where it is not are a session presenting a key that belongs to somebody else, and a
+     * refusal that happens before the key is validated at all -- plain http, or web services off.
+     */
+    if (!in_array($CFG->referrerpolicy ?? '', ['no-referrer', 'origin', 'strict-origin'], true)) {
+        $CFG->referrerpolicy = 'strict-origin';
+    }
 }
 
 if ($embed) {
