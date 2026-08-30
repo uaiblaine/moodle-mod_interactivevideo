@@ -790,6 +790,11 @@ function interactivevideo_card_progress($interactivevideo, $userid, $withdetails
  */
 function interactivevideo_displayinline(cm_info $cm) {
     global $DB, $USER, $CFG, $OUTPUT, $PAGE;
+    // The interactivevideo_util class lives in locallib.php and is not autoloaded. This function is
+    // reached through course_get_format()-driven rendering (e.g. format_mtube's async section HTML
+    // web service), which never passes through view.php or another entry point that already
+    // require_once()s it.
+    require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
     $customdata = $cm->customdata;
     if (!isset($customdata['type'])) { // Fall back in case the customdata is not fully built.
         $interactivevideo = $DB->get_record(
@@ -1002,7 +1007,6 @@ function interactivevideo_displayinline(cm_info $cm) {
     if (!isguestuser()) {
         $usercompletion = interactivevideo_card_progress($cm->instance, $USER->id, (bool) $analytics);
     } else {
-        require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
         $usercompletion = interactivevideo_util::get_progress($cm->instance, 1, false);
     }
 

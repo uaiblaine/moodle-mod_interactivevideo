@@ -48,7 +48,11 @@ class overview extends \core_courseformat\activityoverviewbase {
         \cm_info $cm,
         \core\output\renderer_helper $rendererhelper
     ) {
-        global $DB;
+        global $DB, $CFG;
+        // The interactivevideo_util class lives in locallib.php and is not autoloaded. This
+        // overview integration is instantiated by core's activity overview report, which never
+        // passes through view.php or another entry point that already require_once()s it.
+        require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
         parent::__construct($cm);
         $this->allstudents = count_enrolled_users($cm->context);
         $customdata = $cm->get_custom_data();

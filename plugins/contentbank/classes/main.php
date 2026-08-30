@@ -333,7 +333,10 @@ class main extends \ivplugin_richtext\main {
      * @return \stdClass The newly created interaction record.
      */
     public function create_instance($data) {
-        global $DB, $USER;
+        global $CFG, $DB, $USER;
+        // The interactivevideo_util class lives in locallib.php and is not autoloaded. Nothing in
+        // this class guarantees another method has required it first when this is called directly.
+        require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
         $draftitemid = isset($data['draftitemid']) ? (int) $data['draftitemid'] : 0;
         unset($data['draftitemid']);
 
