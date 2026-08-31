@@ -78,6 +78,7 @@ $string['cachedef_interactivevideo_settings'] = 'Definições de cache para o V�
 $string['cachedef_iv_activation'] = 'Cache de status de ativação de tipo de conteúdo';
 $string['cachedef_iv_items_by_cmid'] = 'Definições de cache para itens do Vídeo Interativo por ID do módulo do curso';
 $string['cachedef_iv_plugins_catalog'] = 'Catálogo em cache de tipos de conteúdo remotos';
+$string['cachedef_oembed_by_url'] = 'Metadados de vídeo oEmbed em cache por URL';
 $string['cachedef_userprogress'] = 'Definições de cache para o progresso do usuário';
 $string['cancel'] = 'Cancelar';
 $string['canvas'] = 'Canvas';

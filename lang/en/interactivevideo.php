@@ -77,6 +77,7 @@ $string['cachedef_interactivevideo_settings'] = 'Cache definitions for Interacti
 $string['cachedef_iv_activation'] = 'Content type activation status cache';
 $string['cachedef_iv_items_by_cmid'] = 'Cache definitions for Interactive Video items by course module ID';
 $string['cachedef_iv_plugins_catalog'] = 'Cached remote content types catalog';
+$string['cachedef_oembed_by_url'] = 'Cached oEmbed video metadata by URL';
 $string['cachedef_userprogress'] = 'Cache definitions for user progress';
 $string['cancel'] = 'Cancel';
 $string['canvas'] = 'Canvas';
