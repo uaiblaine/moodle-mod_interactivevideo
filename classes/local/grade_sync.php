@@ -27,9 +27,10 @@ namespace mod_interactivevideo\local;
  * - The grade maximum changes. Existing grades are rescaled to keep each learner's
  *   percentage, rather than recomputed from XP. Recomputing would fold in any interaction
  *   added since the grade was awarded, which must not affect a learner until they next
- *   attempt the activity. Note that core leaves a manually overridden grade at its absolute
- *   value rather than scaling it, on the basis that an override is the teacher's explicit
- *   final grade; a recomputation would have discarded such an override altogether.
+ *   attempt the activity. Core's rescale_grades_keep_percentage() rescales every grade of a
+ *   module grade item, a teacher's manual override included (only category items keep
+ *   overrides at their absolute value); a recomputation would have discarded such an
+ *   override altogether.
  *
  * A change to the interactions themselves is deliberately not handled here at all: those
  * take effect when the learner next saves progress.
@@ -82,7 +83,14 @@ class grade_sync {
         require_once($CFG->dirroot . '/mod/interactivevideo/lib.php');
         require_once($CFG->libdir . '/gradelib.php');
 
-        $instance = $DB->get_record('interactivevideo', ['id' => $instanceid]);
+        require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
+        // The grade maximum read here is what the gradebook is written from.
+        $instance = \interactivevideo_util::read_from_primary(
+            function () use ($DB, $instanceid) {
+                return $DB->get_record('interactivevideo', ['id' => $instanceid]);
+            },
+            'interactivevideo'
+        );
         if (!$instance) {
             return;
         }

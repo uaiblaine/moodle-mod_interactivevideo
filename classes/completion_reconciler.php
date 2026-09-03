@@ -155,7 +155,7 @@ class completion_reconciler {
                     }
                 }
                 $maxpct = (int) $keep->completionpercentage;
-                $fallbackxp = (int) $keep->xp;
+                $fallbackxp = (float) $keep->xp;
                 $tcompleted = (int) $keep->timecompleted;
                 foreach ($rows as $extra) {
                     $eitems = json_decode($extra->completeditems);
@@ -178,7 +178,7 @@ class completion_reconciler {
                         }
                     }
                     $maxpct = max($maxpct, (int) $extra->completionpercentage);
-                    $fallbackxp = max($fallbackxp, (int) $extra->xp);
+                    $fallbackxp = max($fallbackxp, (float) $extra->xp);
                     if ($extra->timecompleted > 0) {
                         $tcompleted = $tcompleted > 0
                             ? min($tcompleted, (int) $extra->timecompleted)
@@ -190,7 +190,8 @@ class completion_reconciler {
                     return json_decode($entry);
                 }, $detailstrings);
                 $earnedxp = \mod_interactivevideo\report_helper::sum_earned_xp($decodeddetails, $items);
-                $maxxp = $earnedxp > 0 ? (int) round($earnedxp) : $fallbackxp;
+                // Kept as a decimal: the column is number(10,2) and save_progress stores fractions.
+                $maxxp = $earnedxp > 0 ? $earnedxp : $fallbackxp;
 
                 $maxpct = \interactivevideo_util::calculate_completion_percentage(
                     $items,
@@ -400,9 +401,7 @@ class completion_reconciler {
                 $decodeddetails = array_map(function ($entry) {
                     return json_decode($entry);
                 }, $details);
-                $record->xp = (int) round(
-                    \mod_interactivevideo\report_helper::sum_earned_xp($decodeddetails, $completedset)
-                );
+                $record->xp = \mod_interactivevideo\report_helper::sum_earned_xp($decodeddetails, $completedset);
                 $record->completeditems = json_encode(array_values($completedset));
                 $record->completiondetails = json_encode(array_values($details));
                 $record->completionpercentage = $percentage;

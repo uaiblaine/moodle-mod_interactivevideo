@@ -1471,7 +1471,8 @@ class interactivevideo_util {
      * What a reader hands back when it found no row and may not create one — the contended branch of
      * get_progress. It carries no id, which is how the player is told there is nothing to attach to:
      * update_watchedpoint returns early without one, and the first save_progress creates the row
-     * under the lock.
+     * under the lock. The id is zero rather than absent, so that a caller reading it gets a false
+     * value and not an undefined-property notice.
      *
      * @param int $interactivevideo The interactive video instance id.
      * @param int $userid The user id.
@@ -1479,8 +1480,11 @@ class interactivevideo_util {
      */
     protected static function transient_completion($interactivevideo, $userid) {
         $record = new stdClass();
+        // Zero, not absent: readers test the id for truth, and a missing property is a notice.
+        $record->id = 0;
         $record->cmid = $interactivevideo;
         $record->userid = $userid;
+        $record->xp = 0;
         $record->timecreated = time();
         $record->timecompleted = 0;
         $record->completeditems = '[]';

@@ -49,6 +49,10 @@ final class pluginfile_test extends \advanced_testcase {
      */
     private function create_video(): \stdClass {
         global $DB;
+        /* A fresh site's enablecontenttypes holds no bundled type, and since 2.0 the reachability
+           rule drops interactions whose type is not enabled, so enable them the way upstream's own
+           generator does or every richtext fixture is unreachable. */
+        $this->getDataGenerator()->get_plugin_generator('mod_interactivevideo')->enable_bundled_contenttypes();
 
         $course = $this->getDataGenerator()->create_course();
         $moduleid = $DB->get_field('modules', 'id', ['name' => 'interactivevideo'], MUST_EXIST);
@@ -114,7 +118,7 @@ final class pluginfile_test extends \advanced_testcase {
             'completionid' => 0,
             'timecreated' => time(),
             'timemodified' => time(),
-            'char1' => 'textannotation',
+            'char1' => 'richtext',
             'text1' => 'An answer',
         ]);
     }
@@ -181,7 +185,9 @@ final class pluginfile_test extends \advanced_testcase {
         $logid = $this->create_log($video, (int) $owner->id);
 
         $this->setUser($classmate);
-        $this->expectException(\required_capability_exception::class);
+        // Refused as "not found": a classmate is told nothing about whether the upload exists.
+        $this->expectException(\moodle_exception::class);
+        $this->expectExceptionMessageMatches('/could not be found/');
         $this->request($video, 'attachments', $logid);
     }
 

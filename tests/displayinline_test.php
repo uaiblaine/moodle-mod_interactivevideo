@@ -86,7 +86,7 @@ final class displayinline_test extends \advanced_testcase {
             'the card fetched columns it does not read'
         );
         // The values still arrive, so this is a narrower read and not a broken one.
-        $this->assertSame('30', (string) $record->xp);
+        $this->assertEquals(30.0, (float) $record->xp);
         $this->assertSame('[7]', $record->completeditems);
 
         // Only the analytics card reads the details, so only it pays for the column.

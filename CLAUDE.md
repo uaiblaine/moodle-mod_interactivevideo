@@ -713,8 +713,10 @@ from upstream; none was introduced by our work.
   live callers of `delete_progress_by_id` and `delete_progress_by_ids`. Neither is student-reachable,
   so conclusions about the learner path survive; a dispatch table or an allowlist built from that
   grep would not.
-- Admin-only, in the 1.9.3 licensing code, worth raising upstream rather than patching here:
-  `registration_client::post_json()` uses raw `curl_init()` instead of Moodle's `\curl`, so it ignores
+- Admin-only, in the 1.9.3 licensing code, worth raising upstream rather than patching here
+  (**half closed by upstream 2.0.0**, which moved `post_json()` onto Moodle's `\curl` with 5 s / 10 s
+  timeouts; the privacy-provider half below is still open):
+  `registration_client::post_json()` used raw `curl_init()` instead of Moodle's `\curl`, so it ignored
   the proxy settings and has no connect timeout; the site URL and purchase email are POSTed to
   `license.tmakara.com` with no `add_external_location_link()` in the privacy provider; and
   `admin_setting_ivpurchaseemail::validate()` makes that blocking call on every settings save, which is
@@ -723,10 +725,98 @@ from upstream; none was introduced by our work.
 Next structural step is still test coverage for the import/paste and authoring paths. Without it, each
 round of changes repeats the same cycle.
 
+## The 2.0.0 sync (2026-09-03)
+
+Upstream 2.0.0 is one squashed commit of ~9,500 lines plus six small follow-ups, and it fixed, on its
+own, most of the defect classes this fork had closed — by different code. A `git merge upstream/main`
+conflicted in 20 files; `locallib.php` alone had 17 hunks and 1,486 conflicted lines, and the two test
+files both sides had created under the same name (`tests/save_progress_test.php`,
+`tests/fragment_getcontent_test.php`) were interleaved by git at arbitrary anchors and had to be
+rebuilt from our copy. The merge is `sync/upstream-2.0`; the shape that came out of it, and that the
+next sync should keep, is **upstream's inputs feeding the fork's write path**:
+
+- **Taken from upstream, because stronger.** `classes/local/remote_fetcher.php` (per-host allow list +
+  `allowedfetchhosts` setting + scheme/port/credential checks + redirect cap + 200-only relay) replaces
+  our `interactivevideo_fetch_remote()` everywhere; `fetch_remote_metadata()` keeps its MUC cache in
+  front of it and `plugins/iframe/ajax.php` uses the oEmbed allow list on top of our sesskey and
+  context ladder. `get_reachable_gradable_items()` is now the single reachability rule (completion,
+  grade, course card, reconciler denominator) with our hardenings folded in: the instance read is
+  routed to the primary, an unusable window means "not trimmed" (our fixtures never normalise
+  `endtime`), and the items come from `get_cached_items()` — upstream's private `get_raw_items()`
+  duplicate, with the `!$items` empty-set bug, was deleted. `constrain_completion_detail()` replaces our
+  downward-only XP clamp (manual/view interactions are worth their configured XP whatever the client
+  said). Decimal XP end to end. `require_own_progress_deletion_allowed()` is now enforced server-side
+  in `delete_own_progress_by_id`; `update_videotime` also refuses a first write that would narrow the
+  window (`videotime_change_is_widening()`) — but our rule that a viewer may only *establish* a window,
+  never change one an author set, was kept on top of it. Upstream lets any viewer widen at will once
+  `endtime` is set, which also undoes an author's start trim from a crafted request and enlarges the
+  denominator for everyone; the one legitimate case that loses is the player's self-repair of a start
+  that outlived a shortened video (it posts `start=0`), which an editor's visit now performs instead.
+  The bulk progress delete validates every id before deleting anything. Six authorisation helpers upstream's tests call are kept defined even where our
+  endpoints no longer call them.
+- **Kept from the fork, because stronger or absent upstream.** Object-derived authorisation with
+  `require_login($cm->course, false, $cm)` on every endpoint (upstream never evaluates `uservisible`);
+  the completion lock, delegated transaction and thin write-backs; all sixteen primary-routed reads;
+  the `userprogress` and `oembed_by_url` caches; the hardened fragment callback (upstream's still
+  instantiates the client's class name, allow-listed); the content bank item read from its own
+  context; `quick_edit_field`'s column allow list; the VdoCipher entitlement check; `import_annotations`
+  re-read from rows; events; the mobile embed key; every privacy and backup fix. `save_log` excludes
+  `completionid` from the writable columns instead of rejecting a foreign one (we resolve it under the
+  lock), so upstream's `test_foreign_completionid_rejected` was retargeted to the stronger property.
+- **Three defects the auto-merge produced without a conflict marker**, worth checking for on the next
+  sync: upstream's `get_owned_completion_record()` landed *above* our zero-id guard in
+  `update_watchedpoint` (guest and preview playback would have thrown on every pause); the `$cm` both
+  `delete_progress_by_*` functions dereference had been deleted; `override_completion_xp()` lost its
+  capability check because we had moved it into a conflicted region upstream left untouched.
+- **Upstream's xp-widening upgrade step (`2026081002`) never ran on a fork site**, whose version was
+  already `2026081604`, while `db/install.xml` declared the decimal column. It is repeated as
+  `2026090300`, after upstream's last step (a renumbered block placed *before* later savepoints would
+  raise `downgrade_exception` — `upgrade_plugin_savepoint()` re-reads the live version on every call).
+  On the next sync, check every upstream savepoint against our shipped version number.
+- **The committed `phpunit.xml` files were deleted and ignored.** Core regenerates them with a random
+  `PHPUNIT_SEQUENCE_START` on every `phpunit-init`, so they dirtied the checkout on four stacks.
+- **A fresh site's `enablecontenttypes` holds no bundled type, and the reachability rule filters by
+  it.** `installed_contenttypes::get_default_enabled()` lists only the external content types, so a
+  PHPUnit site (a fresh install) enables the nineteen `local_iv*` and none of `ivplugin_*`;
+  `get_enabled_type_names()` then excludes `richtext` and every fixture of ours was "unknown or
+  non-gradable". Upstream's generator works around it with `enable_bundled_contenttypes()`, and every
+  `create_video()` fixture here now calls the same helper; fixtures also use a real type (`richtext`)
+  because `require_usable_type()` refuses a name no content type declares. The live stacks have the
+  bundled types in their config, but **check `enablecontenttypes` on any site before upgrading it**:
+  a site whose list lacks them would drop every richtext, content bank and iframe interaction from the
+  grade denominator on the learner's next save. Worth raising upstream as a default that fails open in
+  the settings page and closed in the rule.
+
+**Behaviour changes that ship with this sync**, all upstream's and deliberate: metadata is fetched only
+from the allow-listed provider hosts (a Panopto server outside `panopto.com` / `panopto.eu` needs an
+`allowedfetchhosts` entry); a paid content type without a confirmed activation is hidden from learners
+and locked for editing, but its interactions **still count in the completion and grade denominator**
+(upstream's choice, so a learner cannot reach 100 % until the type is activated or removed from
+`enablecontenttypes`); an interaction whose content type is not in `enablecontenttypes` leaves the
+denominator on the learner's next save. Eleven of the nineteen `local_iv*` content types on the fleet
+stacks are paid (`purchaseemail` setting) and none holds an activation hash there — **activate them
+with the purchase email before this version reaches a real site.**
+
+Still open after the sync, in this repo: the privacy provider does not declare the licence server as an
+external location; `import_annotations` silently skips `copy()` on a class-map miss, which activation
+enforcement now makes a deterministic case; VdoCipher is the only outbound call not behind the allow
+list (it carries an `Authorization` header `remote_fetcher` has no parameter for); the `oembed_by_url`
+cache wraps only `get_from_url`, not the iframe endpoint. In `mod_flexbook`: `activation_notice` calls
+`\mod_flexbook\util::get_all_activitytypes_unfiltered()`, which that class does not override, so the
+flexbook notice reads this plugin's `enablecontenttypes`.
+
+Verified on the merged tree (2026-09-03): `mdl ci --only phplint,phpcs,phpdoc,validate,savepoints,mustache`
+green; PHPUnit **279 tests, 873 assertions, green on m405 and on m502b** (169 of ours plus 110 of
+upstream's, the pre-merge baseline being 169/657 on both); the leftover gate's 66 findings
+byte-identical to the pre-merge list; grunt rebuilt exactly the three AMD bundles the merge combined.
+Not run: Behat (none here), `mdl ci --matrix`, and the paid content types' behaviour with a real
+activation.
+
 ## Upstream and disclosure
 
-`upstream` points at the original repository and still works for fetching. As of 2026-08-11 the fork is
-merged up to upstream `9dba837` (release 1.9.4) and is ahead of it by the security work. GitHub severed
+`upstream` points at the original repository and still works for fetching. As of 2026-09-03 the fork is
+merged up to upstream `9aa370b` (release 2.0.0, tag `v2.0`) on branch `sync/upstream-2.0`, and is ahead
+of it by the security, locking and replica work. GitHub severed
 the fork relationship when the repository became private, and only GitHub Support can restore it — which
 matters only when opening a pull request upstream, since that would need a fresh public fork.
 
@@ -740,10 +830,11 @@ keeps both files out of the install zip and out of a tag's source archive, and l
 and in the history exactly as before. The commit that added it says otherwise — it was written against
 this file's stale claim rather than against `gh`, and is left uncorrected because it is already pushed.
 
-Syncing is a plain `git merge upstream/main`. Expect conflicts only in the append-at-the-end files —
-`db/caches.php`, `db/upgrade.php`, the three `lang/` files — plus `version.php`; keep both sides in each
-and take the higher version number. Do not add fork entries to `CHANGELOG.md`: it is upstream's file and
-would conflict on every sync, which is why our version bumps carry no changelog line.
+Syncing used to be a plain `git merge upstream/main` with conflicts only in the append-at-the-end
+files. **That stopped being true with upstream 2.0.0** — see "The 2.0.0 sync" below for what a sync
+now costs and how it was done. Do not add fork entries to `CHANGELOG.md`: it is upstream's file and
+would conflict on every sync, which is why our version bumps carry no changelog line; the record of a
+sync lives here.
 
 The SQL injection, the destructive IDOR endpoints, the SSRF and the import exfiltration are all
 **pre-existing and inherited from upstream**, so they affect every installation of the plugin. So are
