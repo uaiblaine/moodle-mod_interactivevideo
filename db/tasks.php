@@ -36,4 +36,14 @@ $tasks = [
         'dayofweek' => '*',
         'month' => '*',
     ],
+    [
+        'classname' => 'mod_interactivevideo\task\refresh_licensing',
+        // Overnight, at a minute chosen so many sites do not hit the license server together.
+        'blocking' => 0,
+        'minute' => '23',
+        'hour' => '3',
+        'day' => '*',
+        'dayofweek' => '*',
+        'month' => '*',
+    ],
 ];

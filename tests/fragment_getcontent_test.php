@@ -41,8 +41,9 @@ final class fragment_getcontent_test extends \advanced_testcase {
     /**
      * Create a real interactivevideo activity with its course module.
      *
-     * There is no mod_interactivevideo test generator, so create_module() cannot be used; this
-     * mirrors testing_module_generator the same way save_progress_test does.
+     * Mirrors testing_module_generator (precreate the course module, insert the instance, point the
+     * course module at it) the same way save_progress_test does, rather than going through the
+     * module generator in tests/generator/lib.php: nothing here needs a grade item.
      *
      * @param \stdClass|null $course Course to add the activity to. A new one is created when null.
      * @return \stdClass The instance record, plus cmid and courseid.
@@ -254,5 +255,28 @@ final class fragment_getcontent_test extends \advanced_testcase {
 
         $this->expectException(\moodle_exception::class);
         interactivevideo_output_fragment_getcontent(['prop' => json_encode(['class' => 'ivplugin_richtext\\main'])]);
+    }
+
+    /**
+     * A prop that cannot be decoded is ignored rather than fatal.
+     *
+     * The callback stopped reading prop, so nothing in it can select a handler any more. What is
+     * left to pin is that a value the editor happens to attach -- or a mangled one -- does not
+     * abort the render of a row that is otherwise perfectly valid.
+     *
+     * @return void
+     */
+    public function test_a_malformed_prop_does_not_stop_the_render(): void {
+        $this->resetAfterTest();
+        set_config('enablecontenttypes', 'ivplugin_richtext', 'mod_interactivevideo');
+
+        $video = $this->create_video();
+        $itemid = $this->create_item($video);
+        $this->login_as_student($video);
+
+        foreach (['not json', '', 'null', json_encode(['noclass' => 1])] as $prop) {
+            $content = interactivevideo_output_fragment_getcontent(['id' => $itemid, 'prop' => $prop]);
+            $this->assertStringContainsString('Stored body', $content, 'refused a valid row over its prop');
+        }
     }
 }

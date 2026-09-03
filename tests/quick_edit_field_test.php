@@ -39,9 +39,9 @@ final class quick_edit_field_test extends \advanced_testcase {
     /**
      * Create a real interactivevideo activity with its course module.
      *
-     * There is no mod_interactivevideo test generator, so create_module() cannot be used. This
-     * mirrors what testing_module_generator does without going through the mod_form/add_instance
-     * path, the same way save_progress_test does.
+     * Mirrors what testing_module_generator does without going through the mod_form/add_instance
+     * path, the same way save_progress_test does. The module generator in tests/generator/lib.php
+     * is deliberately not used: it creates a grade item, which nothing here needs.
      *
      * @return \stdClass The instance record, plus cmid and courseid.
      */

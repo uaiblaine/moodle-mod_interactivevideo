@@ -24,10 +24,11 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
-/* No use statement for moodle_exception: core\exception\ only exists from Moodle 4.5, and this
-   plugin supports 4.00 upwards, so importing that name made every throw below a fatal "class not
-   found" on the older branches. The global name resolves everywhere — natively before 4.5, and by
-   class_alias after it. */
+/* No use statement for moodle_exception: the global name resolves on every supported branch,
+   natively before 4.5 and through class_alias from 4.5 onwards, while core\exception\ only
+   exists from 4.5, so importing it made every throw below a fatal "class not found". */
+
+use mod_interactivevideo\local\remote_fetcher;
 
 define('INTERACTIVEVIDEO_DISPLAY_INLINE', 1);
 define('INTERACTIVEVIDEO_EVENT_TYPE_DUE', 'due');
@@ -277,6 +278,8 @@ function interactivevideo_update_instance($moduleinstance, $mform = null) {
     $moduleinstance->id = $moduleinstance->instance;
     // Before we do anything, we need to check if the module instance has any video file, so we can delete it later.
     $oldvideo = $DB->get_field('interactivevideo', 'video', ['id' => $moduleinstance->id]);
+    // The previous grade maximum decides how existing grades are brought back into step.
+    $oldgrademax = (float) $DB->get_field('interactivevideo', 'grade', ['id' => $moduleinstance->id]);
     $moduleinstance->timemodified = time();
     $cmid = $moduleinstance->coursemodule;
     $draftitemid = $moduleinstance->endscreentext['itemid'];
@@ -363,7 +366,27 @@ function interactivevideo_update_instance($moduleinstance, $mform = null) {
 
     // Let's update the grade item.
     interactivevideo_grade_item_update($moduleinstance);
-    interactivevideo_update_grades($moduleinstance);
+
+    // Bring existing grades back into step, out of band. Note this is deliberately not an
+    // unconditional recalculation: adding or removing an interaction changes what the
+    // activity is worth, but must not move anybody's grade until they next attempt it.
+    $newgrademax = (float) $moduleinstance->grade;
+    if ($oldgrademax <= 0 && $newgrademax > 0) {
+        // Grading has just been switched on, so nobody has a grade yet even though
+        // learners may already have earned XP.
+        \mod_interactivevideo\local\grade_sync::queue(
+            $moduleinstance->id,
+            \mod_interactivevideo\local\grade_sync::MODE_BACKFILL
+        );
+    } else if ($oldgrademax > 0 && $newgrademax > 0 && abs($oldgrademax - $newgrademax) > 0.00001) {
+        // The maximum moved: keep every learner's percentage rather than recomputing.
+        \mod_interactivevideo\local\grade_sync::queue(
+            $moduleinstance->id,
+            \mod_interactivevideo\local\grade_sync::MODE_RESCALE,
+            $oldgrademax,
+            $newgrademax
+        );
+    }
 
     // Handle external plugins.
     $subplugins = interactivevideo_get_subplugins('ivmform');
@@ -481,6 +504,53 @@ function interactivevideo_get_file_info($browser, $areas, $course, $cm, $context
 }
 
 /**
+ * Whether a file area holds a learner's own submitted answers.
+ *
+ * These areas are keyed by interactivevideo_log id, so serving one discloses that learner's
+ * submission. Every other area of this module holds authored content, which stays readable
+ * to anyone who can view the activity.
+ *
+ * @param string $filearea The file area being served.
+ * @return bool
+ */
+function interactivevideo_is_user_owned_filearea($filearea) {
+    return in_array($filearea, ['attachments', 'text1', 'text2', 'text3'], true);
+}
+
+/**
+ * Whether the current user may read the files attached to a given interaction log.
+ *
+ * The optional instance id confines the log to one activity. Without it, a teacher holding
+ * viewreport on activity A could serve a log file belonging to activity B by presenting A's
+ * pluginfile URL with B's log id. The parameter defaults to 0, which skips the confinement, so
+ * existing two-argument callers keep working.
+ *
+ * @param int $logid The interactivevideo_log id used as the file itemid.
+ * @param context $context The module context the file lives in.
+ * @param int $instanceid The interactivevideo instance the log must belong to, or 0 for no check.
+ * @return bool
+ */
+function interactivevideo_can_access_log_file($logid, $context, $instanceid = 0) {
+    global $DB, $USER;
+
+    $log = $DB->get_record('interactivevideo_log', ['id' => $logid], 'id, userid, cmid');
+    if (!$log) {
+        return false;
+    }
+
+    // Cmid on a log row is the instance id, not course_modules.id.
+    if ($instanceid && (int) $log->cmid !== (int) $instanceid) {
+        return false;
+    }
+
+    if ((int) $log->userid === (int) $USER->id) {
+        return true;
+    }
+
+    return has_capability('mod/interactivevideo:viewreport', $context);
+}
+
+/**
  * Serves the files from the mod_interactivevideo file areas.
  *
  * @package     mod_interactivevideo
@@ -495,8 +565,6 @@ function interactivevideo_get_file_info($browser, $areas, $course, $cm, $context
  * @param array $options Additional options affecting the file serving.
  */
 function interactivevideo_pluginfile($course, $cm, $context, $filearea, $args, $forcedownload, $options = []) {
-    global $DB, $USER;
-
     /* The areas this activity writes, grouped by what the item id means, because that decides who may
        read them. Core resolves the course module from the URL before calling this, so the context
        already confines every lookup to one activity; what it cannot know is that some of these areas
@@ -518,26 +586,24 @@ function interactivevideo_pluginfile($course, $cm, $context, $filearea, $args, $
     }
 
     $itemid = array_shift($args);
-
-    /* A log row is one learner's submitted answer, and its files are their upload. Serving them on
-       the strength of viewing the activity let any classmate read them, which contradicts the
-       authorisation the log endpoints in ajax.php already apply. cmid on a log row is the instance
-       id, not course_modules.id. */
-    if (in_array($filearea, $logareas, true)) {
-        $log = $DB->get_record('interactivevideo_log', ['id' => $itemid], 'id, userid, cmid', IGNORE_MISSING);
-        if (!$log || (int) $log->cmid !== (int) $cm->instance) {
-            send_file_not_found();
-        }
-        if ((int) $log->userid !== (int) $USER->id) {
-            require_capability('mod/interactivevideo:viewreport', $context);
-        }
-    }
     $filename = array_pop($args);
     if (!$args) {
         $filepath = '/';
     } else {
         $filepath = '/' . implode('/', $args) . '/';
     }
+
+    /* A log row is one learner's submitted answer, and its files are their upload. Serving them on
+       the strength of viewing the activity let any classmate read them, which contradicts the
+       authorisation the log endpoints in ajax.php already apply. The instance id also confines the
+       log to this activity, so one activity's URL cannot serve another's log file. */
+    if (
+        interactivevideo_is_user_owned_filearea($filearea)
+        && !interactivevideo_can_access_log_file($itemid, $context, $cm->instance)
+    ) {
+        send_file_not_found();
+    }
+
     // Retrieve the file from the Files API.
     $fs = get_file_storage();
     $file = $fs->get_file($context->id, 'mod_interactivevideo', $filearea, $itemid, $filepath, $filename);
@@ -694,19 +760,71 @@ function interactivevideo_afterlink(cm_info $cm) {
 }
 
 /**
+ * Whether this page is the one that renders the course's activity listing.
+ *
+ * The inline card replaces the activity's own link, so set_no_view_link() may only be applied
+ * where the card is actually drawn. Everywhere else — navigation, the course index, blocks,
+ * the activity chooser — still needs cm_info::$url, and nulling it there is fatal as soon as
+ * anything casts the URL to a string.
+ *
+ * Covers course/view.php and the site home, which is the same listing rendered at a different
+ * page type.
+ *
+ * @return bool
+ */
+function interactivevideo_page_lists_activities() {
+    global $PAGE;
+
+    // Deliberately a body-class test rather than a page-type or WS_SERVER one. Body classes
+    // derive from the page type, so a web service request carries neither of these, which is
+    // what keeps the activity URL intact for the mobile app. A page-type test would be
+    // equivalent here, but WS_SERVER is not: format_mtube renders its sections through a web
+    // service and does want the cards, so web services cannot be excluded as a class.
+    $classes = (string) $PAGE->bodyclasses;
+
+    return strpos($classes, 'path-course-view') !== false || strpos($classes, 'path-site') !== false;
+}
+
+/**
+ * Whether the current page shows any interactive video, so page assets are worth loading.
+ *
+ * Asks about the page's content rather than its type: the cards render wherever Moodle lists
+ * activities, which includes the site home, not only course/view.php.
+ *
+ * @return bool
+ */
+function interactivevideo_page_has_instances() {
+    global $PAGE;
+
+    if (empty($PAGE->course->id)) {
+        return false;
+    }
+
+    try {
+        $modinfo = get_fast_modinfo($PAGE->course);
+    } catch (moodle_exception $e) {
+        return false;
+    }
+
+    return !empty($modinfo->get_instances_of('interactivevideo'));
+}
+
+/**
  * Dynamically updates the course module information.
  *
  * @param cm_info $cm The course module information object.
  */
 function interactivevideo_cm_info_dynamic(cm_info $cm) {
-    global $PAGE;
-    if (strpos($PAGE->bodyclasses, 'path-course-view') === false) { // MUST be in course view only.
+    if (!interactivevideo_page_lists_activities()) {
         return;
     }
 
     $afterlink = interactivevideo_afterlink($cm);
 
-    $customdata = $cm->customdata;
+    // Must be the method, not the ->customdata property: this callback runs while dynamic data
+    // is being built, and the property form would re-enter __get() and fail. Core documents
+    // get_custom_data() as the form to use when it may be reached recursively.
+    $customdata = $cm->get_custom_data();
     $displayoptions = json_decode($customdata['displayoptions']);
     if ((isset($displayoptions->displayinline) && $displayoptions->displayinline == INTERACTIVEVIDEO_DISPLAY_INLINE)) {
         $cm->set_no_view_link();
@@ -730,7 +848,11 @@ function interactivevideo_cm_info_view(cm_info $cm) {
     if ($displayoptions->launchinpopup) {
         $cm->set_extra_classes('launchinpopup');
     }
-    if ($displayinline && strpos($PAGE->bodyclasses, 'format-') !== false) { // MUST be in course view only.
+    // Deliberately broader than the link-suppression test in cm_info_dynamic. A course context
+    // is enough, because renderers other than course/view.php draw these cards too, notably
+    // format_mtube fetching its sections over a web service. Narrowing this to the listing
+    // pages stops those cards rendering at all.
+    if ($displayinline && strpos((string) $PAGE->bodyclasses, 'format-') !== false) {
         $cm->set_content(interactivevideo_displayinline($cm));
     }
 }
@@ -972,37 +1094,24 @@ function interactivevideo_displayinline(cm_info $cm) {
         $hasalternative = true;
     }
 
-    $relevantitems = array_filter($items, function ($item) use ($interactivevideo) {
-        return (($item->timestamp >= $interactivevideo->starttime && $item->timestamp <= $interactivevideo->endtime)
-            || $item->timestamp < 0) && ($item->hascompletion == 1 || $item->type == 'skipsegment' || $item->type == 'analytics');
-    });
-
-    if (!$includeanalytics) {
-        $relevantitems = array_filter($relevantitems, function ($item) {
-            return $item->type != 'analytics';
+    // The analytics interaction is not gradable, so it is picked up separately from the
+    // reachable-items rule below; it only tells the card whether to load detail data.
+    $analytics = false;
+    if ($includeanalytics) {
+        $analytics = array_filter($items, function ($item) use ($interactivevideo) {
+            return $item->type === 'analytics'
+                && ((($item->timestamp >= $interactivevideo->starttime
+                    && $item->timestamp <= $interactivevideo->endtime)) || $item->timestamp < 0);
         });
+        $analytics = reset($analytics);
     }
 
-    $skipsegment = array_filter($relevantitems, function ($item) {
-        return $item->type === 'skipsegment';
-    });
-
-    $analytics = array_filter($relevantitems, function ($item) {
-        return $item->type === 'analytics';
-    });
-    $analytics = reset($analytics);
-
-    $relevantitems = array_filter($relevantitems, function ($item) use ($skipsegment) {
-        foreach ($skipsegment as $ss) {
-            if ($item->timestamp > $ss->timestamp && $item->timestamp < $ss->title && $item->timestamp >= 0) {
-                return false;
-            }
-        }
-        if ($item->type === 'skipsegment') {
-            return false;
-        }
-        return true;
-    });
+    // Shared with completion and grading so the counts on the card cannot drift from them.
+    $relevantitems = interactivevideo_util::get_reachable_gradable_items(
+        $cm->instance,
+        \context_module::instance($cm->id)->id,
+        $interactivevideo
+    );
 
     if (!isguestuser()) {
         $usercompletion = interactivevideo_card_progress($cm->instance, $USER->id, (bool) $analytics);
@@ -1010,7 +1119,10 @@ function interactivevideo_displayinline(cm_info $cm) {
         $usercompletion = interactivevideo_util::get_progress($cm->instance, 1, false);
     }
 
-    if (!$relevantitems) {
+    // Only bail when there is genuinely nothing to draw. An analytics interaction is not
+    // gradable, so it never appears in the reachable-gradable set, but it still renders the
+    // watch progress bar further down and must not be short-circuited away here.
+    if (!$relevantitems && !$analytics) {
         $datafortemplate['noitems'] = true;
         if (!$usercompletion) {
             $datafortemplate['new'] = true;
@@ -1046,16 +1158,13 @@ function interactivevideo_displayinline(cm_info $cm) {
     $completeditems = array_unique($completeditems);
     $datafortemplate['completeditems'] = count($completeditems);
 
-    // Remove analytics that does not have completion.
-    $relevantitems = array_filter($relevantitems, function ($item) {
-        return $item->hascompletion == 1;
-    });
-
     $datafortemplate['noitems'] = count($relevantitems) == 0;
 
     if (!$datafortemplate['noitems']) {
         $datafortemplate['totalitems'] = count($relevantitems);
-        $datafortemplate['totalxp'] = array_sum(array_column($relevantitems, 'xp'));
+        // XP is stored as decimal(10,2), so it arrives as '5.00'. Cast to float so the card
+        // shows 5 and 2.5 rather than 5.00 and 2.50.
+        $datafortemplate['totalxp'] = (float) array_sum(array_column($relevantitems, 'xp'));
 
         if ((float) $datafortemplate['totalxp'] == 0) {
             $datafortemplate['noxp'] = true;
@@ -1064,6 +1173,7 @@ function interactivevideo_displayinline(cm_info $cm) {
         // Get completion information.
         $usercompletion['completionpercentage'] = round(($datafortemplate['completeditems'] / $datafortemplate['totalitems'])
             * 100);
+        $usercompletion['xp'] = (float) $usercompletion['xp'];
         $datafortemplate['usercompletion'] = $usercompletion;
         $datafortemplate['completed'] = $usercompletion['completionpercentage'] == 100
             || ($interactivevideo->completionpercentage > 0
@@ -1125,7 +1235,7 @@ if ($CFG->branch <= 403) {
      */
     function interactivevideo_before_footer() {
         global $PAGE, $CFG;
-        if (strpos($PAGE->bodyclasses, 'path-course-view') === false) {
+        if (!interactivevideo_page_has_instances()) {
             return;
         }
         echo '<div id="iv-m-version" data-value="' . $CFG->branch . '"></div>';
@@ -1232,25 +1342,77 @@ function interactivevideo_update_grades($moduleinstance, $userid = 0) {
  * @return array The user grades.
  */
 function interactivevideo_get_user_grades($moduleinstance, $userid = 0) {
-    global $CFG, $DB;
+    global $CFG;
     require_once($CFG->libdir . '/gradelib.php');
-    // Get user grades from the grade_grades table with key as userid.
-    $grades = [];
-    if ($userid) {
-        $sql = "SELECT g.userid AS userid, g.rawgrade AS rawgrade, g.usermodified AS usermodified
-                FROM {grade_grades} g
-                LEFT JOIN {grade_items} gi ON g.itemid = gi.id
-                WHERE gi.iteminstance = :iteminstance AND gi.itemmodule = :itemmodule AND g.userid = :userid";
-        $params = ['iteminstance' => $moduleinstance->id, 'itemmodule' => 'interactivevideo', 'userid' => $userid];
-        $grades = $DB->get_records_sql($sql, $params);
-    } else {
-        $sql = "SELECT g.userid AS userid, g.rawgrade AS rawgrade, g.usermodified AS usermodified
-                FROM {grade_grades} g
-                LEFT JOIN {grade_items} gi ON g.itemid = gi.id
-                WHERE gi.iteminstance = :iteminstance AND gi.itemmodule = :itemmodule";
-        $params = ['iteminstance' => $moduleinstance->id, 'itemmodule' => 'interactivevideo'];
-        $grades = $DB->get_records_sql($sql, $params);
+    require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
+
+    // Derive grades from the module's own completion records. Reading them back out of
+    // grade_grades, as this once did, meant a freshly created grade item had nothing to
+    // report and a changed grade max reinterpreted old raw values against a new maximum.
+    if (empty($moduleinstance->grade) || $moduleinstance->grade <= 0) {
+        return [];
     }
+
+    $cm = get_coursemodule_from_instance('interactivevideo', $moduleinstance->id, 0, false, IGNORE_MISSING);
+    if (!$cm) {
+        return [];
+    }
+    $contextid = context_module::instance($cm->id)->id;
+
+    /* These reads decide what grade_update() writes, so they must not come from a replica: a copy
+       predating the learner's last save would push a lower grade into the gradebook. */
+    [$items, $records] = interactivevideo_util::read_from_primary(
+        function () use ($moduleinstance, $contextid, $userid) {
+            global $DB;
+
+            // Only interactions the learner can reach count towards the maximum.
+            $reachable = interactivevideo_util::get_reachable_gradable_items($moduleinstance->id, $contextid);
+            $params = ['cmid' => $moduleinstance->id];
+            if ($userid) {
+                $params['userid'] = $userid;
+            }
+            return [$reachable, $DB->get_records('interactivevideo_completion', $params)];
+        },
+        'interactivevideo_completion',
+        'interactivevideo_items',
+        'interactivevideo'
+    );
+
+    $totalmax = 0;
+    foreach ($items as $item) {
+        $totalmax += (float) $item->xp;
+    }
+    if ($totalmax <= 0) {
+        return [];
+    }
+
+    $grades = [];
+    foreach ($records as $record) {
+        $completeditems = json_decode($record->completeditems);
+        if (!is_array($completeditems)) {
+            $completeditems = [];
+        }
+        $details = json_decode($record->completiondetails);
+        if (!is_array($details)) {
+            $details = [];
+        }
+        // A row whose completiondetails does not hold strings would otherwise fatal the whole
+        // gradebook update for the activity, since json_decode() raises a TypeError.
+        $details = array_map(fn($entry) => is_string($entry) ? json_decode($entry) : null, $details);
+
+        $earned = \mod_interactivevideo\report_helper::sum_earned_xp($details, $completeditems);
+        $grade = \mod_interactivevideo\report_helper::calculate_grade(
+            $earned,
+            $totalmax,
+            (float) $moduleinstance->grade
+        );
+
+        $grades[$record->userid] = (object) [
+            'userid' => $record->userid,
+            'rawgrade' => ($grade === null || $grade <= 0) ? null : $grade,
+        ];
+    }
+
     return $grades;
 }
 
@@ -1393,40 +1555,6 @@ function interactivevideo_dndupload_register() {
 }
 
 /**
- * Fetch a remote URL through Moodle's guarded curl.
- *
- * Every provider lookup below resolves metadata from a URL the user supplied, so each request is one
- * the caller influenced. Some carry the supplied host outright: the PeerTube branch builds its
- * request from the host captured out of the pasted link. file_get_contents applies no host filtering
- * at all, and curl(['ignoresecurity' => true]) explicitly switches off the blocklist Moodle ships
- * enabled -- 127.0.0.0/8, 10.0.0.0/8, 192.168.0.0/16, 172.16.0.0/12, localhost, 169.254.169.254 --
- * so both let a caller aim the server at an internal address and read the reply. Fetching through
- * here keeps that blocklist and the allowed-port list in force, on every redirect hop.
- *
- * @param string $url The URL to fetch.
- * @param array $headers Request headers, each a single "Name: value" string.
- * @return string|false The response body, or false when the request failed or was blocked.
- */
-function interactivevideo_fetch_remote($url, array $headers = []) {
-    global $CFG;
-    require_once($CFG->libdir . '/filelib.php');
-
-    $curl = new curl();
-    foreach ($headers as $header) {
-        $curl->setHeader($header);
-    }
-    $response = $curl->get($url, [], [
-        'CURLOPT_TIMEOUT' => 15,
-        'CURLOPT_CONNECTTIMEOUT' => 10,
-    ]);
-    if ($curl->get_errno() || $response === false) {
-        return false;
-    }
-
-    return $response;
-}
-
-/**
  * Handle a file that has been uploaded
  * @param stdClass $uploadinfo Information about the uploaded file
  * @param string|null $videodata Optional video data in csv format
@@ -1457,7 +1585,7 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
         ];
         foreach ($requiredfields as $field) {
             if (!in_array($field, $headers)) {
-                throw new moodle_exception('invalidcolumn', 'mod_interactivevideo');
+                throw new moodle_exception('invalidcolumn', 'mod_interactivevideo', null, ['field' => $field]);
             }
         }
     } else {
@@ -1520,7 +1648,7 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
             $video->posterimage = 'https://img.youtube.com/vi/' . $matches[1] . '/hqdefault.jpg';
             if (!isset($video->name) || empty($video->name)) {
                 // Call oembed.
-                $response = interactivevideo_fetch_remote(
+                $response = remote_fetcher::fetch_provider(
                     'https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=' . $videoid
                 );
                 $response = json_decode($response);
@@ -1536,7 +1664,7 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
         if (preg_match($vimeoregex, $video->videourl, $matches) && in_array('vimeo', $videotypes)) {
             $video->type = 'vimeo';
             // Make request to oembed api to get the thumbnail.
-            $response = interactivevideo_fetch_remote('https://vimeo.com/api/oembed.json?url=' . urlencode($video->videourl));
+            $response = remote_fetcher::fetch_provider('https://vimeo.com/api/oembed.json?url=' . urlencode($video->videourl));
             $response = json_decode($response);
             $video->posterimage = $response->thumbnail_url;
             if (!isset($video->name) || empty($video->name)) {
@@ -1560,8 +1688,9 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
             $videoid = explode(',', $matches[1])[0];
             $video->videourl = 'https://www.dailymotion.com/video/' . $videoid;
             $video->type = 'dailymotion';
-            $response = interactivevideo_fetch_remote('https://api.dailymotion.com/video/' . $videoid
-                . '?fields=thumbnail_720_url,title,duration');
+            $response = remote_fetcher::fetch_provider(
+                'https://api.dailymotion.com/video/' . $videoid . '?fields=thumbnail_720_url,title,duration'
+            );
             $response = json_decode($response);
             $video->posterimage = $response->thumbnail_720_url;
             if (!isset($video->name) || empty($video->name)) {
@@ -1581,7 +1710,7 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
         $wistiaregex = '/(?:https?:\/\/)?(?:www\.)?(?:wistia\.com)\/medias\/([a-zA-Z0-9]+)/i';
         if (preg_match($wistiaregex, $video->videourl, $matches) && in_array('wistia', $videotypes)) {
             $video->type = 'wistia';
-            $response = interactivevideo_fetch_remote('https://fast.wistia.com/oembed?url=' . $video->videourl);
+            $response = remote_fetcher::fetch_provider('https://fast.wistia.com/oembed?url=' . $video->videourl);
             $response = json_decode($response);
             $video->posterimage = $response->thumbnail_url;
             if (!isset($video->name) || empty($video->name)) {
@@ -1606,7 +1735,7 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
             if (strpos($id, 'embed') === false) {
                 $id = explode('/', $id)[0];
             }
-            $response = interactivevideo_fetch_remote(
+            $response = remote_fetcher::fetch_provider(
                 'https://sproutvideo.com/oembed.json?url=https://sproutvideo.com/videos/' . $id
             );
             $response = json_decode($response);
@@ -1629,7 +1758,7 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
         if (preg_match($rumbleregex, $video->videourl, $matches) && in_array('rumble', $videotypes)) {
             $video->type = 'rumble';
             $id = explode('/', $matches[1])[0];
-            $response = interactivevideo_fetch_remote(
+            $response = remote_fetcher::fetch_provider(
                 'https://rumble.com/api/Media/oembed.json?url=' . urlencode($video->videourl)
             );
             $response = json_decode($response);
@@ -1652,12 +1781,16 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
         if (preg_match($kinescoperegex, $video->videourl, $matches) && in_array('kinescope', $videotypes)) {
             $video->type = 'kinescope';
             $id = $matches[1];
-            $response = interactivevideo_fetch_remote('https://kinescope.io/embed/' . $id);
+            $response = remote_fetcher::fetch_provider('https://kinescope.io/embed/' . $id);
             $title = '';
             $posterimage = '';
             $duration = 0;
             $doc = new DOMDocument();
-            @$doc->loadHTML($response);
+            if (trim((string) $response) !== '') {
+                // An unreachable provider leaves the metadata at its defaults rather than
+                // failing the import; loadHTML() rejects an empty string outright.
+                @$doc->loadHTML($response);
+            }
             $metatags = $doc->getElementsByTagName('meta');
             foreach ($metatags as $tag) {
                 if ($tag->getAttribute('property') == 'og:title') {
@@ -1688,12 +1821,16 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
         // Ex. https://upenn.hosted.panopto.com/Panopto/Pages/Viewer.aspx?id=f4f968b2-eb20-4972-9ec1-XXXXXXXX.
         $panoptoregex = '/(?:https?:\/\/)?(?:www\.)?(?:[^\/]*panopto\.[^\/]+)\/Panopto\/.+\?id=([^\/]+)/i';
         if (preg_match($panoptoregex, $video->videourl, $matches) && in_array('panopto', $videotypes)) {
-            $response = interactivevideo_fetch_remote($video->videourl);
+            $response = remote_fetcher::fetch_provider($video->videourl);
             $title = '';
             $posterimage = '';
             $duration = 0;
             $doc = new DOMDocument();
-            @$doc->loadHTML($response);
+            if (trim((string) $response) !== '') {
+                // An unreachable provider leaves the metadata at its defaults rather than
+                // failing the import; loadHTML() rejects an empty string outright.
+                @$doc->loadHTML($response);
+            }
             $metatags = $doc->getElementsByTagName('meta');
             foreach ($metatags as $tag) {
                 if ($tag->getAttribute('property') == 'og:title') {
@@ -1723,7 +1860,7 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
         if (preg_match($rutuberegex, $video->videourl, $matches) && in_array('rutube', $videotypes)) {
             $video->type = 'rutube';
             $id = $matches[1];
-            $response = interactivevideo_fetch_remote('https://rutube.ru/api/play/options/' . $id);
+            $response = remote_fetcher::fetch_provider('https://rutube.ru/api/play/options/' . $id);
             $response = json_decode($response);
             $video->posterimage = $response->thumbnail_url;
             if (!isset($video->name) || empty($video->name)) {
@@ -1744,7 +1881,9 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
         $peertuberegex = '~^https?://([a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/w/([A-Za-z0-9]+)(?:/)?(?:\?.*)?$~';
         if (preg_match($peertuberegex, $video->videourl, $matches) && in_array('peertube', $videotypes)) {
             $video->type = 'peertube';
-            $response = interactivevideo_fetch_remote('https://' . $matches[1] . '/api/v1/videos/' . $matches[2]);
+            // PeerTube is federated, so the instance host cannot be allow listed; the curl
+            // security helper is what stops this reaching an internal address.
+            $response = remote_fetcher::fetch_federated('https://' . $matches[1] . '/api/v1/videos/' . $matches[2]);
             $response = json_decode($response);
             if (!$response || !isset($response->thumbnailPath)) { // Make sure the video exists or accessible.
                 continue;
@@ -1765,7 +1904,7 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
         $spotifyregex = '/(?:https?:\/\/)?(?:open\.spotify\.com)\/(episode|track)\/([^\/\?]+)(?:\?.*)?/i';
         if (preg_match($spotifyregex, $video->videourl, $matches) && in_array('spotify', $videotypes)) {
             $video->type = 'spotify';
-            $response = interactivevideo_fetch_remote('https://open.spotify.com/oembed?url=' . urlencode($video->videourl));
+            $response = remote_fetcher::fetch_provider('https://open.spotify.com/oembed?url=' . urlencode($video->videourl));
             $response = json_decode($response);
             $video->posterimage = $response->thumbnail_url;
             if (!isset($video->name) || empty($video->name)) {
@@ -1780,7 +1919,7 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
         $soundcloudregex = '/(?:https?:\/\/)?(?:www\.)?(?:soundcloud\.com)\/([^\/\?]+)/i';
         if (preg_match($soundcloudregex, $video->videourl, $matches) && in_array('soundcloud', $videotypes)) {
             $video->type = 'soundcloud';
-            $response = interactivevideo_fetch_remote('https://soundcloud.com/oembed?url=' . $video->videourl . '&format=json');
+            $response = remote_fetcher::fetch_provider('https://soundcloud.com/oembed?url=' . $video->videourl . '&format=json');
             if (!$response) {
                 continue;
             }
@@ -1799,8 +1938,9 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
             $video->type = 'dyntube';
             // Get info from OEmbed endpoint.
             $videoid = $matches[1];
-            $response = interactivevideo_fetch_remote('https://videos.dyntube.com/oembed/oembed.json?url='
-                . urlencode('https://videos.dyntube.com/videos/' . $videoid));
+            $response = remote_fetcher::fetch_provider(
+                'https://videos.dyntube.com/oembed/oembed.json?url=' . urlencode('https://videos.dyntube.com/videos/' . $videoid)
+            );
             $response = json_decode($response);
             $video->posterimage = $response->thumbnail_url;
             if (!isset($video->name) || empty($video->name)) {
@@ -1823,11 +1963,19 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
             $video->type = 'vdocipher';
             $key = get_config('mod_interactivevideo', 'auth_vdocipher');
             $videoid = explode('/', $matches[1])[0];
-            $response = interactivevideo_fetch_remote("https://www.vdocipher.com/api/videos/$videoid", [
-                'Accept: application/json',
-                'Authorization: Apisecret ' . $key,
-                'Content-Type: application/json',
-            ]);
+            require_once($CFG->libdir . '/filelib.php');
+            // The VdoCipher host is fixed, so the security helper must stay enabled.
+            $curl = new curl();
+            $curl->setHeader('Accept: application/json');
+            $curl->setHeader('Authorization: Apisecret ' . $key);
+            $curl->setHeader('Content-Type: application/json');
+            // Timeouts are explicit: a provider that accepts the connection and then stalls would
+            // otherwise hold the PHP worker until the web server gives up.
+            $response = $curl->get(
+                "https://www.vdocipher.com/api/videos/$videoid",
+                [],
+                ['CURLOPT_TIMEOUT' => 15, 'CURLOPT_CONNECTTIMEOUT' => 10]
+            );
             $response = json_decode($response, true);
             $video->posterimage = $response['posters'][0] ? $response['posters'][0]['url'] : $response['poster'];
             if (!isset($video->name) || empty($video->name)) {
@@ -1848,12 +1996,16 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
         $vidyardregex = '/(?:https?:\/\/)?(?:share\.vidyard\.com)\/watch\/([a-zA-Z0-9]+)/i';
         if (preg_match($vidyardregex, $video->videourl, $matches) && in_array('vidyard', $videotypes)) {
             $video->type = 'vidyard';
-            $response = interactivevideo_fetch_remote($video->videourl);
+            $response = remote_fetcher::fetch_provider($video->videourl);
             $title = '';
             $posterimage = '';
             $duration = 0;
             $doc = new DOMDocument();
-            @$doc->loadHTML($response);
+            if (trim((string) $response) !== '') {
+                // An unreachable provider leaves the metadata at its defaults rather than
+                // failing the import; loadHTML() rejects an empty string outright.
+                @$doc->loadHTML($response);
+            }
             $metatags = $doc->getElementsByTagName('meta');
             foreach ($metatags as $tag) {
                 if ($tag->getAttribute('property') == 'og:title') {
@@ -1885,12 +2037,16 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
         $viostreamregex = '/(?:https?:\/\/)?(?:share\.viostream\.com)\/([a-zA-Z0-9]+)/i';
         if (preg_match($viostreamregex, $video->videourl, $matches) && in_array('viostream', $videotypes)) {
             $video->type = 'viostream';
-            $response = interactivevideo_fetch_remote($video->videourl);
+            $response = remote_fetcher::fetch_provider($video->videourl);
             $title = '';
             $posterimage = '';
             $duration = 0;
             $doc = new DOMDocument();
-            @$doc->loadHTML($response);
+            if (trim((string) $response) !== '') {
+                // An unreachable provider leaves the metadata at its defaults rather than
+                // failing the import; loadHTML() rejects an empty string outright.
+                @$doc->loadHTML($response);
+            }
             $metatags = $doc->getElementsByTagName('meta');
             foreach ($metatags as $tag) {
                 if ($tag->getAttribute('property') == 'og:title') {
@@ -1914,12 +2070,35 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
             continue;
         }
 
+        // Check if it is a Spotlightr url.
+        // E.g. https://account.cdn.spotlightr.com/watch/MTM1MjA5MA== .
+        $spotlightrregex = '/(?:https?:\/\/)?(?:[a-z0-9-]+\.)?cdn\.spotlightr\.com\/watch\/([A-Za-z0-9=]+)/i';
+        if (preg_match($spotlightrregex, $video->videourl, $matches) && in_array('spotlightr', $videotypes)) {
+            $video->type = 'spotlightr';
+            $oembedurl = 'https://api.spotlightr.com/getOEmbed?format=json&url=' . urlencode($video->videourl);
+            $response = remote_fetcher::fetch_provider($oembedurl);
+            $response = json_decode($response);
+            $video->posterimage = $response->thumbnail_url ?? '';
+            if (!isset($video->name) || empty($video->name)) {
+                $video->name = $response->title ?? 'Untitled';
+            }
+            $duration = isset($response->duration) ? (int)$response->duration : 0;
+            if ($video->endtime == 0 || ($duration > 0 && $video->endtime > $duration)) {
+                $video->endtime = $duration;
+            }
+            if ($video->starttime >= $video->endtime) {
+                $video->starttime = 0;
+            }
+            $videoinfo[] = $video;
+            continue;
+        }
+
         // Check if it is a bunnystream url.
         $bunnyregex = '/https?:\/\/iframe|player\.mediadelivery\.net\/(?:embed|watch|play)\/\d+\/([a-zA-Z0-9-]+)/i';
         if (preg_match($bunnyregex, $video->videourl, $matches) && in_array('bunnystream', $videotypes)) {
             $video->type = 'bunnystream';
             $oembedurl = 'https://video.bunnycdn.com/OEmbed?url=' . urlencode($video->videourl);
-            $response = interactivevideo_fetch_remote($oembedurl);
+            $response = remote_fetcher::fetch_provider($oembedurl);
 
             $response = json_decode($response);
             $title = $response->title;
@@ -1937,10 +2116,50 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
             continue;
         }
 
+        // Check if it is a mux url.
+        // E.g. https://player.mux.com/qxb01i6T202018GFS02vp9RIe01icTcDCjVzQpmaB00CUisJ4 .
+        // Only the watch URL is handled here; a raw stream.mux.com/*.m3u8 is left to the
+        // direct file check below so it keeps playing through html5video.
+        $muxregex = '/(?:https?:\/\/)?player\.mux\.com\/([A-Za-z0-9]+)(?:[\/?#]|$)/i';
+        if (preg_match($muxregex, $video->videourl, $matches) && in_array('mux', $videotypes)) {
+            $video->type = 'mux';
+            // Mux publishes no metadata endpoint, so the poster is derived from the playback id
+            // and the duration is resolved client side once the player has its metadata.
+            $video->posterimage = 'https://image.mux.com/' . $matches[1] . '/thumbnail.jpg';
+            if (!isset($video->name) || empty($video->name)) {
+                $video->name = $matches[1];
+            }
+            $video->endtime = 0;
+            $video->starttime = 0;
+            $videoinfo[] = $video;
+            continue;
+        }
+
+        // Check if it is a gumlet url.
+        // E.g. https://play.gumlet.io/embed/6740b1e4b0e0f0a1b2c3d4e5 .
+        $gumletregex = '/(?:https?:\/\/)?(?:play\.gumlet\.io\/embed|gumlet\.tv\/watch)\/([A-Za-z0-9]+)/i';
+        if (preg_match($gumletregex, $video->videourl, $matches) && in_array('gumlet', $videotypes)) {
+            $video->type = 'gumlet';
+            $oembedurl = 'https://api.gumlet.com/v1/oembed?url='
+                . urlencode('https://gumlet.tv/watch/' . $matches[1]);
+            $response = json_decode(remote_fetcher::fetch_provider($oembedurl));
+            $video->posterimage = $response->thumbnail_url ?? '';
+            if (!isset($video->name) || empty($video->name)) {
+                $video->name = $response->title ?? 'Untitled';
+            }
+            // The duration is not part of the oEmbed payload; the player resolves it.
+            $video->endtime = 0;
+            $video->starttime = 0;
+            $videoinfo[] = $video;
+            continue;
+        }
+
         // Check if it is a direct video/audio file using mime type.
-        $fileinfo = pathinfo($video->videourl);
-        $fileextension = $fileinfo['extension'];
-        if (!isset($fileextension) || empty($fileextension)) {
+        // Read the extension off the path only: pathinfo() on the whole URL reports
+        // "mp4?token=x" for a signed link, which matches nothing in the list below.
+        $filepath = parse_url($video->videourl, PHP_URL_PATH) ?: '';
+        $fileextension = pathinfo($filepath, PATHINFO_EXTENSION);
+        if (empty($fileextension)) {
             continue;
         }
         $acceptedextensions = ['mp4', 'webm', 'ogg', 'mp3', 'wav', 'm4a', 'flac', 'aac', 'wma', 'aiff', 'alac', 'mpd', 'm3u8'];
@@ -1948,7 +2167,8 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
             $video->type = 'html5video';
             $video->posterimage = '';
             if (!isset($video->name) || empty($video->name)) {
-                $video->name = basename($video->videourl);
+                // Name from the path too, so a query string cannot leak into the activity title.
+                $video->name = basename($filepath);
                 // Take into account the name that was encoded in the url.
                 $video->name = urldecode($video->name);
                 // Remove the extension.
@@ -2202,6 +2422,50 @@ function interactivevideo_default_appearance() {
         'expand' => 1,
         'fullscreen' => 1,
     ];
+}
+
+/**
+ * Remove Scale from the modgrade group; these modules only support None and Point.
+ *
+ * @param MoodleQuickForm $mform
+ * @return void
+ */
+function interactivevideo_remove_scale_grade_option(MoodleQuickForm $mform): void {
+    global $CFG;
+    require_once($CFG->dirroot . '/lib/form/modgrade.php');
+
+    $gradefieldname = \core_grades\component_gradeitems::get_field_name_for_itemnumber('mod_interactivevideo', 0, 'grade');
+    if (!$mform->elementExists($gradefieldname)) {
+        return;
+    }
+    $group = $mform->getElement($gradefieldname);
+    if (!$group instanceof MoodleQuickForm_modgrade) {
+        return;
+    }
+
+    $elements = $group->getElements();
+    $scaleindex = null;
+    foreach ($elements as $i => $element) {
+        $name = $element->getName();
+        if ($name === 'modgrade_scale') {
+            $scaleindex = $i;
+        } else if ($name === 'modgrade_type' && method_exists($element, 'removeOption')) {
+            $element->removeOption('scale');
+        }
+    }
+    if ($scaleindex !== null) {
+        $drop = [$scaleindex];
+        if (isset($elements[$scaleindex - 1]) && $elements[$scaleindex - 1]->getName() === 'scalelabel') {
+            $drop[] = $scaleindex - 1;
+        }
+        if (isset($elements[$scaleindex + 1]) && $elements[$scaleindex + 1]->getName() === 'scalespacer') {
+            $drop[] = $scaleindex + 1;
+        }
+        foreach ($drop as $i) {
+            unset($elements[$i]);
+        }
+        $group->setElements(array_values($elements));
+    }
 }
 
 /**
@@ -2865,6 +3129,10 @@ function interactivevideo_get_type_from_url($url) {
         'vidyard' => '/(?:https?:\/\/)?(?:share\.vidyard\.com)\/watch\/([a-zA-Z0-9]+)/i',
         'viostream' => '/(?:https?:\/\/)?(?:share\.viostream\.com)\/([a-zA-Z0-9]+)/i',
         'bunnystream' => '/(?:https?:\/\/)?(?:www\.)?(?:bunnystream\.com)\/embed\/([a-zA-Z0-9]+)/i',
+        'spotlightr' => '/(?:https?:\/\/)?(?:[a-z0-9-]+\.)?cdn\.spotlightr\.com\/watch\/([A-Za-z0-9=]+)/i',
+        // Mux watch URL only; a raw stream.mux.com/*.m3u8 falls through to html5video below.
+        'mux' => '/(?:https?:\/\/)?player\.mux\.com\/([A-Za-z0-9]+)(?:[\/?#]|$)/i',
+        'gumlet' => '/(?:https?:\/\/)?(?:play\.gumlet\.io\/embed|gumlet\.tv\/watch)\/([A-Za-z0-9]+)/i',
     ];
 
     foreach ($patterns as $type => $regex) {
@@ -2873,17 +3141,18 @@ function interactivevideo_get_type_from_url($url) {
         }
     }
 
-    $fileinfo = pathinfo($url);
-    if (isset($fileinfo)) {
-        $fileextension = $fileinfo['extension'];
-        if (!isset($fileextension) || empty($fileextension)) {
-            return '';
-        }
+    // Read the extension off the path only: pathinfo() on the whole URL reports
+    // "mp4?token=x" for a signed link, which matches nothing in the list below.
+    $filepath = parse_url($url, PHP_URL_PATH) ?: '';
+    $fileextension = pathinfo($filepath, PATHINFO_EXTENSION);
+    if (empty($fileextension)) {
+        return '';
+    }
 
-        $acceptedextensions = ['mp4', 'webm', 'ogg', 'mp3', 'wav', 'm4a', 'flac', 'aac', 'wma', 'aiff', 'alac', '.mpd', '.m3u8'];
-        if (in_array($fileextension, $acceptedextensions)) {
-            return 'html5video';
-        }
+    // Must stay in step with the list in interactivevideo_dndupload_handle().
+    $acceptedextensions = ['mp4', 'webm', 'ogg', 'mp3', 'wav', 'm4a', 'flac', 'aac', 'wma', 'aiff', 'alac', 'mpd', 'm3u8'];
+    if (in_array($fileextension, $acceptedextensions)) {
+        return 'html5video';
     }
 
     return '';

@@ -62,8 +62,8 @@ final class course_settings_backup_test extends \advanced_testcase {
     /**
      * Create a course carrying an interactive video, its course settings and one type default.
      *
-     * There is no mod_interactivevideo test generator, so create_module() cannot be used; this
-     * mirrors testing_module_generator the same way save_progress_test does.
+     * Mirrors testing_module_generator the same way save_progress_test does, rather than going
+     * through the module generator in tests/generator/lib.php: nothing here needs a grade item.
      *
      * @param int $percentage A distinctive completion percentage, so the restored row is identifiable.
      * @return \stdClass The course, plus cmid and instanceid of the activity it carries.
