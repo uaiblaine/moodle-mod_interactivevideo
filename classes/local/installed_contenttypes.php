@@ -125,6 +125,7 @@ class installed_contenttypes {
             'enabled' => $enabled,
             'paid' => $activation['paid'],
             'activated' => $activation['activated'],
+            'development' => $activation['development'],
         ];
     }
 
@@ -132,7 +133,7 @@ class installed_contenttypes {
      * Resolve paid flag and activation status for an installed plugin row.
      *
      * @param string $component Plugin component.
-     * @return array Paid and activated flags for the installed row.
+     * @return array Paid, activated and development flags for the installed row.
      */
     private static function resolve_activation_fields(string $component): array {
         // Deliberately the local paid lookup, not plugins_catalog::is_paid_component(): that one
@@ -140,7 +141,7 @@ class installed_contenttypes {
         // 10s connect / 15s total timeout. This list is rendered on the settings page and on the
         // admin notifications page, neither of which may wait on the network.
         if (!contenttype_activation::is_paid($component)) {
-            return ['paid' => false, 'activated' => false];
+            return ['paid' => false, 'activated' => false, 'development' => false];
         }
 
         $status = contenttype_activation::ensure_activation($component, false);
@@ -148,8 +149,9 @@ class installed_contenttypes {
         return [
             'paid' => true,
             // Strict: whether the license server's answer is currently held. This is what the
-            // badge reports.
+            // badge reports, unless the site is a development one and needs no activation.
             'activated' => !empty($status['active']),
+            'development' => development_site::is_development_site(),
         ];
     }
 }

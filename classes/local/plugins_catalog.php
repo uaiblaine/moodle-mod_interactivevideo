@@ -233,6 +233,7 @@ class plugins_catalog {
             if ($local !== null && ($plugin['type'] ?? '') === 'paid') {
                 $status = contenttype_activation::ensure_activation($component, true);
                 $catalog['subplugins'][$index]['activated'] = !empty($status['active']);
+                $catalog['subplugins'][$index]['development'] = development_site::is_development_site();
             }
         }
 

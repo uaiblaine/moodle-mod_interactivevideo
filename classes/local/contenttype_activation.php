@@ -238,10 +238,11 @@ class contenttype_activation {
      * strictly whether the license server's answer is currently held. It never touches the
      * network: it runs on the player, the editor and every course page listing activities.
      *
-     * A free content type is always usable. A paid one needs a validationhash that still matches
-     * the stored purchase email, plus evidence the license server issued it — either the cache
-     * entry, or the confirmation mirrored into config, or an unexpired grace window while the
-     * background confirmation is pending.
+     * A free content type is always usable, and so is any content type on a development, staging
+     * or intranet site ({@see development_site}). Elsewhere a paid one needs a validationhash that
+     * still matches the stored purchase email, plus evidence the license server issued it — either
+     * the cache entry, or the confirmation mirrored into config, or an unexpired grace window while
+     * the background confirmation is pending.
      *
      * @param string $component Plugin component.
      * @return bool
@@ -253,6 +254,12 @@ class contenttype_activation {
         }
 
         if (!self::is_paid($component)) {
+            return true;
+        }
+
+        // A development, staging or intranet site uses paid content types without activating them,
+        // the way a site builder's licence is not consumed by the local copy it is developed on.
+        if (development_site::is_development_site()) {
             return true;
         }
 

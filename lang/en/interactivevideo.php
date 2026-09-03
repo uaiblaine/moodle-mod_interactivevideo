@@ -133,6 +133,7 @@ $string['congratulationsyoucompletethisactivity'] = 'CONGRATULATIONS!! You have 
 $string['content'] = 'Content';
 $string['contenttype'] = 'Content types';
 $string['contenttypeactivated'] = 'Activated';
+$string['contenttypedevelopment'] = 'Development site';
 $string['contenttypefree'] = 'Free';
 $string['contenttypenotactivated'] = 'Not activated';
 $string['contenttypenotusable'] = 'This interaction type is not activated on this site. Activate it under Content types to use it again.';
@@ -343,6 +344,7 @@ $string['options'] = 'Options';
 $string['overridexperror'] = 'Could not save the overridden XP. Please try again.';
 $string['overridexpsaved'] = 'XP updated.';
 $string['paidcontenttypesactivationnotice'] = 'Paid content types from <a href="https://tmakara.com/shop" target="_blank" rel="noopener noreferrer">https://tmakara.com/shop</a> require activation using the email address you purchased them with. Until a content type is activated it cannot be added to an activity, and its existing interactions are hidden from learners and locked for editing. Existing grades are not affected. Free content types and those from other sources do not require activation.';
+$string['paidcontenttypesactivationnoticedevelopment'] = 'This is a development, staging or intranet site, so paid content types work here without activation; activation is only required on a public site.';
 $string['paidcontenttypesactivationnoticeheading'] = 'Important';
 $string['panopto'] = 'Panopto';
 $string['participant'] = 'Participant';
