@@ -809,8 +809,17 @@ Verified on the merged tree (2026-09-03): `mdl ci --only phplint,phpcs,phpdoc,va
 green; PHPUnit **279 tests, 873 assertions, green on m405 and on m502b** (169 of ours plus 110 of
 upstream's, the pre-merge baseline being 169/657 on both); the leftover gate's 66 findings
 byte-identical to the pre-merge list; grunt rebuilt exactly the three AMD bundles the merge combined.
-Not run: Behat (none here), `mdl ci --matrix`, and the paid content types' behaviour with a real
-activation.
+Not run: Behat (none here) and the paid content types' behaviour with a real activation.
+
+**`mdl ci --matrix` cannot run here** — it derives its legs from a MAH-style `ci.yml`, and this repo
+carries upstream's own `gha.yml`. The eight legs that file declares were reproduced one by one
+(`mdl ci moodle-mod_interactivevideo --branch <B> --php <P> --db <D> --only phplint,phpmd,phpcs,phpdoc,validate,savepoints,mustache,phpunit`,
+two at a time). Result, 2026-09-03: **all eight legs green on every gate — phplint, phpcs, phpdoc,
+validate, savepoints, mustache, phpunit (279 tests, 870 assertions, 2 skipped, on every leg)** — the
+one red being grunt on the 4.5/8.1 leg. The grunt gate keeps its known inherited failure under the fleet's
+`--max-lint-warnings 0`: **28 eslint warnings since 2.0.0, not 27** — the new one is upstream's
+`amd/src/player/spotlightr.js:278` (`capitalized-comments`), left as upstream wrote it. GitHub's
+`gha.yml` runs grunt without the cap, so it stays green there.
 
 ## Upstream and disclosure
 
