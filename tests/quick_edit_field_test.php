@@ -47,6 +47,10 @@ final class quick_edit_field_test extends \advanced_testcase {
      */
     private function create_video(): \stdClass {
         global $DB;
+        /* A fresh site's enablecontenttypes holds no bundled type, and since 2.0 the reachability
+           rule drops interactions whose type is not enabled, so enable them the way upstream's own
+           generator does or every richtext fixture is unreachable. */
+        $this->getDataGenerator()->get_plugin_generator('mod_interactivevideo')->enable_bundled_contenttypes();
 
         $course = $this->getDataGenerator()->create_course();
         $moduleid = $DB->get_field('modules', 'id', ['name' => 'interactivevideo'], MUST_EXIST);
@@ -115,7 +119,7 @@ final class quick_edit_field_test extends \advanced_testcase {
             'content' => '',
             'xp' => 5,
             'displayoptions' => 'popup',
-            'type' => 'textannotation',
+            'type' => 'richtext',
             'hascompletion' => 1,
             'completiontracking' => 'manual',
             'contextid' => \context_module::instance($video->cmid)->id,

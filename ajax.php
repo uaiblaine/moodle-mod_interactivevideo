@@ -129,8 +129,10 @@ switch ($action) {
         if ($context->contextlevel == CONTEXT_MODULE) {
             // Several providers resolve their oEmbed metadata server-side from inside the player's
             // load(), so this sits on the learner playback path and cannot require an authoring
-            // capability. What stops the SSRF is the curl wrapper below, not the capability level.
-            $urlcm = get_coursemodule_from_id('interactivevideo', $context->instanceid, 0, false, MUST_EXIST);
+            // capability. What stops the SSRF is the allow list behind the helper below, not the
+            // capability level. The module is resolved without naming its type: the players are
+            // shared with mod_flexbook, which posts its own module context.
+            $urlcm = get_coursemodule_from_id('', $context->instanceid, 0, false, MUST_EXIST);
             require_login($urlcm->course, false, $urlcm);
             require_capability('mod/interactivevideo:view', $context);
         } else if (in_array($context->contextlevel, [CONTEXT_COURSE, CONTEXT_COURSECAT], true)) {

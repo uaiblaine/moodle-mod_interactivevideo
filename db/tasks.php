@@ -38,9 +38,10 @@ $tasks = [
     ],
     [
         'classname' => 'mod_interactivevideo\task\refresh_licensing',
-        // Overnight, at a minute chosen so many sites do not hit the license server together.
+        // Overnight, at a minute of the site's own choosing so many sites do not hit the license
+        // server together.
         'blocking' => 0,
-        'minute' => '23',
+        'minute' => 'R',
         'hour' => '3',
         'day' => '*',
         'dayofweek' => '*',

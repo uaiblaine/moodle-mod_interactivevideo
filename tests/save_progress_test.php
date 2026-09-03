@@ -67,6 +67,10 @@ final class save_progress_test extends \advanced_testcase {
      */
     private function create_video(array $overrides = [], ?\stdClass $course = null): \stdClass {
         global $DB;
+        /* A fresh site's enablecontenttypes holds no bundled type, and since 2.0 the reachability
+           rule drops interactions whose type is not enabled, so enable them the way upstream's own
+           generator does or every richtext fixture is unreachable. */
+        $this->getDataGenerator()->get_plugin_generator('mod_interactivevideo')->enable_bundled_contenttypes();
 
         $course = $course ?? $this->getDataGenerator()->create_course();
         $moduleid = $DB->get_field('modules', 'id', ['name' => 'interactivevideo'], MUST_EXIST);
@@ -131,7 +135,7 @@ final class save_progress_test extends \advanced_testcase {
         \stdClass $video,
         $timestamp,
         $xp,
-        $type = 'textannotation',
+        $type = 'richtext',
         $hascompletion = 1,
         $title = 'Interaction',
         $completiontracking = 'manual'
@@ -189,7 +193,7 @@ final class save_progress_test extends \advanced_testcase {
             json_encode(array_map('strval', $clientsnapshot)),
             json_encode($detail),
             $markdone,
-            'textannotation',
+            'richtext',
             'log detail text',
             $clientcompleted,
             $clientpercentage,
@@ -218,7 +222,7 @@ final class save_progress_test extends \advanced_testcase {
                 json_encode([]),
                 $rawdetails,
                 true,
-                'textannotation',
+                'richtext',
                 '',
                 0,
                 0,
@@ -413,7 +417,7 @@ final class save_progress_test extends \advanced_testcase {
 
         $video = $this->create_video();
         $real = $this->create_item($video, 10, 5);
-        $nongradable = $this->create_item($video, 15, 5, 'textannotation', 0);
+        $nongradable = $this->create_item($video, 15, 5, 'richtext', 0);
         $othervideo = $this->create_video();
         $foreign = $this->create_item($othervideo, 10, 5);
         $user = $this->getDataGenerator()->create_user();
@@ -457,7 +461,7 @@ final class save_progress_test extends \advanced_testcase {
 
         $video = $this->create_video();
         $one = $this->create_item($video, 10, 5);
-        $two = $this->create_item($video, 20, 7, 'textannotation', 1, 'Interaction', 'completepass');
+        $two = $this->create_item($video, 20, 7, 'richtext', 1, 'Interaction', 'completepass');
         $user = $this->getDataGenerator()->create_user();
         $this->setUser($user);
 
@@ -574,7 +578,7 @@ final class save_progress_test extends \advanced_testcase {
         global $DB;
         $this->resetAfterTest();
 
-        $video = $this->create_video();
+        $video = $this->create_video(['grade' => 100]);
         $one = $this->create_item($video, 10, 10);
         $two = $this->create_item($video, 20, 6);
         $user = $this->getDataGenerator()->create_user();
@@ -598,6 +602,14 @@ final class save_progress_test extends \advanced_testcase {
         $record = $this->get_completion($video, $user->id);
         $this->assertEquals(10, (int) $record->xp);
         $this->assertEquals(100, (int) $record->completionpercentage);
+
+        // The gradebook path recomputes from the details, which carry no xp for the first
+        // interaction; it must honour the same floor or a core-triggered update lowers the grade.
+        global $CFG;
+        require_once($CFG->dirroot . '/mod/interactivevideo/lib.php');
+        $instance = $DB->get_record('interactivevideo', ['id' => $video->id], '*', MUST_EXIST);
+        $grades = interactivevideo_get_user_grades($instance, $user->id);
+        $this->assertEqualsWithDelta(62.5, (float) $grades[$user->id]->rawgrade, 0.001, '10 of 16 xp');
     }
 
     /**
@@ -1357,7 +1369,7 @@ final class save_progress_test extends \advanced_testcase {
         $this->resetAfterTest();
 
         $video = $this->create_video();
-        $item = $this->create_item($video, 10, 5, 'textannotation', 1, 'Before');
+        $item = $this->create_item($video, 10, 5, 'richtext', 1, 'Before');
         $user = $this->getDataGenerator()->create_user();
         $this->setUser($user);
 
@@ -1411,6 +1423,8 @@ final class save_progress_test extends \advanced_testcase {
                 $e->errorcode,
                 'the control never reached the fetch: the allow list refused it first'
             );
+            // Core's url_blocked event reports the refusal through debugging(); that is the point.
+            $this->resetDebugging();
         }
     }
 
@@ -2174,6 +2188,24 @@ final class save_progress_test extends \advanced_testcase {
             4,
             substr_count($reconciler, '\interactivevideo_util::read_from_primary('),
             'a deciding read in the reconciler is no longer routed to the primary, or a new one was added'
+        );
+
+        // The two in lib.php: the completion rows the gradebook is written from, and the previous
+        // grade maximum that decides whether existing grades are rescaled. The one in grade_sync:
+        // the instance whose maximum the rescale factor is computed against.
+        $lib = file_get_contents(__DIR__ . '/../lib.php');
+        $this->assertNotEmpty($lib);
+        $this->assertSame(
+            2,
+            substr_count($lib, 'interactivevideo_util::read_from_primary('),
+            'a deciding read in lib.php is no longer routed to the primary, or a new one was added'
+        );
+        $gradesync = file_get_contents(__DIR__ . '/../classes/local/grade_sync.php');
+        $this->assertNotEmpty($gradesync);
+        $this->assertSame(
+            1,
+            substr_count($gradesync, '\interactivevideo_util::read_from_primary('),
+            'the grade sync instance read is no longer routed to the primary, or a new one was added'
         );
     }
 

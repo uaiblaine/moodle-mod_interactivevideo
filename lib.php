@@ -274,12 +274,19 @@ function interactivevideo_add_instance($moduleinstance, $mform = null, $batch = 
  * @return bool True if successful, false otherwise.
  */
 function interactivevideo_update_instance($moduleinstance, $mform = null) {
-    global $DB, $USER;
+    global $CFG, $DB, $USER;
     $moduleinstance->id = $moduleinstance->instance;
     // Before we do anything, we need to check if the module instance has any video file, so we can delete it later.
     $oldvideo = $DB->get_field('interactivevideo', 'video', ['id' => $moduleinstance->id]);
-    // The previous grade maximum decides how existing grades are brought back into step.
-    $oldgrademax = (float) $DB->get_field('interactivevideo', 'grade', ['id' => $moduleinstance->id]);
+    // The previous grade maximum decides how existing grades are brought back into step, so it is
+    // read from the primary: a replica still holding the old maximum would rescale the wrong way.
+    require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
+    $oldgrademax = (float) interactivevideo_util::read_from_primary(
+        function () use ($DB, $moduleinstance) {
+            return $DB->get_field('interactivevideo', 'grade', ['id' => $moduleinstance->id]);
+        },
+        'interactivevideo'
+    );
     $moduleinstance->timemodified = time();
     $cmid = $moduleinstance->coursemodule;
     $draftitemid = $moduleinstance->endscreentext['itemid'];
@@ -1400,7 +1407,13 @@ function interactivevideo_get_user_grades($moduleinstance, $userid = 0) {
         // gradebook update for the activity, since json_decode() raises a TypeError.
         $details = array_map(fn($entry) => is_string($entry) ? json_decode($entry) : null, $details);
 
-        $earned = \mod_interactivevideo\report_helper::sum_earned_xp($details, $completeditems);
+        /* Never below the committed value: save_progress() floors the stored xp against details that
+           carry none (reconciler-written and legacy rows), and a recompute from the details alone
+           would silently lower those learners' grades on every core-triggered gradebook update. */
+        $earned = max(
+            (float) $record->xp,
+            \mod_interactivevideo\report_helper::sum_earned_xp($details, $completeditems)
+        );
         $grade = \mod_interactivevideo\report_helper::calculate_grade(
             $earned,
             $totalmax,
