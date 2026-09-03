@@ -270,6 +270,14 @@ define([
         if (!isPaidRow(row, catalog)) {
             return '';
         }
+        const development = (catalog && typeof catalog.development !== 'undefined')
+            ? !!catalog.development
+            : !!row.development;
+        if (development) {
+            // A development, staging or intranet site: paid types work here without activation.
+            return `<span class="badge iv-badge-info iv-enablecontenttypes-activation">`
+                + `${escapeHtml(strings.development)}</span>`;
+        }
         const activated = (catalog && typeof catalog.activated !== 'undefined')
             ? !!catalog.activated
             : !!row.activated;
@@ -449,14 +457,15 @@ define([
             {key: 'contenttypesmoreempty', component: stringcomponent},
             {key: 'contenttypeactivated', component: stringcomponent},
             {key: 'contenttypenotactivated', component: stringcomponent},
+            {key: 'contenttypedevelopment', component: stringcomponent},
         ]).catch(() => ([
             'Download update', 'Update available', 'Could not load the content types catalog.',
-            'Free', 'No additional content types to show.', 'Activated', 'Not activated',
+            'Free', 'No additional content types to show.', 'Activated', 'Not activated', 'Development site',
         ]));
 
         const [
             updateavailable, updateavailablelabel, catalogerror,
-            free, moreempty, activated, notactivated,
+            free, moreempty, activated, notactivated, development,
         ] = strings;
         const stringmap = {
             updateavailable,
@@ -465,6 +474,7 @@ define([
             moreempty,
             activated,
             notactivated,
+            development,
         };
 
         const shellhtml = await Templates.render(pluginConfig.modalTemplate, {});

@@ -136,6 +136,7 @@ $string['congratulationsyoucompletethisactivity'] = 'PARABÉNS!! Você concluiu 
 $string['content'] = 'Conteúdo';
 $string['contenttype'] = 'Tipos de conteúdo';
 $string['contenttypeactivated'] = 'Ativado';
+$string['contenttypedevelopment'] = 'Site de desenvolvimento';
 $string['contenttypefree'] = 'Gratuito';
 $string['contenttypenotactivated'] = 'Não ativado';
 $string['contenttypenotusable'] = 'Este tipo de interação não está ativado neste site. Ative-o em Tipos de conteúdo para voltar a usá-lo.';
@@ -352,6 +353,7 @@ $string['options'] = 'Opções';
 $string['overridexperror'] = 'Não foi possível salvar o XP substituído. Tente novamente.';
 $string['overridexpsaved'] = 'XP atualizado.';
 $string['paidcontenttypesactivationnotice'] = 'Os tipos de conteúdo pagos de <a href="https://tmakara.com/shop" target="_blank" rel="noopener noreferrer">https://tmakara.com/shop</a> exigem ativação usando o endereço de email utilizado na compra. Enquanto um tipo de conteúdo não for ativado, ele não pode ser adicionado a uma atividade, e suas interações existentes ficam ocultas para os alunos e bloqueadas para edição. As notas existentes não são afetadas. Os tipos de conteúdo gratuitos e os provenientes de outras fontes não exigem ativação.';
+$string['paidcontenttypesactivationnoticedevelopment'] = 'Este é um site de desenvolvimento, homologação ou intranet, então os tipos de conteúdo pagos funcionam aqui sem ativação; a ativação só é exigida em um site público.';
 $string['paidcontenttypesactivationnoticeheading'] = 'Importante';
 $string['panopto'] = 'Panopto';
 $string['participant'] = 'Participante';
