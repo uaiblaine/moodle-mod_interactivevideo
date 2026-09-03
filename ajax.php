@@ -97,6 +97,7 @@ if (!$keepssessionwrite) {
 
 switch ($action) {
     case 'get_all_contenttypes':
+        require_capability('mod/interactivevideo:view', $context);
         echo json_encode(interactivevideo_util::get_all_activitytypes(optional_param('fromview', 0, PARAM_INT)));
         break;
     case 'format_text':
@@ -157,7 +158,12 @@ switch ($action) {
             // it at creation time. A viewer may establish a window that was never set, but may not
             // change one an author already chose.
             $current = $DB->get_record('interactivevideo', ['id' => $id], 'id, starttime, endtime', MUST_EXIST);
-            if (!empty($current->endtime) || $end <= 0) {
+            // Even that first write may only widen: a start the author already chose stays where it is.
+            if (
+                !empty($current->endtime)
+                || $end <= 0
+                || !interactivevideo_util::videotime_change_is_widening($current->starttime, $current->endtime, $start, $end)
+            ) {
                 echo json_encode(['id' => $id, 'start' => $current->starttime, 'end' => $current->endtime]);
                 break;
             }
@@ -348,7 +354,7 @@ switch ($action) {
         [$item, $cm, $modulecontext] = interactivevideo_util::resolve_item_context($annotationid);
         require_login($cm->course, false, $cm);
         require_capability('mod/interactivevideo:view', $modulecontext);
-        $userids = array_values(array_filter(array_map('intval', explode(',', required_param('userids', PARAM_TEXT)))));
+        $userids = array_values(array_filter(array_map('intval', explode(',', required_param('userids', PARAM_SEQUENCE)))));
         // Narrow rather than throw: preview mode legitimately asks for the guest user id, and failing
         // there would stall the interaction renderer instead of simply showing no peer answers.
         if (!has_capability('mod/interactivevideo:viewreport', $modulecontext)) {
@@ -386,6 +392,8 @@ switch ($action) {
         [$rec, $cm, $modulecontext] = interactivevideo_util::resolve_completion_context($recordid);
         require_login($cm->course, false, $cm);
         require_capability('mod/interactivevideo:view', $modulecontext);
+        // The activity must actually offer self-service resets, not just hide the button.
+        interactivevideo_util::require_own_progress_deletion_allowed($modulecontext);
         // Ownership is decided by the record, not by a userid the caller supplies alongside it.
         interactivevideo_util::require_user_access($rec->userid, $modulecontext, 'mod/interactivevideo:editreport');
         $result = interactivevideo_util::delete_progress_by_id($modulecontext->id, $recordid, $cm->course, $rec->cmid);
@@ -397,7 +405,7 @@ switch ($action) {
         echo $result;
         break;
     case 'delete_progress_by_ids':
-        $ids = array_values(array_filter(array_map('intval', explode(',', required_param('completionids', PARAM_TEXT)))));
+        $ids = array_values(array_filter(array_map('intval', explode(',', required_param('completionids', PARAM_SEQUENCE)))));
         if (empty($ids)) {
             echo json_encode([]);
             break;
@@ -565,7 +573,8 @@ switch ($action) {
         $modulecontext = context_module::instance($cm->id);
         require_login($cm->course, false, $cm);
         require_capability('mod/interactivevideo:view', $modulecontext);
-        $userid = required_param('userid', PARAM_INT);
+        // Completion lookup falls back to the current user when handed 0; preserve that.
+        $userid = required_param('userid', PARAM_INT) ?: (int) $USER->id;
         interactivevideo_util::require_user_access($userid, $modulecontext);
         $completion = interactivevideo_util::get_cm_completion($cmid, $userid, $cm->course, $modulecontext->id);
         echo json_encode($completion);
@@ -740,6 +749,7 @@ switch ($action) {
         $key = get_config('mod_interactivevideo', 'auth_vdocipher');
         $info = required_param('info', PARAM_ALPHA);
         require_once($CFG->libdir . '/filelib.php');
+        // The VdoCipher host is fixed, so the security helper must stay enabled.
         $curl = new curl();
         $curl->setHeader('Accept: application/json');
         $curl->setHeader('Authorization: Apisecret ' . $key);
@@ -752,10 +762,10 @@ switch ($action) {
                 "ttl" => // 30 years in seconds.
                 30 * 365 * 24 * 60 * 60,
             ]);
-            $response = $curl->post($url, $payload);
+            $response = $curl->post($url, $payload, ['CURLOPT_TIMEOUT' => 15, 'CURLOPT_CONNECTTIMEOUT' => 10]);
         } else {
             $url = "https://www.vdocipher.com/api/videos/$videoid";
-            $response = $curl->get($url);
+            $response = $curl->get($url, [], ['CURLOPT_TIMEOUT' => 15, 'CURLOPT_CONNECTTIMEOUT' => 10]);
         }
 
         echo $response;

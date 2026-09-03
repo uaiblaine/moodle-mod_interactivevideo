@@ -21,6 +21,7 @@ defined('MOODLE_INTERNAL') || die();
 global $CFG;
 require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
 require_once($CFG->dirroot . '/course/lib.php');
+require_once($CFG->libdir . '/gradelib.php');
 
 /**
  * Tests for save_progress() and the completion reconciler.
@@ -45,6 +46,8 @@ require_once($CFG->dirroot . '/course/lib.php');
  * @covers     \interactivevideo_util::save_log
  * @covers     \interactivevideo_util::delete_user_data_for_instance
  * @covers     \interactivevideo_util::reconcile_completion_from_log
+ * @covers     \interactivevideo_util::resolve_target_userid
+ * @covers     \interactivevideo_util::validate_module_instance
  * @covers     \mod_interactivevideo\completion_reconciler
  * @covers     \mod_interactivevideo\task\reconcile_completion
  */
@@ -52,10 +55,11 @@ final class save_progress_test extends \advanced_testcase {
     /**
      * Create a real interactivevideo activity with its course module.
      *
-     * There is no mod_interactivevideo test generator, so $this->getDataGenerator()->create_module()
-     * cannot be used: get_plugin_generator() throws because tests/generator/lib.php does not exist.
      * This mirrors what testing_module_generator does (precreate the course module, insert the
-     * instance, point the course module at it) without needing the mod_form/add_instance path.
+     * instance, point the course module at it) without going through mod_form/add_instance. The
+     * module generator in tests/generator/lib.php does go through add_instance and therefore
+     * creates a grade item; setup_activity() below uses it for exactly that reason. Fixtures built
+     * here have no grade item, so nothing asserting on the gradebook may use them.
      *
      * @param array $overrides Field values to override on the {interactivevideo} record.
      * @param \stdClass|null $course Course to add the activity to. A new one is created when null.
@@ -120,6 +124,7 @@ final class save_progress_test extends \advanced_testcase {
      * @param string $type The interaction type.
      * @param int $hascompletion 1 when the interaction counts towards completion.
      * @param string $title The interaction title (skip segments store their end time here).
+     * @param string $completiontracking How the interaction is tracked: manual, view or completepass.
      * @return int The new interactivevideo_items id.
      */
     private function create_item(
@@ -128,7 +133,8 @@ final class save_progress_test extends \advanced_testcase {
         $xp,
         $type = 'textannotation',
         $hascompletion = 1,
-        $title = 'Interaction'
+        $title = 'Interaction',
+        $completiontracking = 'manual'
     ): int {
         global $DB;
 
@@ -145,7 +151,7 @@ final class save_progress_test extends \advanced_testcase {
             'displayoptions' => 'popup',
             'type' => $type,
             'hascompletion' => $hascompletion,
-            'completiontracking' => 'manual',
+            'completiontracking' => $completiontracking,
             'contextid' => \context_module::instance($video->cmid)->id,
         ]);
     }
@@ -440,6 +446,10 @@ final class save_progress_test extends \advanced_testcase {
     /**
      * The xp the client attaches to an interaction is clamped to what the interaction is worth.
      *
+     * The two interactions are tracked differently on purpose. A manual one is set to its
+     * configured worth outright, so it can only demonstrate the ceiling; only a scored one accepts
+     * a claim below its maximum, which is what makes the floor at zero observable.
+     *
      * @return void
      */
     public function test_item_xp_is_clamped_to_configured_maximum(): void {
@@ -447,7 +457,7 @@ final class save_progress_test extends \advanced_testcase {
 
         $video = $this->create_video();
         $one = $this->create_item($video, 10, 5);
-        $two = $this->create_item($video, 20, 7);
+        $two = $this->create_item($video, 20, 7, 'textannotation', 1, 'Interaction', 'completepass');
         $user = $this->getDataGenerator()->create_user();
         $this->setUser($user);
 
@@ -1385,9 +1395,23 @@ final class save_progress_test extends \advanced_testcase {
         $this->assertEquals('{"title":"cached"}', \interactivevideo_util::fetch_remote_metadata($url));
 
         /* Control: with nothing cached it does go out, and says so when that fails. Without this the
-           test would pass against a helper that had stopped fetching altogether. */
-        $this->expectException(\moodle_exception::class);
-        \interactivevideo_util::fetch_remote_metadata('http://localhost:1/nothing-listens-here');
+           test would pass against a helper that had stopped fetching altogether. The URL has to be
+           one the provider allow list accepts, or the refusal comes from the allow list and proves
+           nothing -- and remote_fetcher::url_is_allowed() rejects every port but 80 and 443, so an
+           unreachable port is not available either. Moodle's own curl security policy supplies the
+           failure instead, which keeps the request off the network entirely. */
+        set_config('curlsecurityblockedhosts', 'vimeo.com');
+
+        try {
+            \interactivevideo_util::fetch_remote_metadata('https://vimeo.com/api/oembed.json?url=x');
+            $this->fail('an uncached url must be fetched rather than answered from nothing');
+        } catch (\moodle_exception $e) {
+            $this->assertNotEquals(
+                'fetchurlnotallowed',
+                $e->errorcode,
+                'the control never reached the fetch: the allow list refused it first'
+            );
+        }
     }
 
     /**
@@ -2056,17 +2080,18 @@ final class save_progress_test extends \advanced_testcase {
      * do nothing about the freshness of the row they read, so with replicas a request holds the lock
      * correctly and still decides from a copy that predates the previous holder's commit.
      *
-     * Fifteen reads in locallib.php qualify, on three grounds. Some choose between updating a row
+     * Sixteen reads in locallib.php qualify, on three grounds. Some choose between updating a row
      * and creating a second one. Some are published: get_cached_items and get_course_settings fill
-     * shared caches that have no TTL at all, get_completion_inputs supplies the numbers a stored
-     * percentage is computed from, and the two teacher-side read-modify-writes rewrite the row from
-     * the copy they read and then cache it. The rest gate deletions: a stale-empty list of log ids
-     * silently skips removing rows and files that look unconditionally removed, which on the
-     * erasure paths is personal data surviving an approved deletion.
+     * shared caches that have no TTL at all, get_completion_inputs and the reachability read under
+     * it supply the numbers a stored percentage is computed from, and the two teacher-side
+     * read-modify-writes rewrite the row from the copy they read and then cache it. The rest gate
+     * deletions: a stale-empty list of log ids silently skips removing rows and files that look
+     * unconditionally removed, which on the erasure paths is personal data surviving an approved
+     * deletion.
      *
      * Counted rather than described, because the behaviour needs a replica to be visible and this
      * suite has one connection. An exact count is the point: it goes red when one is unwrapped, and
-     * equally when a sixteenth is added, which is the moment to decide whether it belongs here.
+     * equally when a seventeenth is added, which is the moment to decide whether it belongs here.
      *
      * Routed reads outside this file are guarded separately: custom_completion::get_state() by
      * tests/completion/custom_completion_test.php, ajax.php and the privacy provider by the sibling
@@ -2079,12 +2104,12 @@ final class save_progress_test extends \advanced_testcase {
         $this->assertNotEmpty($source);
 
         $this->assertSame(
-            15,
+            16,
             substr_count($source, 'self::read_from_primary('),
             'a read that decides a write is no longer routed to the primary, or a new one was added'
         );
 
-        // And they are the intended ones, not fifteen of something else.
+        // And they are the intended ones, not sixteen of something else.
         foreach (
             [
                 'get_or_create_completion',
@@ -2092,6 +2117,7 @@ final class save_progress_test extends \advanced_testcase {
                 'save_log',
                 'get_cached_items',
                 'get_completion_inputs',
+                'get_reachable_gradable_items',
                 'get_course_settings',
                 'copy_item',
                 'delete_completion_row',
@@ -2149,5 +2175,329 @@ final class save_progress_test extends \advanced_testcase {
             substr_count($reconciler, '\interactivevideo_util::read_from_primary('),
             'a deciding read in the reconciler is no longer routed to the primary, or a new one was added'
         );
+    }
+
+    /**
+     * Build a course with an interactivevideo instance and its interactions.
+     *
+     * Unlike create_video() above, this goes through the module generator and therefore through
+     * interactivevideo_add_instance(), so the activity has a grade item. Every assertion about the
+     * gradebook below depends on that, which is why the two fixtures coexist.
+     *
+     * @param array $items One field-override array per interaction to create.
+     * @param array $instanceoverrides Field overrides for the instance.
+     * @return array [course, instance, cm, context, items]
+     */
+    private function setup_activity(array $items = [['xp' => 10]], array $instanceoverrides = []): array {
+        $course = $this->getDataGenerator()->create_course();
+        $generator = $this->getDataGenerator()->get_plugin_generator('mod_interactivevideo');
+        $instance = $generator->create_instance(['course' => $course->id] + $instanceoverrides);
+        $cm = get_coursemodule_from_instance('interactivevideo', $instance->id, 0, false, MUST_EXIST);
+        $context = \context_module::instance($cm->id);
+
+        $created = [];
+        foreach ($items as $item) {
+            $created[] = $generator->create_item($instance, $item);
+        }
+
+        return [$course, $instance, $cm, $context, $created];
+    }
+
+    /**
+     * Invoke save_progress the way ajax.php does, with the client-supplied values it passes.
+     *
+     * @param \stdClass $instance The interactivevideo instance.
+     * @param int $userid Target user.
+     * @param array $completeditems Interaction ids the client claims are complete.
+     * @param array $detail The completiondetails payload for the interaction just completed.
+     * @param array $claims Client-supplied grade/xp/percentage/completed/gradeiteminstance.
+     * @return \stdClass The saved record.
+     */
+    private function save(
+        \stdClass $instance,
+        int $userid,
+        array $completeditems,
+        array $detail,
+        array $claims = []
+    ): \stdClass {
+        $claims += [
+            'completed' => 1,
+            'percentage' => 100,
+            'grade' => 100,
+            'gradeiteminstance' => $instance->id,
+            'xp' => 9999,
+            'courseid' => $instance->course,
+        ];
+
+        return \interactivevideo_util::save_progress(
+            $instance->id,
+            $userid,
+            json_encode(array_map('strval', $completeditems)),
+            json_encode($detail),
+            true,
+            'richtext',
+            '',
+            $claims['completed'],
+            $claims['percentage'],
+            $claims['grade'],
+            $claims['gradeiteminstance'],
+            $claims['xp'],
+            false,
+            $claims['courseid']
+        );
+    }
+
+    /**
+     * Read the gradebook grade for a user on an instance.
+     *
+     * @param \stdClass $instance The interactivevideo instance.
+     * @param int $userid The user.
+     * @return float|null
+     */
+    private function gradebook_grade(\stdClass $instance, int $userid): ?float {
+        $grades = grade_get_grades($instance->course, 'mod', 'interactivevideo', $instance->id, $userid);
+        $grade = $grades->items[0]->grades[$userid]->grade ?? null;
+
+        return $grade === null ? null : (float) $grade;
+    }
+
+    /**
+     * A student claiming full marks gets the grade their completed interactions are worth.
+     */
+    public function test_grade_is_recomputed_not_taken_from_request(): void {
+        $this->resetAfterTest();
+        // Two interactions worth 10 each; completing one is worth half the grade.
+        [$course, $instance, , , $items] = $this->setup_activity([['xp' => 10], ['xp' => 10]]);
+        $student = $this->getDataGenerator()->create_and_enrol($course, 'student');
+        $this->setUser($student);
+
+        \interactivevideo_util::get_progress($instance->id, $student->id);
+        $record = $this->save(
+            $instance,
+            $student->id,
+            [$items[0]->id],
+            ['id' => $items[0]->id, 'hasDetails' => false, 'xp' => 10],
+            ['grade' => 100, 'xp' => 9999]
+        );
+
+        $this->assertEquals(10, $record->xp, 'XP must come from the completed interactions, not the request');
+        $this->assertEqualsWithDelta(50.0, $this->gradebook_grade($instance, $student->id), 0.01);
+    }
+
+    /**
+     * A manual interaction is worth exactly its configured XP, whatever the client claims.
+     */
+    public function test_binary_item_xp_is_server_determined(): void {
+        $this->resetAfterTest();
+        [$course, $instance, , , $items] = $this->setup_activity([
+            ['xp' => 10, 'completiontracking' => 'manual'],
+        ]);
+        $student = $this->getDataGenerator()->create_and_enrol($course, 'student');
+        $this->setUser($student);
+
+        // Understated rather than inflated: the value must be set by the server, not merely capped.
+        \interactivevideo_util::get_progress($instance->id, $student->id);
+        $record = $this->save(
+            $instance,
+            $student->id,
+            [$items[0]->id],
+            ['id' => $items[0]->id, 'hasDetails' => false, 'xp' => 2]
+        );
+
+        $this->assertEquals(10, $record->xp);
+    }
+
+    /**
+     * A legitimate partial score on a scored interaction is preserved.
+     */
+    public function test_scored_item_accepts_partial_credit(): void {
+        $this->resetAfterTest();
+        [$course, $instance, , , $items] = $this->setup_activity([
+            ['xp' => 10, 'completiontracking' => 'completepass'],
+        ]);
+        $student = $this->getDataGenerator()->create_and_enrol($course, 'student');
+        $this->setUser($student);
+
+        \interactivevideo_util::get_progress($instance->id, $student->id);
+        $record = $this->save(
+            $instance,
+            $student->id,
+            [$items[0]->id],
+            ['id' => $items[0]->id, 'hasDetails' => false, 'xp' => 4.5]
+        );
+
+        $this->assertEqualsWithDelta(4.5, $record->xp, 0.001);
+        $this->assertEqualsWithDelta(45.0, $this->gradebook_grade($instance, $student->id), 0.01);
+    }
+
+    /**
+     * An interaction id from another activity in the client snapshot never reaches the stored list.
+     *
+     * A control rather than a gap: the saver rebuilds completeditems from the stored row and never
+     * reads the snapshot at all, so this passes by construction today. It is kept because it goes
+     * red the moment the snapshot becomes an input again, and the first assertion is its own
+     * control -- the caller's own interaction does have to arrive in the stored list.
+     *
+     * @return void
+     */
+    public function test_a_foreign_id_in_the_client_snapshot_is_not_stored(): void {
+        $this->resetAfterTest();
+        [$course, $instance, , , $items] = $this->setup_activity([['xp' => 10]]);
+        [, , , , $otheritems] = $this->setup_activity([['xp' => 10]]);
+        $student = $this->getDataGenerator()->create_and_enrol($course, 'student');
+        $this->setUser($student);
+
+        \interactivevideo_util::get_progress($instance->id, $student->id);
+        $record = $this->save(
+            $instance,
+            $student->id,
+            [$items[0]->id, $otheritems[0]->id],
+            ['id' => $items[0]->id, 'hasDetails' => false, 'xp' => 10]
+        );
+
+        $stored = json_decode($record->completeditems);
+        $this->assertEquals([(string) $items[0]->id], $stored);
+        $this->assertNotContains((string) $otheritems[0]->id, $stored);
+    }
+
+    /**
+     * The grade lands on this activity's grade item, not one named by the client.
+     */
+    public function test_gradebook_entry_targets_correct_activity(): void {
+        $this->resetAfterTest();
+        [$course, $instance, , , $items] = $this->setup_activity([['xp' => 10]]);
+        $generator = $this->getDataGenerator()->get_plugin_generator('mod_interactivevideo');
+        $victim = $generator->create_instance(['course' => $course->id]);
+        $student = $this->getDataGenerator()->create_and_enrol($course, 'student');
+        $this->setUser($student);
+
+        \interactivevideo_util::get_progress($instance->id, $student->id);
+        $this->save(
+            $instance,
+            $student->id,
+            [$items[0]->id],
+            ['id' => $items[0]->id, 'hasDetails' => false, 'xp' => 10],
+            ['gradeiteminstance' => $victim->id]
+        );
+
+        $this->assertNotNull($this->gradebook_grade($instance, $student->id));
+        $this->assertNull(
+            $this->gradebook_grade($victim, $student->id),
+            'A client-named grade item must not receive the grade'
+        );
+    }
+
+    /**
+     * A student may not act on another user.
+     */
+    public function test_other_user_rejected_without_capability(): void {
+        $this->resetAfterTest();
+        [$course, , , $context] = $this->setup_activity();
+        $student = $this->getDataGenerator()->create_and_enrol($course, 'student');
+        $peer = $this->getDataGenerator()->create_and_enrol($course, 'student');
+        $this->setUser($student);
+
+        $this->expectException(\moodle_exception::class);
+        \interactivevideo_util::resolve_target_userid($context, $peer->id);
+    }
+
+    /**
+     * A student acting on themselves resolves to their own id.
+     */
+    public function test_own_user_is_resolved(): void {
+        $this->resetAfterTest();
+        [$course, , , $context] = $this->setup_activity();
+        $student = $this->getDataGenerator()->create_and_enrol($course, 'student');
+        $this->setUser($student);
+
+        $this->assertEquals($student->id, \interactivevideo_util::resolve_target_userid($context, $student->id));
+    }
+
+    /**
+     * A teacher holding editreport may act on another user.
+     */
+    public function test_other_user_allowed_with_editreport(): void {
+        $this->resetAfterTest();
+        [$course, , , $context] = $this->setup_activity();
+        $teacher = $this->getDataGenerator()->create_and_enrol($course, 'editingteacher');
+        $student = $this->getDataGenerator()->create_and_enrol($course, 'student');
+        $this->setUser($teacher);
+
+        $this->assertEquals($student->id, \interactivevideo_util::resolve_target_userid($context, $student->id));
+    }
+
+    /**
+     * Reading another user's progress must not create a completion row for them.
+     */
+    public function test_get_progress_does_not_create_row_for_other_user(): void {
+        global $DB;
+        $this->resetAfterTest();
+        [$course, $instance] = $this->setup_activity();
+        $teacher = $this->getDataGenerator()->create_and_enrol($course, 'editingteacher');
+        $student = $this->getDataGenerator()->create_and_enrol($course, 'student');
+        $this->setUser($teacher);
+
+        $record = \interactivevideo_util::get_progress($instance->id, $student->id);
+
+        $this->assertEquals(0, $record->id, 'A stub is expected rather than a persisted row');
+        $this->assertFalse($DB->record_exists('interactivevideo_completion', [
+            'cmid' => $instance->id,
+            'userid' => $student->id,
+        ]));
+    }
+
+    /**
+     * Reading one's own progress does create the row.
+     */
+    public function test_get_progress_creates_row_for_self(): void {
+        global $DB;
+        $this->resetAfterTest();
+        [$course, $instance] = $this->setup_activity();
+        $student = $this->getDataGenerator()->create_and_enrol($course, 'student');
+        $this->setUser($student);
+
+        $record = \interactivevideo_util::get_progress($instance->id, $student->id);
+
+        $this->assertGreaterThan(0, $record->id);
+        $this->assertTrue($DB->record_exists('interactivevideo_completion', [
+            'cmid' => $instance->id,
+            'userid' => $student->id,
+        ]));
+    }
+
+    /**
+     * An instance outside the checked context is rejected.
+     */
+    public function test_instance_must_belong_to_context(): void {
+        $this->resetAfterTest();
+        [, , , $context] = $this->setup_activity();
+        [, $otherinstance] = $this->setup_activity();
+
+        $this->expectException(\moodle_exception::class);
+        \interactivevideo_util::validate_module_instance($context, $otherinstance->id);
+    }
+
+    /**
+     * The matching instance is accepted and yields its course module.
+     */
+    public function test_matching_instance_is_accepted(): void {
+        $this->resetAfterTest();
+        [, $instance, $cm, $context] = $this->setup_activity();
+
+        $resolved = \interactivevideo_util::validate_module_instance($context, $instance->id);
+
+        $this->assertEquals($cm->id, $resolved->id);
+        $this->assertEquals($instance->course, $resolved->course);
+    }
+
+    /**
+     * A course context is not a valid target for an instance-scoped write.
+     */
+    public function test_non_module_context_is_rejected(): void {
+        $this->resetAfterTest();
+        [$course, $instance] = $this->setup_activity();
+
+        $this->expectException(\moodle_exception::class);
+        \interactivevideo_util::validate_module_instance(\context_course::instance($course->id), $instance->id);
     }
 }

@@ -93,8 +93,8 @@ final class subplugin_ws_context_test extends \advanced_testcase {
     /**
      * Create a real interactive video activity with its course module.
      *
-     * There is no mod_interactivevideo test generator, so create_module() cannot be used; this
-     * mirrors testing_module_generator the same way dynamic_form_context_test does.
+     * Mirrors testing_module_generator the same way dynamic_form_context_test does, rather than going
+     * through the module generator in tests/generator/lib.php: nothing here needs a grade item.
      *
      * @param int $courseid The course to create it in.
      * @return \stdClass The instance record, plus cmid and courseid.

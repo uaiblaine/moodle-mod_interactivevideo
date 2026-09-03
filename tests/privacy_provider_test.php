@@ -76,8 +76,8 @@ final class privacy_provider_test extends \advanced_testcase {
     /**
      * Create a real interactive video activity with its course module.
      *
-     * There is no mod_interactivevideo test generator, so create_module() cannot be used; this
-     * mirrors testing_module_generator the same way save_progress_test does.
+     * Mirrors testing_module_generator the same way save_progress_test does, rather than going
+     * through the module generator in tests/generator/lib.php: nothing here needs a grade item.
      *
      * @param \stdClass|null $course The course to create it in. A new one is made when null.
      * @return \stdClass The instance record, plus cmid and courseid.

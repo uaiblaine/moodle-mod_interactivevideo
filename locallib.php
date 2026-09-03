@@ -221,10 +221,13 @@ class interactivevideo_util {
            copies an interaction created or edited a moment ago — inside the replica-latency window. */
         $record = self::read_from_primary(
             function () use ($DB, $id) {
-                return $DB->get_record('interactivevideo_items', ['id' => $id]);
+                return $DB->get_record('interactivevideo_items', ['id' => $id], '*', MUST_EXIST);
             },
             'interactivevideo_items'
         );
+        // Copying creates a new interaction, so it is subject to the same activation rule as
+        // authoring one from scratch. The type comes from the stored row, never from the request.
+        self::require_usable_type($record->type);
         if ($timestamp == $record->timestamp) {
             $record->timestamp = $record->timestamp + 0.01; // Make sure the timestamp isn't the same.
         } else {
@@ -355,6 +358,13 @@ class interactivevideo_util {
      * querying and re-writing the cache on every request for it — on the player, on every course
      * page that shows the activity inline, and on every completion recompute.
      *
+     * This is also the read every caller that must not disturb the page uses. get_items() sets
+     * $PAGE->context so that format_string() can run over each title, which is wrong for callers
+     * reached while a course page is rendering: with two interactive videos in a course, the second
+     * call switches the page context from one module to another and Moodle reports "unsupported
+     * modification of PAGE->context". The reachability rule needs only ids, types, timestamps and
+     * xp, so it reads this cache directly and touches neither $PAGE nor format_string().
+     *
      * @param int $interactivevideo The interactive video instance id.
      * @return array The interaction rows, keyed by id.
      */
@@ -394,11 +404,9 @@ class interactivevideo_util {
      *
      * @param string $url The provider URL to fetch, already validated as PARAM_URL by the caller.
      * @return string The response body.
-     * @throws \moodle_exception When the fetch fails.
+     * @throws \moodle_exception When the fetch fails, or when the host is not on the site's allow list.
      */
     public static function fetch_remote_metadata($url) {
-        global $CFG;
-
         $cache = \cache::make('mod_interactivevideo', 'oembed_by_url');
         // Hashed because a URL carries characters a cache key may not, ':' among them.
         $key = sha1($url);
@@ -407,13 +415,19 @@ class interactivevideo_util {
             return $cached;
         }
 
-        /* Through the plugin's one outbound helper, which applies Moodle's SSRF guard and, unlike a
-           bare curl, a total timeout as well as a connect one — a provider that accepts the
-           connection and then stalls would otherwise hold this worker until the web server gives up,
-           since a blocked read does not count towards max_execution_time. */
-        require_once($CFG->dirroot . '/mod/interactivevideo/lib.php');
-        $response = interactivevideo_fetch_remote($url, ['Content-Type: application/json']);
-        if ($response === false) {
+        /* Through the plugin's one outbound helper, which applies Moodle's SSRF guard, the site's
+           host allow list and, unlike a bare curl, a total timeout as well as a connect one — a
+           provider that accepts the connection and then stalls would otherwise hold this worker
+           until the web server gives up, since a blocked read does not count towards
+           max_execution_time. A host the site does not allow raises its own exception there, which
+           is deliberately left to propagate rather than being reported as a bad URL. */
+        $response = \mod_interactivevideo\local\remote_fetcher::fetch(
+            $url,
+            \mod_interactivevideo\local\remote_fetcher::get_provider_hosts()
+        );
+        // An empty body means the request failed, so it is a failure here and is never remembered:
+        // a provider having a bad minute must not be cached for an hour.
+        if ($response === '') {
             throw new \moodle_exception('invalidurl', 'error');
         }
 
@@ -811,9 +825,10 @@ class interactivevideo_util {
     /**
      * Get the items of an interactive video that count towards completion.
      *
-     * Mirrors \mod_interactivevideo\completion\custom_completion::get_state(): interactions outside the
-     * trimmed start/end window, or inside a skip segment, do not count. Keeping one implementation means
-     * the stored completionpercentage cannot contradict the activity completion state the core awards.
+     * Shares one implementation with \mod_interactivevideo\completion\custom_completion::get_state():
+     * interactions outside the trimmed start/end window, inside a skip segment, or belonging to a
+     * content type the site has disabled, do not count. One implementation means the stored
+     * completionpercentage cannot contradict the activity completion state core awards.
      *
      * @param int $interactivevideo The interactive video instance id.
      * @return array Map of item id => configured xp for the items that count towards completion.
@@ -823,20 +838,22 @@ class interactivevideo_util {
     }
 
     /**
-     * The two things the completion calculation is a function of, from one read of the activity.
+     * Everything the completion calculation is a function of, from one read of the activity.
      *
-     * save_progress needs the gradable interactions and the percentage that counts as complete, and
-     * they come from the same row: asking for the threshold separately read a column of a record
-     * that had just been fetched. Kept separate from get_completion_items() so that method's meaning
-     * and signature stay what every caller, here and in the plugins that extend this class, expects.
+     * save_progress needs the gradable interactions, how each of them is tracked and the percentage
+     * that counts as complete; the window and the threshold come from the same row, so asking for
+     * the threshold separately read a column of a record that had just been fetched. Kept separate
+     * from get_completion_items() so that method's meaning and signature stay what every caller,
+     * here and in the plugins that extend this class, expects.
      *
      * @param int $interactivevideo The interactive video instance id.
-     * @return array ['items' => map of item id to configured xp, 'threshold' => percentage, 0 when unset]
+     * @return array ['items' => map of item id to configured xp, 'tracking' => map of item id to
+     *      completion tracking mode, 'threshold' => percentage, 0 when unset]
      */
     protected static function get_completion_inputs($interactivevideo) {
         global $DB;
 
-        /* From the primary: these two values are the completion calculation's inputs, and the result
+        /* From the primary: these values are the completion calculation's inputs, and the result
            is written back and drives the grade and the activity completion state. A threshold or a
            trim window read a moment behind produces a percentage that is wrong and then stored,
            which outlasts the staleness that caused it. */
@@ -851,50 +868,245 @@ class interactivevideo_util {
             'interactivevideo'
         );
         if (!$video) {
-            return ['items' => [], 'threshold' => 0];
+            return ['items' => [], 'tracking' => [], 'threshold' => 0];
         }
-        $start = (float) $video->starttime;
-        $end = (float) $video->endtime;
-        // The end time is normalised to the video duration when the activity is saved, but a record that
-        // never went through that path would otherwise exclude every timed interaction and silently
-        // zero the whole activity. An unusable window means "not trimmed".
-        $trimmed = $end > $start;
 
-        /* Through the cache the player and the completion rules already read. This runs on every
-           save, and the direct read it replaces was SELECT * — dragging the content, advanced and
-           text columns of every interaction, authoring payloads that run to tens of kilobytes,
-           to derive a map of ids to XP. */
+        /* One reachability rule for the whole plugin. The instance record is handed over so the trim
+           window comes from the pinned read above rather than from a second, unpinned one. */
+        $items = self::get_reachable_gradable_items($interactivevideo, 0, $video);
+
+        $map = [];
+        $tracking = [];
+        foreach ($items as $item) {
+            $map[(string) $item->id] = (float) $item->xp;
+            $tracking[(string) $item->id] = (string) $item->completiontracking;
+        }
+
+        return [
+            'items' => $map,
+            'tracking' => $tracking,
+            'threshold' => (int) $video->completionpercentage,
+        ];
+    }
+
+    /**
+     * The configured list of enabled content types, as stored.
+     *
+     * Overridable because mod_flexbook extends this class and keeps its own enabled list. Any
+     * inherited method that memoises per configuration must go through this, and must key on
+     * static::class as well: a static inside a method is shared by every class that inherits it,
+     * so without both the subclass would read this class's answer.
+     *
+     * @return string Raw comma separated component list.
+     */
+    protected static function enabled_types_config() {
+        return (string) get_config('mod_interactivevideo', 'enablecontenttypes');
+    }
+
+    /**
+     * The short type names of the content types currently enabled site-wide.
+     *
+     * Matched the same way the player does in viewannotation.js::filterAnnotations(): an
+     * exact comparison against each content type's own reported name. The stored config is
+     * a list of component names, so a substring test against it over-matches whenever one
+     * short name happens to appear inside an unrelated component name.
+     *
+     * Activation is deliberately NOT enforced here. This list feeds
+     * get_reachable_gradable_items(), and therefore grading, completion and the activity card.
+     * Dropping a deactivated type from it would silently rebase every affected learner's grade:
+     * somebody who had completed 3 of 5 interactions would become 3 of 3. Deactivation hides
+     * interactions from learners; it must not move anybody's existing grade.
+     *
+     * @return array Short type names, e.g. ['richtext', 'chapter'].
+     */
+    public static function get_enabled_type_names() {
+        // Memoised against the configured list itself, so enabling or disabling a content
+        // type takes effect immediately rather than being masked until the next request.
+        static $cache = [];
+
+        $key = static::class . '|' . static::enabled_types_config();
+        if (!array_key_exists($key, $cache)) {
+            $cache[$key] = array_column(static::get_all_activitytypes_unfiltered(), 'name');
+        }
+
+        return $cache[$key];
+    }
+
+    /**
+     * Map an interaction type name to the component that provides it.
+     *
+     * Built from the unenforced list so a deactivated type still resolves; callers need the
+     * component precisely in order to ask whether it is usable.
+     *
+     * @param string $type Interaction type name, e.g. 'form'.
+     * @return string Component name, or '' when the type is unknown.
+     */
+    public static function get_component_for_type($type) {
+        // Keyed on the configured list, not a bare static: a plain static survives between tests
+        // in one process and masks a changed configuration.
+        static $maps = [];
+
+        $key = static::class . '|' . static::enabled_types_config();
+        if (!array_key_exists($key, $maps)) {
+            $map = [];
+            foreach (static::get_all_activitytypes_unfiltered() as $properties) {
+                $component = $properties['component'] ?? ($properties['stringcomponent'] ?? '');
+                if ($component !== '') {
+                    $map[$properties['name']] = $component;
+                }
+            }
+            $maps[$key] = $map;
+        }
+
+        return $maps[$key][$type] ?? '';
+    }
+
+    /**
+     * Activity types with the unusable ones removed rather than merely flagged.
+     *
+     * get_all_activitytypes() keeps a deactivated type in the authoring list, flagged 'inactive',
+     * so a teacher can still see their content. That is wrong for the class allow lists, which
+     * decide what may actually be instantiated and rendered — there a deactivated type must be
+     * absent, or the licence could be bypassed by driving the content type directly.
+     *
+     * @return array
+     */
+    public static function get_usable_activitytypes() {
+        return array_values(array_filter(static::get_all_activitytypes(), function ($properties) {
+            return empty($properties['inactive']);
+        }));
+    }
+
+    /**
+     * Whether an interaction type may be created or edited on this site.
+     *
+     * Non-throwing form of {@see self::require_usable_type()}, for bulk paths that should skip
+     * an unusable interaction rather than abort everything around it.
+     *
+     * @param string $type Interaction type name.
+     * @return bool
+     */
+    public static function type_is_usable($type) {
+        $component = static::get_component_for_type($type);
+
+        return $component !== ''
+            && \mod_interactivevideo\local\contenttype_activation::is_usable($component);
+    }
+
+    /**
+     * Assert that an interaction type may be created or edited on this site.
+     *
+     * Hiding a type from the chooser is presentation; this is the enforcement. Called from every
+     * path that writes an interactivevideo_items row.
+     *
+     * @param string $type Interaction type name.
+     * @throws moodle_exception When the type belongs to a content type that is not activated.
+     */
+    public static function require_usable_type($type) {
+        $component = static::get_component_for_type($type);
+        if ($component === '') {
+            // Unknown type: not something this site can author, whatever the reason.
+            throw new \moodle_exception('contenttypeunknown', 'mod_interactivevideo');
+        }
+
+        if (!\mod_interactivevideo\local\contenttype_activation::is_usable($component)) {
+            throw new \moodle_exception('contenttypenotusable', 'mod_interactivevideo');
+        }
+    }
+
+    /**
+     * The gradable interactions a learner can actually reach in an activity.
+     *
+     * Three things put an interaction out of reach, and all must be excluded from any XP
+     * total or the learner is measured against work the player never shows them:
+     *
+     * - Its content type has been disabled site-wide.
+     * - It sits outside the activity's trimmed start/end window.
+     * - It sits inside a skipped segment, which the player jumps over.
+     *
+     * This is the single definition of reachability, mirroring what the player does in
+     * viewannotation.js::filterAnnotations() and getRelevantAnnotations(). Note the window
+     * rule differs for skip segments: one is relevant when it *overlaps* the window, since
+     * a segment starting before the trim point still hides what follows it.
+     *
+     * @param int $interactivevideo The instance id.
+     * @param int $contextid Unused since the item read stopped going through get_items(); kept so
+     *      the signature stays stable for existing callers.
+     * @param stdClass|null $instance The instance record, fetched if not supplied.
+     * @return array Reachable gradable items, keyed by item id.
+     */
+    public static function get_reachable_gradable_items($interactivevideo, $contextid, $instance = null) {
+        global $DB;
+
+        if ($instance === null) {
+            /* From the primary: the trim window read here is the grade denominator's input, and that
+               denominator is written back and cached. A window read a moment behind produces a
+               percentage that is wrong and then stored, which outlasts the staleness that caused it. */
+            $instance = self::read_from_primary(
+                function () use ($DB, $interactivevideo) {
+                    return $DB->get_record(
+                        'interactivevideo',
+                        ['id' => $interactivevideo],
+                        'id, starttime, endtime',
+                        MUST_EXIST
+                    );
+                },
+                'interactivevideo'
+            );
+        }
+        $start = (float) $instance->starttime;
+        $end = (float) $instance->endtime;
+        // The end time is normalised to the video duration when the activity is saved, but a record
+        // that never went through that path would otherwise exclude every timed interaction and
+        // silently zero the whole activity. An unusable window means "not trimmed".
+        $trimmed = $end > $start;
+        $enabled = self::get_enabled_type_names();
+
+        // Unfiltered: the skip segments themselves are needed to work out what they hide.
         $items = self::get_cached_items($interactivevideo);
 
-        // Interactions must sit inside the played window. A negative timestamp marks an interaction
-        // that is not bound to a point in the video, so it always counts.
-        $relevant = array_filter($items, function ($item) use ($start, $end, $trimmed) {
-            $inwindow = !$trimmed || ($item->timestamp >= $start && $item->timestamp <= $end) || $item->timestamp < 0;
-            return $inwindow && ($item->hascompletion == 1 || $item->type == 'skipsegment');
+        $inwindow = array_filter($items, function ($item) use ($start, $end, $trimmed, $enabled) {
+            // An empty list means the enabled types could not be resolved. Excluding
+            // everything would silently zero every learner's denominator, so fail open.
+            if (!empty($enabled) && !in_array($item->type, $enabled, true)) {
+                return false;
+            }
+            if (!$trimmed) {
+                // No usable window, so nothing is out of it. Skip segments still come through:
+                // they hide interactions whether or not the activity was trimmed.
+                return true;
+            }
+            if ($item->type === 'skipsegment') {
+                // A skip segment counts when it overlaps the window, not only when it is
+                // wholly inside it. Its end timestamp lives in the title column.
+                return !((float) $item->timestamp > $end || (float) $item->title < $start);
+            }
+            // A negative timestamp means "not tied to a point on the timeline".
+            if ((float) $item->timestamp < 0) {
+                return true;
+            }
+            return (float) $item->timestamp >= $start && (float) $item->timestamp <= $end;
         });
 
-        $skipsegments = array_filter($relevant, function ($item) {
+        $skipsegments = array_filter($inwindow, function ($item) {
             return $item->type === 'skipsegment';
         });
 
-        // A skip segment stores its end time in the title field.
-        $relevant = array_filter($relevant, function ($item) use ($skipsegments) {
-            if ($item->type === 'skipsegment') {
+        return array_filter($inwindow, function ($item) use ($skipsegments) {
+            if ($item->type === 'skipsegment' || $item->hascompletion != 1) {
                 return false;
             }
-            foreach ($skipsegments as $segment) {
-                if ($item->timestamp > $segment->timestamp && $item->timestamp < $segment->title && $item->timestamp >= 0) {
+            foreach ($skipsegments as $ss) {
+                if (
+                    (float) $item->timestamp > (float) $ss->timestamp
+                    && (float) $item->timestamp < (float) $ss->title
+                    && (float) $item->timestamp >= 0
+                ) {
                     return false;
                 }
             }
             return true;
         });
-
-        $map = [];
-        foreach ($relevant as $item) {
-            $map[(string) $item->id] = (float) $item->xp;
-        }
-        return ['items' => $map, 'threshold' => (int) $video->completionpercentage];
     }
 
     /**
@@ -920,6 +1132,162 @@ class interactivevideo_util {
     }
 
     /**
+     * Resolve the user a self-service request may act on.
+     *
+     * The client sends the user id it believes it is acting for. Acting on anybody other
+     * than the current user is a report-level operation, so it requires a report capability
+     * rather than the view capability that guards the endpoints themselves. Writes ask for
+     * editreport; reads pass viewreport, which is what the report page itself enforces.
+     *
+     * @param context $context The module context the request was authorised against.
+     * @param int $requesteduserid The user id supplied by the client.
+     * @param string $capability The capability that permits acting on another user.
+     * @return int The user id the caller is permitted to act on.
+     * @throws moodle_exception If the caller may not act on the requested user.
+     */
+    public static function resolve_target_userid(
+        $context,
+        $requesteduserid,
+        $capability = 'mod/interactivevideo:editreport'
+    ) {
+        global $USER;
+
+        if ((int) $requesteduserid === (int) $USER->id) {
+            return (int) $USER->id;
+        }
+
+        if (has_capability($capability, $context)) {
+            return (int) $requesteduserid;
+        }
+
+        throw new \moodle_exception('nopermission', 'error');
+    }
+
+    /**
+     * Assert the caller may read interaction logs for the requested set of users.
+     *
+     * Reading only your own logs is the ordinary learner path. Any other set is a report
+     * operation. Note this guards the request, not interactivevideo_util::get_logs_by_userids()
+     * itself, which is called directly by other plugins that authorise their own callers.
+     *
+     * @param context $context The module context the request was authorised against.
+     * @param array $userids Normalised list of requested user ids.
+     * @throws required_capability_exception If the caller may not read other users' logs.
+     */
+    public static function require_log_read_access($context, array $userids) {
+        global $USER;
+
+        if ($userids !== [(int) $USER->id]) {
+            require_capability('mod/interactivevideo:viewreport', $context);
+        }
+    }
+
+    /**
+     * Confirm an instance id belongs to the context the request was authorised against.
+     *
+     * Without this the instance id, course id and context id are independent request
+     * parameters, so a caller with view access to one activity can direct a write at
+     * another one anywhere on the site.
+     *
+     * @param context $context The context the capability check was made against.
+     * @param int $instanceid The interactivevideo instance id supplied by the client.
+     * @return stdClass The course module, so callers can take an authoritative course id.
+     * @throws moodle_exception If the context is not a module context or does not match.
+     */
+    public static function validate_module_instance($context, $instanceid) {
+        if ($context->contextlevel != CONTEXT_MODULE) {
+            throw new \moodle_exception('invalidcontext', 'error');
+        }
+
+        $cm = get_coursemodule_from_id('interactivevideo', $context->instanceid, 0, false, MUST_EXIST);
+        if ((int) $cm->instance !== (int) $instanceid) {
+            throw new \moodle_exception('invalidcoursemodule', 'error');
+        }
+
+        return $cm;
+    }
+
+    /**
+     * Whether a proposed start/end pair may be written by a caller without edit rights.
+     *
+     * The player reports the video's real duration on first view and persists it, and the
+     * first viewer may be anyone, so this cannot be gated on a capability. But start and end
+     * define the window that decides which interactions count towards completion and grade,
+     * so a learner must never be able to narrow it: posting end=1 would otherwise complete
+     * the activity trivially and change what it is worth for everybody.
+     *
+     * Widening is always safe, which covers both legitimate cases: capturing the duration
+     * into an empty end, and resetting a start that sits beyond the video's real length.
+     *
+     * @param float $currentstart The stored start time.
+     * @param float $currentend The stored end time.
+     * @param float $newstart The proposed start time.
+     * @param float $newend The proposed end time.
+     * @return bool True when the write only widens or leaves the window unchanged.
+     */
+    public static function videotime_change_is_widening($currentstart, $currentend, $newstart, $newend) {
+        return (float) $newstart <= (float) $currentstart && (float) $newend >= (float) $currentend;
+    }
+
+    /**
+     * Assert that a learner is permitted to reset their own progress on this activity.
+     *
+     * The reset control is offered only when the activity enables allowdeleteprogress and
+     * the viewer is not a guest, but that is a client-side decision; the server has to
+     * apply the same policy or the button being hidden means nothing.
+     *
+     * @param context $context The module context.
+     * @throws moodle_exception If self-service deletion is not permitted here.
+     */
+    public static function require_own_progress_deletion_allowed($context) {
+        global $DB;
+
+        if (is_guest($context) || !isloggedin()) {
+            throw new \moodle_exception('nopermission', 'error');
+        }
+
+        if ($context->contextlevel != CONTEXT_MODULE) {
+            throw new \moodle_exception('invalidcontext', 'error');
+        }
+        $cm = get_coursemodule_from_id('interactivevideo', $context->instanceid, 0, false, MUST_EXIST);
+
+        $displayoptions = $DB->get_field('interactivevideo', 'displayoptions', ['id' => $cm->instance], MUST_EXIST);
+        $options = json_decode((string) $displayoptions, true);
+
+        if (empty($options['allowdeleteprogress'])) {
+            throw new \moodle_exception('nopermission', 'error');
+        }
+    }
+
+    /**
+     * Load a completion record, confirming it belongs where the caller says it does.
+     *
+     * Deletions key on a client-supplied record id, so the record has to be fetched and
+     * checked before anything is removed: it must belong to the activity the capability
+     * was checked against, and for a self-service call it must belong to the caller.
+     *
+     * @param int $recordid The interactivevideo_completion id supplied by the client.
+     * @param context $context The context the capability check was made against.
+     * @param int|null $requireuserid When set, the record must belong to this user.
+     * @return array [stdClass $record, stdClass $cm]
+     * @throws moodle_exception If the record is missing, out of context, or not owned.
+     */
+    public static function get_owned_completion_record($recordid, $context, $requireuserid = null) {
+        global $DB;
+
+        $record = $DB->get_record('interactivevideo_completion', ['id' => $recordid], '*', MUST_EXIST);
+
+        // The completion table stores the module instance id in its cmid column.
+        $cm = self::validate_module_instance($context, $record->cmid);
+
+        if ($requireuserid !== null && (int) $record->userid !== (int) $requireuserid) {
+            throw new \moodle_exception('nopermission', 'error');
+        }
+
+        return [$record, $cm];
+    }
+
+    /**
      * Get the progress of an interactive video for a user.
      *
      * @param int $interactivevideo
@@ -928,7 +1296,7 @@ class interactivevideo_util {
      * @return stdClass
      */
     public static function get_progress($interactivevideo, $userid, $preview = false) {
-        global $DB;
+        global $DB, $USER;
         if ($userid == 1 || $preview || isguestuser()) {
             global $SESSION;
             $progress = isset($SESSION->ivprogress) ? $SESSION->ivprogress : null;
@@ -968,10 +1336,27 @@ class interactivevideo_util {
         $lock = self::get_completion_lock($interactivevideo, $userid, self::READ_LOCK_TIMEOUT);
         try {
             if ($lock) {
-                // We hold it, so the create path must not ask for it again: it may not be reentrant.
-                $record = self::get_or_create_completion($interactivevideo, $userid, true);
-                if ($record) {
-                    self::set_userprogress_cache($record);
+                if ((int) $userid === (int) $USER->id) {
+                    // We hold it, so the create path must not ask for it again: it may not be reentrant.
+                    $record = self::get_or_create_completion($interactivevideo, $userid, true);
+                    if ($record) {
+                        self::set_userprogress_cache($record);
+                    }
+                } else {
+                    /* Reading somebody else's progress must not create state on their behalf. The
+                       read endpoint accepts another user's id for a report holder, so materialising
+                       a row here would mint an empty completion record for every learner listed the
+                       moment a teacher opens the report. Nothing is published into the shared
+                       per-user cache from this branch either: the read was never pinned, and an
+                       id-less transient record cached for an hour would make the owner's own later
+                       reads return a record with no id. */
+                    $record = $DB->get_record(
+                        'interactivevideo_completion',
+                        ['cmid' => $interactivevideo, 'userid' => $userid]
+                    );
+                    if (!$record) {
+                        $record = self::transient_completion($interactivevideo, $userid);
+                    }
                 }
             } else {
                 /* Contended, which means a writer is mid-flight. Serve what is stored and create
@@ -1105,26 +1490,65 @@ class interactivevideo_util {
     }
 
     /**
+     * Constrain a client-supplied completion detail to what the interaction can award.
+     *
+     * Interactions tracked as manual or view are not scored, so completing one is worth
+     * exactly its configured XP and no client value is accepted. Scored interactions do
+     * report a score from the browser, which is clamped to the configured maximum.
+     *
+     * @param stdClass $detail Decoded completion detail from the request.
+     * @param array $itemmax Configured XP keyed by interaction id.
+     * @param array $itemtracking Completion tracking mode keyed by interaction id.
+     * @return stdClass The constrained detail.
+     */
+    private static function constrain_completion_detail($detail, array $itemmax, array $itemtracking) {
+        $itemid = (string) $detail->id;
+        $max = $itemmax[$itemid];
+        $originalxp = isset($detail->xp) ? (float) $detail->xp : 0.0;
+
+        if (in_array($itemtracking[$itemid], ['manual', 'view'], true)) {
+            $detail->xp = $max;
+        } else {
+            $detail->xp = min(max($originalxp, 0.0), $max);
+        }
+        $detail->percent = $max > 0 ? ($detail->xp / $max) : 0;
+
+        // The report view embeds the XP as display text, so keep it in step.
+        if ((float) $detail->xp !== $originalxp && isset($detail->reportView)) {
+            $detail->reportView = \mod_interactivevideo\report_helper::patch_report_view_xp(
+                $detail->reportView,
+                $detail->xp
+            );
+        }
+
+        return $detail;
+    }
+
+    /**
      * Save the progress of an interactive video for a user.
+     *
+     * The gradebook grade, earned XP, completion percentage and completion flag are all
+     * recomputed here from the activity's stored interactions. The corresponding request
+     * values are accepted for backwards compatibility with existing callers but ignored.
      *
      * @param int $interactivevideo The ID of the interactive video.
      * @param int $userid The ID of the user.
-     * @param int $completeditems The number of completed items.
+     * @param string $completeditems JSON encoded list of completed interaction ids.
      * @param string $completiondetails JSON encoded string of completion details.
      * @param bool $markdone Whether to mark the item as done.
      * @param string $type The type of the interactive video.
      * @param string $details Additional details (optional).
-     * @param int $completed Whether the interactive video is completed. Only a fallback: completeness is
-     *                       derived from the recomputed percentage whenever the activity defines a threshold.
+     * @param int $completed Ignored for storage; completeness is derived from the activity's threshold, or
+     *                       from having completed every reachable interaction when no threshold is set.
+     *                       Kept for the guest/preview session path only.
      * @param float $percentage The client's completion percentage. Ignored for storage; the percentage is
      *                          recomputed server-side. Kept for the guest/preview session path only.
-     * @param float $grade Ignored. The grade is derived server-side from the stored XP and the activity's
-     *                     own grade item; the parameter remains so existing callers keep working.
-     * @param int $gradeiteminstance Ignored. The grade item is resolved from the activity instance.
+     * @param float $grade Ignored; recomputed from the stored XP against the activity's own grade item.
+     * @param int $gradeiteminstance Ignored; resolved from the activity's own grade item.
      * @param int $xp The experience points earned. Used only by the guest/preview session path; the stored
      *                XP is recomputed from the per-interaction details.
      * @param bool $updatestate Whether to update the completion state (optional, default is true).
-     * @param int $courseid The ID of the course (optional, default is 0).
+     * @param int $courseid Ignored; resolved from the course module.
      * @return stdClass The updated progress record.
      */
     public static function save_progress(
@@ -1174,6 +1598,13 @@ class interactivevideo_util {
             $SESSION->ivprogress[$interactivevideo] = $progress;
             return $SESSION->ivprogress[$interactivevideo];
         }
+        /* Resolve the activity from the instance so the course id and the grade item are taken from
+           the server's view of it rather than from the request: the caller passes the client's
+           courseid straight through, and it must never reach grade_update() or completion_info. */
+        $cm = get_coursemodule_from_instance('interactivevideo', $interactivevideo, 0, false, MUST_EXIST);
+        $courseid = $cm->course;
+
+        // The payload's shape is checked before anything can create a row for it.
         $completion = json_decode($completiondetails);
         if (!is_object($completion) || !isset($completion->id) || !is_numeric($completion->id)) {
             throw new \invalid_parameter_exception('completiondetails must be an object with a numeric id');
@@ -1198,13 +1629,17 @@ class interactivevideo_util {
                 throw new \invalid_parameter_exception('unknown or non-gradable interaction id');
             }
         }
-        // Never trust the XP the client attached to the interaction: clamp it to what the interaction
-        // is actually configured to be worth.
-        $itemmaxxp = $completionitems[$toggledid];
-        if (isset($completion->xp)) {
-            $completion->xp = max(0, min((float) $completion->xp, $itemmaxxp));
-            $completiondetails = json_encode($completion);
-        }
+        /* Never trust what the client attached to the interaction. An interaction tracked as manual
+           or view is not scored, so completing it is worth exactly its configured XP whatever the
+           request said; a scored one is clamped to that maximum, its percentage recomputed and the
+           report view text patched to match. The two maps are keyed on the detail's own id, because
+           that is the spelling constrain_completion_detail() looks its entry up with. */
+        $completion = self::constrain_completion_detail(
+            $completion,
+            [(string) $completion->id => $completionitems[$toggledid]],
+            [(string) $completion->id => $completioninputs['tracking'][$toggledid]]
+        );
+        $completiondetails = json_encode($completion);
 
         $lock = self::get_completion_lock($interactivevideo, $userid, self::SAVE_LOCK_TIMEOUT);
         if (!$lock) {
@@ -1267,7 +1702,9 @@ class interactivevideo_util {
             if ($markdone && $earnedxp < $storedxp) {
                 $earnedxp = $storedxp;
             }
-            $record->xp = (int) round($earnedxp);
+            // Stored as a decimal: the column is number(10,2), and rounding here would lose the
+            // fractional XP a partially scored interaction is worth.
+            $record->xp = $earnedxp;
 
             $record->completionpercentage = self::calculate_completion_percentage(
                 $completeditemsarr,
@@ -1278,11 +1715,16 @@ class interactivevideo_util {
             // Derive completeness from the server state rather than the client's snapshot flag, and
             // preserve the original completion instant once it has been reached: reports and the
             // reconciler's backdating both depend on it.
-            // From the row already read above, rather than one column of it again.
+            // From the row already read above, rather than one column of it again. With no threshold
+            // configured, completeness is having completed every reachable interaction — derived
+            // here rather than taken from the client's own completion flag. The stored list can
+            // still name an interaction that has since stopped being reachable, so it is counted
+            // against the reachable set rather than by its own length.
             $threshold = $completioninputs['threshold'];
+            $counted = array_intersect(array_map('strval', $completeditemsarr), array_keys($completionitems));
             $iscomplete = $threshold > 0
                 ? $record->completionpercentage >= $threshold
-                : (bool) $completed;
+                : (count($completionitems) > 0 && count($counted) === count($completionitems));
             if ($iscomplete) {
                 if (empty($record->timecompleted)) {
                     $record->timecompleted = time();
@@ -1362,30 +1804,28 @@ class interactivevideo_util {
         // The gradebook and activity completion updates are deliberately outside the lock. Both derive
         // from committed state and are idempotent, while both can take seconds on a large course —
         // holding the lock across them would push concurrent savers into a lock timeout.
-        $cm = get_coursemodule_from_instance('interactivevideo', $interactivevideo);
-        if ($cm) {
-            $courseid = $cm->course;
-        }
 
         // Update grade. The client's grade, grade item and course are never trusted: the grade item is
         // resolved from the activity itself and the raw grade is derived from the stored XP.
         require_once($CFG->libdir . '/gradelib.php');
-        $gradeitemrecord = \grade_item::fetch([
+        $activitygradeitem = \grade_item::fetch([
             'iteminstance' => $interactivevideo,
             'itemtype' => 'mod',
             'itemmodule' => 'interactivevideo',
             'courseid' => $courseid,
         ]);
-        if ($gradeitemrecord) {
+        if ($activitygradeitem) {
+            /* The numerator is the value actually committed under the lock — after the floor against
+               the stored XP — not the value a pre-lock recompute would have produced. */
             $totalmax = array_sum($completionitems);
-            $grade = \mod_interactivevideo\report_helper::calculate_grade(
+            $computedgrade = \mod_interactivevideo\report_helper::calculate_grade(
                 $record->xp,
                 $totalmax,
-                (float) $gradeitemrecord->grademax
+                (float) $activitygradeitem->grademax
             );
             $gradeitem = new stdClass();
             $gradeitem->userid = $userid;
-            $gradeitem->rawgrade = ($grade === null || $grade <= 0) ? null : $grade;
+            $gradeitem->rawgrade = ($computedgrade === null || $computedgrade <= 0) ? null : $computedgrade;
             grade_update(
                 'mod/interactivevideo',
                 $courseid,
@@ -1396,13 +1836,13 @@ class interactivevideo_util {
                 $gradeitem
             );
 
-            $record->grade = $grade;
+            $record->grade = $computedgrade;
             $record->gradeiteminstance = $interactivevideo;
             $record->gradeitem = $gradeitem;
         }
 
         // Update completion state.
-        if ($updatestate && $cm && $cm->completion > 1) {
+        if ($updatestate && $cm->completion > 1) {
             require_once($CFG->libdir . '/completionlib.php');
             /* A real course record, not an id in a bare object: completion_info reads cacherev, and
                without it get_data fetches the course itself on every save. */
@@ -1655,10 +2095,45 @@ class interactivevideo_util {
     /**
      * Get all activity types.
      *
+     * Paid content types that are not activated on this site are enforced here, because this is
+     * the single list the editor chooser, the player payload, the report and the class allow
+     * lists are all built from. Enforcement is deliberately shaped by the caller:
+     *
+     * - The player ($fromview) drops them entirely, so learners never see the interactions.
+     * - The editor keeps them, flagged 'inactive', so a teacher's authored content does not
+     *   silently vanish. They are marked 'hideonchooser' so no new ones can be added.
+     *
      * @param bool $fromview from view.php
      * @return array
      */
     public static function get_all_activitytypes($fromview = false) {
+        return self::build_activitytypes($fromview, true);
+    }
+
+    /**
+     * The same list with activation NOT enforced.
+     *
+     * Kept separate rather than as an argument to get_all_activitytypes(), because mod_flexbook
+     * overrides that method and adding a parameter breaks its signature.
+     *
+     * Only the grade and completion path uses this, so that deactivating a content type cannot
+     * silently rebase everybody's existing grade. See get_enabled_type_names().
+     *
+     * @param bool $fromview from view.php
+     * @return array
+     */
+    public static function get_all_activitytypes_unfiltered($fromview = false) {
+        return self::build_activitytypes($fromview, false);
+    }
+
+    /**
+     * Build the activity type list.
+     *
+     * @param bool $fromview from view.php
+     * @param bool $enforceactivation Whether unactivated paid content types are enforced.
+     * @return array
+     */
+    private static function build_activitytypes($fromview, $enforceactivation) {
         $subplugins = get_config('mod_interactivevideo', 'enablecontenttypes');
         $subplugins = explode(',', $subplugins);
         // If fromview, make sure to include ivplugin_chapter.
@@ -1718,6 +2193,18 @@ class interactivevideo_util {
                 if (!isset($properties['preloadstrings'])) {
                     $properties['preloadstrings'] = true;
                 }
+
+                if ($enforceactivation && !\mod_interactivevideo\local\contenttype_activation::is_usable($subplugin['name'])) {
+                    if ($fromview) {
+                        // Learners must not be shown interactions of a type the site may not use.
+                        continue;
+                    }
+                    // Authoring side: keep it visible so existing content is still accounted for,
+                    // but locked. addcontenttype.mustache already skips hideonchooser entries.
+                    $properties['inactive'] = true;
+                    $properties['hideonchooser'] = true;
+                }
+
                 if ($fromview) { // Remove unneeded properties.
                     unset($properties['form']);
                     unset($properties['description']);
@@ -1784,6 +2271,10 @@ class interactivevideo_util {
 
         $context = \context::instance_by_id($contextid);
         $PAGE->set_context($context);
+        // Editing an interaction of a deactivated content type is blocked the same way creating
+        // one is; the editor shows these rows read only.
+        $type = $DB->get_field('interactivevideo_items', 'type', ['id' => $id], MUST_EXIST);
+        self::require_usable_type($type);
         if ($field == 'content') { // Inline annnotation contenttype.
             require_once($CFG->libdir . '/filelib.php');
             // Delete the old files before saving the new files.
@@ -1870,10 +2361,29 @@ class interactivevideo_util {
      */
     public static function save_log($userid, $annotationid, $cmid, $data, $contextid, $replace) {
         global $DB;
-        $record = json_decode($data);
-        if (!is_object($record)) {
+        $submitted = json_decode($data);
+        if (!is_object($submitted)) {
             throw new \invalid_parameter_exception('log data must be an object');
         }
+
+        /* Build the row from an allow list taken from the table itself rather than trusting the
+           decoded payload, which would otherwise set every column it is handed. completionid is
+           excluded rather than merely validated: which attempt the row belongs to is resolved
+           server-side under the lock below, so a client value could never be stored anyway, and
+           rejecting one would refuse the benign case of a stale id left over after a teacher
+           deleted that progress or the reconciler merged duplicate rows. */
+        $writable = array_diff(
+            array_keys($DB->get_columns('interactivevideo_log')),
+            ['id', 'userid', 'cmid', 'annotationid', 'completionid', 'timecreated', 'timemodified']
+        );
+
+        $record = new stdClass();
+        foreach ($writable as $field) {
+            if (isset($submitted->$field)) {
+                $record->$field = $submitted->$field;
+            }
+        }
+
         $record->userid = $userid;
         $record->annotationid = $annotationid;
         $record->cmid = $cmid;
@@ -2240,9 +2750,11 @@ class interactivevideo_util {
             $annotation->contextid = $contextid;
             $annotation->id = $DB->insert_record('interactivevideo_items', $annotation);
             $idmap[(int) $annotation->oldid] = (int) $annotation->id;
-            // Resolve the handling class from the row's own type. Reading it from a 'prop' blob would
-            // depend on a client-side decoration that is not stored, and would let a crafted payload
-            // name any autoloadable class.
+            /* Resolve the handling class from the row's own type. Reading it from a 'prop' blob would
+               depend on a client-side decoration that is not stored, and would let a crafted payload
+               name any autoloadable class. The map is built from get_all_activitytypes(true), so a
+               deactivated content type is already absent from it and the activation rule applies here
+               without the payload entering the decision. */
             $class = $classmap[$annotation->type] ?? '';
             if ($class !== '' && class_exists($class)) {
                 $contenttype = new $class($annotation);
@@ -2487,16 +2999,31 @@ class interactivevideo_util {
      *
      * @param int $contextid The context ID.
      * @param int $recordid The record ID.
-     * @param int $courseid The course ID.
-     * @param int $cmid The course module ID.
+     * @param int $courseid Ignored; resolved from the record's course module.
+     * @param int $cmid Ignored; resolved from the record's course module.
      * @return string The result of the deletion.
      */
     public static function delete_progress_by_id($contextid, $recordid, $courseid, $cmid) {
-        global $DB, $CFG;
+        global $CFG;
+
+        // Confirm the record belongs to this activity before anything is removed. Ownership
+        // for self-service deletes is asserted by the caller, which knows whose request it is.
+        [$record, $cm] = self::get_owned_completion_record(
+            $recordid,
+            \context::instance_by_id($contextid)
+        );
+        $courseid = $cm->course;
+
+        /* The row, its logs and the files they own go together, under the learner's own completion
+           lock and with every deciding read taken from the primary. */
         $userids = self::delete_completion_row($contextid, $recordid);
 
+        // The record's own owner is authoritative; logs only add users if any exist — a learner with
+        // a completion row and no log rows still needs their activity completion re-derived.
+        $userids[] = (int) $record->userid;
+        $userids = array_values(array_unique($userids));
+
         // Update completion state.
-        $cm = get_coursemodule_from_instance('interactivevideo', $cmid);
         require_once($CFG->libdir . '/completionlib.php');
         if ($cm->completion == COMPLETION_TRACKING_AUTOMATIC) {
             $course = new stdClass();
@@ -2524,6 +3051,23 @@ class interactivevideo_util {
      */
     public static function delete_progress_by_ids($contextid, $recordids, $courseid, $cmid) {
         global $CFG;
+
+        $recordids = array_values(array_filter(array_map('intval', (array) $recordids)));
+        if (empty($recordids)) {
+            return 'deleted';
+        }
+
+        // Validate every record before removing any of them, so a batch containing one
+        // record the caller may not touch cannot destroy the rest on its way to failing.
+        $context = \context::instance_by_id($contextid);
+        $owners = [];
+        $cm = null;
+        foreach ($recordids as $recordid) {
+            [$record, $cm] = self::get_owned_completion_record($recordid, $context);
+            $owners[] = (int) $record->userid;
+        }
+        $courseid = $cm->course;
+
         /* One lock per learner rather than one for the batch: the lock is per (instance, user), and
            holding a whole class's worth at once is neither possible nor desirable. A row whose
            learner is mid-save stops the run with locktimeout rather than being deleted unserialised,
@@ -2533,10 +3077,11 @@ class interactivevideo_util {
         foreach ($recordids as $recordid) {
             $userids = array_merge($userids, self::delete_completion_row($contextid, $recordid));
         }
+        // Every record's own owner counts, whether or not they had any log rows.
+        $userids = array_merge($userids, $owners);
         $userids = array_values(array_unique($userids));
 
         // Update completion state.
-        $cm = get_coursemodule_from_instance('interactivevideo', $cmid);
         require_once($CFG->libdir . '/completionlib.php');
         if ($cm->completion == COMPLETION_TRACKING_AUTOMATIC) {
             $course = new stdClass();
@@ -2849,14 +3394,19 @@ class interactivevideo_util {
      */
     public static function delete_completion_data($id, $itemid, $userid, $contextid) {
         global $DB;
-        $owner = $DB->get_record('interactivevideo_completion', ['id' => $id], 'id, cmid, userid');
-        if (!$owner) {
-            return json_encode(['error' => 'Completion record not found']);
-        }
+        // Confirm the record belongs to this activity before rewriting it. Ownership for
+        // self-service calls is asserted by the caller, which knows whose request it is.
+        [$completion] = self::get_owned_completion_record(
+            $id,
+            \context::instance_by_id($contextid)
+        );
+        // The logs removed below are keyed on the record's owner, not on a request value.
+        $userid = $completion->userid;
+
         // This is a read-modify-write of a whole completion row, so it has to serialise against
         // save_progress; otherwise the write-back silently erases whatever the learner completed
         // between our read and our update.
-        $lock = self::get_completion_lock($owner->cmid, $owner->userid);
+        $lock = self::get_completion_lock($completion->cmid, $completion->userid);
         if (!$lock) {
             throw new \moodle_exception('locktimeout', 'mod_interactivevideo');
         }
@@ -2963,15 +3513,18 @@ class interactivevideo_util {
                 'interactivevideo_completion'
             );
 
-            // Gradable items for this activity (cmid here is the module instance id).
-            $items = (array) self::get_items($cmid, $contextid, true);
+            /* Gradable items for this activity (cmid here is the module instance id). Only reachable
+               ones count, and the map and the denominator come from one pass over the same rule the
+               learner's own grade uses — the grade denominator must match the one save_progress uses,
+               or the same learner's grade would move depending on which of the two wrote it last.
+               This also keeps the read off get_items(), which would set $PAGE->context. */
+            $items = self::get_reachable_gradable_items($cmid, $contextid);
             $itemmaxmap = [];
+            $totalmax = 0;
             foreach ($items as $item) {
-                $itemmaxmap[(string)$item->id] = (float)$item->xp;
+                $itemmaxmap[(string) $item->id] = (float) $item->xp;
+                $totalmax += (float) $item->xp;
             }
-            // The grade denominator must match the one save_progress uses, or the same learner's grade
-            // would move depending on which of the two wrote it last.
-            $totalmax = array_sum(self::get_completion_items($cmid));
 
             if (!isset($itemmaxmap[(string)$itemid])) {
                 return json_encode(['error' => 'Interaction not found or not gradable']);

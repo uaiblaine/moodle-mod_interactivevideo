@@ -24,8 +24,6 @@
 
 define('AJAX_SCRIPT', true);
 require_once('../../../../config.php');
-require_once($CFG->libdir . '/filelib.php');
-
 $action = required_param('action', PARAM_TEXT);
 $contextid = required_param('contextid', PARAM_INT);
 $context = context::instance_by_id($contextid);
@@ -45,17 +43,14 @@ require_capability('mod/interactivevideo:edit', $context);
 switch ($action) {
     case 'getoembedinfo':
         $url = required_param('url', PARAM_URL);
-        // Fetch through Moodle's wrapper so $CFG->curlsecurityblockedhosts and the allowed-port list
-        // apply, and so the blocklist is re-checked on each redirect hop. The file_get_contents and
-        // ignoresecurity pair this replaces let any editing teacher aim the server at an internal
-        // address and read the response back.
-        $curl = new curl();
-        $curl->setHeader('Content-Type: application/json');
-        $response = $curl->get($url);
-        if ($curl->get_errno()) {
-            throw new moodle_exception('invalidurl', 'error');
-        }
-        echo $response;
+        // Only the oEmbed endpoints named in providers.json may be fetched, through Moodle's curl
+        // wrapper, so $CFG->curlsecurityblockedhosts and the allowed-port list apply on top of the
+        // allowlist. The file_get_contents and ignoresecurity pair this replaces let any editing
+        // teacher aim the server at an internal address and read the response back.
+        echo \mod_interactivevideo\local\remote_fetcher::fetch(
+            $url,
+            \mod_interactivevideo\local\remote_fetcher::get_oembed_provider_hosts()
+        );
         break;
     case 'getproviders':
         // Absolute path: the relative one resolved against the process working directory, which is
