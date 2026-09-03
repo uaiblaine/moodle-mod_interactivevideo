@@ -285,6 +285,11 @@
     background-color: var(--ivwarning) !important;
 }
 
+.iv-badge-info {
+    color: #fff !important;
+    background-color: var(--ivinfo) !important;
+}
+
 .iv-badge-danger {
     color: #fff !important;
     background-color: var(--ivdanger) !important;
@@ -3075,6 +3080,12 @@ body:has(.modtype_interactivevideo) .toast-wrapper {
 .iv-enablecontenttypes-modal .iv-enablecontenttypes-row:hover .iv-badge-warning,
 .iv-enablecontenttypes-modal .iv-enablecontenttypes-row:focus-within .iv-badge-warning {
     background-color: var(--ivwarning) !important;
+    color: #fff !important;
+}
+
+.iv-enablecontenttypes-modal .iv-enablecontenttypes-row:hover .iv-badge-info,
+.iv-enablecontenttypes-modal .iv-enablecontenttypes-row:focus-within .iv-badge-info {
+    background-color: var(--ivinfo) !important;
     color: #fff !important;
 }
 
