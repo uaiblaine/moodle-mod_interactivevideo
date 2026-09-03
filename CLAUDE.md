@@ -836,8 +836,10 @@ one red being grunt on the 4.5/8.1 leg. The grunt gate keeps its known inherited
 ## Upstream and disclosure
 
 `upstream` points at the original repository and still works for fetching. As of 2026-09-03 the fork is
-merged up to upstream `9aa370b` (release 2.0.0, tag `v2.0`) on branch `sync/upstream-2.0`, and is ahead
-of it by the security, locking and replica work. GitHub severed
+merged up to upstream `24cc074` (release 2.0.0, version 2026090202: tag `v2.0` plus the removal of
+`copy_item()`'s `: mixed` return type for PHP 7), and is ahead of it by the security, locking and
+replica work, the catalog backoff and the development-site bypass. Our version number stays above
+upstream's, so a plain merge keeps `version.php` as ours unless we ship something new. GitHub severed
 the fork relationship when the repository became private, and only GitHub Support can restore it — which
 matters only when opening a pull request upstream, since that would need a fresh public fork.
 

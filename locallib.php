@@ -215,7 +215,7 @@ class interactivevideo_util {
      * @param float $timestamp
      * @return mixed
      */
-    public static function copy_item($id, $contextid, $timestamp): mixed {
+    public static function copy_item($id, $contextid, $timestamp) {
         global $DB, $CFG;
         /* From the primary: this row becomes the insert payload below, and an author frequently
            copies an interaction created or edited a moment ago — inside the replica-latency window. */
