@@ -31,6 +31,19 @@ class plugins_catalog {
     /** @var string Moodle cache key for the full catalog payload. */
     private const CACHE_KEY = 'catalog';
 
+    /** @var string Cache key holding the time a failed remote fetch may next be retried. */
+    private const BACKOFF_KEY = 'catalog__fetchfailed';
+
+    /**
+     * @var int Seconds to wait before contacting the remote catalog again after a fetch failed.
+     *
+     * Without this, every caller on a server that cannot reach GitHub paid the connect timeout
+     * itself, and a page that resolves one content type per row paid it once per row: measured at
+     * fourteen attempts, 140 seconds, for one admin page. Same shape and value as the licence
+     * server backoff in contenttype_activation.
+     */
+    private const FETCH_BACKOFF = 900;
+
     /** @var string Interactive Video target module name */
     public const TARGET_INTERACTIVEVIDEO = 'mod_interactivevideo';
 
@@ -43,6 +56,8 @@ class plugins_catalog {
      * @return array<string, mixed> Full catalog payload (unfiltered by target).
      */
     public static function refresh_catalog(): array {
+        // Cron is nobody's page: an explicit refresh always tries, and a success clears the backoff.
+        self::get_catalog_cache()->delete(self::BACKOFF_KEY);
         return self::ensure_catalog(true);
     }
 
@@ -65,20 +80,29 @@ class plugins_catalog {
             }
         }
 
-        $remote = self::fetch_remote_catalog();
+        // A fetch that failed a moment ago is not repeated for every caller: on a server without
+        // internet access each attempt costs the connect timeout, and nothing waits on this but a
+        // page. The cache read above is skipped on a refresh, the backoff never is.
+        $remote = null;
+        if (!self::fetch_is_backed_off()) {
+            $remote = self::fetch_remote_catalog();
+            if ($remote === null || empty($remote['subplugins'])) {
+                $cache->set(self::BACKOFF_KEY, time() + self::FETCH_BACKOFF);
+            }
+        }
         if ($remote !== null && !empty($remote['subplugins'])) {
             self::apply_bundled_support_metadata($remote);
             $remote['fetchedat'] = time();
             $remote['source'] = 'remote';
             $cache->set(self::CACHE_KEY, $remote);
+            $cache->delete(self::BACKOFF_KEY);
             return $remote;
         }
 
-        if (!$refresh) {
-            $cached = $cache->get(self::CACHE_KEY);
-            if (is_array($cached) && !empty($cached['subplugins'])) {
-                return $cached;
-            }
+        // Whatever the refresh asked for, a catalog fetched earlier beats the bundled file.
+        $cached = $cache->get(self::CACHE_KEY);
+        if (is_array($cached) && !empty($cached['subplugins'])) {
+            return $cached;
         }
 
         $bundled = self::read_bundled_catalog();
@@ -127,7 +151,11 @@ class plugins_catalog {
             return false;
         }
 
-        return self::get_component_type($component) === 'paid';
+        /* Answered from the warm cache or the bundled file, never from the network: this is what a
+           settings page asks once per installed content type, and it used to fetch the remote
+           catalog on every call while the cache was cold. The scheduled task keeps the cache warm;
+           get_component_type() remains for callers that want the remote answer. */
+        return self::get_component_type_local($component) === 'paid';
     }
 
     /**
@@ -370,6 +398,17 @@ class plugins_catalog {
         }
 
         return in_array($target, $plugin['support'], true);
+    }
+
+    /**
+     * Whether a recent failed fetch means the remote catalog is not tried right now.
+     *
+     * @return bool
+     */
+    public static function fetch_is_backed_off(): bool {
+        $retryafter = self::get_catalog_cache()->get(self::BACKOFF_KEY);
+
+        return !empty($retryafter) && (int) $retryafter > time();
     }
 
     /**
