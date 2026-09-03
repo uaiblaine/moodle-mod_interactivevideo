@@ -797,6 +797,18 @@ denominator on the learner's next save. Eleven of the nineteen `local_iv*` conte
 stacks are paid (`purchaseemail` setting) and none holds an activation hash there — **activate them
 with the purchase email before this version reaches a real site.**
 
+**Admin pages on a server without internet access, measured 2026-09-03 after the sync:** 141 s per
+admin page, the same freeze 1.9.x had. Not this plugin's own paths — those make zero requests since
+2.0.0 — but `mod_flexbook`'s copy of `installed_contenttypes` still asked
+`plugins_catalog::is_paid_component()` once per installed type, and a failed catalog fetch was never
+remembered, so fourteen rows paid fourteen connect timeouts. Fixed twice: `plugins_catalog` now
+remembers a failed fetch for 15 minutes (`FETCH_BACKOFF`, mirroring the licence server backoff),
+`is_paid_component()` answers from the warm cache or the bundled file and never fetches, and
+mod_flexbook uses `contenttype_activation::is_paid()`. Re-measured: 1.98 s cold, 0.26 s warm. The
+technique that found it and pins it in tests: `$CFG->curlsecurityallowedport = '9'` blocks every
+outbound URL at Moodle's curl security helper instantly, and each attempt surfaces as one
+`url_blocked` debugging() call with a full backtrace — count the calls, do not time them.
+
 Still open after the sync, in this repo: the privacy provider does not declare the licence server as an
 external location; `import_annotations` silently skips `copy()` on a class-map miss, which activation
 enforcement now makes a deterministic case; VdoCipher is the only outbound call not behind the allow
