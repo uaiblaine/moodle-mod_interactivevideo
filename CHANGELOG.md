@@ -1,6 +1,18 @@
 # Changelog
 
 All notable changes to this project will be documented in this file.
+## [Unreleased]
+
+### Added
+- **Development, staging and intranet sites need no activation:** paid content types work without
+  a licence activation when the site URL is not reachable from the internet, following the rule
+  site builders such as Bricks apply to their licences: `localhost`, loopback and private
+  addresses, the `.localhost`, `.local`, `.test` and `.wip` domains, the intranet domains
+  `.intranet`, `.internal`, `.private`, `.corp`, `.home` and `.lan`, a bare hostname, and the
+  `dev.`, `staging.` and `test.` subdomain prefixes. Nothing to configure: the decision is taken
+  from `$CFG->wwwroot`. The content types list shows "Development site" instead of an activation
+  badge, and the plugin settings page says so. A public site is unchanged.
+
 ## [2.0.0] - 2026-09-01
 
 ### Added

@@ -53,10 +53,14 @@ $settings = null; // Must first tell Moodle not to add the default node.
 // General settings page.
 $gsettings = new admin_settingpage('modsettinginteractivevideo', get_string('generalsettings', 'mod_interactivevideo'));
 
+$activationnotice = get_string('paidcontenttypesactivationnotice', 'mod_interactivevideo');
+if (\mod_interactivevideo\local\development_site::is_development_site()) {
+    $activationnotice .= ' ' . get_string('paidcontenttypesactivationnoticedevelopment', 'mod_interactivevideo');
+}
 $gsettings->add(new \mod_interactivevideo\admin_setting_infonotice(
     'mod_interactivevideo/paidcontenttypesactivationnotice',
     get_string('paidcontenttypesactivationnoticeheading', 'mod_interactivevideo'),
-    get_string('paidcontenttypesactivationnotice', 'mod_interactivevideo')
+    $activationnotice
 ));
 
 $enablecontenttypes = get_config('mod_interactivevideo', 'enablecontenttypes');

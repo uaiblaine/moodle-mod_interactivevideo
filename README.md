@@ -57,6 +57,16 @@ both Mux Player and Gumlet's player.js are loaded from.
 ## Optional content types: ##
 https://buymeacoffee.com/tsmakara
 
+## Development, staging and intranet sites ##
+
+Paid content types need no licence activation on a site that is not reachable from the internet,
+so a copy of a site can be built and tested with them before the licence is used on the live one.
+The plugin decides from the site URL alone, with nothing to configure: `localhost`, loopback and
+private addresses, the `.localhost`, `.local`, `.test` and `.wip` domains, the intranet domains
+`.intranet`, `.internal`, `.private`, `.corp`, `.home` and `.lan`, a bare hostname, and the
+`dev.`, `staging.` and `test.` subdomain prefixes. The content types list marks such a site with a
+"Development site" badge. On a public site the activation is required as before.
+
 ## Installing via uploaded ZIP file ##
 
 1. Log in to your Moodle site as an admin and go to _Site administration >
