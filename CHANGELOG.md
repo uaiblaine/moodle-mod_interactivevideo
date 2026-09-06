@@ -13,6 +13,23 @@ All notable changes to this project will be documented in this file.
   from `$CFG->wwwroot`. The content types list shows "Development site" instead of an activation
   badge, and the plugin settings page says so. A public site is unchanged.
 
+### Fixed
+- **Core's edit-mode switch is no longer restyled as a plugin checkbox.** The checkbox and radio
+  skinning exempted the Bootstrap 4 switch (`.custom-control-input`) and anything carrying
+  `role="switch"`, but on Moodle 5.x core renders its navbar edit-mode switch as a plain
+  `.form-switch > input.form-check-input[type="checkbox"]` with neither marker. It therefore lost
+  its pill shape and border, was overdrawn with the plugin's own checkbox glyph and sat 3px low,
+  on every page carrying the `path-mod-interactivevideo` body class. The four rules responsible
+  now exclude Bootstrap 5 switches, so core's own appearance — theme palette included — applies
+  untouched. Moodle 4.5 is unaffected: its switch was already exempt.
+- **The site navbar keeps the theme's colour.** The plugin repaints Bootstrap's `bg-primary`
+  utility with its own blue on every page carrying the `path-mod-interactivevideo` body class,
+  and Boost Union paints a coloured navbar with exactly that utility - so the navbar of an
+  Interactive Video page (and of a Flexbook page, which borrows the class) came out in the
+  plugin's `#0f6cbf` instead of the site's primary colour, on Boost Union's own "colored"
+  navbar settings and on the FUNDASEG theme's navy alike. The repaint now excludes `.navbar`;
+  everything else it colours is unchanged.
+
 ## [2.0.0] - 2026-09-01
 
 ### Added
