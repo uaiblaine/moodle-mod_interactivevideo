@@ -13,6 +13,14 @@ All notable changes to this project will be documented in this file.
   from `$CFG->wwwroot`. The content types list shows "Development site" instead of an activation
   badge, and the plugin settings page says so. A public site is unchanged.
 
+### Changed
+- **The plugin's primary colour follows the site's.** `--ivprimary` was the literal `#0f6cbf`,
+  so on a site with its own brand colour every control this plugin paints with it stayed in
+  another blue. It now reads Bootstrap 5's `--bs-primary` on Moodle 5.x, Bootstrap 4's
+  `--primary` on 4.5, and falls back to the old literal where neither exists; the light tint
+  `--ivprimaryalt` follows through `--bs-primary-bg-subtle` on 5.x. A stock Boost site sees no
+  difference, because those tokens hold the same blue there.
+
 ### Fixed
 - **Core's edit-mode switch is no longer restyled as a plugin checkbox.** The checkbox and radio
   skinning exempted the Bootstrap 4 switch (`.custom-control-input`) and anything carrying
