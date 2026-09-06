@@ -7,7 +7,12 @@
     --ivwhite: #fff;
     --ivgray: #6a737b;
     --ivgray-dark: #343a40;
-    --ivprimary: #0f6cbf;
+    /* The primary follows the site: Bootstrap 5's --bs-primary on Moodle 5.x, Bootstrap 4's
+       --primary on 4.5, and the plugin's own blue only where neither exists. A theme with its
+       own brand colour - Boost Union's brandcolor, a flavour, a child theme's $primary - then
+       reaches every control this file paints with it, instead of leaving the player the one
+       thing on the page in another blue. The tint below follows the same way. */
+    --ivprimary: var(--bs-primary, var(--primary, #0f6cbf));
     --ivsecondary: #ced4da;
     --ivsuccess: #357a32;
     --ivinfo: #008196;
@@ -17,7 +22,7 @@
     --ivdark: #343a40;
     --ivblack: #000;
     --ivdarker: #263238;
-    --ivprimaryalt: #e7f0f9;
+    --ivprimaryalt: var(--bs-primary-bg-subtle, #e7f0f9);
     --ivdangeralt: #f8d7da;
     --ivwarningalt: #fdf3e7;
     --ivinfoalt: #e6f7f9;
@@ -408,7 +413,15 @@
     border-radius: 0 var(--ivrounded-sm) var(--ivrounded-sm) 0;
 }
 
-.path-mod-interactivevideo .input-group * {
+/* The exclusion below spares Bootstrap 5 switches. Moodle 4.5 renders a switch
+   as .custom-control-input and 5.x can mark one with role="switch", and both are
+   already exempt — but core's own edit-mode switch on 5.x is a plain
+   .form-switch > input.form-check-input[type="checkbox"] carrying neither. Without
+   the exclusion it loses its pill shape and border, gains this plugin's checkbox
+   glyph on top and sits 3px low, on every page that carries the
+   path-mod-interactivevideo body class. :where() keeps the exclusion at zero
+   specificity, so nothing else about these rules changes. */
+.path-mod-interactivevideo .input-group *:not(:where(.form-switch, .form-switch *)) {
     border-radius: 0 !important;
 }
 
@@ -542,7 +555,12 @@ html:has(.path-mod-interactivevideo) {
     background-color: var(--ivsuccess) !important;
 }
 
-.path-mod-interactivevideo .bg-primary {
+/* The site navbar is excluded on purpose. Boost Union paints a coloured navbar with the
+   bg-primary utility, so this repaint - !important, and later than the theme's own rule -
+   was turning every navbar on a page of this module the plugin's blue instead of the site's
+   primary colour, and the same rule reaches any child theme's fixed bar carrying the class.
+   Measured on institutional Boost Union child theme: rgb(15, 108, 191) where the theme paints #070093. */
+.path-mod-interactivevideo .bg-primary:not(.navbar) {
     background-color: var(--ivprimary) !important;
 }
 
@@ -2553,8 +2571,10 @@ body:has(.modtype_interactivevideo) .toast-wrapper {
     opacity: 0.5;
 }
 
-.path-mod-interactivevideo [type="checkbox"]:not(.custom-control-input, [role="switch"]):checked:before,
-.path-mod-interactivevideo [type="checkbox"]:not(.custom-control-input, [role="switch"]):not(:checked):before,
+.path-mod-interactivevideo
+[type="checkbox"]:not(.custom-control-input, [role="switch"]):not(:where(.form-switch, .form-switch *)):checked:before,
+.path-mod-interactivevideo
+[type="checkbox"]:not(.custom-control-input, [role="switch"]):not(:where(.form-switch, .form-switch *)):not(:checked):before,
 .path-mod-interactivevideo [type="radio"]:not(.custom-control-input, [role="switch"]):checked:before,
 .path-mod-interactivevideo [type="radio"]:not(.custom-control-input, [role="switch"]):not(:checked):before {
     content: "";
@@ -2565,7 +2585,7 @@ body:has(.modtype_interactivevideo) .toast-wrapper {
     width: 16px;
 }
 
-.path-mod-interactivevideo .form-check-input {
+.path-mod-interactivevideo .form-check-input:not(:where(.form-switch, .form-switch *)) {
     margin-top: 3px;
 }
 
@@ -4313,8 +4333,9 @@ body:has(.interactivevideo-card) #format_tiles_overlay {
     background-image: url([[pix:mod_interactivevideo|radio-unchecked]]);
 }
 
-.path-mod-interactivevideo .form-check-input:checked[type="checkbox"]:not([role="switch"]),
-.path-mod-interactivevideo .form-check-input[type="checkbox"]:not([role="switch"]),
+.path-mod-interactivevideo
+.form-check-input:checked[type="checkbox"]:not([role="switch"]):not(:where(.form-switch, .form-switch *)),
+.path-mod-interactivevideo .form-check-input[type="checkbox"]:not([role="switch"]):not(:where(.form-switch, .form-switch *)),
 .path-mod-interactivevideo .form-check-input:checked[type="radio"]:not([role="switch"]),
 .path-mod-interactivevideo .form-check-input[type="radio"]:not([role="switch"]) {
     background: none;
