@@ -326,13 +326,18 @@ duration still resolve. That second one is new because the provider lookups used
 `file_get_contents`, which sends no user agent, and now run on Moodle's curl, which sends MoodleBot —
 a provider that treats the two differently would fail silently, leaving the video with no metadata.
 
-Four more cases join that gate from `security/subplugin-ws-and-escaping`, all of them things no test
-here can reach: add a skip segment from the editor timeline and confirm it lands with its start and
-end times and its before/after force flags; preview a content bank item from the interaction edit
-modal; open the activity Report tab for a learner who completed a content bank interaction and
-confirm the tooltip still shows date, duration, score and the tick icon; and open a video whose
-poster came from a provider thumbnail, confirming the start screen background and the player's own
-poster both still appear.
+**That gate now lives in [`MANUAL-TEST-GATE.md`](MANUAL-TEST-GATE.md), which is the version to run** —
+it carries the setup, the exact steps, what counts as a failure for each, and a table to record
+results in. The list above is kept here only so this file still says what the gate is *for*. The
+document is written in Portuguese, as `RACE-PERF-REVIEW.md` is, because it is executed by the
+maintainer rather than read by a contributor; code, comments and commits stay English.
+
+It grew seven cases from `security/subplugin-ws-and-escaping`, all of them things no test here can
+reach — a skip segment added from the editor timeline, the course defaults it inherits, the content
+bank preview in the edit modal, the report tooltip on both renderers, the poster image from a
+provider thumbnail, the video upload, and the reaction cell. The tooltip and the poster are the two
+worth running on **both** ends of the range: the Bootstrap attribute prefix differs across them, and
+an over-eager escape shows up as a visible entity rather than as an error.
 
 ### Fixed since
 
