@@ -7,7 +7,12 @@
     --ivwhite: #fff;
     --ivgray: #6a737b;
     --ivgray-dark: #343a40;
-    --ivprimary: #0f6cbf;
+    /* The primary follows the site: Bootstrap 5's --bs-primary on Moodle 5.x, Bootstrap 4's
+       --primary on 4.5, and the plugin's own blue only where neither exists. A theme with its
+       own brand colour - Boost Union's brandcolor, a flavour, a child theme's $primary - then
+       reaches every control this file paints with it, instead of leaving the player the one
+       thing on the page in another blue. The tint below follows the same way. */
+    --ivprimary: var(--bs-primary, var(--primary, #0f6cbf));
     --ivsecondary: #ced4da;
     --ivsuccess: #357a32;
     --ivinfo: #008196;
@@ -17,7 +22,7 @@
     --ivdark: #343a40;
     --ivblack: #000;
     --ivdarker: #263238;
-    --ivprimaryalt: #e7f0f9;
+    --ivprimaryalt: var(--bs-primary-bg-subtle, #e7f0f9);
     --ivdangeralt: #f8d7da;
     --ivwarningalt: #fdf3e7;
     --ivinfoalt: #e6f7f9;
