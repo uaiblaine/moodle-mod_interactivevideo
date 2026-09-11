@@ -1812,10 +1812,13 @@ class interactivevideo_util {
         // Update grade. The client's grade, grade item and course are never trusted: the grade item is
         // resolved from the activity itself and the raw grade is derived from the stored XP.
         require_once($CFG->libdir . '/gradelib.php');
+        // Item number 0 is the activity's own grade item; outcomes attached to this
+        // activity add sibling items that fetch() would refuse to choose between.
         $activitygradeitem = \grade_item::fetch([
             'iteminstance' => $interactivevideo,
             'itemtype' => 'mod',
             'itemmodule' => 'interactivevideo',
+            'itemnumber' => 0,
             'courseid' => $courseid,
         ]);
         if ($activitygradeitem) {
@@ -3632,10 +3635,13 @@ class interactivevideo_util {
                 $courseid = $cm->course;
             }
             $grade = null;
+            // Item number 0 is the activity's own grade item; outcomes attached to this
+            // activity add sibling items that fetch() would refuse to choose between.
             $gradeitem = \grade_item::fetch([
                 'iteminstance' => $cmid,
                 'itemtype' => 'mod',
                 'itemmodule' => 'interactivevideo',
+                'itemnumber' => 0,
                 'courseid' => $courseid,
             ]);
             if ($gradeitem) {
