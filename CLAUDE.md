@@ -870,12 +870,85 @@ one red being grunt on the 4.5/8.1 leg. The grunt gate keeps its known inherited
 `amd/src/player/spotlightr.js:278` (`capitalized-comments`), left as upstream wrote it. GitHub's
 `gha.yml` runs grunt without the cap, so it stays green there.
 
+## The 2.0.1 sync (2026-09-10)
+
+Upstream 2.0.1 (`9f894b5`, tag `v2.0.1`) is four commits and twelve inserted lines: `'itemnumber' => 0`
+on the three XP-driven `grade_item::fetch()` lookups (`grade_sync::run()` rescale, `save_progress()`,
+`override_completion_xp()`), one CSS line (`height: 100% !important` on the iframe inside a
+flexbook-embedded `#video-wrapper.fb-interaction`) and the version bump. The reason is core's outcome
+plumbing: ticking an outcome on the activity's settings form makes `edit_module_post_actions()` insert a
+sibling `grade_items` row for the same instance (itemtype `mod`, same itemmodule and iteminstance,
+itemnumber 1000 and up), and `grade_object::fetch_helper()` throws `morethanonerecordinfetch` on more
+than one match — so from the moment an outcome was attached, the learner's save, the teacher's override
+and the rescale on a changed maximum all died. `view.php` had pinned itemnumber 0 all along.
+
+Merge `99efeef` on `sync/upstream-2.0.1`. The one conflict was `override_completion_xp()`, whose upstream
+tail runs without the completion lock and outside our `try/finally`; the tail was kept as ours and only
+our own fetch was pinned — the 2.0.0 shape, upstream's input on the fork's write path. Verified by a
+second reader that each hunk landed in the intended function feeding the intended `grade_update()` /
+`rescale_grades_keep_percentage()` call, that no un-locked duplicate of the override tail survived, and
+that `db/` is untouched upstream: `db/upgrade.php` is byte-identical to `main`, so no savepoint had to be
+checked against our shipped number (the 2.0.0 record asked for exactly that check).
+
+**Version 2026091001 / `2.0.1+`, one above upstream's 2026091000**, because we ship something upstream
+does not (the tests below) and the rule on this file is that our number stays above upstream's, or the
+next sync has no resolution to fall back on. No upgrade step: nothing in the database changed.
+`mod_flexbook`'s dependency floor (2026090300) is unaffected.
+
+**Tests added, since upstream shipped the fix without one:** `tests/outcome_grade_item_test.php`
+fabricates the outcome item the way core does, proves two siblings now exist on the instance, then
+exercises the three writes. Run against the pre-merge tree it errored with `morethanonerecordinfetch`
+at exactly the three sites (`locallib.php` save_progress and override_completion_xp,
+`grade_sync.php`); after the merge it passes. A fourth, structural method scans every production PHP
+file for `grade_item::fetch(` and asserts each call names `'itemnumber'` (four sites today), which is
+the only thing that reaches `view.php` and any site added later. Mutation-checked by deleting the pin in
+`grade_sync.php`: the rescale scenario and the scan both went red. The outcome-untouched control in the
+behavioural scenarios is a sanity check, not the guard — both `grade_update()` paths address item
+number 0 by literal — and its docblock says so.
+
+**Verified**, the eight `gha.yml` legs reproduced locally two at a time as in the 2.0.0 sync
+(`MOODLE_405_STABLE` 8.1/pgsql and 8.3/mariadb, `500` 8.2/pgsql and 8.3/mariadb, `501` 8.2/pgsql and
+8.3/mariadb, `502` 8.3/mariadb and 8.3/pgsql): phplint, phpcs, phpdoc, validate, savepoints, mustache and
+phpunit green on every leg, **312 tests, 928 assertions, 3 skipped**, and the m502 suite 312 / 933.
+grunt stays red on the inherited baseline only — the same 28 eslint warnings, 0 errors, and stylelint
+"Linted 1 files without errors" on both 4.5 and 5.2, which is the only gate that read the CSS hunk.
+`amd/build` needs no rebuild: upstream touched no `amd/src`. GitHub Actions credit is still exhausted,
+so this local run is the whole gate and every commit carries `[skip ci]`.
+
+**The CSS hunk had no gate beyond stylelint and was not looked at in a browser.** Read against the
+cascade instead: the pre-existing rule `.path-mod-flexbook #video-wrapper.fb-interaction
+div.video-player iframe` already applied `height: 100%` to the player iframe, so the new rule only
+raises that to `!important` (over an embed's own height attribute) and widens it to every iframe in the
+wrapper. It renders only inside `mod_flexbook`; check a flexbook page carrying an interactive video on
+m502 and m405 (`MANUAL-TEST-GATE.md` §0.1) before a release.
+
+**Stacks.** Only m502 was running: `mdl upgrade m502` and `mdl phpunit-init m502` after the merge, with
+`main` checked out — the mount is the working copy, so upgrading with the sync branch checked out and
+then switching back would leave a site at 2026091001 over code at 2026090303, a downgrade that locks
+every admin page. m405, m501 and m502b were stopped and still owe `mdl upgrade`, `mdl phpunit-init` and,
+for m502b (created after the 2.0.0 note was written), the `enablecontenttypes` check from that note.
+Worth knowing: a pending upgrade on a mounted stack **silences its cron sidecar** — `cron.php` exits
+when `moodle_needs_upgrading()` — so a `version.php` bump in the checkout stops every scheduled and
+adhoc task on that stack until the upgrade runs, `sync_grades` included.
+
+**`mod_flexbook` has the same defect and its upstream fix does not cover it.** Upstream flexbook
+v1.3.1 (`1932ce5`, not yet merged into our fork) pins `override_completion_xp()`'s fetch and scopes the
+`flexbook_get_user_grades()` join to `itemtype = 'mod' AND itemnumber = 0`, but leaves
+`classes/util.php` `save_progress()` (~:1690) and `push_grade_from_xp()` (~:2200) unpinned, so a
+flexbook activity with an outcome attached still throws `morethanonerecordinfetch` on the learner's
+save after that sync. Flexbook overrides both methods and calls no `parent::`, so nothing here reaches
+it; a tester who hits that on a flexbook page will read it as this sync's regression, and it is not.
+Its sync is queued as a separate task.
+
+`MANUAL-TEST-GATE.md` was shipping in the install zip (written after `.gitattributes`, never added to
+it); it is now `export-ignore` like the other two working documents.
+
 ## Upstream and disclosure
 
-`upstream` points at the original repository and still works for fetching. As of 2026-09-03 the fork is
-merged up to upstream `24cc074` (release 2.0.0, version 2026090202: tag `v2.0` plus the removal of
-`copy_item()`'s `: mixed` return type for PHP 7), and is ahead of it by the security, locking and
-replica work, the catalog backoff and the development-site bypass. Our version number stays above
+`upstream` points at the original repository and still works for fetching. As of 2026-09-10 the fork is
+merged up to upstream `9f894b5` (release 2.0.1, version 2026091000: the outcome grade-item collision
+fix, see "The 2.0.1 sync" above), and is ahead of it by the security, locking and replica work, the
+catalog backoff, the development-site bypass and the outcome regression tests. Our version number stays above
 upstream's, so a plain merge keeps `version.php` as ours unless we ship something new. GitHub severed
 the fork relationship when the repository became private, and only GitHub Support can restore it — which
 matters only when opening a pull request upstream, since that would need a fresh public fork.
@@ -892,9 +965,12 @@ this file's stale claim rather than against `gh`, and is left uncorrected becaus
 
 Syncing used to be a plain `git merge upstream/main` with conflicts only in the append-at-the-end
 files. **That stopped being true with upstream 2.0.0** — see "The 2.0.0 sync" below for what a sync
-now costs and how it was done. Do not add fork entries to `CHANGELOG.md`: it is upstream's file and
-would conflict on every sync, which is why our version bumps carry no changelog line; the record of a
-sync lives here.
+now costs and how it was done. `CHANGELOG.md` is upstream's file, and fork entries live in one place
+in it: the `## [Unreleased]` block at the top, added on 2026-09-03 and 2026-09-06 (the development-site
+bypass, the primary colour, the navbar and switch fixes). Upstream inserts each release heading at that
+same anchor, so expect a conflict there on every upstream release and resolve it by keeping both — our
+block above, their new heading below. The record of a sync itself lives here, not in the changelog, and
+a test-only or docs-only fork change gets no entry.
 
 The SQL injection, the destructive IDOR endpoints, the SSRF and the import exfiltration are all
 **pre-existing and inherited from upstream**, so they affect every installation of the plugin. So are

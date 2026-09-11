@@ -134,6 +134,7 @@ final class outcome_grade_item_test extends \advanced_testcase {
      * @param int $userid The learner.
      * @param \stdClass $item The interaction.
      * @param float $xp Earned XP.
+     * @return void
      */
     private function earn(\stdClass $instance, int $userid, \stdClass $item, float $xp): void {
         $this->setUser($userid);
@@ -157,10 +158,16 @@ final class outcome_grade_item_test extends \advanced_testcase {
     }
 
     /**
-     * The outcome's own item is left alone by every activity grade write.
+     * The outcome's own item is left alone by the activity grade write.
+     *
+     * A sanity check rather than the guard: the two grade_update() paths address item number 0 by
+     * literal, so a mis-scoped fetch could never route a write here. The load-bearing assertion of
+     * every scenario is the activity grade itself, which the unpinned fetch prevents from being
+     * written at all.
      *
      * @param \grade_item $outcomeitem The outcome's grade item.
      * @param int $userid The learner.
+     * @return void
      */
     private function assert_outcome_untouched(\grade_item $outcomeitem, int $userid): void {
         $outcomegrade = \grade_grade::fetch(['itemid' => $outcomeitem->id, 'userid' => $userid]);
@@ -172,6 +179,7 @@ final class outcome_grade_item_test extends \advanced_testcase {
 
     /**
      * A learner's save writes the activity grade although an outcome shares the instance.
+     * @return void
      */
     public function test_learner_save_grades_the_activity_item(): void {
         $this->resetAfterTest();
@@ -187,6 +195,7 @@ final class outcome_grade_item_test extends \advanced_testcase {
 
     /**
      * A teacher's XP override writes the activity grade although an outcome shares the instance.
+     * @return void
      */
     public function test_teacher_override_grades_the_activity_item(): void {
         global $DB;
@@ -223,6 +232,7 @@ final class outcome_grade_item_test extends \advanced_testcase {
 
     /**
      * Changing the grade maximum rescales the activity grade although an outcome shares the instance.
+     * @return void
      */
     public function test_rescale_grades_the_activity_item(): void {
         global $DB;
@@ -243,5 +253,64 @@ final class outcome_grade_item_test extends \advanced_testcase {
 
         $this->assertEqualsWithDelta(25.0, $this->activity_grade($instance, $student->id), 0.01);
         $this->assert_outcome_untouched($outcomeitem, $student->id);
+    }
+
+    /**
+     * Every grade item lookup in production code names the item number.
+     *
+     * The three tests above prove the fix on the sites upstream 2.0.1 touched; this one keeps a
+     * fourth site (view.php, pinned before the bug was found) and any site added later from
+     * reintroducing the collision, which the unit tests cannot see because only the paths they call
+     * would throw. Structural because a page script has no test reaching it.
+     *
+     * @return void
+     */
+    public function test_every_grade_item_fetch_is_scoped_to_the_activity_item(): void {
+        $root = realpath(__DIR__ . '/..');
+        $skip = ['tests', 'libraries', 'node_modules', 'vendor'];
+        $iterator = new \RecursiveIteratorIterator(
+            new \RecursiveCallbackFilterIterator(
+                new \RecursiveDirectoryIterator($root, \FilesystemIterator::SKIP_DOTS),
+                function (\SplFileInfo $file) use ($root, $skip) {
+                    $relative = substr($file->getPathname(), strlen($root) + 1);
+                    if ($file->isDir()) {
+                        return !in_array($relative, $skip, true);
+                    }
+                    return $file->getExtension() === 'php';
+                }
+            )
+        );
+
+        $sites = [];
+        foreach ($iterator as $file) {
+            $source = file_get_contents($file->getPathname());
+            $offset = 0;
+            while (($start = strpos($source, 'grade_item::fetch(', $offset)) !== false) {
+                $end = strpos($source, ']);', $start);
+                $this->assertNotFalse($end, 'Unterminated fetch() call in ' . $file->getPathname());
+                $call = substr($source, $start, $end - $start);
+                $line = substr_count($source, "\n", 0, $start) + 1;
+                $sites[] = substr($file->getPathname(), strlen($root) + 1);
+                $this->assertStringContainsString(
+                    "'itemnumber'",
+                    $call,
+                    "grade_item::fetch() at {$file->getPathname()}:{$line} does not name the item number, so an"
+                        . ' outcome attached to the activity makes it throw morethanonerecordinfetch'
+                );
+                $offset = $end;
+            }
+        }
+
+        sort($sites);
+        $this->assertSame(
+            [
+                'classes/local/grade_sync.php',
+                'locallib.php',
+                'locallib.php',
+                'view.php',
+            ],
+            $sites,
+            'A grade_item::fetch() site moved or was added; pin it to itemnumber 0 and update this list'
+        );
     }
 }
