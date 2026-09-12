@@ -964,7 +964,7 @@ and in the history exactly as before. The commit that added it says otherwise �
 this file's stale claim rather than against `gh`, and is left uncorrected because it is already pushed.
 
 Syncing used to be a plain `git merge upstream/main` with conflicts only in the append-at-the-end
-files. **That stopped being true with upstream 2.0.0** — see "The 2.0.0 sync" below for what a sync
+files. **That stopped being true with upstream 2.0.0** — see "The 2.0.0 sync" above for what a sync
 now costs and how it was done. `CHANGELOG.md` is upstream's file, and fork entries live in one place
 in it: the `## [Unreleased]` block at the top, added on 2026-09-03 and 2026-09-06 (the development-site
 bypass, the primary colour, the navbar and switch fixes). Upstream inserts each release heading at that
