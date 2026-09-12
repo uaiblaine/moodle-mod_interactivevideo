@@ -17,15 +17,16 @@
 namespace mod_interactivevideo;
 
 /**
- * The player records the resume position on every leave, not only the first.
+ * The player records the resume position on every leave that moved it.
  *
  * Upstream 2.0.2 saves the watched point synchronously when the tab is hidden or the page unloads,
- * behind a flag that stops pagehide and beforeunload from sending it twice — and never cleared the
- * flag, so after the first hidden tab every later leave was skipped. The fork clears it when the
- * document becomes visible again and on pageshow, and sends nothing for a guest or for a point
- * already stored. There is no JavaScript test harness in this repository, and upstream keeps
- * editing that region, so these assertions read the source and the bundle built from it: they
- * are what stops the next sync from merging the flag back in cleanly.
+ * behind a once-only latch meant to stop pagehide and beforeunload from sending it twice — a latch
+ * it never cleared, so after the first hidden tab every later leave was skipped, including the close
+ * of a tab that kept playing while hidden. The fork drops the latch: a forced save is skipped only
+ * when it repeats the point already stored (which is what the second unload event does) or when
+ * there is no completion row to store it in. There is no JavaScript test harness in this repository
+ * and upstream keeps editing that region, so these assertions read the source and the bundle built
+ * from it: they are what stops the next sync from merging the latch back in cleanly.
  *
  * @package    mod_interactivevideo
  * @category   test
@@ -47,50 +48,31 @@ final class watchedpoint_leave_test extends \basic_testcase {
     }
 
     /**
-     * Extract the body of the visibilitychange handler.
+     * Extract the body of saveWatchedPoint(), up to the request it sends.
      *
      * @param string $source The module source.
      * @return string
      */
-    private function visibility_handler(string $source): string {
-        $start = strpos($source, "$(document).on('visibilitychange'");
-        $this->assertNotFalse($start, 'The visibilitychange handler has moved or been renamed');
-        $end = strpos($source, "\n            });", $start);
+    private function save_body(string $source): string {
+        $start = strpos($source, 'const saveWatchedPoint = ');
+        $this->assertNotFalse($start, 'saveWatchedPoint() has moved or been renamed');
+        $end = strpos($source, 'return true;', $start);
         $this->assertNotFalse($end);
 
         return substr($source, $start, $end - $start);
     }
 
     /**
-     * The flag that suppresses a duplicate leave is cleared once the tab is back in view.
+     * No once-only latch stands between a leave and the request that records it.
      *
      * @return void
      */
-    public function test_leave_flag_clears_when_the_tab_returns(): void {
-        $handler = $this->visibility_handler($this->source());
-
-        $hidden = strpos($handler, "document.visibilityState == 'hidden'");
-        $this->assertNotFalse($hidden);
-        $cleared = strpos($handler, 'leaveWatchedPointPending = false;');
-        $this->assertNotFalse($cleared, 'The visible branch no longer clears the leave flag');
-        $this->assertGreaterThan($hidden, $cleared, 'The flag must clear in the visible branch, after the hidden one');
-
-        // And it clears for every pauseonblur setting: the reset sits before that option is consulted.
-        $visible = substr($handler, $cleared);
-        $this->assertStringContainsString('displayoptions.pauseonblur', $visible);
-    }
-
-    /**
-     * A page restored from the back-forward cache clears the flag its pagehide set.
-     *
-     * @return void
-     */
-    public function test_leave_flag_clears_on_pageshow(): void {
-        $source = $this->source();
-        $listener = strpos($source, "window.addEventListener('pageshow'");
-        $this->assertNotFalse($listener, 'The pageshow listener is gone');
-        $body = substr($source, $listener, 200);
-        $this->assertStringContainsString('leaveWatchedPointPending = false;', $body);
+    public function test_there_is_no_once_only_latch(): void {
+        $this->assertStringNotContainsString(
+            'leaveWatchedPointPending',
+            $this->source(),
+            'Upstream\'s single-fire latch is back: after the first hidden tab it swallows every later leave'
+        );
     }
 
     /**
@@ -99,12 +81,28 @@ final class watchedpoint_leave_test extends \basic_testcase {
      * @return void
      */
     public function test_a_leave_with_nothing_new_is_not_sent(): void {
-        $source = $this->source();
-        $fn = strpos($source, 'const saveWatchedPoint = ');
-        $this->assertNotFalse($fn);
-        $body = substr($source, $fn, strpos($source, 'return true;', $fn) - $fn);
+        $body = $this->save_body($this->source());
         $this->assertStringContainsString('!Number(completionid)', $body, 'A guest must not post a leave');
-        $this->assertStringContainsString('force && watchedpoint === lastSaved', $body, 'A repeated point must not post');
+        $this->assertStringContainsString(
+            'force && watchedpoint === lastSaved',
+            $body,
+            'A repeated point must not post: that is the only thing that keeps pagehide and beforeunload from sending twice'
+        );
+    }
+
+    /**
+     * A leave that moved the position is sent, whether or not the tab ever came back.
+     *
+     * The value guard above is only correct because nothing else gates a forced save: the
+     * throttle stays behind a force check, so a leave of five seconds' progress still counts.
+     *
+     * @return void
+     */
+    public function test_a_leave_that_moved_is_sent(): void {
+        $body = $this->save_body($this->source());
+        $guards = substr_count($body, 'return false;');
+        $this->assertSame(4, $guards, 'A guard was added to or removed from saveWatchedPoint(); re-check that a moved leave still sends');
+        $this->assertStringContainsString('if (!force && (', $body, 'The throttle must stay behind the force check');
     }
 
     /**
@@ -112,9 +110,14 @@ final class watchedpoint_leave_test extends \basic_testcase {
      *
      * @return void
      */
-    public function test_the_bundle_carries_the_fix(): void {
-        $bundle = file_get_contents(__DIR__ . '/../amd/build/viewannotation.min.js');
-        $this->assertNotEmpty($bundle);
-        $this->assertStringContainsString('pageshow', $bundle, 'amd/build is stale: rebuild it with mdl grunt');
+    public function test_the_bundle_was_built_from_this_source(): void {
+        $map = file_get_contents(__DIR__ . '/../amd/build/viewannotation.min.js.map');
+        $this->assertNotEmpty($map);
+        $this->assertStringContainsString(
+            'force && watchedpoint === lastSaved',
+            $map,
+            'amd/build is stale: rebuild it with mdl grunt'
+        );
+        $this->assertStringNotContainsString('leaveWatchedPointPending', $map);
     }
 }

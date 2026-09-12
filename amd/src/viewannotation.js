@@ -1087,7 +1087,6 @@ define([
              * - Sets the tooltip of the play/pause button to 'play'.
              */
             let lastSaved;
-            let leaveWatchedPointPending = false;
             /**
              * Persist lastviewed synchronously (safe for page unload).
              *
@@ -1098,9 +1097,6 @@ define([
              */
             const saveWatchedPoint = (time, options = {}) => {
                 const force = options.force === true;
-                if (force && leaveWatchedPointPending) {
-                    return false;
-                }
                 if (!playerReady || player.live || subvideo) {
                     return false;
                 }
@@ -1113,15 +1109,16 @@ define([
                     return false;
                 }
                 // A guest or a preview has no completion row, and the server only returns early for
-                // an id of 0; a leave that repeats the point already stored has nothing to say either,
-                // which is every hide of a tab whose head did not move while it was hidden.
+                // an id of 0. A leave that repeats the point already stored has nothing to say either:
+                // that is the second of the two unload events on one close, and every hide of a tab
+                // whose head did not move. It is also what lets a tab that kept playing while hidden
+                // (pauseonblur off: most players keep ticking there) record where it got to when it is
+                // closed without ever coming back — a once-only latch, which upstream used for the
+                // same de-duplication, kept that position from being sent.
                 if (!Number(completionid) || (force && watchedpoint === lastSaved)) {
                     return false;
                 }
                 lastSaved = watchedpoint;
-                if (force) {
-                    leaveWatchedPointPending = true;
-                }
                 fetch(M.cfg.wwwroot + '/mod/interactivevideo/ajax.php', {
                     method: 'POST',
                     headers: {
@@ -1796,24 +1793,17 @@ define([
                     } else {
                         saveWatchedPoint(lastKnownTime, {force: true});
                     }
-                } else {
-                    // Back in view. The forced save above marked a leave as recorded so that the two
-                    // unload events do not send it twice; a tab that was only hidden has not left, and
-                    // its next hide or close has to be recorded again, or the resume position freezes
-                    // at the first time the learner looked away.
-                    leaveWatchedPointPending = false;
-                    if (displayoptions.pauseonblur && displayoptions.pauseonblur == 1) {
-                        suppressOsSeeking(false);
-                        const expected = hiddenAtTime;
-                        hiddenAtTime = null;
-                        if (expected !== null) {
-                            const corrected = await correctDrift(expected);
-                            // Several players report a cached time that only refreshes on a provider
-                            // timeupdate, which never arrives while the video is paused and hidden.
-                            // The read above can therefore echo back the captured value even though
-                            // the head moved, so re-check once on the first real playing tick.
-                            pendingRestoreTime = corrected ? null : expected;
-                        }
+                } else if (displayoptions.pauseonblur && displayoptions.pauseonblur == 1) {
+                    suppressOsSeeking(false);
+                    const expected = hiddenAtTime;
+                    hiddenAtTime = null;
+                    if (expected !== null) {
+                        const corrected = await correctDrift(expected);
+                        // Several players report a cached time that only refreshes on a provider
+                        // timeupdate, which never arrives while the video is paused and hidden.
+                        // The read above can therefore echo back the captured value even though
+                        // the head moved, so re-check once on the first real playing tick.
+                        pendingRestoreTime = corrected ? null : expected;
                     }
                 }
             });
@@ -2385,12 +2375,6 @@ define([
 
             window.addEventListener('pagehide', function() {
                 flushLeaveWatchedPoint();
-            });
-
-            // A page restored from the back-forward cache comes back with the flag still set by the
-            // pagehide that put it there; the next leave has to be recorded again.
-            window.addEventListener('pageshow', function() {
-                leaveWatchedPointPending = false;
             });
 
             window.addEventListener('beforeunload', function() {
