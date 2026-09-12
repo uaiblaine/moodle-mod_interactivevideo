@@ -943,12 +943,100 @@ Its sync is queued as a separate task.
 `MANUAL-TEST-GATE.md` was shipping in the install zip (written after `.gitattributes`, never added to
 it); it is now `export-ignore` like the other two working documents.
 
+## The 2.0.2 sync (2026-09-12)
+
+Upstream 2.0.2 (`7687044`, tag `v2.0.2`) is one JavaScript fix and housekeeping: `amd/src/viewannotation.js`
+persists the resume position synchronously when the tab is hidden or the page unloads
+(`saveWatchedPoint()` over `fetch` with `keepalive`, a `pagehide` listener, `onPaused(savepoint, knownTime)`,
+a save on every hide rather than only under `pauseonblur`, and `beforeunload` no longer calling
+`$(document).off()`), its rebuilt bundle, the catalogue version of `local_ivanalytics` in `plugins.json`,
+and the version bump. No PHP changed, so the PHP gates could not fail on it — which is what makes the
+JavaScript the whole review.
+
+Merge `f1395b9` on `sync/upstream-2.0.2`. Conflicts only in `version.php` (**2026091101 / `2.0.2+`**, one
+above upstream's 2026091100, same rule as 2.0.1) and in the compiled bundle, which was rebuilt from the
+merged source with `mdl grunt m502 mod/interactivevideo` (the rebuild changed only that bundle, so the
+build is deterministic for the rest). The source auto-merged: the fork's own changes to that file
+(`inlinePayload`/`applyInitialData`, the `toUpdatetime` block) sit in other regions, and a second reader
+confirmed the merged file decomposes exactly into fork changes + upstream 2.0.2 + the fork commits below,
+with every `onPaused` caller compatible with the new signature. `db/` untouched upstream; the last savepoint
+stays 2026090300.
+
+**Upstream's fix is single-fire, and the fork replaces the latch with a value guard.** `leaveWatchedPointPending`
+is set to true on a forced save so that `pagehide` and `beforeunload` do not send the leave twice, and is
+never cleared, so after the first hidden tab every later forced save returned early: a learner who looked
+away once and watched on lost the position on close — the case the release exists to fix. The first fork
+answer (`9134d09`) cleared the flag when the tab came back into view and on `pageshow`; an adversarial
+review then found the case it still lost: with `pauseonblur` off, **fifteen of the twenty-one players keep
+ticking in a hidden tab** (`player.useAnimationFrame` is false for them, so `lastKnownTime` advances on
+every native `timeupdate`), and a close from the hidden state never passes through the visible branch that
+cleared the flag. The manual scenario written for the fix had "return before close" in every step and
+could not have seen it. So the latch is gone (`76ebd7d`): a forced save is skipped only when it
+repeats the point already stored — which is exactly what the second unload event on one close does — or
+when there is no completion row to store it in (a guest or a preview, completion id 0, which the server
+only returns early for). The visibilitychange handler and the unload listeners are back to upstream's
+shape, so the diff against upstream in that region is the guard and nothing else. Two things the review
+named and left alone, both upstream's: `lastSaved` is set before the `keepalive` request is issued, so a
+request that silently fails can never be resent with the same value; and the play-tooltip string promise
+it stopped awaiting was left dangling — two new `promise/*` eslint warnings under the fleet's zero-warning
+cap, kept as intended (a save on unload must not wait for a label) with the value returned and a rejection
+absorbed (`13bca1b`), so the grunt baseline stays at its inherited 28.
+
+**Pinned structurally, since there is no JavaScript harness here:** `tests/watchedpoint_leave_test.php`
+(`basic_testcase`) reads the source and the source map — the latch is absent, the two guards are present,
+the throttle stays behind the force check, and the map's embedded source carries the guard (the only
+automated proof the bundle was rebuilt). Mutation-checked by putting the latch back in place of the value
+guard: two of four red.
+Upstream keeps editing that region, so this is what stops the next merge from bringing the flag back
+cleanly. **The behaviour itself has no automated gate**; `MANUAL-TEST-GATE.md` §A.8 holds the scenario
+(`pauseonblur` off, play, hide the tab and let it play on hidden, close without returning: `lastviewed`
+must reach where the hidden tab got to — upstream and the first fork fix both freeze it at the hide; then
+hide, return, watch on, close; then both again with `pauseonblur` on, where the hide is the right value). **Not measured on the Moodle app**,
+where it matters most: in the app's web view `pagehide`/`beforeunload` do not fire when the OS kills a
+suspended app, so `visibilitychange` is the only save path there, and `fetch` `keepalive` support in
+WKWebView is unverified.
+
+**Traps met on the way, worth keeping:**
+- A mutation check that deletes a block and re-inserts it by hand can leave a duplicated or misplaced
+  comment behind (it did, twice, before being caught by `git diff <prev> HEAD -- <file>`); copy the file
+  aside and restore the saved bytes, then diff against the previous commit before committing.
+- A fix reviewed only against the scenario it was written for passes its own review. The refuter that
+  found the close-from-hidden case was given the *premise* to refute, not the fix to confirm; keep that
+  shape for anything whose test is prose.
+- The checkout is one working tree shared by every session and bind-mounted into m502/m502b. It was on
+  another session's unpublished branch (`fix/close-string-admin-modal`, version 2026091002, which had
+  been upgraded into m502's site) when this started; the branch was left intact and its owner (session
+  "dev-24") rebases it above 2026091101 after this merge. **Which branch was checked out when a result
+  was measured is now a variable in any number either session quotes.**
+- `saveWatchedPoint` is the only client→`ajax.php` caller written as a raw `fetch` rather than
+  `$.ajax`/`$.post` (`rg -n 'fetch\(' amd/src/*.js`), so an endpoint-inventory sweep keyed on jQuery
+  calls misses it — the same way it misses `report_base.js`.
+- `local_ivanalytics` 1.3.4 (vendor, imported 2026-09-12 by session dev-24) declares
+  `'mod_interactivevideo' => 2026091100`; its floor was pinned down to 2026091000 while our main was
+  2026091001, and that pin is reverted only after this sync lands and m502 is upgraded — an unsatisfiable
+  floor on any installed plugin blocks the whole site's upgrade. Its own bundle (`amd/build/main.min.js`,
+  no `amd/src`; source recoverable from the `.map`) carries the identical single-fire latch
+  (`flushLeaveSave`/`leaveSavePending`): fixing it means owning a vendor-built file across every future
+  import, which is the user's call, not ours.
+- Upstream's `CHANGELOG.md` has no 2.0.1 or 2.0.2 heading; the file understates the release by two and
+  that gap is upstream's to close, not ours (we own only the `[Unreleased]` block, which now carries the
+  fork entry for the leave fix).
+
+**Verified** (GitHub Actions credit still exhausted; every commit carries `[skip ci]`): the eight
+`gha.yml` legs locally — phplint, phpcs, phpdoc, validate, savepoints, mustache, phpunit green on every
+leg, **313 tests, 937 assertions, 3 skipped**; m502 suite on the final tree **317 tests, 957 assertions** after `phpunit-init`, and the new file green on its own; grunt red only on the inherited
+baseline, re-confirmed at exactly the same 28 warnings after the tooltip fix (0 errors, none in
+`viewannotation.js`), stylelint clean; leftover at the inherited 66, none in a touched file (the final 5.2 leg: phplint, phpcs, phpdoc, validate, savepoints green — phpcs caught one 138-column line in the new test on the way, wrapped). m502 upgraded to 2026091101 with `main`
+checked out after the merge; m502b (running, at 2026091001, no test run in progress) upgraded and re-inited in the same step; m405 and m501 still stopped and owing `mdl upgrade`
++ `mdl phpunit-init`.
+
 ## Upstream and disclosure
 
-`upstream` points at the original repository and still works for fetching. As of 2026-09-10 the fork is
-merged up to upstream `9f894b5` (release 2.0.1, version 2026091000: the outcome grade-item collision
-fix, see "The 2.0.1 sync" above), and is ahead of it by the security, locking and replica work, the
-catalog backoff, the development-site bypass and the outcome regression tests. Our version number stays above
+`upstream` points at the original repository and still works for fetching. As of 2026-09-12 the fork is
+merged up to upstream `7687044` (release 2.0.2, version 2026091100: the resume position saved on tab
+close, see "The 2.0.2 sync" above), and is ahead of it by the security, locking and replica work, the
+catalog backoff, the development-site bypass, the outcome regression tests and the leave fix that
+replaces upstream's single-fire latch. Our version number stays above
 upstream's, so a plain merge keeps `version.php` as ours unless we ship something new. GitHub severed
 the fork relationship when the repository became private, and only GitHub Support can restore it — which
 matters only when opening a pull request upstream, since that would need a fresh public fork.
@@ -964,7 +1052,7 @@ and in the history exactly as before. The commit that added it says otherwise �
 this file's stale claim rather than against `gh`, and is left uncorrected because it is already pushed.
 
 Syncing used to be a plain `git merge upstream/main` with conflicts only in the append-at-the-end
-files. **That stopped being true with upstream 2.0.0** — see "The 2.0.0 sync" below for what a sync
+files. **That stopped being true with upstream 2.0.0** — see "The 2.0.0 sync" above for what a sync
 now costs and how it was done. `CHANGELOG.md` is upstream's file, and fork entries live in one place
 in it: the `## [Unreleased]` block at the top, added on 2026-09-03 and 2026-09-06 (the development-site
 bypass, the primary colour, the navbar and switch fixes). Upstream inserts each release heading at that
