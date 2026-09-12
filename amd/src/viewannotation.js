@@ -1112,6 +1112,12 @@ define([
                     || watchedpoint < start + 5)) {
                     return false;
                 }
+                // A guest or a preview has no completion row, and the server only returns early for
+                // an id of 0; a leave that repeats the point already stored has nothing to say either,
+                // which is every hide of a tab whose head did not move while it was hidden.
+                if (!Number(completionid) || (force && watchedpoint === lastSaved)) {
+                    return false;
+                }
                 lastSaved = watchedpoint;
                 if (force) {
                     leaveWatchedPointPending = true;

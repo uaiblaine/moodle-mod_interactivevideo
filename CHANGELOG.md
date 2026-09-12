@@ -22,6 +22,12 @@ All notable changes to this project will be documented in this file.
   difference, because those tokens hold the same blue there.
 
 ### Fixed
+- **The resume position is recorded on every leave, not only the first.** Upstream 2.0.2 saves it
+  synchronously when the tab is hidden or the page unloads, guarded by a flag so the two unload
+  events do not send it twice — but the flag was never cleared, so after the first hidden tab every
+  later leave was skipped and a learner who looked away once lost the position on close. The flag
+  now clears when the tab comes back into view and on a page restored from the back-forward cache;
+  a leave that repeats the point already stored, or a guest with no completion row, sends nothing.
 - **Core's edit-mode switch is no longer restyled as a plugin checkbox.** The checkbox and radio
   skinning exempted the Bootstrap 4 switch (`.custom-control-input`) and anything carrying
   `role="switch"`, but on Moodle 5.x core renders its navbar edit-mode switch as a plain
