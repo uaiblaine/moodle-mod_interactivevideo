@@ -1788,17 +1788,24 @@ define([
                     } else {
                         saveWatchedPoint(lastKnownTime, {force: true});
                     }
-                } else if (displayoptions.pauseonblur && displayoptions.pauseonblur == 1) {
-                    suppressOsSeeking(false);
-                    const expected = hiddenAtTime;
-                    hiddenAtTime = null;
-                    if (expected !== null) {
-                        const corrected = await correctDrift(expected);
-                        // Several players report a cached time that only refreshes on a provider
-                        // timeupdate, which never arrives while the video is paused and hidden.
-                        // The read above can therefore echo back the captured value even though
-                        // the head moved, so re-check once on the first real playing tick.
-                        pendingRestoreTime = corrected ? null : expected;
+                } else {
+                    // Back in view. The forced save above marked a leave as recorded so that the two
+                    // unload events do not send it twice; a tab that was only hidden has not left, and
+                    // its next hide or close has to be recorded again, or the resume position freezes
+                    // at the first time the learner looked away.
+                    leaveWatchedPointPending = false;
+                    if (displayoptions.pauseonblur && displayoptions.pauseonblur == 1) {
+                        suppressOsSeeking(false);
+                        const expected = hiddenAtTime;
+                        hiddenAtTime = null;
+                        if (expected !== null) {
+                            const corrected = await correctDrift(expected);
+                            // Several players report a cached time that only refreshes on a provider
+                            // timeupdate, which never arrives while the video is paused and hidden.
+                            // The read above can therefore echo back the captured value even though
+                            // the head moved, so re-check once on the first real playing tick.
+                            pendingRestoreTime = corrected ? null : expected;
+                        }
                     }
                 }
             });
@@ -2370,6 +2377,12 @@ define([
 
             window.addEventListener('pagehide', function() {
                 flushLeaveWatchedPoint();
+            });
+
+            // A page restored from the back-forward cache comes back with the flag still set by the
+            // pagehide that put it there; the next leave has to be recorded again.
+            window.addEventListener('pageshow', function() {
+                leaveWatchedPointPending = false;
             });
 
             window.addEventListener('beforeunload', function() {
