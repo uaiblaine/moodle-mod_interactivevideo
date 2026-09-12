@@ -1138,9 +1138,11 @@ define([
                     return;
                 }
                 $('#playpause').find('i').removeClass('bi-pause-fill').addClass('bi-play-fill');
-                getString('playtooltip', 'mod_interactivevideo').then((label) => {
-                    $('#playpause').attr('data-original-title', label);
-                });
+                // Not awaited, as upstream 2.0.2 wrote it: the label is cosmetic and a save on unload
+                // must not wait for it. A string that fails to load is not worth a rejection either.
+                getString('playtooltip', 'mod_interactivevideo')
+                    .then((label) => $('#playpause').attr('data-original-title', label))
+                    .catch(() => null);
                 if (player.live) {
                     return;
                 }
