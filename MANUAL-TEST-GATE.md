@@ -184,6 +184,38 @@ Este é o item mais importante da Parte A: é onde um escape a mais estraga a ap
 
 ---
 
+### A.8 Posição de retomada ao sair da página (sync 2.0.2)
+
+**Mexeu:** o upstream 2.0.2 passou a gravar o ponto assistido de forma síncrona quando a aba é
+escondida ou a página descarregada (`saveWatchedPoint` com `fetch keepalive`, `pagehide`), atrás de uma
+trava de disparo único que impedia envio duplo — e nunca a limpava, pelo que só a **primeira** saída era
+gravada. O fork removeu a trava: uma saída só é ignorada quando repete o ponto já gravado (é o que faz o
+segundo evento de descarga) ou quando não há linha de conclusão (convidado). Nenhum gate automático
+executa este JavaScript; o teste estrutural `tests/watchedpoint_leave_test.php` só garante que o código
+continua lá.
+
+**Risco real:** a posição de retomada congelar no primeiro momento em que o aluno olhou para outra aba.
+
+1. Como `aluno`, numa atividade com vídeo de pelo menos 3 minutos e com **Pausar ao perder o foco**
+   (`pauseonblur`) **desligado** nas opções de exibição, reproduzir até ~0:30.
+2. Mudar para outra aba do browser **e ficar lá** ~60 s com o vídeo a tocar. **Fechar a aba sem voltar.**
+3. Ler `lastviewed` da linha do aluno em `mdl_interactivevideo_completion` (ou reabrir a atividade e
+   observar de onde retoma).
+   - ✅ **Passa** se o valor está perto de 90 s.
+   - ❌ **Falha** se ficou em ~30 s: é a trava de disparo único do upstream — a saída final não foi enviada.
+     Este é o caso que a primeira versão do fix do fork (limpar a trava ao voltar) ainda perdia.
+4. Repetir o padrão "esconder, voltar, ver mais, fechar": reproduzir até ~0:30, mudar de aba, esperar 5 s,
+   voltar, reproduzir até ~2:00, fechar. `lastviewed` tem de ficar perto de 120 s.
+5. Repetir os passos 1–4 com `pauseonblur` **ligado**: no passo 2 o vídeo pausa ao esconder, por isso o
+   valor correto é o do momento em que a aba foi escondida (~30 s); no passo 4, ~120 s.
+6. Convidado (se o acesso de convidado estiver ativo): reproduzir, esconder a aba e fechar. Nenhum
+   pedido `update_watchedpoint` deve aparecer no separador Network — o cliente já não o envia sem
+   `completionid`.
+
+Não verificado no app Moodle: nessa superfície `pagehide`/`beforeunload` não disparam quando o
+sistema mata a app suspensa, pelo que `visibilitychange` é o único caminho de gravação, e o suporte a
+`fetch keepalive` no WKWebView não foi medido. Se o app importar, medir com `mdl app m502 up`.
+
 ## Parte B — o gate herdado, ainda por executar
 
 Isto vem do PR #4 e nunca foi feito; o `CLAUDE.md` converteu-o em gate de pré-release. Não é
@@ -241,6 +273,7 @@ reprovação. O texto correto aparece nos dois casos.
 | A.5 | Poster image | | | |
 | A.6 | Upload de vídeo | | | |
 | A.7 | Célula de reação | | | |
+| A.8 | Posição de retomada ao sair | | | |
 | B.1 | Importação e cópia | | | |
 | B.2 | Providers de vídeo | | | |
 | B.3 | Metadados por drag-and-drop | | | |
