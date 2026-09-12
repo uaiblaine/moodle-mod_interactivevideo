@@ -101,7 +101,11 @@ final class watchedpoint_leave_test extends \basic_testcase {
     public function test_a_leave_that_moved_is_sent(): void {
         $body = $this->save_body($this->source());
         $guards = substr_count($body, 'return false;');
-        $this->assertSame(4, $guards, 'A guard was added to or removed from saveWatchedPoint(); re-check that a moved leave still sends');
+        $this->assertSame(
+            4,
+            $guards,
+            'A guard was added to or removed from saveWatchedPoint(); re-check that a moved leave still sends'
+        );
         $this->assertStringContainsString('if (!force && (', $body, 'The throttle must stay behind the force check');
     }
 
