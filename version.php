@@ -25,8 +25,8 @@
 defined('MOODLE_INTERNAL') || die();
 
 $plugin->component = 'mod_interactivevideo';
-$plugin->release = '2.0.3';
-$plugin->version = 2026092100;
+$plugin->release = '2.2';
+$plugin->version = 2026100100;
 $plugin->requires = 2021112800;
-$plugin->supported = [400, 502];
+$plugin->supported = [400, 503];
 $plugin->maturity = MATURITY_STABLE;
