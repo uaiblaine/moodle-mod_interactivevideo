@@ -20,6 +20,17 @@ All notable changes to this project will be documented in this file.
   `--primary` on 4.5, and falls back to the old literal where neither exists; the light tint
   `--ivprimaryalt` follows through `--bs-primary-bg-subtle` on 5.x. A stock Boost site sees no
   difference, because those tokens hold the same blue there.
+- **Recordings from H5P content are kept for signed-in learners only.** Upstream 2.2 stores a
+  spoken answer as a file of the learner's log for the interaction. Here the upload takes the
+  activity from the interaction rather than from the request, needs the learner to be able to
+  enter the activity, and creates the log under the same lock as a progress save, tied to the
+  learner's attempt, so the save that follows updates that row instead of adding a second one. A
+  guest gets an error instead: every guest is the same account, so a guest's log row and its
+  recordings would be shared by all of them.
+- **Peer review copies go with the learner's log.** When `local_ivpeerwork` is installed, the copies
+  it keeps of a learner's files are removed on every path that removes the log itself: deleting an
+  interaction, deleting progress, un-marking an interaction, a course reset and a privacy erasure.
+  Upstream 2.2 removes them on some of those paths only.
 
 ### Fixed
 - **The resume position is recorded on every leave that moved it, not only the first.** Upstream
