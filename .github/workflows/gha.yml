@@ -9,8 +9,8 @@ jobs:
     services:
       postgres:
         # Must satisfy the newest Moodle branch in the matrix: 5.0 needs 14, 5.1 needs 15,
-        # 5.2 needs 16. Only minimums are declared, so a newer server suits every branch.
-        image: postgres:16
+        # 5.2 needs 16, 5.3 needs 17. Only minimums are declared, so a newer server suits every branch.
+        image: postgres:17
         env:
           POSTGRES_USER: 'postgres'
           POSTGRES_HOST_AUTH_METHOD: 'trust'
@@ -19,7 +19,8 @@ jobs:
         options: --health-cmd pg_isready --health-interval 10s --health-timeout 5s --health-retries 3
 
       mariadb:
-        image: mariadb:10
+        # 5.3 needs MariaDB 11.4; an older branch accepts a newer server.
+        image: mariadb:11
         env:
           MYSQL_USER: 'root'
           MYSQL_ALLOW_EMPTY_PASSWORD: "true"
@@ -59,6 +60,12 @@ jobs:
           - php: '8.3'
             moodle-branch: 'MOODLE_502_STABLE'
             database: 'pgsql'
+          - php: '8.3'
+            moodle-branch: 'MOODLE_503_STABLE'
+            database: 'pgsql'
+          - php: '8.4'
+            moodle-branch: 'MOODLE_503_STABLE'
+            database: 'mariadb'
     steps:
       - name: Check out repository code
         uses: actions/checkout@v4

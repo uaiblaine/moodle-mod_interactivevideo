@@ -3,6 +3,11 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Changed
+- **Moodle 5.3 is supported** (`$plugin->supported = [405, 503]`, version `2026100102`): the PHPUnit
+  suite (387 tests) passes on MOODLE_503_STABLE with PHP 8.4 and PostgreSQL, and the CI workflow
+  gains two 5.3 legs (PostgreSQL 17 and MariaDB 11 services, which 5.3 requires).
+
 ### Added
 - **Development, staging and intranet sites need no activation:** paid content types work without
   a licence activation when the site URL is not reachable from the internet, following the rule
