@@ -24,6 +24,12 @@ namespace mod_interactivevideo\form;
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 class base_form extends \core_form\dynamic_form {
+    /** @var bool Whether the outcomes section has been added to this form. */
+    protected $outcomesectionadded = false;
+
+    /** @var string[] Keys of the completion tracking options this form offers. */
+    protected $completiontrackingoptions = [];
+
     /** @var \stdClass|null Memoised course module the interaction belongs to. */
     protected $targetcm = null;
 
@@ -191,12 +197,7 @@ class base_form extends \core_form\dynamic_form {
             $data->requiremintimeview = $this->optional_param('requiremintime', 0, PARAM_INT);
             $data->requiremintime = 0;
         }
-        /* Guarded because the parameter is absent on every form opened without advanced settings,
-           which is most of them, and passing null to json_decode() is deprecated on every PHP this
-           supports. Behaviour is unchanged: json_decode(null) returned null too, and the consumer
-           below tests is_object(). Only ever seen now because this is the first test to reach here. */
-        $advanced = $this->optional_param('advanced', '', PARAM_RAW);
-        $advancedsettings = $advanced === '' ? null : json_decode($advanced);
+        $advancedsettings = json_decode($this->optional_param('advanced', '', PARAM_RAW) ?: '{}');
         // Getting the course defaults if it is a new item.
         if ($data->id == 0) {
             $courseid = $data->courseid;
@@ -211,17 +212,14 @@ class base_form extends \core_form\dynamic_form {
                 foreach ($defaults as $key => $value) {
                     $data->{$key} = $value;
                 }
+                if ($defaults->completiontracking == 'view') {
+                    $data->requiremintimeview = $defaults->requiremintime;
+                    $data->requiremintime = 0;
+                }
             }
             $data->id = 0; // Reset id to 0 for new item.
             $advancedsettings = json_decode($defaults->advanced ?? '{}');
-            /* Null-coalesced because $defaults is false whenever the course has no defaults for this
-               type, which is the ordinary case for a course nobody has configured — and reading a
-               property off false is a warning on every supported PHP. Behaviour is unchanged: the
-               comparison was already false there. */
-            if (($defaults->completiontracking ?? '') == 'view') {
-                $data->requiremintimeview = $defaults->requiremintime;
-                $data->requiremintime = 0;
-            }
+            // Remove the advanced field from the data, it will be processed later.
             unset($data->advanced);
 
             /* The course defaults are a record, so merging them writes back over any column they
@@ -241,6 +239,11 @@ class base_form extends \core_form\dynamic_form {
                 $data->{$key} = $value;
             }
         }
+        $data = \mod_interactivevideo\local\outcome_mapping::flatten_for_form(
+            $data,
+            'interactivevideo',
+            (int) ($data->annotationid ?? 0)
+        );
         return $data;
     }
 
@@ -258,13 +261,16 @@ class base_form extends \core_form\dynamic_form {
      * @return \stdClass
      */
     public function pre_processing_data($data) {
-        if (!isset($data->completiontracking) || $data->completiontracking == 'none') {
+        // Some interaction types do not expose completion tracking. Treat an omitted
+        // value as "none" rather than reading an undefined submitted property.
+        $completiontracking = $data->completiontracking ?? 'none';
+        if ($completiontracking == 'none') {
             $data->xp = 0;
             $data->hascompletion = 0;
         } else {
             $data->hascompletion = 1;
         }
-        if ($data->completiontracking == 'view') {
+        if ($completiontracking == 'view' && isset($data->requiremintimeview)) {
             $data->requiremintime = $data->requiremintimeview;
         }
         return $data;
@@ -313,6 +319,7 @@ class base_form extends \core_form\dynamic_form {
      * @return string
      */
     public function process_advanced_settings($data) {
+        global $DB;
         $advancedsettings = new \stdClass();
         $advancedsettings->deletebeforecomplete = isset($data->deletebeforecomplete) ? $data->deletebeforecomplete : 0;
         $advancedsettings->deleteaftercomplete = isset($data->deleteaftercomplete) ? $data->deleteaftercomplete : 0;
@@ -324,6 +331,28 @@ class base_form extends \core_form\dynamic_form {
         $advancedsettings->replaybehavior = isset($data->replaybehavior) ? $data->replaybehavior : 1;
         $advancedsettings->advdismissible = isset($data->advdismissible) ? $data->advdismissible : 1;
         $advancedsettings->advskippable = isset($data->advskippable) ? $data->advskippable : 1;
+
+        // Outcome links. The stored row is read back so a changed mapping can queue a rating
+        // pass over everyone's existing progress.
+        $instanceid = (int) ($data->annotationid ?? 0);
+        $old = !empty($data->id)
+            ? $DB->get_record('interactivevideo_items', ['id' => $data->id], 'id, advanced, xp', IGNORE_MISSING)
+            : null;
+        $mapping = \mod_interactivevideo\local\outcome_mapping::collect_from_form(
+            $data,
+            'interactivevideo',
+            $instanceid,
+            $old ? $old->advanced : null
+        );
+        \mod_interactivevideo\local\outcome_mapping::encode($advancedsettings, $mapping);
+        \mod_interactivevideo\local\outcome_mapping::queue_backfill_if_changed(
+            'interactivevideo',
+            $instanceid,
+            $old ? $old->advanced : null,
+            $mapping,
+            $old ? $old->xp : null,
+            $data->xp ?? null
+        );
         return json_encode($advancedsettings);
     }
 
@@ -408,6 +437,7 @@ class base_form extends \core_form\dynamic_form {
                 'view' => get_string('completiononview', 'mod_interactivevideo'),
             ];
         }
+        $this->completiontrackingoptions = array_keys($options);
         $this->render_dropdown(
             'completiontracking',
             '<i class="bi bi-check2-square iv-mr-2"></i>' . get_string('completiontracking', 'mod_interactivevideo'),
@@ -492,6 +522,10 @@ class base_form extends \core_form\dynamic_form {
         ];
 
         $mform = &$this->_form;
+
+        if ($options['hascompletion']) {
+            $this->outcome_form_fields();
+        }
 
         $mform->addElement('header', 'advanced', get_string('advanced', 'mod_interactivevideo'));
         // Collapse the advanced fields by default.
@@ -640,9 +674,11 @@ class base_form extends \core_form\dynamic_form {
                 '<span class="text-muted small w-100 d-block">' . get_string('rerun_desc', 'mod_interactivevideo') . '</span>'
             );
             $mform->addGroup($elementarray, '', get_string('replaybehavior', 'mod_interactivevideo'));
+            $mform->setType('replaybehavior', PARAM_BOOL);
             $mform->setDefault('replaybehavior', 0);
         } else if ($options['rerun'] && !$options['hascompletion']) {
             $mform->addElement('hidden', 'replaybehavior', 1);
+            $mform->setType('replaybehavior', PARAM_BOOL);
         }
 
         if ($options['hascompletion']) {
@@ -678,12 +714,41 @@ class base_form extends \core_form\dynamic_form {
     }
 
     /**
+     * Adds the "Outcomes" section, once, when the site has outcomes enabled.
+     *
+     * Called from advanced_form_fields() so the section sits before "Advanced", and from
+     * close_form() for the few scored types that never add an advanced section.
+     *
+     * @return void
+     */
+    public function outcome_form_fields() {
+        if ($this->outcomesectionadded || !\mod_interactivevideo\local\outcome_mapping::is_enabled()) {
+            return;
+        }
+        $this->outcomesectionadded = true;
+
+        // The activity named by the interaction, not by the request, as for every write here.
+        $target = $this->authoritative_fields();
+        \mod_interactivevideo\local\outcome_mapping::add_form_fields(
+            $this->_form,
+            'interactivevideo',
+            $target['annotationid'],
+            $target['cmid'],
+            \mod_interactivevideo\local\outcome_mapping::default_mode_for_tracking($this->completiontrackingoptions),
+            \mod_interactivevideo\local\outcome_mapping::has_mapping($this->optional_param('advanced', null, PARAM_RAW))
+        );
+    }
+
+    /**
      * Standard close form element
      *
      * @return void
      */
     public function close_form() {
         $mform = &$this->_form;
+        if ($mform->elementExists('xp') || $mform->elementExists('completiontracking')) {
+            $this->outcome_form_fields();
+        }
         $mform->addElement('static', 'buttonar', '');
         $mform->closeHeaderBefore('buttonar');
         $this->set_display_vertical();
@@ -692,13 +757,16 @@ class base_form extends \core_form\dynamic_form {
     /**
      * Validation
      *
-     * @param mixed $data
-     * @param mixed $files
-     * @return void
+     * @param array $data
+     * @param array $files
+     * @return array
      */
     public function validation($data, $files) {
-        $errors = [];
-        return $errors;
+        return \mod_interactivevideo\local\outcome_mapping::validate_form(
+            (array) $data,
+            'interactivevideo',
+            $this->authoritative_fields()['annotationid']
+        );
     }
 
     /**
