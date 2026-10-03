@@ -1022,13 +1022,144 @@ baseline, re-confirmed at exactly the same 28 warnings after the tooltip fix (0 
 checked out after the merge; m502b (running, at 2026091001, no test run in progress) upgraded and re-inited in the same step; m405 and m501 still stopped and owing `mdl upgrade`
 + `mdl phpunit-init`.
 
+## The 2.2 sync (2026-10-03)
+
+Upstream `dcbfb36` (release 2.2, version 2026100100) is ten commits over the 2.0.2 base, 78 files and
++5,522/-351 lines. 2.0.3 (`80de576`) mints the VdoCipher OTP for the viewer on every player load
+(one-hour TTL instead of thirty years, stored in no URL any more) with an optional watermark
+(`vdocipher_annotate`, `classes/local/vdocipher_otp.php`). Nearly everything else is one commit,
+`0272162`, released as 2.2; upstream's CHANGELOG files the outcome work under a 2.1.0 heading that no
+`version.php` ever carried. It rates learning outcomes from interactions
+(`classes/local/outcome_mapping.php`, the mapping kept in the item's `advanced` JSON, the `rate_outcomes`
+ad hoc task, outcome lists on the start and end screens, a report column), stores H5P recordings as
+files of the learner's log (`recording_store`, the `upload_recording` action, mentioned in no CHANGELOG
+entry), adds needs-grading content bank work and optional `local_ivpeerwork` hooks, and supports Moodle
+5.3 (`completion_manual` on 5.3, dark-mode CSS).
+**Nothing in `db/` changed**, so there is no upgrade step and no savepoint to check against ours; the last
+savepoint stays 2026090300. The eight `local_iv*` content types now require 2026100100.
+
+Merge `c66b2f2` on `sync/upstream-2.2`, done in the worktree `~/dev/moodle-mod_interactivevideo-sync` so
+the mounted checkout never left `main`. 28 conflicted paths: 26 content conflicts and the two
+`phpunit.xml` modify/delete (kept deleted). The shape is the earlier syncs' one, upstream's inputs on
+the fork's write path:
+
+- `locallib.php`, six hunks. `save_progress` keeps the fork's locked, transactional block; git had paired
+  it with upstream's log block, which was ported into the fork's own log write instead (adopt a log made
+  before the completion, `completionid IS NULL`; keep its file addresses as @@PLUGINFILE@@). The two
+  progress deletes keep `delete_completion_row()`. `delete_completion_data` keeps the primary read and the
+  helper, plus upstream's outcome re-rating and peer-review author resync. `override_completion_xp` keeps
+  the locked tail; `mark_graded()` went inside the closure and `rate_user()` after the grade, still under
+  the lock.
+- `ajax.php`, three hunks. `delete_item` reads the item (type and mapping) before the row goes and queues
+  upstream's outcome backfill. `get_vdocipher` builds upstream's payload behind the fork's entitlement
+  check and keeps the curl timeouts.
+- `classes/form/base_form.php`, three hunks: both sides' properties; upstream's spelling of the two
+  equivalent `advanced` and course-default hunks.
+- The four external class import blocks: ours (`core_external` imports, no `external_compat::load()`).
+  `classes/local/external_compat.php` stays in the tree, unused, because the fork requires 4.5.
+- `amd/src/viewannotation.js`: ours, the value guard; upstream still carries its latch, so the merge would
+  have brought it back. `plugins/contentbank/amd/src/main.js`: ours plus upstream's `!needsGrading`.
+- `styles.css`: upstream's dark-mode checkbox rule gained the `.form-switch` exclusion the other four
+  rules carry; three of upstream's new selectors were wrapped for stylelint's 132 columns.
+- `version.php`: **2026100101 / `2.2+`**, one above upstream as before; `requires` stays 2024100700 and
+  `supported` stays `[405, 502]` (see below). `CHANGELOG.md`: both, ours above.
+- The 12 conflicted bundles were rebuilt from the merged sources, not merged.
+
+**Defects the auto-merge produced without a marker**, all fixed in the merge commit, and the class the
+2.0.0 record warned about:
+
+1. `save_progress`: upstream's `rate_user()` and `screen_rows()` landed after the fork's grade block
+   naming `$items` and `$contextid`, neither of which exists in the fork's function. `rate_user()` types
+   `array $items`, and argument coercion runs before its `is_enabled()` test, so **every learner save
+   would have thrown a TypeError, outcomes on or off**. It now reads the reachable rows the completion
+   was computed from, which `get_completion_inputs()` hands back as `rows`.
+2. `save_log`: upstream's encoding rewrite landed after the lock was released, read `$record->id`, which
+   the fork leaves unset when it gives up an insert, and could write an older text over a concurrent
+   save's newer one. It now runs under the lock, for a row actually written.
+3. `upload_recording` arrived whole and unconflicted: authorised against the posted `contextid`, no
+   `require_login()`, a log row read and created without the completion lock
+   (`recording_store::get_log_id()`), and guests, who are one account, sharing one log row and its
+   files. Rewritten: the interaction decides activity and context, `require_login()`, guests refused,
+   and `get_recording_log_id()` creates the row under the lock tied to the learner's completion, so the
+   next `save_progress` updates it. That is a seventeenth primary-routed read; the inventory test counts
+   17 now.
+4. `quicksettings_form` read the stored display options from the posted `interaction` id, so a forged id
+   copied another activity's three outcome options. It reads `$cm->instance`.
+5. `base_form`'s new outcome section and its validation took the posted `annotationid` and `cmid`, which
+   listed another activity's outcomes and linked to its settings. They follow `authoritative_fields()`.
+
+Checked and clean: the three from the 2.0.0 record (the `update_watchedpoint` zero-id guard, the `$cm`
+both `delete_progress_by_*` use, `override_completion_xp`'s capability check); the latch absent from the
+source and the source map; the four `itemnumber` pins, with no new `grade_item::fetch(` site (the outcome
+code uses `fetch_all`). The local_ivpeerwork copies are deleted in `delete_log_files_in_context()`, the
+one helper every log deletion goes through, rather than inline at upstream's six sites, so un-marking
+and privacy erasure now remove them too.
+
+**Behaviour that ships and is worth knowing.** The VdoCipher entitlement check now runs on every player
+load: a viewer of an activity's own video passes, anyone else needs `:edit`. The watermark sends the
+viewer's name, email, username, id and address to VdoCipher, and the privacy provider still declares no
+VdoCipher external location; that gap predates the sync and is now wider. Outcome ratings are written
+through the gradebook after the save's lock is released, the same as `grade_update()`, so two overlapping
+saves can leave the older one's ratings last, the race the grade already has; `rate_all()` in the ad hoc
+task reads every completion row without the lock or a primary pin. Guests get an error from the recording
+upload. `interactivevideo_display_options()` gained an optional parameter; it is a global function, and
+nothing in `mod_flexbook` or the `local_iv*` types calls it. No public `interactivevideo_util` signature
+changed.
+
+**Tests.** Upstream's six new test files run here, and two of them assumed upstream's code:
+`outcome_form_test::test_set_data_default_prefills` opened a form for an invented item id 5, which the
+fork's form refuses because an existing interaction takes its activity from its row (now a real item),
+and both `outcome_screen_test` import cases called `import_annotations()` without the fork's source
+context argument. Added: `tests/recording_upload_test.php` (the row created once under the lock and tied
+to the completion, reused, then written by `save_progress` with its addresses encoded, plus a structural
+check of the action), `tests/outcome_form_target_test.php` (section and validation, each with a control
+naming the right activity), and a quick-settings case in `dynamic_form_context_test.php`.
+Mutation-checked in one run with six mutations, one per guard (guest refusal, the completion tie, the
+`interaction` read, the section's and the validation's instance, the encoding in the fork's log write):
+exactly the six intended tests went red, and the files were restored from saved bytes.
+
+**Bundles.** `mdl grunt` cannot build a worktree: it resolves the source through `plugins.conf` to the
+mounted checkout. The `node:22-bookworm` image is no longer on the host either, and pulling one is a
+download. What worked: the `moodle-dev-ci:8.4` image (node 22), the 5.2 core mounted **read-only** at
+`/app` with the worktree at `/app/public/mod/interactivevideo`, `--entrypoint bash`, and
+`npx --no-install grunt amd --root=… --max-lint-warnings=-1`. Two traps on the way: `grunt ignorefiles`
+writes `.eslintignore`, `.stylelintignore` and `phpcs.xml` at the core root, so a read-only core fails
+until scratch copies of those three files are bind-mounted over them (the core copies were checksummed
+unchanged afterwards); and `--root=public/mod/interactivevideo` does not build the subplugins, so the
+content bank needs a second run with `--root=public/mod/interactivevideo/plugins/contentbank`. The bundles
+upstream built and the merge did not touch (`report_outcomes`, `player/vdocipher`, `fbmain`) came out
+byte-identical, and a second full build reproduced every committed bundle, so the output is
+deterministic for this toolchain.
+
+**Verified** (GitHub Actions credit still exhausted; every commit carries `[skip ci]`):
+
+- 5.2 / PHP 8.4 / pgsql, `--only phplint,phpcs,phpdoc,validate,savepoints,mustache`: all six OK on the
+  final tree (phplint 175 files, phpcs 175/175, 34 templates), the same six OK on unmodified `main`
+  (`60239be`, 158 files, 33 templates), so nothing inherited and nothing new.
+- PHPUnit on that leg: **387 tests, 1209 assertions, 3 skipped**, green. The first run, before the two
+  retargeted tests and the new ones, was 380 tests with 3 errors, all named above.
+- 4.05 / PHP 8.3 / MariaDB, the same static gates plus PHPUnit: all OK, 387 / 1209 / 3 skipped.
+- leftover: the sorted file:line lists of `main` and the merge are identical, 66 each.
+- grunt: red only on the inherited eslint baseline, the same 14 warnings by file and rule (lines moved)
+  inside the same "28 problems"; stylelint "Linted 1 files without errors" after the wrap, on the 5.2
+  and the 4.05 legs.
+- Not run: the other six `gha.yml` legs, Behat (none here), and anything in a browser: the outcome screens
+  and report column, the dark-mode CSS, the needs-grading badge and the VdoCipher player.
+
+**Owed before or after the merge into `main`.** The owner decides on `supported`: upstream declares
+`[400, 503]`, we stay at `[405, 502]`, and reaching m53 means bumping `max` to 503 and adding a 5.3 leg to
+`gha.yml`. After the merge, every running stack owes `mdl upgrade` (to 2026100101, with `main` checked out)
+and `mdl phpunit-init`; until then the bump silences each stack's cron, and the eight `local_iv*` types
+cannot be upgraded past their own 2026100100 floor.
+
 ## Upstream and disclosure
 
-`upstream` points at the original repository and still works for fetching. As of 2026-09-12 the fork is
-merged up to upstream `7687044` (release 2.0.2, version 2026091100: the resume position saved on tab
-close, see "The 2.0.2 sync" above), and is ahead of it by the security, locking and replica work, the
-catalog backoff, the development-site bypass, the outcome regression tests and the leave fix that
-replaces upstream's single-fire latch. Our version number stays above
+`upstream` points at the original repository and still works for fetching. As of 2026-10-03 the fork is
+merged up to upstream `dcbfb36` (release 2.2, version 2026100100: outcomes rated from interactions,
+per-viewer VdoCipher OTPs, H5P recordings, Moodle 5.3; see "The 2.2 sync" above), and is ahead of it by
+the security, locking and replica work, the catalog backoff, the development-site bypass, the outcome
+regression tests, the leave fix that replaces upstream's single-fire latch, and the hardened recording
+upload. Our version number stays above
 upstream's, so a plain merge keeps `version.php` as ours unless we ship something new. GitHub severed
 the fork relationship when the repository became private, and only GitHub Support can restore it — which
 matters only when opening a pull request upstream, since that would need a fresh public fork.

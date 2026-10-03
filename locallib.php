@@ -848,7 +848,8 @@ class interactivevideo_util {
      *
      * @param int $interactivevideo The interactive video instance id.
      * @return array ['items' => map of item id to configured xp, 'tracking' => map of item id to
-     *      completion tracking mode, 'threshold' => percentage, 0 when unset]
+     *      completion tracking mode, 'threshold' => percentage, 0 when unset, 'rows' => the reachable
+     *      interaction rows themselves, keyed by id, which the outcome rating reads its mappings from]
      */
     protected static function get_completion_inputs($interactivevideo) {
         global $DB;
@@ -868,7 +869,7 @@ class interactivevideo_util {
             'interactivevideo'
         );
         if (!$video) {
-            return ['items' => [], 'tracking' => [], 'threshold' => 0];
+            return ['items' => [], 'tracking' => [], 'threshold' => 0, 'rows' => []];
         }
 
         /* One reachability rule for the whole plugin. The instance record is handed over so the trim
@@ -886,6 +887,7 @@ class interactivevideo_util {
             'items' => $map,
             'tracking' => $tracking,
             'threshold' => (int) $video->completionpercentage,
+            'rows' => $items,
         ];
     }
 
@@ -1607,6 +1609,7 @@ class interactivevideo_util {
            courseid straight through, and it must never reach grade_update() or completion_info. */
         $cm = get_coursemodule_from_instance('interactivevideo', $interactivevideo, 0, false, MUST_EXIST);
         $courseid = $cm->course;
+        $modulecontext = \context_module::instance($cm->id);
 
         // The payload's shape is checked before anything can create a row for it.
         $completion = json_decode($completiondetails);
@@ -1769,6 +1772,17 @@ class interactivevideo_util {
                         'completionid' => $record->id,
                     ]);
                     if (!$existing) {
+                        // A log made before the completion, such as one holding a recording
+                        // from H5P content: use it, so there's one log for the interaction.
+                        $existing = $DB->get_record_select(
+                            'interactivevideo_log',
+                            'annotationid = :annotationid AND userid = :userid AND completionid IS NULL',
+                            ['annotationid' => $completion->id, 'userid' => $userid],
+                            '*',
+                            IGNORE_MULTIPLE
+                        );
+                    }
+                    if (!$existing) {
                         $log = new stdClass();
                         $log->userid = $userid;
                         $log->cmid = $interactivevideo;
@@ -1778,9 +1792,25 @@ class interactivevideo_util {
                         $log->text1 = $details;
                         $log->timemodified = time();
                         $log->completionid = $record->id;  // Store the completion id.
-                        $DB->insert_record('interactivevideo_log', $log);
+                        $log->id = $DB->insert_record('interactivevideo_log', $log);
+                        // Files of the log, such as a recording, are kept as @@PLUGINFILE@@.
+                        $encoded = \mod_interactivevideo\local\recording_store::encode_urls(
+                            $details,
+                            $modulecontext->id,
+                            'mod_interactivevideo',
+                            $log->id
+                        );
+                        if ($encoded !== $details) {
+                            $DB->set_field('interactivevideo_log', 'text1', $encoded, ['id' => $log->id]);
+                        }
                     } else {
-                        $existing->text1 = $details;
+                        // Files of the log, such as a recording, are kept as @@PLUGINFILE@@.
+                        $existing->text1 = \mod_interactivevideo\local\recording_store::encode_urls(
+                            $details,
+                            $modulecontext->id,
+                            'mod_interactivevideo',
+                            $existing->id
+                        );
                         $existing->timemodified = time();
                         $existing->completionid = $record->id;  // Store the completion id.
                         $DB->update_record('interactivevideo_log', $existing);
@@ -1848,6 +1878,27 @@ class interactivevideo_util {
             $record->gradeitem = $gradeitem;
         }
 
+        /* Rate the activity's outcomes from the progress committed above, over the same reachable
+           interactions the percentage and the grade were computed against. Outside the lock for the
+           same reason as the grade: the outcome items are written through the gradebook. */
+        \mod_interactivevideo\local\outcome_mapping::rate_user(
+            'interactivevideo',
+            (int) $interactivevideo,
+            (int) $userid,
+            $completioninputs['rows'],
+            $decodeddetails,
+            $completeditemsarr
+        );
+
+        // The screens showing these outcomes were rendered before this attempt, so hand back
+        // the fresh standing for them to redraw with.
+        $record->outcomes = \mod_interactivevideo\local\outcome_mapping::screen_rows(
+            'interactivevideo',
+            (int) $interactivevideo,
+            (int) $userid,
+            $modulecontext
+        );
+
         // Update completion state.
         if ($updatestate && $cm->completion > 1) {
             require_once($CFG->libdir . '/completionlib.php');
@@ -1876,6 +1927,13 @@ class interactivevideo_util {
                saving their own work this is the cache it repopulated; core reports this value
                everywhere else, including when the completion was overridden. */
             $record->overallcomplete = $completioninfo->get_data($cm, false, $userid)->completionstate;
+        }
+
+        if ($type === 'peerwork' && class_exists(\local_ivpeerwork\score::class)) {
+            $peerdetail = json_decode($completiondetails);
+            if ($peerdetail && !empty($peerdetail->id)) {
+                \local_ivpeerwork\score::sync('interactivevideo', (int) $userid, (int) $peerdetail->id);
+            }
         }
 
         return $record;
@@ -2039,6 +2097,15 @@ class interactivevideo_util {
             );
         }
 
+        // The outcome column's data, read once for the whole report rather than per row.
+        $outcometotal = count(\mod_interactivevideo\local\outcome_mapping::get_outcome_grade_items(
+            'interactivevideo',
+            (int) $interactivevideo
+        ));
+        $outcomeratings = $outcometotal > 0
+            ? \mod_interactivevideo\local\outcome_mapping::report_ratings('interactivevideo', (int) $interactivevideo)
+            : [];
+
         $records = [];
         $rs = $DB->get_recordset_sql($sql, $params);
         foreach ($rs as $record) {
@@ -2071,6 +2138,13 @@ class interactivevideo_util {
                 } else {
                     $record->{$field} = '';
                 }
+            }
+
+            if ($outcometotal > 0) {
+                $record->outcomes = \mod_interactivevideo\local\outcome_mapping::report_row(
+                    $outcomeratings[$record->id] ?? [],
+                    $outcometotal
+                );
             }
 
             $records[$record->id] = $record;
@@ -2468,6 +2542,21 @@ class interactivevideo_util {
                is the only operation here that can mint a duplicate, so it is the only one worth
                giving up: whoever holds the lock is writing this same pair, and the next save picks
                the row up. The record comes back without an id, which is what says so. */
+            if (isset($record->id, $record->text1)) {
+                /* Files of the log, such as a recording, are kept as @@PLUGINFILE@@. Rewritten under
+                   the same lock as the row, so a later save of this pair cannot land between the two
+                   writes and be overwritten by this older text. */
+                $encoded = \mod_interactivevideo\local\recording_store::encode_urls(
+                    $record->text1,
+                    (int) $contextid,
+                    'mod_interactivevideo',
+                    (int) $record->id
+                );
+                if ($encoded !== $record->text1) {
+                    $DB->set_field('interactivevideo_log', 'text1', $encoded, ['id' => $record->id]);
+                    // The caller still gets the addresses, to show the files now.
+                }
+            }
         } finally {
             if ($lock) {
                 $lock->release();
@@ -2477,6 +2566,60 @@ class interactivevideo_util {
         $record->formattedtimemodified = userdate($record->timemodified, get_string('strftimedatetime'));
 
         return $record;
+    }
+
+    /**
+     * The caller's log row for an interaction, created under the completion lock when there is none.
+     *
+     * The fork's counterpart of {@see \mod_interactivevideo\local\recording_store::get_log_id()},
+     * which reads and inserts without the lock: a recording uploaded while save_progress writes the
+     * same (user, interaction) pair would otherwise mint a second log row, which is the duplicate the
+     * lock exists to prevent. The row is tied to the learner's completion record at creation, so the
+     * save that follows updates it instead of adding another one.
+     *
+     * @param int $interactivevideo The interactive video instance id (log.cmid).
+     * @param int $userid The learner.
+     * @param int $itemid The interaction id (log.annotationid).
+     * @return int The log id.
+     * @throws \moodle_exception When the completion lock cannot be acquired.
+     */
+    public static function get_recording_log_id($interactivevideo, $userid, $itemid) {
+        global $DB;
+        $lock = self::get_completion_lock($interactivevideo, $userid, self::SAVE_LOCK_TIMEOUT);
+        if (!$lock) {
+            throw new \moodle_exception('locktimeout', 'mod_interactivevideo');
+        }
+        try {
+            // From the primary: the answer chooses between reusing the learner's row and inserting one.
+            $existing = self::read_from_primary(
+                function () use ($DB, $userid, $itemid) {
+                    return $DB->get_records(
+                        'interactivevideo_log',
+                        ['userid' => $userid, 'annotationid' => $itemid],
+                        'id DESC',
+                        'id',
+                        0,
+                        1
+                    );
+                },
+                'interactivevideo_log'
+            );
+            if ($existing) {
+                return (int) reset($existing)->id;
+            }
+            $completion = self::get_or_create_completion($interactivevideo, $userid, true);
+            $now = time();
+            return (int) $DB->insert_record('interactivevideo_log', (object) [
+                'userid' => $userid,
+                'annotationid' => $itemid,
+                'cmid' => $interactivevideo,
+                'completionid' => (int) $completion->id,
+                'timecreated' => $now,
+                'timemodified' => $now,
+            ]);
+        } finally {
+            $lock->release();
+        }
     }
 
     /**
@@ -2755,6 +2898,10 @@ class interactivevideo_util {
             $annotation->timecreated = time();
             $annotation->timemodified = time();
             $annotation->contextid = $contextid;
+            $annotation->advanced = \mod_interactivevideo\local\outcome_mapping::restrict_to_course(
+                $annotation->advanced ?? null,
+                (int) $tocourse
+            );
             $annotation->id = $DB->insert_record('interactivevideo_items', $annotation);
             $idmap[(int) $annotation->oldid] = (int) $annotation->id;
             /* Resolve the handling class from the row's own type. Reading it from a 'prop' blob would
@@ -2821,7 +2968,6 @@ class interactivevideo_util {
             'overallcompletion' => $completiondetails->get_overall_completion() == COMPLETION_COMPLETE ? 1 : 0,
         ];
 
-        // If moodle version is 4.4 or below, use a different completion information.
         if ($CFG->branch < 404) {
             $completion = $OUTPUT->activity_information($cm, $completiondetails, []);
             $response['completion'] = $completion;
@@ -2830,7 +2976,11 @@ class interactivevideo_util {
             $output = $PAGE->get_renderer('core');
             $activitycompletiondata = (array) $activitycompletion->export_for_template($output);
             if ($activitycompletiondata["hascompletion"]) {
-                $completion = $OUTPUT->render_from_template('core_course/activity_info', $activitycompletiondata);
+                if ($CFG->branch >= 503 && !empty($activitycompletiondata["showmanualcompletion"])) {
+                    $completion = $OUTPUT->render_from_template('core_course/completion_manual', $activitycompletiondata);
+                } else {
+                    $completion = $OUTPUT->render_from_template('core_course/activity_info', $activitycompletiondata);
+                }
                 $response['completion'] = $completion;
             }
         }
@@ -2994,9 +3144,14 @@ class interactivevideo_util {
             return;
         }
         $fs = get_file_storage();
+        // Optional: local_ivpeerwork keeps reviewers' copies of a log's files outside these areas.
+        $peerwork = class_exists(\local_ivpeerwork\service::class);
         foreach ($logids as $logid) {
             foreach (self::LOG_FILE_AREAS as $area) {
                 $fs->delete_area_files($contextid, 'mod_interactivevideo', $area, $logid);
+            }
+            if ($peerwork) {
+                \local_ivpeerwork\service::delete_public_copies($contextid, 'mod_interactivevideo', (int) $logid);
             }
         }
     }
@@ -3043,6 +3198,14 @@ class interactivevideo_util {
                 $completion->update_state($cm, null, $userid);
             }
         }
+
+        // With no progress left there is no evidence for any outcome.
+        \mod_interactivevideo\local\outcome_mapping::clear_user(
+            'interactivevideo',
+            (int) $cm->instance,
+            (int) $record->userid,
+            self::get_reachable_gradable_items($cm->instance, $contextid)
+        );
 
         return 'deleted';
     }
@@ -3099,6 +3262,12 @@ class interactivevideo_util {
                 self::pin_tables_to_primary('interactivevideo_completion', 'course_modules_completion');
                 $completion->update_state($cm, null, $userid);
             }
+        }
+
+        // With no progress left there is no evidence for any outcome.
+        $items = self::get_reachable_gradable_items($cm->instance, $contextid);
+        foreach (array_values(array_unique($owners)) as $userid) {
+            \mod_interactivevideo\local\outcome_mapping::clear_user('interactivevideo', (int) $cm->instance, (int) $userid, $items);
         }
 
         return 'deleted';
@@ -3451,6 +3620,17 @@ class interactivevideo_util {
             self::write_owned_completion_fields($completion, ['completeditems', 'completiondetails']);
             self::set_userprogress_cache($completion);
 
+            // The interaction no longer counts, so the outcomes it fed are recomputed.
+            [$outcomedetails, $outcomecompleted] = \mod_interactivevideo\local\outcome_mapping::decode_progress($completion);
+            \mod_interactivevideo\local\outcome_mapping::rate_user(
+                'interactivevideo',
+                (int) $completion->cmid,
+                (int) $completion->userid,
+                self::get_reachable_gradable_items($completion->cmid, $contextid),
+                $outcomedetails,
+                $outcomecompleted
+            );
+
             /* Delete associated logs. From the primary, for the same reason as the log read in
                delete_completion_row: an empty answer skips the deletes entirely. */
             $logs = self::read_from_primary(
@@ -3459,9 +3639,16 @@ class interactivevideo_util {
                 },
                 'interactivevideo_log'
             );
+            $reviewedauthors = [];
+            if ($logs && class_exists(\local_ivpeerwork\score::class)) {
+                $reviewedauthors = \local_ivpeerwork\score::authors_in_logs($logs);
+            }
             if ($logs) {
                 self::delete_log_files_in_context($contextid, array_keys($logs));
                 $DB->delete_records('interactivevideo_log', ['userid' => $userid, 'annotationid' => $itemid]);
+            }
+            foreach ($reviewedauthors as $authorid) {
+                \local_ivpeerwork\score::sync('interactivevideo', (int) $authorid, (int) $itemid);
             }
             return json_encode(['id' => $id, 'itemid' => $itemid]);
         } finally {
@@ -3594,6 +3781,8 @@ class interactivevideo_util {
                             );
                         }
                     }
+                    // The teacher's XP grades work that was waiting for it.
+                    $decoded = \mod_interactivevideo\report_helper::mark_graded($decoded);
                     $found = true;
                     $updateditemdetail = $decoded;
                 }
@@ -3651,6 +3840,16 @@ class interactivevideo_util {
                 $gradeobj->rawgrade = ($grade === null || $grade <= 0) ? null : $grade;
                 grade_update('mod/interactivevideo', $courseid, 'mod', 'interactivevideo', $cmid, 0, $gradeobj);
             }
+
+            // The override is the teacher's word on the score, so the outcomes follow it too.
+            \mod_interactivevideo\local\outcome_mapping::rate_user(
+                'interactivevideo',
+                (int) $cmid,
+                (int) $userid,
+                $items,
+                $decodeddetails,
+                $completeditems
+            );
 
             return json_encode([
                 'id' => $id,
