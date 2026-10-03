@@ -20,4 +20,5 @@
 /CLAUDE.md            export-ignore
 /RACE-PERF-REVIEW.md  export-ignore
 /MANUAL-TEST-GATE.md  export-ignore
+/docs                 export-ignore
 .DS_Store            export-ignore
