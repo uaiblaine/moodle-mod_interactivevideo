@@ -475,9 +475,12 @@ nobody had looked at were swept as well — the page scripts, file serving, `db/
 backup/restore, the privacy provider, the four subplugins other than `iframe`, and the fifteen
 `local_iv*` companions. It returned **54 confirmed findings**, which is more than everything found
 before it. Full write-ups, with the verification for each, are at
-`~/dev/SECURITY-AUDIT-mod_interactivevideo-2026-08-11.md` and
-`~/dev/SECURITY-AUDIT-iv-companion-plugins-2026-08-11.md`; the second is for the original author and
-is deliberately not in any repository.
+`docs/security/SECURITY-AUDIT-mod_interactivevideo-2026-08-11.md` and
+`docs/security/SECURITY-AUDIT-iv-companion-plugins-2026-08-11.md`; the second is for the original
+author. The upstream-PR plan is `docs/security/PLANO-PR-UPSTREAM-mod_interactivevideo.md`. They are
+kept in this PRIVATE repository, under `docs/`, which `.gitattributes` export-ignores: they list
+unfixed vulnerabilities, so they must never reach a release zip, a public remote (the `public`
+remote is the public mirror: never push this branch there) or an upstream pull request.
 
 Closed and described above: the mobile token exchange, the file-serving gap, the four dynamic forms,
 and `base_form` — which the audit raised only as a note beside the `bulk_upload_form` finding.
