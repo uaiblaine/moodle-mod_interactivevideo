@@ -2094,7 +2094,7 @@ final class save_progress_test extends \advanced_testcase {
      * do nothing about the freshness of the row they read, so with replicas a request holds the lock
      * correctly and still decides from a copy that predates the previous holder's commit.
      *
-     * Sixteen reads in locallib.php qualify, on three grounds. Some choose between updating a row
+     * Seventeen reads in locallib.php qualify, on three grounds. Some choose between updating a row
      * and creating a second one. Some are published: get_cached_items and get_course_settings fill
      * shared caches that have no TTL at all, get_completion_inputs and the reachability read under
      * it supply the numbers a stored percentage is computed from, and the two teacher-side
@@ -2105,7 +2105,7 @@ final class save_progress_test extends \advanced_testcase {
      *
      * Counted rather than described, because the behaviour needs a replica to be visible and this
      * suite has one connection. An exact count is the point: it goes red when one is unwrapped, and
-     * equally when a seventeenth is added, which is the moment to decide whether it belongs here.
+     * equally when an eighteenth is added, which is the moment to decide whether it belongs here.
      *
      * Routed reads outside this file are guarded separately: custom_completion::get_state() by
      * tests/completion/custom_completion_test.php, ajax.php and the privacy provider by the sibling
@@ -2118,7 +2118,7 @@ final class save_progress_test extends \advanced_testcase {
         $this->assertNotEmpty($source);
 
         $this->assertSame(
-            16,
+            17,
             substr_count($source, 'self::read_from_primary('),
             'a read that decides a write is no longer routed to the primary, or a new one was added'
         );
@@ -2138,6 +2138,7 @@ final class save_progress_test extends \advanced_testcase {
                 'delete_user_data_for_instance',
                 'delete_completion_data',
                 'override_completion_xp',
+                'get_recording_log_id',
             ] as $function
         ) {
             $start = strpos($source, "function {$function}(");

@@ -216,8 +216,10 @@ switch ($action) {
         // Use the resolved context for the file areas too: with a caller-supplied context the deletes
         // silently target the wrong area and leave the interaction's files orphaned.
         $itemcontextid = $modulecontext->id;
-        // Read the type before the row goes: it is what makes the log entry legible afterwards.
-        $deletedtype = (string) $DB->get_field('interactivevideo_items', 'type', ['id' => $id]);
+        /* Read before the row goes: the type is what makes the log entry legible afterwards, and the
+           outcome mapping says whether ratings it fed have to be recomputed. */
+        $deleteditem = $DB->get_record('interactivevideo_items', ['id' => $id], 'id, annotationid, type, advanced', MUST_EXIST);
+        $deletedtype = (string) $deleteditem->type;
         $DB->delete_records('interactivevideo_items', ['id' => $id]);
         /* From the primary: an empty answer skips the log file and row deletes below, leaving rows
            that reference an interaction that no longer exists, plus their files. */
@@ -235,17 +237,16 @@ switch ($action) {
         $fs->delete_area_files($itemcontextid, 'mod_interactivevideo', 'itext2', $id);
         $fs->delete_area_files($itemcontextid, 'mod_interactivevideo', 'itext3', $id);
         $fs->delete_area_files($itemcontextid, 'mod_interactivevideo', 'asset', $id);
-        // Delete logs files & logs.
+        // Delete logs files & logs, through the one helper every log deletion shares.
         if ($logs) {
-            foreach ($logs as $log) {
-                $fs->delete_area_files($itemcontextid, 'mod_interactivevideo', 'attachments', $log->id);
-                $fs->delete_area_files($itemcontextid, 'mod_interactivevideo', 'text1', $log->id);
-                $fs->delete_area_files($itemcontextid, 'mod_interactivevideo', 'text2', $log->id);
-                $fs->delete_area_files($itemcontextid, 'mod_interactivevideo', 'text3', $log->id);
-            }
+            interactivevideo_util::delete_log_files_in_context($itemcontextid, array_keys($logs));
             $DB->delete_records('interactivevideo_log', ['annotationid' => $id]);
         }
         interactivevideo_util::invalidate_items_cache($item->annotationid);
+        // An interaction that fed outcomes leaves ratings behind that no longer add up.
+        if (\mod_interactivevideo\local\outcome_mapping::parse_mapping($deleteditem)) {
+            \mod_interactivevideo\local\outcome_mapping::queue_backfill('interactivevideo', (int) $item->annotationid);
+        }
         \mod_interactivevideo\event\interaction_deleted::create([
             'objectid' => $id,
             'context' => $modulecontext,
@@ -350,6 +351,28 @@ switch ($action) {
             $replaceexisting
         );
         echo json_encode($log);
+        break;
+    case 'upload_recording':
+        /* A recording from H5P content, such as a spoken answer a teacher grades, stored as a file of
+           the caller's own log for the interaction. The interaction decides the activity and the
+           context the file lands in; the posted cmid and contextid are not consulted. */
+        $annotationid = required_param('annotationid', PARAM_INT);
+        [$item, $cm, $modulecontext] = interactivevideo_util::resolve_item_context($annotationid);
+        require_login($cm->course, false, $cm);
+        require_capability('mod/interactivevideo:view', $modulecontext);
+        // Every guest is one account, so a log row of theirs would be shared by all of them.
+        if (isguestuser()) {
+            throw new moodle_exception('guestsarenotallowed', 'error');
+        }
+        $logid = interactivevideo_util::get_recording_log_id($item->annotationid, $USER->id, $annotationid);
+        $url = \mod_interactivevideo\local\recording_store::save(
+            $modulecontext,
+            'mod_interactivevideo',
+            $logid,
+            required_param('extension', PARAM_ALPHANUM),
+            required_param('data', PARAM_RAW)
+        );
+        echo json_encode(['url' => $url]);
         break;
     case 'get_logs_by_userids':
         $annotationid = required_param('annotationid', PARAM_INT);
@@ -758,12 +781,13 @@ switch ($action) {
         $curl->setHeader('Content-Type: application/json');
 
         if ($info == 'otp') {
+            // Minted per viewer on every load: the watermark rides on the OTP and names $USER.
             $url = "https://www.vdocipher.com/api/videos/$videoid/otp";
-
-            $payload = json_encode([
-                "ttl" => // 30 years in seconds.
-                30 * 365 * 24 * 60 * 60,
-            ]);
+            $payload = json_encode(\mod_interactivevideo\local\vdocipher_otp::build_payload(
+                $USER,
+                (string) get_config('mod_interactivevideo', 'vdocipher_annotate'),
+                getremoteaddr()
+            ));
             $response = $curl->post($url, $payload, ['CURLOPT_TIMEOUT' => 15, 'CURLOPT_CONNECTTIMEOUT' => 10]);
         } else {
             $url = "https://www.vdocipher.com/api/videos/$videoid";

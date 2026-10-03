@@ -202,6 +202,66 @@ final class dynamic_form_context_test extends \advanced_testcase {
     }
 
     /**
+     * Quick settings keep the outcome screen options of the activity they write, not of the one named.
+     *
+     * The form does not offer those three options, so it carries the stored ones forward. It used to
+     * read them from the posted interaction id, which let a forged id copy another activity's choices
+     * onto this one. The control is the authorised activity's own stored option surviving the save:
+     * without it, a save that dropped the stored options altogether would pass the first assertion.
+     *
+     * @return void
+     */
+    public function test_quicksettings_keeps_the_stored_options_of_the_authorised_activity(): void {
+        global $DB;
+
+        $DB->set_field('interactivevideo', 'displayoptions', json_encode(['showoutcomesonreport' => 1]), [
+            'id' => $this->ownvideo->id,
+        ]);
+        $DB->set_field('interactivevideo', 'displayoptions', json_encode(['showoutcomesonstartscreen' => 1]), [
+            'id' => $this->othervideo->id,
+        ]);
+
+        $form = new class (null, null, 'post', '', null, true, [
+            'contextid' => \context_module::instance($this->ownvideo->cmid)->id,
+            'cmid' => $this->ownvideo->cmid,
+            'courseid' => $this->owncourse->id,
+            'interaction' => $this->othervideo->id,
+        ], true) extends \mod_interactivevideo\form\quicksettings_form {
+            /** @var \stdClass Stands in for the submitted values. */
+            public $stubbeddata;
+
+            /**
+             * Return the stubbed submission instead of parsing a real one.
+             *
+             * @return \stdClass The stubbed submitted values.
+             */
+            public function get_data() {
+                return $this->stubbeddata;
+            }
+        };
+
+        $form->stubbeddata = (object) [
+            'interaction' => $this->othervideo->id,
+            'name' => 'Renamed',
+            'posterimagefile' => 0,
+            'posterimage' => '',
+            'displayinline' => 0,
+            'displayasstartscreen' => 0,
+            'showdescription' => 0,
+            'introeditor' => ['text' => '', 'format' => FORMAT_HTML, 'itemid' => 0],
+            'endscreentext' => ['text' => '', 'format' => FORMAT_HTML, 'itemid' => 0],
+            'origin' => 'view',
+        ];
+
+        $form->process_dynamic_submission();
+
+        $stored = json_decode($DB->get_field('interactivevideo', 'displayoptions', ['id' => $this->ownvideo->id]), true);
+        $this->assertSame(0, $stored['showoutcomesonstartscreen'], 'the option was copied from the activity named in the request');
+        $this->assertSame(1, $stored['showoutcomesonreport'], 'the authorised activity lost its own stored option');
+        $this->assertSame('Renamed', $DB->get_field('interactivevideo', 'name', ['id' => $this->ownvideo->id]));
+    }
+
+    /**
      * bulk_upload_form ignores the contextid it is sent.
      *
      * @return void

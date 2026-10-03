@@ -25,8 +25,8 @@
 defined('MOODLE_INTERNAL') || die();
 
 $plugin->component = 'mod_interactivevideo';
-$plugin->release = '2.0.2+';
-$plugin->version = 2026091102;
+$plugin->release = '2.2+';
+$plugin->version = 2026100102;
 $plugin->requires = 2024100700;   // Requires Moodle 4.5 or later.
-$plugin->supported = [405, 502];  // Supported from Moodle 4.5 to 5.2.
+$plugin->supported = [405, 503];  // Supported from Moodle 4.5 to 5.3.
 $plugin->maturity = MATURITY_STABLE;
