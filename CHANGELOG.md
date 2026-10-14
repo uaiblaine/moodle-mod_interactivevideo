@@ -100,6 +100,13 @@ All notable changes to this project will be documented in this file.
   viewer cannot edit.
 
 ### Changed
+- **The plugins catalog no longer holds the admin's session while it fetches** (version
+  `2026101402`). `mod_interactivevideo_get_plugins_catalog` is declared `readonlysession`, the
+  second of the plugin's two read services after the interaction render, so on a site with
+  `$CFG->enable_read_only_sessions` the admin's other pages no longer wait behind a cold or
+  refreshed catalog, which is fetched from GitHub for up to fifteen seconds. Nothing changes while
+  the setting is off, which is the default. `tests/external/readonly_session_test.php` fails if
+  either read changes `$SESSION`, and four mutation gates hold it.
 - **Moodle 5.3 is supported** (`$plugin->supported = [405, 503]`, version `2026100102`): the PHPUnit
   suite (387 tests) passes on MOODLE_503_STABLE with PHP 8.4 and PostgreSQL, and the CI workflow
   gains two 5.3 legs (PostgreSQL 17 and MariaDB 11 services, which 5.3 requires).
