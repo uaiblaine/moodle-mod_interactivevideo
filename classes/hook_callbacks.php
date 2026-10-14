@@ -47,6 +47,20 @@ class hook_callbacks {
     }
 
     /**
+     * Mark Bootstrap 4 sites with the body class that gates the visually-hidden polyfill.
+     *
+     * Runs on every page because the activity cards render on course pages; the work is one
+     * branch comparison. before_http_headers is dispatched before the header sets the page to
+     * STATE_PRINTING_HEADER, the last point at which a body class can be added.
+     *
+     * @param \core\hook\output\before_http_headers $hook The hook carrying the page's renderer.
+     * @return void
+     */
+    public static function mark_bootstrap_version(\core\hook\output\before_http_headers $hook): void {
+        local\bootstrap::mark_page($hook->renderer->get_page());
+    }
+
+    /**
      * Add messaging widgets after the main region content.
      *
      * @param \core\hook\output\after_standard_main_region_html_generation $hook
