@@ -758,6 +758,28 @@ class interactivevideo_util {
     }
 
     /**
+     * Resolve an interaction a learner asks to clear from their own completion, and require it may be.
+     *
+     * The completion row decides the activity, so the item has to belong to it; an item id of another
+     * activity is refused rather than looked up through its own. A server-graded result is the grader's
+     * to record, and its retry and last-attempt rules never allowed a learner to withdraw it.
+     *
+     * @param int $itemid The interaction id the request names.
+     * @param int $instanceid The activity instance id of the completion row, not a posted value.
+     * @return \stdClass The interaction row as resolve_item_context() returns it.
+     * @throws \moodle_exception nopermission for an item of another activity; contenttypeunknown or
+     *         servergradeditem from require_client_writable_type().
+     */
+    public static function require_own_clearable_item(int $itemid, int $instanceid): \stdClass {
+        [$item] = static::resolve_item_context($itemid);
+        if ((int) $item->annotationid !== $instanceid) {
+            throw new \moodle_exception('nopermission', 'error');
+        }
+        static::require_client_writable_type((string) $item->type);
+        return $item;
+    }
+
+    /**
      * Resolve the source activity of an import and require that the caller may edit it.
      *
      * Import copies whole rows, answer keys included, so reading the source is an editor's right, not a

@@ -685,6 +685,7 @@ switch ($action) {
         // The record decides whose data this is; a userid sent alongside it proves nothing.
         interactivevideo_util::require_user_access($rec->userid, $modulecontext, 'mod/interactivevideo:editreport');
         $itemid = required_param('itemid', PARAM_INT);
+        interactivevideo_util::require_own_clearable_item($itemid, (int) $rec->cmid);
         $result = interactivevideo_util::delete_completion_data($id, $itemid, $rec->userid, $modulecontext->id);
         \mod_interactivevideo\event\progress_deleted::create([
             'objectid' => $id,
