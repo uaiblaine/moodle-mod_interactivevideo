@@ -21,6 +21,7 @@ defined('MOODLE_INTERNAL') || die();
 global $CFG;
 require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
 require_once($CFG->dirroot . '/course/lib.php');
+require_once($CFG->dirroot . '/mod/interactivevideo/tests/fixtures/servergraded_contenttype.php');
 
 /**
  * Tests for the web service that renders one interaction for the player.
@@ -261,18 +262,18 @@ final class interaction_content_ws_test extends \advanced_testcase {
     /**
      * The content type receives the stored row, not anything the caller can influence.
      *
-     * An unmapped type is used so the render falls through to echoing its own arguments, which is
-     * what makes them assertable. contentid is the one that mattered: contentbank's handler fetches
+     * The fixture type echoes its arguments, which is what makes them assertable; a learner gets
+     * nothing for an unmapped type. contentid is the one that mattered: contentbank's handler fetches
      * whatever id it is handed, with no regard for which course owns it.
      *
      * @return void
      */
     public function test_arguments_are_rebuilt_from_the_row(): void {
         $this->resetAfterTest();
-        set_config('enablecontenttypes', 'ivplugin_richtext', 'mod_interactivevideo');
+        set_config('enablecontenttypes', 'ivplugin_richtext,ivtestfixture_graded', 'mod_interactivevideo');
 
         $video = $this->create_video((int) $this->getDataGenerator()->create_course()->id);
-        $itemid = $this->create_item($video, 'nosuchtype', ['contentid' => 11]);
+        $itemid = $this->create_item($video, 'testgraded', ['contentid' => 11]);
         $this->login_enrolled($video->courseid);
         $modulecontextid = (int) \context_module::instance($video->cmid)->id;
 
@@ -294,10 +295,10 @@ final class interaction_content_ws_test extends \advanced_testcase {
      */
     public function test_editmode_is_refused_to_a_learner(): void {
         $this->resetAfterTest();
-        set_config('enablecontenttypes', 'ivplugin_richtext', 'mod_interactivevideo');
+        set_config('enablecontenttypes', 'ivplugin_richtext,ivtestfixture_graded', 'mod_interactivevideo');
 
         $video = $this->create_video((int) $this->getDataGenerator()->create_course()->id);
-        $itemid = $this->create_item($video, 'nosuchtype');
+        $itemid = $this->create_item($video, 'testgraded');
         $this->login_enrolled($video->courseid);
 
         $result = $this->call_endpoint($itemid, true);

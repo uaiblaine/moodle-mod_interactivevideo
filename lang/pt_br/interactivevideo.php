@@ -487,6 +487,7 @@ $string['selectcourse'] = 'Selecionar curso';
 $string['selectinteraction'] = 'Verifique suas seleções.';
 $string['selectoruploadcontent'] = 'Selecione um conteúdo da lista ou crie um novo';
 $string['separatesearchtermsbyslash'] = 'Dica: use "|" para separar vários termos de pesquisa.';
+$string['servergradeditem'] = 'Esta interação é avaliada pelo servidor, então sua conclusão não pode ser salva pelo navegador.';
 $string['setasdefault'] = 'Definir como padrão para este curso';
 $string['settings'] = 'Configurações';
 $string['settingssaved'] = 'Configurações salvas';
