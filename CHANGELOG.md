@@ -3,6 +3,28 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Added
+- **Server-graded interactions** (version `2026101500`). A content type can now keep fields of its
+  interactions away from learners and grade them on the server. Its `learner_item()` decides what of
+  each interaction a viewer without `mod/interactivevideo:edit` receives, on the player's inline
+  payload, the `get_items` request and the arguments its `get_content()` is rendered with; editors
+  still receive the whole interaction. A type that declares `$servergraded` has every completion
+  save from the browser refused, marking done and un-marking alike, and records completions through
+  `interactivevideo_util::record_graded_completion()`, which writes the completion, the XP (clamped
+  to the interaction's), the log row, the grade, the outcomes and the completion state exactly as a
+  save does; with `$replace` a retake's lower result replaces the previous one in the same write. No
+  bundled type uses either yet. Developer contract: `docs/server-graded-items.md`.
+
+### Changed
+- **A learner no longer receives interactions whose content type is not enabled.** The player
+  discarded them already; the payloads now leave them out instead of sending them whole.
+- **Importing interactions needs the edit capability on the source activity too.** Import copies
+  every field of an interaction, so an author of one activity who is only a learner in another can
+  no longer copy its interactions out.
+- **The browser can no longer write a log row or a recording for a server-graded interaction, or for
+  one whose content type is not enabled**; nor save its completion. The content type's grader writes
+  them.
+
 ### Fixed
 - **The completion repair merges duplicate rows without losing what either row held** (version
   `2026101401`). A learner with two completion rows for one activity keeps "watched to the end"
