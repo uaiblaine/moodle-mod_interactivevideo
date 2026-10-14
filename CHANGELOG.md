@@ -3,6 +3,45 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Fixed
+- **The activity report cleans what each content type draws into it** (version `2026101300`). A
+  report cell is built by the interaction's content type from a summary the learner's own browser
+  stored, and several content types outside this plugin put that summary into the page as it came.
+  The report now passes every cell through one allowlist before it is shown or exported: the
+  spans, icons, badges, emoji images and tooltips the content types draw survive; scripts, frames,
+  event handlers, styles, foreign images and script links do not.
+- **The report respects separate groups.** The group shown, and the one the data request asks for,
+  are now checked against the activity's group mode: a teacher without "Access all groups" sees
+  only their own groups and can no longer ask for everyone, and a group of another course is
+  refused.
+- **`preview=1` in the address only previews for staff.** A learner adding it skipped the view
+  log entry, view completion and the saving of their progress. It counts for holders of the edit
+  or report capability on the activity or the manage capability in the course, which keeps the
+  manage page's poster modal and the report iframe of local_ivreaction working.
+- **The report also drops title and popover markup, and layout classes, from cell content.**
+  Tooltip and popover text is cleaned whatever spelling of the HTML flag the cell uses, and class
+  tokens that position, size or stack an element (`position-*`, `fixed-*`, `z-*`, `vh-*`,
+  `modal*`, `stretched-link`, ...) are removed so a learner's cell cannot cover the report.
+- **A content bank upload that is refused no longer leaves an item behind.** The access and upload
+  checks run before the file is imported from the draft area, not after.
+- **Restoring on the same site keeps a content bank link only if the restoring user may use the
+  item**, with the same access and visibility rules as the interaction editor.
+- **The interactions editor no longer breaks when the video file is missing**; it shows the same
+  "no video" notice as the activity page.
+- **Restoring a course no longer stops on interactive video data it cannot place.** A completed
+  interaction without its completion detail, a content bank item stored outside the course, a
+  content bank item the backup does not carry (its interaction keeps no link to another site's or
+  course's content), and authors that cannot be matched (the restoring user, or the original author
+  on the same site, as core's content bank restore does).
+- **A data export now includes the learner's files** for each interaction answer, with the links in
+  the exported text pointing at them, and the privacy declaration lists every stored column,
+  including where the learner last stopped watching.
+- **A content bank interaction can only use content the course can reach**: the course's own bank
+  or the category's or site's above it, and only content the author may view. Content bank names
+  and icons in the picker are escaped.
+- **The course's interactive video list no longer carries the interactions** of activities the
+  viewer cannot edit.
+
 ### Changed
 - **Moodle 5.3 is supported** (`$plugin->supported = [405, 503]`, version `2026100102`): the PHPUnit
   suite (387 tests) passes on MOODLE_503_STABLE with PHP 8.4 and PostgreSQL, and the CI workflow

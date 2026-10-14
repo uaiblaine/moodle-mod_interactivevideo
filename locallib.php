@@ -689,6 +689,79 @@ class interactivevideo_util {
     }
 
     /**
+     * The group a report request may read, decided by the activity's group mode.
+     *
+     * The report used to take the group id it was sent and filter on group membership alone, so a
+     * teacher restricted to their own groups could read any other group's learners by naming its id,
+     * or every learner in the course by sending none. This is the rule core applies to the group
+     * menu ({@see groups_get_activity_group()}): "all participants" is open only in visible groups
+     * mode or with moodle/site:accessallgroups, and a named group must be one the caller may see in
+     * this activity's grouping. Without group mode any group of the course may filter the list,
+     * since every learner is visible anyway; a group of another course never may.
+     *
+     * @param \stdClass|\cm_info $cm The course module of the activity.
+     * @param \context_module $context Its module context.
+     * @param int $groupid The requested group, 0 for all participants.
+     * @return int The group id to filter on, 0 for all participants.
+     * @throws \moodle_exception notingroup when the caller may not see all participants and asked to;
+     *     invalidgroupid when the named group is not one the caller may see here.
+     */
+    public static function resolve_report_group($cm, \context_module $context, int $groupid): int {
+        $groupmode = groups_get_activity_groupmode($cm);
+        if ($groupid === 0) {
+            if ($groupmode == SEPARATEGROUPS && !has_capability('moodle/site:accessallgroups', $context)) {
+                throw new \moodle_exception('notingroup');
+            }
+            return 0;
+        }
+        $allowed = $groupmode == NOGROUPS
+            ? groups_get_all_groups($cm->course)
+            : groups_get_activity_allowed_groups($cm);
+        if (empty($allowed) || !array_key_exists($groupid, $allowed)) {
+            throw new \moodle_exception('invalidgroupid', 'error');
+        }
+        return $groupid;
+    }
+
+    /**
+     * Whether a request asking for preview mode gets it.
+     *
+     * Preview is the editor's rehearsal of the activity: no view event, no view completion and no
+     * progress saved. A learner asking for it would opt out of all three, so the request counts only
+     * from someone who may edit the activity, manage the course's interactive videos (the manage
+     * page's poster modal loads the player this way) or read its reports (local_ivreaction's report
+     * iframe does). All three are staff capabilities that no learner role holds.
+     *
+     * @param bool $requested Whether the request asked for preview mode.
+     * @param \context_module $context The activity's module context.
+     * @return bool
+     */
+    public static function resolve_preview(bool $requested, \context_module $context): bool {
+        if (!$requested) {
+            return false;
+        }
+        return has_capability('mod/interactivevideo:edit', $context)
+            || has_capability('mod/interactivevideo:viewreport', $context)
+            || has_capability('mod/interactivevideo:manage', $context->get_course_context());
+    }
+
+    /**
+     * The interaction rows the course's activity list may carry for one activity.
+     *
+     * The list is open to anyone holding mod/interactivevideo:manage on the course, and nothing on
+     * the page reads the rows: it only counts them, which is done from the full set. So they are
+     * kept for the activities the viewer may edit, where the editor would show them anyway, and
+     * withheld from the rest, whose rows include the answers of question-type interactions.
+     *
+     * @param \cm_info $cm The activity.
+     * @param array $items Its interaction rows.
+     * @return array The rows, or none.
+     */
+    public static function manage_list_items(\cm_info $cm, array $items): array {
+        return has_capability('mod/interactivevideo:edit', $cm->context) ? $items : [];
+    }
+
+    /**
      * Acquire the per-(instance, user) completion lock.
      *
      * Every writer of a completion row must hold this lock, otherwise the read-modify-write blocks

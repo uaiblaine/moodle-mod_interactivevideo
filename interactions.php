@@ -107,8 +107,15 @@ if ($moduleinstance->source == 'url') {
         'video',
         0,
         'filesize DESC',
+        false
     );
     $file = reset($files);
+    // The area can be empty, after a restore that carried no files or a file removed from storage.
+    if (!$file) {
+        echo $OUTPUT->notification(get_string('novideourl', 'mod_interactivevideo'), 'warning');
+        echo $OUTPUT->footer();
+        die;
+    }
     $url = moodle_url::make_pluginfile_url(
         $file->get_contextid(),
         $file->get_component(),

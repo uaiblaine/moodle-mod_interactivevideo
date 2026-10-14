@@ -317,7 +317,7 @@ switch ($action) {
         [$cm, $modulecontext] = interactivevideo_util::resolve_instance_context($cmid);
         require_login($cm->course, false, $cm);
         require_capability('mod/interactivevideo:viewreport', $modulecontext);
-        $groupid = required_param('groupid', PARAM_INT);
+        $groupid = interactivevideo_util::resolve_report_group($cm, $modulecontext, required_param('groupid', PARAM_INT));
         $ctxid = context_course::instance($cm->course)->id;
         echo json_encode(array_values(
             interactivevideo_util::get_report_data_by_group($cmid, $groupid, $ctxid, $cm->course)
