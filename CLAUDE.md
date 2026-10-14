@@ -237,11 +237,11 @@ column guard, which had no coverage at all.
 rules phpcs does not cover; a clean `phpcs --standard=moodle` says nothing about it. Changing a function
 signature without updating its `@param` list will pass phpcs and fail CI.
 
-**CI triggers on both `push` and `pull_request`,** so each push to a PR branch runs the matrix twice.
-
-**This repo does not use the fleet's MAH reusable workflow.** It carries upstream's own
-`.github/workflows/gha.yml`, whose Grunt step runs plain `moodle-plugin-ci grunt` — **without**
-`--max-lint-warnings 0`. `phpcs` does run with `--max-warnings 0` in both.
+**CI is the fleet's MAH reusable workflow** (`.github/workflows/ci.yml`, jobs for 5.03 and 4.05;
+replaced upstream's `gha.yml` on this branch). It caps grunt at the 27 inherited eslint warnings
+(`grunt-max-lint-warnings: 27`), so `mdl ci` and GitHub now agree on grunt. The paragraphs below that
+name `gha.yml` describe the old workflow and are kept for the history of the inherited baseline; the
+MAH leftover gate has no waiver input, so the `leftover` findings below fail GitHub too until cleaned.
 
 The practical consequence: **`mdl ci` always reports `grunt: FAILED` on this repo, and that is not
 your change.** The eslint leg carries 27 warnings inherited from upstream — `camelcase` in
