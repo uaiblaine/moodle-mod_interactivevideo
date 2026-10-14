@@ -100,6 +100,14 @@ All notable changes to this project will be documented in this file.
   viewer cannot edit.
 
 ### Changed
+- **Screen-reader-only text uses Bootstrap 5's `visually-hidden` alone** (version `2026101501`).
+  The player, the activity cards, the manage list and the content bank picker rendered
+  Bootstrap 4's `sr-only` 27 times, and Moodle 5.x's Behat SCSS deprecation check fails any page
+  that renders it, which blocked the JavaScript Behat suites of plugins that show these pages.
+  Moodle 4.5 has no `visually-hidden`, so on 4.5 only a `before_http_headers` callback adds the
+  body class `mod-interactivevideo-bs4` and `styles.css` defines the class under it.
+  `tests/bootstrap_compat_test.php` fails if `sr-only` comes back in the templates or the
+  JavaScript sources, or if the polyfill or its hook registration goes.
 - **The plugins catalog no longer holds the admin's session while it fetches** (version
   `2026101402`). `mod_interactivevideo_get_plugins_catalog` is declared `readonlysession`, the
   second of the plugin's two read services after the interaction render, so on a site with

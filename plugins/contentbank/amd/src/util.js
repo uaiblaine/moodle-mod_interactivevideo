@@ -207,7 +207,7 @@ export const setupEditForm = (instance, form) => {
         const currentid = $('[name=contentid]').val();
         $('.contentbank-container').html(`<div class="d-flex justify-content-center align-items-center"
         style="height: 150px;"><div class="spinner-grow text-secondary" role="status">
-        <span class="sr-only">Loading...</span></div></div>`);
+        <span class="visually-hidden">Loading...</span></div></div>`);
         refreshContentBank(currentid, M.cfg.courseContextId, $(this).data('editable'), function() {
             $('#refreshcontentbank i').removeClass('fa-spin');
         });
