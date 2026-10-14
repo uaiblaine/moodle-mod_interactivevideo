@@ -4742,3 +4742,20 @@ body:has(.interactivevideo-card) #format_tiles_overlay {
     background-color: var(--bs-tertiary-bg, #2b3035);
     border-color: transparent;
 }
+/* Bootstrap 5's visually-hidden for Moodle 4.5, whose Bootstrap 4 has only sr-only. The
+   plugin's markup uses the BS5 name alone because 5.x's SCSS deprecation check fails a page
+   that renders sr-only. Gated on body.mod-interactivevideo-bs4, which
+   mod_interactivevideo\local\bootstrap adds only when $CFG->branch < 500, so 5.x keeps core's
+   own definition. BS5 marks these declarations !important, which stylelint forbids here; the
+   body gate supplies the specificity instead. */
+body.mod-interactivevideo-bs4 .visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+}

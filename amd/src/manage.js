@@ -162,7 +162,7 @@ define(['jquery', 'core/templates', 'mod_interactivevideo/spreadsheet_export'], 
                     "createdCell": function(td, cellData) {
                         $(td).data("id", cellData);
                     },
-                    "title": '<span class="sr-only">ID</span><input type="checkbox" id="select-all"/>'
+                    "title": '<span class="visually-hidden">ID</span><input type="checkbox" id="select-all"/>'
                 },
                 {
                     data: null,
