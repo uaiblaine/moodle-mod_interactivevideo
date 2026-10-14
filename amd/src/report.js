@@ -377,7 +377,7 @@ const init = async(cmid, groupid, grademax, itemids, completionpercentage, video
                 data: null,
                 itemid: itemid,
                 sortable: false,
-                className: "text-center exportable data-cell",
+                className: "text-center exportable data-cell iv-report-cell",
                 render: function(data, rtype, row) {
                     let completiondetails;
                     try {
@@ -422,8 +422,9 @@ const init = async(cmid, groupid, grademax, itemids, completionpercentage, video
                                  data-id="${itemid}" data-userid="${row.id}"
                                  data-type="${ctype}">${escapeHtml(reportView)}</span>`;
                             if (access.canedit == 1) {
-                                res += `<i class="bi bi-trash3 fs-unset text-danger cursor-pointer position-absolute delete-cell"
-                                  title="${M.util.get_string('delete', 'mod_interactivevideo')}"></i>`;
+                                const label = M.util.get_string('delete', 'mod_interactivevideo');
+                                res += `<a href="#" role="button" aria-label="${label}" title="${label}"
+                                  class="bi bi-trash3 fs-unset text-danger iv-report-cell-action delete-cell"></a>`;
                             }
                         }
                         if (details.xpOverridden && res.includes('completion-detail')) {

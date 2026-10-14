@@ -4,6 +4,41 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Fixed
+- **The completion repair merges duplicate rows without losing what either row held** (version
+  `2026101401`). A learner with two completion rows for one activity keeps "watched to the end"
+  when only the removed row had it (the earliest instant survives), gets a completion instant when
+  the merged progress meets the activity's threshold, and keeps, for an interaction both rows
+  record, the detail showing more progress (the later finished attempt, else the higher watched
+  percentage, else the higher XP). After the merge the grade is written from the merged XP, the
+  outcomes are rated and activity completion is re-derived, so an activity the merged progress
+  completes is marked complete. The resume point is the surviving row's, or the removed row's when
+  the survivor has none.
+- **The scheduled completion repair reads only what changed.** Each run looks at learners with
+  activity since the last completed run (less a day), reads the log and completion tables in
+  windows of 1000 rows by (time, id), stops after 15 minutes or 500 windows and resumes where it
+  stopped, also after a crash, since the position is saved after every window; a full sweep still
+  runs weekly. Learners whose repair failed or was skipped are retried first by the next runs (up to
+  five times, at most 500 learners). The grade, outcomes and completion state are updated after a
+  repair as after a merge, outside the learner's lock. Two indexes support it,
+  `interactivevideo_log (timemodified, id)` and `interactivevideo_completion (timecreated, id)`:
+  **the upgrade builds them on what can be large tables, and PostgreSQL blocks writes to a table
+  while an index is created on it, so run this upgrade in a maintenance window.** The CLI script
+  gains `--instanceid` (the correct name of `--cmid`, which stays as an alias), `--courseid`,
+  `--since`, `--full` and `--time-limit`, and by default is incremental too.
+- **One learner whose repair fails no longer stops the scheduled repair for everyone after them.**
+  The failure is reported as `[FAIL]`, counted, and the run carries on; the task and the CLI script
+  print the count.
+- **A learner with two log rows for one interaction no longer hits a database warning.** The repair
+  keeps every log, and the save, resume and recording paths read and update the most recently
+  written one.
+- **Exported report cells can no longer run as spreadsheet formulas.** In the CSV and Excel exports
+  of the report and of the course activity list, and in what their copy buttons put on the
+  clipboard, a cell starting with `=`, `+`, `-`, `@` (after any leading spaces), a tab or a carriage
+  return is prefixed with a single quote. Plain numbers and the table on screen are unchanged.
+- **The delete icon in a report cell sits in the cell's corner again**, for content types that mark
+  it with the new `iv-report-cell-action` class and, on the Flexbook report too, for those still
+  drawing the plain trash icon. It is now a link a keyboard can reach: focusing it shows it, and on
+  touch screens it is always shown.
 - **The activity report cleans what each content type draws into it** (version `2026101300`). A
   report cell is built by the interaction's content type from a summary the learner's own browser
   stored, and several content types outside this plugin put that summary into the page as it came.
