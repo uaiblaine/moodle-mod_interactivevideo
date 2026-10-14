@@ -84,50 +84,109 @@ class restore_interactivevideo_activity_structure_step extends restore_activity_
         $data->contextid = $this->task->get_contextid();
         // Let's deal with content bank content. If contentid is not null or not yet added to the mapping, we need to add it.
         if ($data->contentid) {
-            $filecontenthash = $data->cbfilecontenthash;
-            // Check if the file already exist in this context (e.g. restore by content bank restore process when course is copied).
-            $file = $DB->get_record(
-                'files',
-                [
-                    'contenthash' => $filecontenthash,
-                    'contextid' => context_course::instance($this->get_courseid())->id,
-                    'component' => 'contentbank',
-                    'filearea' => 'public',
-                ],
-                'itemid'
-            );
-            if ($file) {
-                $data->contentid = $file->itemid;
-            } else {
-                // Interactions might use the same content bank content, so we don't want to restore it twice.
-                $exist = $this->get_mappingid('cbcontent', $data->contentid);
-                if ($exist) {
-                    $data->contentid = $exist;
-                } else {
-                    if (($oldcourseid != $this->get_courseid() || !$this->task->is_samesite()) && isset($data->cbname)) {
-                        $cbdata = new stdClass();
-                        $cbdata->usercreated = $this->get_mappingid('user', $data->cbusercreated);
-                        $cbdata->usermodified = $this->get_mappingid('user', $data->cbusermodified);
-                        $cbdata->contextid = context_course::instance($this->get_courseid())->id;
-                        $cbdata->instanceid = $data->cbinstanceid;
-                        $cbdata->configdata = $data->cbconfigdata;
-                        $cbdata->contenttype = $data->cbcontenttype ?? 'contenttype_h5p';
-                        $cbdata->timecreated = time();
-                        $cbdata->timemodified = time();
-                        $cbdata->name = $data->cbname;
-                        $newcontentid = $DB->insert_record('contentbank_content', $cbdata);
-                        $this->set_mapping('cbcontent', $data->contentid, $newcontentid, true, $data->cbcontextid);
-                        $data->contentid = $newcontentid;
-
-                        // Note to older self, add_related_files means the process will go through the files.xml
-                        // in the backup file and restore the files that match the params provided.
-                        $this->add_related_files('contentbank', 'public', 'cbcontent', $data->cbcontextid);
-                    }
-                }
-            }
+            $data->contentid = $this->restore_content_bank_item($data, $oldcourseid);
         }
         $newitemid = $DB->insert_record('interactivevideo_items', $data);
         $this->set_mapping('annotationitems', $oldid, $newitemid, true);
+    }
+
+    /**
+     * The content bank item an interaction points at once restored, or null when there is none.
+     *
+     * In order: the same file already in the target course's bank (a course restore, whose own
+     * content bank step ran first), an item an earlier interaction of this restore already created,
+     * a new item built from the backup, and the original item where this site still has it and the
+     * target course may use it. Anything else is cleared rather than kept: an id taken from the
+     * backup names whatever item carries that number here, which on another site is somebody else's.
+     *
+     * Only an item that lived in the source course's context is rebuilt, because the backup carries
+     * the files of that context alone; asking for another context's files throws
+     * unknown_context_mapping and abandons the whole restore.
+     *
+     * @param stdClass $data The interaction row as read from the backup.
+     * @param int $oldcourseid The course the backup was taken from.
+     * @return int|null The content bank item id to store.
+     */
+    protected function restore_content_bank_item(stdClass $data, int $oldcourseid): ?int {
+        global $DB;
+
+        $coursecontextid = context_course::instance($this->get_courseid())->id;
+        // Check if the file already exist in this context (e.g. restore by content bank restore process when course is copied).
+        $file = $DB->get_record(
+            'files',
+            [
+                'contenthash' => $data->cbfilecontenthash,
+                'contextid' => $coursecontextid,
+                'component' => 'contentbank',
+                'filearea' => 'public',
+            ],
+            'itemid',
+            IGNORE_MULTIPLE
+        );
+        if ($file) {
+            return (int) $file->itemid;
+        }
+
+        // Interactions might use the same content bank content, so we don't want to restore it twice.
+        $exist = $this->get_mappingid('cbcontent', $data->contentid);
+        if ($exist) {
+            return (int) $exist;
+        }
+
+        $samecourse = $oldcourseid == $this->get_courseid() && $this->task->is_samesite();
+        $incoursecontext = (int) ($data->cbcontextid ?? 0) === (int) $this->task->get_info()->original_course_contextid;
+        if (!$samecourse && isset($data->cbname) && $incoursecontext) {
+            $cbdata = new stdClass();
+            $cbdata->usercreated = $this->restore_content_author($data->cbusercreated);
+            $cbdata->usermodified = $this->restore_content_author($data->cbusermodified);
+            $cbdata->contextid = $coursecontextid;
+            $cbdata->instanceid = $data->cbinstanceid;
+            $cbdata->configdata = $data->cbconfigdata;
+            $cbdata->contenttype = $data->cbcontenttype ?? 'contenttype_h5p';
+            $cbdata->timecreated = time();
+            $cbdata->timemodified = time();
+            $cbdata->name = $data->cbname;
+            $newcontentid = $DB->insert_record('contentbank_content', $cbdata);
+            $this->set_mapping('cbcontent', $data->contentid, $newcontentid, true, $data->cbcontextid);
+
+            // Note to older self, add_related_files means the process will go through the files.xml
+            // in the backup file and restore the files that match the params provided.
+            $this->add_related_files('contentbank', 'public', 'cbcontent', $data->cbcontextid);
+            return (int) $newcontentid;
+        }
+
+        // Scope alone is not enough: the restoring user must also be allowed to use the item, or a restore
+        // would hand them an item they could not pick in the editor.
+        if (
+            $this->task->is_samesite()
+            && \ivplugin_contentbank\main::can_use_content(
+                (int) $data->contentid,
+                (int) $this->get_courseid(),
+                (int) $this->task->get_userid()
+            )
+        ) {
+            return (int) $data->contentid;
+        }
+        return null;
+    }
+
+    /**
+     * The user to record as the author of a content bank item this restore creates.
+     *
+     * The same rule as core's own content bank restore (restore_contentbankcontent_structure_step):
+     * a backup without user data maps no users, so on this site the original id stands and on
+     * another the restoring user takes it, rather than an id of 0 that matches nobody.
+     *
+     * @param int|string|null $olduserid The author id recorded in the backup.
+     * @return int
+     */
+    protected function restore_content_author($olduserid): int {
+        $olduserid = (int) $olduserid;
+        $userid = $olduserid ? $this->get_mappingid('user', $olduserid) : false;
+        if ($userid) {
+            return (int) $userid;
+        }
+        return $this->task->is_samesite() && $olduserid ? (int) $olduserid : (int) $this->task->get_userid();
     }
 
     /**
@@ -142,30 +201,59 @@ class restore_interactivevideo_activity_structure_step extends restore_activity_
         $oldid = $data->id;
         $data->cmid = $this->get_new_parentid('interactivevideo');
         $data->userid = $this->get_mappingid('user', $data->userid);
-        $oldcompletionitems = json_decode($data->completeditems, true);
-        $oldcompletiondetails = json_decode($data->completiondetails, true);
-        $newcompletionitems = [];
-        $newcompletiondetails = [];
-        foreach ($oldcompletionitems as $olditemid) {
-            $newitemid = $this->get_mappingid('annotationitems', $olditemid);
-            if ($newitemid) {
-                $newcompletionitems[] = strval($newitemid);
-                // Get completion details for this item and assign a new id using array filter.
-                $cdetails = array_filter($oldcompletiondetails, function ($cdetails) use ($olditemid) {
-                    // The cdetails var is a string, so we need to convert it to an object.
-                    $cdetails = json_decode($cdetails);
-                    return $cdetails->id == $olditemid;
-                });
-                $cdetails = reset($cdetails);
-                $cdetails = json_decode($cdetails);
-                $cdetails->id = $newitemid;
-                $newcompletiondetails[] = json_encode($cdetails);
-            }
-        }
-        $data->completeditems = json_encode($newcompletionitems);
-        $data->completiondetails = json_encode($newcompletiondetails);
+        $data->completeditems = json_encode($this->restore_completed_items($data->completeditems));
+        $data->completiondetails = json_encode($this->restore_completion_details($data->completiondetails));
         $newitemid = $DB->insert_record('interactivevideo_completion', $data);
         $this->set_mapping('completiondata', $oldid, $newitemid);
+    }
+
+    /**
+     * The completed item ids of one completion row, mapped to the restored interactions.
+     *
+     * A column that is NULL or not a JSON list restores as an empty list rather than failing.
+     *
+     * @param string|null $json The completeditems column from the backup.
+     * @return array The new item ids, as strings, as save_progress() stores them.
+     */
+    protected function restore_completed_items(?string $json): array {
+        $olditems = json_decode((string) $json, true);
+        $newitems = [];
+        foreach (is_array($olditems) ? $olditems : [] as $olditemid) {
+            $newitemid = is_scalar($olditemid) ? $this->get_mappingid('annotationitems', $olditemid) : false;
+            if ($newitemid) {
+                $newitems[] = strval($newitemid);
+            }
+        }
+        return $newitems;
+    }
+
+    /**
+     * The completion details of one completion row, each re-keyed to its restored interaction.
+     *
+     * A detail that does not decode, has no id, or names an interaction this restore did not bring is
+     * left out. The two columns are not kept in step everywhere — rows written before the completion
+     * lock existed can list an item as completed with no detail for it — so a completed item without
+     * a detail is ordinary, and the player reads it as earning nothing; it must not abort the restore.
+     *
+     * @param string|null $json The completiondetails column from the backup.
+     * @return array The details as JSON strings, the shape save_progress() stores.
+     */
+    protected function restore_completion_details(?string $json): array {
+        $olddetails = json_decode((string) $json, true);
+        $newdetails = [];
+        foreach (is_array($olddetails) ? $olddetails : [] as $encoded) {
+            $detail = is_string($encoded) ? json_decode($encoded) : null;
+            if (!is_object($detail) || !isset($detail->id) || !is_scalar($detail->id)) {
+                continue;
+            }
+            $newitemid = $this->get_mappingid('annotationitems', $detail->id);
+            if (!$newitemid) {
+                continue;
+            }
+            $detail->id = $newitemid;
+            $newdetails[] = json_encode($detail);
+        }
+        return $newdetails;
     }
 
     /**

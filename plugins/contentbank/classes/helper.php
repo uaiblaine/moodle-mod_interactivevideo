@@ -145,15 +145,9 @@ class helper {
                 . ' " data-contentid="' . $content['id']
                 . '"><div class="contentbank-item-details d-flex align-items-center">';
 
-            if ($content['icon']) {
-                $html .= '<div class="contentbank-item-icon iv-ml-3 iv-mr-3" style="background-image: url('
-                    . $content['icon']
-                    . ')"/></div>';
-            } else {
-                $html .= '<div class="contentbank-item-icon iv-ml-3 iv-mr-3"></div>';
-            }
-
-            $html .= '<div class="contentbank-item-name w-100">' . $content['name'] . '</div></div>';
+            $html .= '<div class="contentbank-item-icon iv-ml-3 iv-mr-3"' . self::picker_icon_style($content['icon']) . '></div>';
+            $html .= '<div class="contentbank-item-name w-100">' . self::picker_name($content['name'], $coursecontext)
+                . '</div></div>';
             $html .= '<div class="btn btn-sm iv-ml-auto contentbankview" data' . $bsaffix . '-toggle="tooltip"  data' . $bsaffix
                 . '-trigger="hover" data' . $bsaffix . '-title="'
                 . get_string('preview', 'ivplugin_contentbank')
@@ -180,5 +174,39 @@ class helper {
             . $toolbar . $html . '</div><div id="contentbank-preview" class="mt-3"></div>');
 
         $mform->addElement('static', 'contentvalidation', '');
+    }
+
+    /**
+     * The style attribute that shows a content bank item's icon in the picker, or nothing.
+     *
+     * The icon lands in a CSS url() inside an attribute, where the HTML parser decodes an entity
+     * before CSS reads it, so escaping alone would still let a quote or a bracket end the url() and
+     * start a declaration of its own. PARAM_URL first, then the characters CSS reads as delimiters
+     * percent-encoded, which a URL means the same by.
+     *
+     * @param mixed $icon The icon URL a content type returned, a string or a moodle_url.
+     * @return string The attribute with a leading space, or an empty string.
+     */
+    public static function picker_icon_style($icon): string {
+        $url = clean_param((string) $icon, PARAM_URL);
+        if ($url === '') {
+            return '';
+        }
+        $url = str_replace(['"', "'", '(', ')', ' ', '\\'], ['%22', '%27', '%28', '%29', '%20', '%5C'], $url);
+        return ' style="' . s("background-image: url('{$url}')") . '"';
+    }
+
+    /**
+     * A content bank item's name as picker markup.
+     *
+     * The H5P editor stores the title of the package as the name, raw, and core formats and escapes
+     * it wherever it shows it; so does this.
+     *
+     * @param string $name The item's stored name.
+     * @param \context $context The course context the picker lists.
+     * @return string Escaped markup.
+     */
+    public static function picker_name(string $name, \context $context): string {
+        return s(format_string($name, true, ['context' => $context, 'escape' => false]));
     }
 }

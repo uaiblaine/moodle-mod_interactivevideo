@@ -159,13 +159,15 @@ export const refreshContentBank = async(id, coursecontextid, edit = true, callba
         let html = '<div class="contentbank-item d-flex align-items-center p-1 '
             + (content.id == id ? "selected" : "") + ' " data-contentid="' + content.id
             + '"><div class="contentbank-item-details d-flex align-items-center">';
-        if (content.icon) {
-            html += '<img class="contentbank-item-icon iv-mr-2" src="' + content.icon + '"/>';
+        // Core's content types return the icon as an absolute URL; anything else is not drawn.
+        if (content.icon && /^(https?:)?\/\//i.test(content.icon)) {
+            html += '<img class="contentbank-item-icon iv-mr-2" src="' + escapeHtml(content.icon) + '"/>';
         } else {
             html += '<div class="contentbank-item-icon iv-mr-2"></div>';
         }
 
-        html += '<div class="contentbank-item-name w-100">' + content.name + '</div></div>';
+        // The name can be an H5P title core's editor stores raw; core escapes it wherever it renders it.
+        html += '<div class="contentbank-item-name w-100">' + escapeHtml(content.name) + '</div></div>';
         html += `<div class="btn btn-sm iv-ml-auto contentbankview" data${isBS5 ? '-bs' : ''}-toggle="tooltip"
          data${isBS5 ? '-bs' : ''}-container="#wrapper"
                  data${isBS5 ? '-bs' : ''}-trigger="hover"

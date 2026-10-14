@@ -53,6 +53,8 @@ class provider implements
             "completeditems" => "privacy:metadata:completeditems",
             "completionpercentage" => "privacy:metadata:completionpercentage",
             "completiondetails" => "privacy:metadata:completiondetails",
+            "cmid" => "privacy:metadata:cmid",
+            "lastviewed" => "privacy:metadata:lastviewed",
         ], "privacy:metadata:interactivevideo_completion");
 
         $collection->add_database_table("interactivevideo_log", [
@@ -70,6 +72,14 @@ class provider implements
             "text1" => "privacy:metadata:text1",
             "text2" => "privacy:metadata:text2",
             "text3" => "privacy:metadata:text3",
+            "cmid" => "privacy:metadata:cmid",
+            "annotationid" => "privacy:metadata:annotationid",
+            "intg4" => "privacy:metadata:intg4",
+            "intg5" => "privacy:metadata:intg5",
+            "intg6" => "privacy:metadata:intg6",
+            "char4" => "privacy:metadata:char4",
+            "char5" => "privacy:metadata:char5",
+            "char6" => "privacy:metadata:char6",
         ], "privacy:metadata:interactivevideo_log");
 
         // Outcome ratings computed from interaction scores live in the gradebook.
@@ -156,7 +166,9 @@ class provider implements
      * @param approved_contextlist $contextlist The approved contextlist.
      */
     public static function export_user_data(approved_contextlist $contextlist) {
-        global $DB;
+        global $CFG, $DB;
+        // For the log file areas, named in the one constant every deletion path uses.
+        require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
 
         // Remove contexts different from CONTEXT_MODULE.
         $contexts = array_reduce($contextlist->get_contexts(), function ($carry, $context) {
@@ -223,6 +235,7 @@ class provider implements
                     'completeditems' => $data->completeditems,
                     'completionpercentage' => $data->completionpercentage,
                     'completiondetails' => $data->completiondetails,
+                    'lastviewed' => $data->lastviewed,
                 ],
             ];
         }
@@ -253,6 +266,23 @@ class provider implements
         $alldata = [];
         $logdata = $DB->get_recordset_sql($sql, $params);
         foreach ($logdata as $data) {
+            $writer = writer::with_context(\context::instance_by_id($data->contextid));
+            /* The learner's files are keyed by the log row: an upload, the images of an answer typed in
+               an editor, a recording. Each area goes under its own folder, since two areas can hold the
+               same file name, and the text that addresses them is rewritten to point there. */
+            foreach (\interactivevideo_util::LOG_FILE_AREAS as $area) {
+                $writer->export_area_files(['log', $data->id, $area], 'mod_interactivevideo', $area, $data->id);
+            }
+            $texts = [];
+            foreach (['text1', 'text2', 'text3'] as $area) {
+                $texts[$area] = $data->{$area} === null ? null : $writer->rewrite_pluginfile_urls(
+                    ['log', $data->id, $area],
+                    'mod_interactivevideo',
+                    $area,
+                    $data->id,
+                    $data->{$area}
+                );
+            }
             $alldata[$data->contextid][] = (object)[
                 'contextid' => $data->contextid,
                 'component' => 'mod_interactivevideo',
@@ -262,16 +292,23 @@ class provider implements
                     'timecreated' => transform::datetime($data->timecreated),
                     'timemodified' => transform::datetime($data->timemodified),
                     'completionid' => $data->completionid,
+                    'annotationid' => $data->annotationid,
                     'attachments' => $data->attachments,
                     'intg1' => $data->intg1,
                     'intg2' => $data->intg2,
                     'intg3' => $data->intg3,
+                    'intg4' => $data->intg4,
+                    'intg5' => $data->intg5,
+                    'intg6' => $data->intg6,
                     'char1' => $data->char1,
                     'char2' => $data->char2,
                     'char3' => $data->char3,
-                    'text1' => $data->text1,
-                    'text2' => $data->text2,
-                    'text3' => $data->text3,
+                    'char4' => $data->char4,
+                    'char5' => $data->char5,
+                    'char6' => $data->char6,
+                    'text1' => $texts['text1'],
+                    'text2' => $texts['text2'],
+                    'text3' => $texts['text3'],
                 ],
             ];
         }

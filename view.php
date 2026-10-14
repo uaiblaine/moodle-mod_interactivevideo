@@ -34,7 +34,7 @@ $moment = optional_param('t', 0, PARAM_INT);
 $i = optional_param('i', 0, PARAM_INT);
 $iframe = optional_param('iframe', 0, PARAM_INT);
 $embed = optional_param('embed', 0, PARAM_INT);
-$preview = optional_param('preview', 0, PARAM_INT);
+$previewrequested = (bool) optional_param('preview', 0, PARAM_INT);
 if ($id) {
     $cm = get_coursemodule_from_id('interactivevideo', $id, 0, false, MUST_EXIST);
     $course = $DB->get_record('course', ['id' => $cm->course], '*', MUST_EXIST);
@@ -90,6 +90,9 @@ if (!has_capability('mod/interactivevideo:view', $modulecontext)) {
         \core\output\notification::NOTIFY_ERROR
     );
 }
+
+// Decided once, here, because it skips the view event, the view completion and the progress below.
+$preview = interactivevideo_util::resolve_preview($previewrequested, $modulecontext);
 
 if ($moduleinstance->displayoptions) {
     $moduleinstance->displayoptions = json_decode($moduleinstance->displayoptions, true);
@@ -147,7 +150,7 @@ if ($embed) {
     $moduleinstance->displayoptions['distractionfreemode'] = 1;
 }
 
-if ($preview && has_capability('mod/interactivevideo:edit', $modulecontext)) {
+if ($preview) {
     $PAGE->add_body_class('preview-mode');
 }
 
@@ -601,7 +604,7 @@ $PAGE->requires->js_call_amd('mod_interactivevideo/viewannotation', 'init', [
     null, // Display options array set in mod_form.
     $token ?? '', // Token for mobile app.
     $moduleinstance->extendedcompletion, // Extended completion settings.
-    $preview && has_capability('mod/interactivevideo:edit', $modulecontext) ? true : false, // Preview mode.
+    $preview, // Preview mode.
     $datafortemplate['completed'] ?? false, // Completed status.
     has_capability('mod/interactivevideo:edit', $modulecontext) ? true : false, // Is editor.
 ]);
@@ -621,7 +624,7 @@ $inlineitems = array_values(interactivevideo_util::get_items($cm->instance, $mod
 $inlineprogress = interactivevideo_util::get_progress(
     $cm->instance,
     $preview ? 1 : $USER->id,
-    $preview && has_capability('mod/interactivevideo:edit', $modulecontext)
+    $preview
 );
 echo '<textarea id="ivinititems" style="display: none;">' . json_encode($inlineitems, $inlineflags) . '</textarea>';
 echo '<textarea id="ivinitprogress" style="display: none;">' . json_encode($inlineprogress, $inlineflags) . '</textarea>';

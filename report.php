@@ -31,12 +31,15 @@ $course = $DB->get_record('course', ['id' => $cm->course], '*', MUST_EXIST);
 
 require_login($course, false, $cm);
 
-$group = optional_param('group', 0, PARAM_INT);
 $moduleinstance = $DB->get_record('interactivevideo', ['id' => $cm->instance], '*', MUST_EXIST);
 $context = \context_module::instance($cm->id);
 
 // 1. Access and Page Setup.
 \mod_interactivevideo\report_helper::validate_access('mod_interactivevideo', $context, $course, $cm);
+
+/* The group the menu shows, which core decides from the request, the session and the group mode;
+   ajax.php decides the same again for the data, since that request can be sent without this page. */
+$group = \interactivevideo_util::resolve_report_group($cm, $context, (int) groups_get_activity_group($cm, true));
 
 // Get content types for requirements setup.
 $contenttypes = \interactivevideo_util::get_all_activitytypes();

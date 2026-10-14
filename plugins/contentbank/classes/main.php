@@ -195,6 +195,74 @@ class main extends \ivplugin_richtext\main {
     }
 
     /**
+     * Whether a content bank item lives where an interaction in a course may use it.
+     *
+     * The rule core's content bank follows for what a course can reach: the course's own bank or a
+     * bank above it, the category's or the site's. An item of another course, or of a category the
+     * course is not in, is never one, whatever its id says.
+     *
+     * @param int $contentid The contentbank_content id.
+     * @param int $courseid The course the interaction belongs to.
+     * @return bool False as well when either does not exist.
+     */
+    public static function content_in_course_scope(int $contentid, int $courseid): bool {
+        global $DB;
+        $contextid = $DB->get_field('contentbank_content', 'contextid', ['id' => $contentid]);
+        $coursecontext = \context_course::instance($courseid, IGNORE_MISSING);
+        if (!$contextid || !$coursecontext) {
+            return false;
+        }
+        $reachable = array_map('intval', array_merge([$coursecontext->id], $coursecontext->get_parent_context_ids()));
+        return in_array((int) $contextid, $reachable, true);
+    }
+
+    /**
+     * Whether the current user may point an interaction in a course at a content bank item.
+     *
+     * content_in_course_scope() plus the two checks core's contentbank/view.php makes before it shows
+     * the item to this user: moodle/contentbank:access in the item's own context, and
+     * is_view_allowed(), which hides an unlisted item from everyone but its author.
+     *
+     * @param int $contentid The contentbank_content id.
+     * @param int $courseid The course the interaction belongs to.
+     * @param int|null $userid The user whose capability is checked, the current user when null. Only the
+     *     capability follows it: core's is_view_allowed() reads the current user, which is the restoring
+     *     user in a restore (the async restore task runs as that user).
+     * @return bool
+     */
+    public static function can_use_content(int $contentid, int $courseid, ?int $userid = null): bool {
+        if (!self::content_in_course_scope($contentid, $courseid)) {
+            return false;
+        }
+        [$content, $context] = self::get_item_context($contentid);
+        return has_capability('moodle/contentbank:access', $context, $userid) && $content->is_view_allowed();
+    }
+
+    /**
+     * Whether the current user may add this file to the course's content bank.
+     *
+     * The two things create_content_from_file() leaves to its caller, and that the use check in
+     * create_instance() would otherwise only reach after the item exists: moodle/contentbank:access
+     * in the course context, and the upload capability of the content type that handles the file.
+     *
+     * @param contentbank $cb The content bank.
+     * @param \context $context The course context the item would be created in.
+     * @param \stored_file $file The uploaded file.
+     * @return bool
+     */
+    protected static function may_create_from_file(contentbank $cb, \context $context, \stored_file $file): bool {
+        if (!has_capability('moodle/contentbank:access', $context)) {
+            return false;
+        }
+        $plugin = $cb->get_extension_supporter($cb->get_extension($file->get_filename()), $context);
+        if ($plugin === null) {
+            return false;
+        }
+        $classname = '\\contenttype_' . $plugin . '\\contenttype';
+        return (new $classname($context))->can_upload();
+    }
+
+    /**
      * Get content from content bank item.
      *
      * @param int $id
@@ -350,6 +418,10 @@ class main extends \ivplugin_richtext\main {
 
                 // Import file to content bank.
                 $cb = new contentbank();
+                // Checked before the item exists: the final check below cannot undo a created item.
+                if (!self::may_create_from_file($cb, $coursecontext, $file)) {
+                    throw new \moodle_exception('invalidcontentid', 'ivplugin_contentbank');
+                }
                 $content = $cb->create_content_from_file($coursecontext, $USER->id, $file);
                 if ($content) {
                     $contentid = $content->get_id();
@@ -363,8 +435,8 @@ class main extends \ivplugin_richtext\main {
 
         $this->apply_creation_defaults($data);
 
-        // Final check: if contentid is missing or doesn't correspond to a valid contentbank record, throw an error.
-        if (empty($data->contentid) || !$DB->record_exists('contentbank_content', ['id' => $data->contentid])) {
+        // Final check: the item must exist, belong to a bank this course can reach, and be one this user may use.
+        if (empty($data->contentid) || !self::can_use_content((int) $data->contentid, (int) $data->courseid)) {
             throw new \moodle_exception('invalidcontentid', 'ivplugin_contentbank');
         }
 

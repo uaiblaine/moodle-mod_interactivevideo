@@ -238,7 +238,7 @@ if ($tab === 'settings' && get_config('mod_interactivevideo', 'enablecoursesetti
             }, $activitycount);
             $item['activitycount'] = $activitycount;
 
-            $item['items'] = $items;
+            $item['items'] = interactivevideo_util::manage_list_items($cm, $items);
             $item['xp'] = array_sum(array_column($items, 'xp'));
             $item['count'] = count($items);
             $item['duration'] = $endtime - $starttime;

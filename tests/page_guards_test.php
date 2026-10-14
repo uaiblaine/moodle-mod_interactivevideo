@@ -1,0 +1,165 @@
+<?php
+// This file is part of Moodle - http://moodle.org/
+//
+// Moodle is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Moodle is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
+
+namespace mod_interactivevideo;
+
+defined('MOODLE_INTERNAL') || die();
+
+global $CFG;
+require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
+
+/**
+ * Guards on three page scripts: the player's preview mode, the editor's video file, the course list.
+ *
+ * Each decision lives in a helper that is tested here, and each page is checked to use it, since a
+ * page script cannot be run from a unit test.
+ *
+ * @package    mod_interactivevideo
+ * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
+ * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ * @covers     \interactivevideo_util::resolve_preview
+ * @covers     \interactivevideo_util::manage_list_items
+ */
+final class page_guards_test extends \advanced_testcase {
+    /**
+     * Read a page script of this plugin.
+     *
+     * @param string $name The file name, relative to the plugin root.
+     * @return string
+     */
+    private function source(string $name): string {
+        $source = file_get_contents(__DIR__ . '/../' . $name);
+        $this->assertNotFalse($source, "Could not read {$name}");
+        return $source;
+    }
+
+    /**
+     * Preview is granted to staff who edit, manage or read reports, and to nobody else.
+     *
+     * The learner's refusal is the finding: preview skips the view event, view completion and the
+     * saving of progress, so a learner adding preview=1 to the address opted out of all three. Each
+     * staff capability is held alone by its own role, so one cannot be standing in for another.
+     *
+     * @return void
+     */
+    public function test_preview_needs_the_edit_capability(): void {
+        $this->resetAfterTest();
+        $generator = $this->getDataGenerator();
+        $course = $generator->create_course();
+        $instance = $generator->create_module('interactivevideo', ['course' => $course->id]);
+        $context = \context_module::instance($instance->cmid);
+
+        $this->setUser($generator->create_and_enrol($course, 'editingteacher'));
+        $this->assertTrue(\interactivevideo_util::resolve_preview(true, $context), 'control: an editor previews');
+        $this->assertFalse(\interactivevideo_util::resolve_preview(false, $context), 'an editor not asking does not');
+
+        foreach (['edit', 'manage', 'viewreport'] as $capability) {
+            $shortname = 'only' . $capability;
+            $roleid = $generator->create_role(['shortname' => $shortname]);
+            assign_capability('mod/interactivevideo:' . $capability, CAP_ALLOW, $roleid, \context_system::instance()->id);
+            $user = $generator->create_and_enrol($course, $shortname);
+            $this->setUser($user);
+            $this->assertTrue(
+                \interactivevideo_util::resolve_preview(true, $context),
+                "a holder of only {$capability} previews"
+            );
+            $this->assertFalse(\interactivevideo_util::resolve_preview(false, $context));
+        }
+
+        $this->setUser($generator->create_and_enrol($course, 'student'));
+        $this->assertFalse(\interactivevideo_util::resolve_preview(true, $context));
+    }
+
+    /**
+     * view.php decides preview once, through the helper, after the login and before the view event.
+     *
+     * @return void
+     */
+    public function test_view_decides_preview_before_the_view_event(): void {
+        $view = $this->source('view.php');
+
+        $decided = strpos($view, '$preview = interactivevideo_util::resolve_preview($previewrequested, $modulecontext);');
+        $this->assertNotFalse($decided, 'view.php must take preview from resolve_preview()');
+        $this->assertGreaterThan(strpos($view, 'require_login($course, true, $cm);'), $decided);
+        $this->assertLessThan(strpos($view, 'if (!$preview) {'), $decided, 'the view event is decided before preview is');
+        // Nothing else assigns the variable, so no use of it can reach the raw request.
+        $this->assertSame(1, preg_match_all('/\$preview\s*=[^=]/', $view));
+    }
+
+    /**
+     * The editor page refuses to dereference a video file that is not there.
+     *
+     * Structural: interactions.php is a page script. What it pins is that the empty-area check sits
+     * between reading the area and the first method call on the file.
+     *
+     * @return void
+     */
+    public function test_interactions_checks_the_video_file_before_using_it(): void {
+        $source = $this->source('interactions.php');
+
+        $read = strpos($source, '$file = reset($files);');
+        $guard = strpos($source, 'if (!$file) {');
+        $use = strpos($source, '$file->get_contextid()');
+        $this->assertNotFalse($read);
+        $this->assertNotFalse($guard, 'interactions.php must check the file exists');
+        $this->assertNotFalse($use);
+        $this->assertTrue($read < $guard && $guard < $use, 'the check must come between reading the file and using it');
+        $this->assertStringContainsString("get_string('novideourl', 'mod_interactivevideo')", $source);
+    }
+
+    /**
+     * The course list carries an activity's interactions only for a viewer who may edit it.
+     *
+     * The viewer holds mod/interactivevideo:manage on the course, which is all the list asks for,
+     * and is denied :edit on one of the two activities; the other is the control.
+     *
+     * @return void
+     */
+    public function test_the_course_list_withholds_interactions_the_viewer_cannot_edit(): void {
+        global $DB;
+        $this->resetAfterTest();
+        $generator = $this->getDataGenerator();
+        $plugingenerator = $generator->get_plugin_generator('mod_interactivevideo');
+        $course = $generator->create_course();
+        $editable = $generator->create_module('interactivevideo', ['course' => $course->id]);
+        $locked = $generator->create_module('interactivevideo', ['course' => $course->id]);
+        $plugingenerator->create_item($editable);
+        $plugingenerator->create_item($locked);
+
+        $teacher = $generator->create_and_enrol($course, 'editingteacher');
+        $roleid = (int) $DB->get_field('role', 'id', ['shortname' => 'editingteacher'], MUST_EXIST);
+        assign_capability('mod/interactivevideo:edit', CAP_PROHIBIT, $roleid, \context_module::instance($locked->cmid)->id);
+        $this->setUser($teacher);
+
+        $modinfo = get_fast_modinfo($course);
+        foreach ([$editable, $locked] as $instance) {
+            $cm = $modinfo->get_cm($instance->cmid);
+            $items = array_values(\interactivevideo_util::get_cached_items($cm->instance));
+            $this->assertNotEmpty($items, 'fixture: the activity has interactions');
+            $listed = \interactivevideo_util::manage_list_items($cm, $items);
+            if ($instance === $editable) {
+                $this->assertSame($items, $listed, 'control: the editable activity lists its interactions');
+            } else {
+                $this->assertSame([], $listed);
+            }
+        }
+
+        $this->assertStringContainsString(
+            "\$item['items'] = interactivevideo_util::manage_list_items(\$cm, \$items);",
+            $this->source('manage.php')
+        );
+    }
+}
