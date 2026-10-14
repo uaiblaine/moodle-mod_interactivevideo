@@ -15,7 +15,7 @@
 // along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 
 /**
- * TODO describe file manage
+ * Manage page of a course: tabbed lists of its interactive videos and interaction defaults.
  *
  * @package    mod_interactivevideo
  * @copyright  2025 Sokunthearith Makara <sokunthearithmakara@gmail.com>

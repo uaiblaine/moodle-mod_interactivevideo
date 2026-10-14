@@ -6,7 +6,9 @@ All notable changes to this project will be documented in this file.
 ### Changed
 - **CI runs the fleet's reusable workflow** (`.github/workflows/ci.yml`, one job per supported Moodle
   branch, 4.5 and 5.3) in place of upstream's `gha.yml`, whose `mariadb:11` service no longer started
-  and which ran every push twice. No plugin code changed.
+  and which ran every push twice. Unfilled "TODO describe" docblocks in templates, `manage.php`, the two backup/restore step
+  files and three AMD sources now carry real descriptions (the workflow's leftover gate fails on that
+  word).
 
 ### Added
 - **Server-graded interactions** (version `2026101500`). A content type can now keep fields of its

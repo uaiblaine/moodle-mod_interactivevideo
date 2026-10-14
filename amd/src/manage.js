@@ -14,7 +14,7 @@
 // along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 
 /**
- * TODO describe module manage
+ * Manage page module: the video list table with filters, bulk actions and interaction defaults.
  *
  * @module     mod_interactivevideo/manage
  * @copyright  2025 Sokunthearith Makara <sokunthearithmakara@gmail.com>
