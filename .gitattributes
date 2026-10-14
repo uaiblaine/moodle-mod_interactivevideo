@@ -22,3 +22,5 @@
 /MANUAL-TEST-GATE.md  export-ignore
 /docs                 export-ignore
 .DS_Store            export-ignore
+/.moodle-plugin-ci.yml export-ignore
+/mutations            export-ignore
