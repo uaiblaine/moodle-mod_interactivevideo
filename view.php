@@ -620,7 +620,7 @@ $PAGE->requires->js_call_amd('mod_interactivevideo/viewannotation', 'init', [
    Encoded with the HEX flags so no value can close the textarea it sits in, whatever an author put
    in an interaction's content. */
 $inlineflags = JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT;
-$inlineitems = array_values(interactivevideo_util::get_items($cm->instance, $modulecontext->id));
+$inlineitems = interactivevideo_util::get_items_for_viewer($cm->instance, $modulecontext);
 $inlineprogress = interactivevideo_util::get_progress(
     $cm->instance,
     $preview ? 1 : $USER->id,

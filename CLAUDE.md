@@ -112,6 +112,13 @@ edit form is open. Anything that rebuilds `$arg` server-side has to supply both.
 also gated on `mod/interactivevideo:edit`, so it reflects what the caller may do rather than what they
 asked for.
 
+**Interaction rows reach a learner only through the projection.** A content type's `learner_item()`
+strips what a viewer without `:edit` may not read, and `$servergraded` makes `save_progress` refuse the
+browser for that type, whose grader records through `record_graded_completion()`. The contract, every
+path that projects and what is left to the content types: `docs/server-graded-items.md`. A new path that
+sends interaction rows or builds a `get_content()` `$arg` goes through `get_items_for_viewer()` or
+`project_item_for_viewer()`, and `tests/server_graded_items_test.php` names each existing one.
+
 **Moodle AJAX errors return HTTP 200.** `AJAX_SCRIPT` plus `core_renderer_ajax::fatal_error()` means a
 thrown exception reaches jQuery's `success` handler. Any JS calling `ajax.php` must inspect the body
 for the `error`/`errorcode` shape before treating a response as success. The interaction render is the

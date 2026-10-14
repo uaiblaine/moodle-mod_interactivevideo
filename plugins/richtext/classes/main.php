@@ -25,9 +25,35 @@ namespace ivplugin_richtext;
  */
 class main {
     /**
+     * Whether this type's completions are graded by its own server code rather than by the browser.
+     *
+     * A type that declares true has every client save_progress for its interactions refused, mark-done
+     * and un-mark alike, in mod_interactivevideo and mod_flexbook: it records completions through the
+     * module's record_graded_completion() instead. See mod_interactivevideo docs/server-graded-items.md.
+     *
+     * @var bool
+     */
+    public $servergraded = false;
+
+    /**
      * Constructor.
      */
     public function __construct() {
+    }
+
+    /**
+     * The interaction as it may be sent to a viewer who cannot edit the activity.
+     *
+     * The modules call this on a copy of the row, on every path that sends interaction rows to such a
+     * viewer, including the $arg handed to get_content(); the result is sent and never cached. Keep id
+     * and type, and strip what a learner must not read, such as an answer key.
+     *
+     * @param \stdClass $item A copy of the interaction row.
+     * @param \context $context The module context the interaction belongs to.
+     * @return \stdClass The row to send.
+     */
+    public function learner_item(\stdClass $item, \context $context): \stdClass {
+        return $item;
     }
 
     /**

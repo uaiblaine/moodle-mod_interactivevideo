@@ -187,9 +187,7 @@ switch ($action) {
         [$cm, $modulecontext] = interactivevideo_util::resolve_instance_context($id);
         require_login($cm->course, false, $cm);
         require_capability('mod/interactivevideo:view', $modulecontext);
-        $annotations = interactivevideo_util::get_items($id, $modulecontext->id);
-        $annotations = array_values($annotations);
-        echo json_encode($annotations);
+        echo json_encode(interactivevideo_util::get_items_for_viewer($id, $modulecontext));
         break;
     case 'get_item':
         $id = required_param('id', PARAM_INT);
@@ -340,6 +338,8 @@ switch ($action) {
         require_capability('mod/interactivevideo:view', $modulecontext);
         $userid = required_param('userid', PARAM_INT);
         interactivevideo_util::require_user_access($userid, $modulecontext, 'mod/interactivevideo:editreport');
+        // A server-graded type's report reads this row, so only its grader may write it.
+        interactivevideo_util::require_client_writable_type((string) $item->type);
         $data = required_param('data', PARAM_RAW);
         $replaceexisting = optional_param('replaceexisting', 0, PARAM_INT);
         $log = interactivevideo_util::save_log(
@@ -364,6 +364,8 @@ switch ($action) {
         if (isguestuser()) {
             throw new moodle_exception('guestsarenotallowed', 'error');
         }
+        // The recording is a file of the same log row save_log writes, so the same refusal applies.
+        interactivevideo_util::require_client_writable_type((string) $item->type);
         $logid = interactivevideo_util::get_recording_log_id($item->annotationid, $USER->id, $annotationid);
         $url = \mod_interactivevideo\local\recording_store::save(
             $modulecontext,
@@ -523,19 +525,14 @@ switch ($action) {
             echo json_encode([]);
             break;
         }
-        // Every row must belong to one source activity, and the caller must be allowed to read it.
+        // Every row must belong to one source activity, and the caller must be allowed to edit it.
         // annotationid is the instance id; the fromcm parameter is not usable here because its two
         // callers disagree on whether it holds an instance id or a course module id.
         $sourceinstance = (int) reset($rows)->annotationid;
         $rows = array_filter($rows, function ($row) use ($sourceinstance) {
             return (int) $row->annotationid === $sourceinstance;
         });
-        [$sourcecm, $sourcecontext] = interactivevideo_util::resolve_instance_context($sourceinstance);
-        // Checking the capability alone answers "does this role grant it here" and never looks at
-        // uservisible, so hiding the source activity or gating it behind a restriction did not stop
-        // its interactions, and their files, being copied out.
-        require_login($sourcecm->course, false, $sourcecm);
-        require_capability('mod/interactivevideo:view', $sourcecontext);
+        [$sourcecm, $sourcecontext] = interactivevideo_util::require_import_source_access($sourceinstance);
 
         foreach ($rows as $row) {
             $edit = $edits[(int) $row->id] ?? [];
