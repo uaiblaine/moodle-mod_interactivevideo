@@ -486,6 +486,7 @@ $string['selectcourse'] = 'Select course';
 $string['selectinteraction'] = 'Check your selections.';
 $string['selectoruploadcontent'] = 'Select a content from the list or create one';
 $string['separatesearchtermsbyslash'] = 'Tip: Use "|" to separate multiple search terms.';
+$string['servergradeditem'] = 'This interaction is graded by the server, so its completion cannot be saved from the browser.';
 $string['setasdefault'] = 'Set as defaults for this course';
 $string['settings'] = 'Settings';
 $string['settingssaved'] = 'Settings saved';

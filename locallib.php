@@ -586,7 +586,7 @@ class interactivevideo_util {
      */
     public static function resolve_item_context($itemid) {
         global $DB;
-        $item = $DB->get_record('interactivevideo_items', ['id' => $itemid], 'id, annotationid', MUST_EXIST);
+        $item = $DB->get_record('interactivevideo_items', ['id' => $itemid], 'id, annotationid, type', MUST_EXIST);
         [$cm, $context] = self::resolve_instance_context($item->annotationid);
         return [$item, $cm, $context];
     }
@@ -622,12 +622,22 @@ class interactivevideo_util {
      * The caller is responsible for having authorised the render against $context first. This method
      * only decides what gets rendered, never whether it may be.
      *
+     * For a viewer without the edit capability the row goes through its content type's learner_item()
+     * first, so the arguments are built from the projection; such a viewer gets an empty string for a
+     * row whose type no enabled content type declares.
+     *
      * @param \stdClass $item The interactivevideo_items record, read whole.
      * @param \context $context The module context the interaction belongs to.
      * @param bool $wantseditmode Whether the caller asked for the draft file area.
      * @return string The rendered content, or the arguments as JSON when no content type answers.
      */
     public static function render_interaction($item, $context, $wantseditmode = false) {
+        $type = (string) $item->type;
+        $item = self::project_item_for_viewer($item, $context);
+        if ($item === null) {
+            return '';
+        }
+
         /* Rebuild the arguments from the row rather than trusting the ones posted. The content types
            read id, content, char1, contentid and contextid out of this array, and contentid is the one
            that mattered: taking it from the request let any learner render any content bank item on
@@ -646,13 +656,225 @@ class interactivevideo_util {
            prop blob, which is a client-side decoration rather than a stored column, so a crafted
            payload could name any autoloadable class. */
         $classmap = self::get_contenttype_class_map();
-        $class = $classmap[$item->type] ?? '';
+        $class = $classmap[$type] ?? '';
         if ($class === '' || !class_exists($class)) {
             return json_encode($arg);
         }
 
         $contenttype = new $class($arg);
         return $contenttype->get_content($arg);
+    }
+
+    /**
+     * The capability whose holders receive interaction rows as stored rather than projected.
+     *
+     * mod_flexbook overrides it, so the projection helpers below serve both modules.
+     *
+     * @return string The capability name.
+     */
+    protected static function item_edit_capability(): string {
+        return 'mod/interactivevideo:edit';
+    }
+
+    /**
+     * The main class instance of the content type an interaction row names, resolved once per request.
+     *
+     * Built from the list with activation not enforced: a paid type whose licence lapsed still has its
+     * rows projected and still has its client saves refused. The instance is shared by every caller in
+     * the request, so it is asked questions and never handed per-row state. Keyed on the class and the
+     * enabled list, for the reason get_component_for_type() gives.
+     *
+     * @param string $type The interaction type name, from the row's own type column.
+     * @return object|null The instance, or null when no enabled content type declares that name.
+     */
+    public static function get_contenttype_handler(string $type): ?object {
+        static $classes = [];
+        static $handlers = [];
+
+        $key = static::class . '|' . static::enabled_types_config();
+        if (!array_key_exists($key, $classes)) {
+            $classes[$key] = [];
+            foreach (static::get_all_activitytypes_unfiltered(true) as $properties) {
+                $class = (string) ($properties['class'] ?? '');
+                if (!empty($properties['name']) && $class !== '' && class_exists($class)) {
+                    $classes[$key][(string) $properties['name']] = $class;
+                }
+            }
+        }
+        if (!isset($classes[$key][$type])) {
+            return null;
+        }
+        if (!isset($handlers[$key][$type])) {
+            $class = $classes[$key][$type];
+            $handlers[$key][$type] = new $class();
+        }
+        return $handlers[$key][$type];
+    }
+
+    /**
+     * Whether an interaction type is graded by its content type's server code.
+     *
+     * Declared by the content type as public $servergraded = true. See docs/server-graded-items.md.
+     *
+     * @param string $type The interaction type name, from the row's own type column.
+     * @return bool
+     */
+    public static function is_server_graded_type(string $type): bool {
+        $handler = static::get_contenttype_handler($type);
+        // Read through empty(): a content type that does not extend the base class has no such property.
+        return $handler !== null && !empty($handler->servergraded);
+    }
+
+    /**
+     * The component whose strings this module's refusals are worded in.
+     *
+     * mod_flexbook overrides it, so the inherited refusals below speak its language file.
+     *
+     * @return string
+     */
+    protected static function lang_component(): string {
+        return 'mod_interactivevideo';
+    }
+
+    /**
+     * Assert that the browser may write completion or log data for interactions of this type.
+     *
+     * Two refusals. A server-graded type's completions and log rows are written by its own grader,
+     * through record_graded_completion(). And a type no enabled content type declares is refused too,
+     * since nothing can say whether it is server-graded: a disabled or uninstalled grading type must not
+     * become writable from the browser by being switched off.
+     *
+     * @param string $type The interaction type name, from the stored row.
+     * @return void
+     * @throws \moodle_exception contenttypeunknown or servergradeditem.
+     */
+    public static function require_client_writable_type(string $type): void {
+        if (static::get_contenttype_handler($type) === null) {
+            throw new \moodle_exception('contenttypeunknown', 'mod_interactivevideo');
+        }
+        if (static::is_server_graded_type($type)) {
+            throw new \moodle_exception('servergradeditem', static::lang_component());
+        }
+    }
+
+    /**
+     * Resolve the source activity of an import and require that the caller may edit it.
+     *
+     * Import copies whole rows, answer keys included, so reading the source is an editor's right, not a
+     * viewer's: an author of one activity who is only a learner in another must not copy its keys out.
+     *
+     * @param int $sourceinstance The source interactive video instance id.
+     * @return array [stdClass $cm, \context_module $context] of the source.
+     * @throws \require_login_exception When the caller cannot enter the source course.
+     * @throws \moodle_exception activityiscurrentlyhidden when the source is hidden or restricted for the caller.
+     * @throws \required_capability_exception When the caller may not edit the source activity.
+     */
+    public static function require_import_source_access($sourceinstance): array {
+        [$sourcecm, $sourcecontext] = self::resolve_instance_context($sourceinstance);
+        // Checking the capability alone answers "does this role grant it here" and never looks at
+        // uservisible, so hiding the source activity or gating it behind a restriction did not stop
+        // its interactions, and their files, being copied out. require_login() would answer it, but it
+        // calls $PAGE->set_course()/set_cm() a second time in a request that already ran it for the
+        // target, which throws once the theme is set up; the same two checks are made without $PAGE.
+        global $USER;
+        $sourcecourse = get_course($sourcecm->course);
+        if (!can_access_course($sourcecourse, null, '', true)) {
+            throw new \require_login_exception('Course is not available to this user');
+        }
+        $cminfo = get_fast_modinfo($sourcecourse, (int) $USER->id)->get_cm($sourcecm->id);
+        if (!$cminfo->uservisible) {
+            throw new \moodle_exception('activityiscurrentlyhidden');
+        }
+        require_capability('mod/interactivevideo:edit', $sourcecontext);
+        return [$sourcecm, $sourcecontext];
+    }
+
+    /**
+     * Interaction rows as the current user may receive them.
+     *
+     * Someone holding the module's edit capability gets the rows untouched. Anyone else gets each row
+     * through its content type's learner_item(), on a copy, so the shared item cache is never written
+     * through; a row whose type no enabled content type declares is left out, since its handler is the
+     * only thing that knows what in it is safe to send and the player discards it anyway.
+     *
+     * @param array $items Rows as stdClass objects or arrays, keyed however the caller keys them.
+     * @param \context $context The module context the rows belong to.
+     * @return array The rows to send, in the same shape and with the same keys.
+     * @throws \coding_exception When a server-graded content type declares no learner_item().
+     */
+    public static function project_items_for_viewer(array $items, \context $context): array {
+        if (has_capability(static::item_edit_capability(), $context)) {
+            return $items;
+        }
+        $projected = [];
+        foreach ($items as $key => $item) {
+            $row = self::learner_projection($item, $context);
+            if ($row !== null) {
+                $projected[$key] = $row;
+            }
+        }
+        return $projected;
+    }
+
+    /**
+     * One interaction row as the current user may receive it.
+     *
+     * @param \stdClass|array $item The row.
+     * @param \context $context The module context the row belongs to.
+     * @return \stdClass|array|null The row to send, in the shape it came in, or null when it may not be sent.
+     * @throws \coding_exception When a server-graded content type declares no learner_item().
+     */
+    public static function project_item_for_viewer($item, \context $context) {
+        if (has_capability(static::item_edit_capability(), $context)) {
+            return $item;
+        }
+        return self::learner_projection($item, $context);
+    }
+
+    /**
+     * The interactions of an activity as the current user may receive them, as a list.
+     *
+     * What the player payloads send: view.php's inline block and ajax.php's get_items here,
+     * view.php's annotations block in mod_flexbook.
+     *
+     * @param int $activityid What get_items() takes: the instance id here, the course module id in mod_flexbook.
+     * @param \context $context The module context.
+     * @return array The rows to send.
+     */
+    public static function get_items_for_viewer($activityid, \context $context): array {
+        return array_values(static::project_items_for_viewer(static::get_items($activityid, $context->id), $context));
+    }
+
+    /**
+     * Run one row through its content type's learner_item().
+     *
+     * @param \stdClass|array $item The row.
+     * @param \context $context The module context the row belongs to.
+     * @return \stdClass|array|null The projected copy in the shape it came in, or null when no handler resolves.
+     * @throws \coding_exception When a server-graded content type declares no learner_item().
+     */
+    private static function learner_projection($item, \context $context) {
+        $isarray = is_array($item);
+        $stored = (object) $item;
+        // A copy: cached rows can come back as the very objects the cache holds.
+        $row = $isarray ? (object) $item : clone $item;
+        $type = (string) ($row->type ?? '');
+        $handler = static::get_contenttype_handler($type);
+        if ($handler === null) {
+            return null;
+        }
+        if (method_exists($handler, 'learner_item')) {
+            $row = $handler->learner_item($row, $context);
+        } else if (static::is_server_graded_type($type)) {
+            throw new \coding_exception("Server-graded content type {$type} declares no learner_item()");
+        }
+        // What routes the row is the module's to say, not the projection's.
+        foreach (['id', 'type', 'annotationid', 'cmid', 'contextid'] as $field) {
+            if (property_exists($stored, $field)) {
+                $row->$field = $stored->$field;
+            }
+        }
+        return $isarray ? (array) $row : $row;
     }
 
     /**
@@ -1653,14 +1875,23 @@ class interactivevideo_util {
      */
     private static function constrain_completion_detail($detail, array $itemmax, array $itemtracking) {
         $itemid = (string) $detail->id;
-        $max = $itemmax[$itemid];
+        $max = (float) $itemmax[$itemid];
+        $forced = in_array($itemtracking[$itemid], ['manual', 'view'], true) ? $max : null;
+        return self::clamp_completion_detail($detail, $max, $forced);
+    }
+
+    /**
+     * Bound a completion detail's XP to the interaction's maximum, and keep its percent and report view in step.
+     *
+     * @param stdClass $detail The completion detail.
+     * @param float $max The XP the interaction is configured to be worth.
+     * @param float|null $forced The XP to award whatever the detail says, or null to clamp the detail's own.
+     * @return stdClass The constrained detail.
+     */
+    private static function clamp_completion_detail($detail, float $max, ?float $forced = null) {
         $originalxp = isset($detail->xp) ? (float) $detail->xp : 0.0;
 
-        if (in_array($itemtracking[$itemid], ['manual', 'view'], true)) {
-            $detail->xp = $max;
-        } else {
-            $detail->xp = min(max($originalxp, 0.0), $max);
-        }
+        $detail->xp = $forced ?? min(max($originalxp, 0.0), $max);
         $detail->percent = $max > 0 ? ($detail->xp / $max) : 0;
 
         // The report view embeds the XP as display text, so keep it in step.
@@ -1700,6 +1931,8 @@ class interactivevideo_util {
      * @param bool $updatestate Whether to update the completion state (optional, default is true).
      * @param int $courseid Ignored; resolved from the course module.
      * @return stdClass The updated progress record.
+     * @throws \invalid_parameter_exception When the details name no reachable gradable interaction of the activity.
+     * @throws \moodle_exception When the interaction's content type is server-graded, or the lock cannot be had.
      */
     public static function save_progress(
         $interactivevideo,
@@ -1717,7 +1950,7 @@ class interactivevideo_util {
         $updatestate = true,
         $courseid = 0
     ) {
-        global $DB, $CFG, $SESSION;
+        global $SESSION;
         // If guess user, save progress in the session; otherwise in the database.
         if ($userid == 1 || isguestuser()) {
             // First get the progress from the session.
@@ -1752,8 +1985,6 @@ class interactivevideo_util {
            the server's view of it rather than from the request: the caller passes the client's
            courseid straight through, and it must never reach grade_update() or completion_info. */
         $cm = get_coursemodule_from_instance('interactivevideo', $interactivevideo, 0, false, MUST_EXIST);
-        $courseid = $cm->course;
-        $modulecontext = \context_module::instance($cm->id);
 
         // The payload's shape is checked before anything can create a row for it.
         $completion = json_decode($completiondetails);
@@ -1762,24 +1993,17 @@ class interactivevideo_util {
         }
         $completion->hasDetails = !empty($completion->hasDetails);
 
-        // The toggled interaction must be a real, gradable interaction of THIS activity. Without this
-        // check the client can invent ids, inflating completeditems, the percentage and the XP.
-        $completioninputs = self::get_completion_inputs($interactivevideo);
-        $completionitems = $completioninputs['items'];
         $toggledid = (string) (int) $completion->id;
-        if (!isset($completionitems[$toggledid])) {
-            /* Before refusing, ask the database. This list is now served from a cache that content
-               types in other plugins can leave behind — several create interactions from their own
-               forms and web services without invalidating — and refusing on a stale copy would tell
-               a learner their answer to a newly added interaction is not a real one. The cost falls
-               on the rejection, which is the rare case, not on the save. */
-            self::invalidate_items_cache($interactivevideo);
-            $completioninputs = self::get_completion_inputs($interactivevideo);
-            $completionitems = $completioninputs['items'];
-            if (!isset($completionitems[$toggledid])) {
-                throw new \invalid_parameter_exception('unknown or non-gradable interaction id');
-            }
-        }
+        $completioninputs = self::require_gradable_item($interactivevideo, $toggledid);
+        $completionitems = $completioninputs['items'];
+
+        /* A server-graded type's grader records its completions through record_graded_completion().
+           From the browser, a mark-done would award XP the server never judged and an un-mark would
+           discard a grade it did, so neither is accepted. The reachability rule already drops a type
+           with no handler; refusing one here as well keeps that from being the only guard. The type
+           comes from the stored row; the posted annotationtype only labels the log row. */
+        self::require_client_writable_type((string) $completioninputs['rows'][$toggledid]->type);
+
         /* Never trust what the client attached to the interaction. An interaction tracked as manual
            or view is not scored, so completing it is worth exactly its configured XP whatever the
            request said; a scored one is clamped to that maximum, its percentage recomputed and the
@@ -1790,6 +2014,86 @@ class interactivevideo_util {
             [(string) $completion->id => $completionitems[$toggledid]],
             [(string) $completion->id => $completioninputs['tracking'][$toggledid]]
         );
+
+        return self::commit_item_completion(
+            $interactivevideo,
+            $userid,
+            $completion,
+            (bool) $markdone,
+            (string) $type,
+            (string) $details,
+            (bool) $updatestate,
+            $completioninputs,
+            $cm
+        );
+    }
+
+    /**
+     * The completion inputs of an activity, once an interaction is known to be one of its gradable ones.
+     *
+     * Without this check the client can invent ids, inflating completeditems, the percentage and the XP;
+     * record_graded_completion() relies on it to refuse an interaction of another activity.
+     *
+     * @param int $interactivevideo The interactive video instance id.
+     * @param string $itemid The interaction id, as a string of its integer value.
+     * @return array What get_completion_inputs() returns, with the interaction among its items and rows.
+     * @throws \invalid_parameter_exception When the interaction is not a reachable gradable one of this activity.
+     */
+    private static function require_gradable_item($interactivevideo, string $itemid): array {
+        $completioninputs = self::get_completion_inputs($interactivevideo);
+        if (!isset($completioninputs['items'][$itemid])) {
+            /* Before refusing, ask the database. This list is now served from a cache that content
+               types in other plugins can leave behind — several create interactions from their own
+               forms and web services without invalidating — and refusing on a stale copy would tell
+               a learner their answer to a newly added interaction is not a real one. The cost falls
+               on the rejection, which is the rare case, not on the save. */
+            self::invalidate_items_cache($interactivevideo);
+            $completioninputs = self::get_completion_inputs($interactivevideo);
+            if (!isset($completioninputs['items'][$itemid])) {
+                throw new \invalid_parameter_exception('unknown or non-gradable interaction id');
+            }
+        }
+        return $completioninputs;
+    }
+
+    /**
+     * Write one interaction's completion for a user: the part save_progress() and record_graded_completion() share.
+     *
+     * Everything from the completion lock on: the merge into the learner's row, the log row, the cache,
+     * then the grade, the outcomes and the activity completion state. The detail has already been
+     * constrained by the caller; nothing here reads the request.
+     *
+     * @param int $interactivevideo The interactive video instance id.
+     * @param int $userid The user whose completion is written.
+     * @param \stdClass $completion The constrained completion detail; its id names the interaction.
+     * @param bool $markdone True to mark the interaction done, false to un-mark it.
+     * @param string $type What the log row's char1 records.
+     * @param string $details What the log row's text1 holds.
+     * @param bool $updatestate Whether to update core's activity completion state.
+     * @param array $completioninputs What require_gradable_item() returned for the interaction.
+     * @param \stdClass $cm The activity's course module.
+     * @param bool $replace Whether the new detail may lower the stored XP total by what the old one carried.
+     * @return \stdClass The updated progress record.
+     * @throws \moodle_exception When the completion lock cannot be acquired.
+     */
+    private static function commit_item_completion(
+        $interactivevideo,
+        $userid,
+        \stdClass $completion,
+        bool $markdone,
+        string $type,
+        string $details,
+        bool $updatestate,
+        array $completioninputs,
+        \stdClass $cm,
+        bool $replace = false
+    ): \stdClass {
+        global $DB, $CFG;
+
+        $courseid = $cm->course;
+        $modulecontext = \context_module::instance($cm->id);
+        $completionitems = $completioninputs['items'];
+        $toggledid = (string) (int) $completion->id;
         $completiondetails = json_encode($completion);
 
         $lock = self::get_completion_lock($interactivevideo, $userid, self::SAVE_LOCK_TIMEOUT);
@@ -1827,6 +2131,14 @@ class interactivevideo_util {
             if (!is_array($cdetails)) {
                 $cdetails = [];
             }
+            // The XP the interaction's previous detail carried, which a replacing write takes out of the floor below.
+            $previousxp = 0.0;
+            foreach ($cdetails as $entry) {
+                $entry = json_decode($entry);
+                if (is_object($entry) && isset($entry->id, $entry->xp) && $entry->id == $completion->id) {
+                    $previousxp = (float) $entry->xp;
+                }
+            }
             // Remove the detail item with the same id. A stored entry that no longer decodes is dropped
             // rather than allowed to abort the save.
             $cdetails = array_filter($cdetails, function ($item) use ($completion) {
@@ -1850,6 +2162,10 @@ class interactivevideo_util {
             // recomputed value that does not lose ground against what is already stored, unless the user
             // is genuinely giving an interaction up.
             $storedxp = (float) ($record->xp ?? 0);
+            if ($replace) {
+                // A grader's retake replaces this interaction's XP, so only the rest of the total is protected.
+                $storedxp = max(0.0, $storedxp - $previousxp);
+            }
             if ($markdone && $earnedxp < $storedxp) {
                 $earnedxp = $storedxp;
             }
@@ -2044,6 +2360,78 @@ class interactivevideo_util {
         }
 
         return $record;
+    }
+
+    /**
+     * Record a completion a server-graded content type has judged: the trusted twin of save_progress().
+     *
+     * PHP only, never a web service: the caller is the content type's own grader, which has checked the
+     * learner may answer and has scored the answer itself, so the detail is taken as given apart from
+     * its id and its XP. What is still checked here is what the caller cannot be trusted to have got
+     * right: the interaction must be a reachable gradable one of this activity and of a server-graded
+     * type, and its XP is clamped to what the interaction is worth, the percent recomputed from it and
+     * the report view patched to match. From there it is save_progress()'s own write, through the same
+     * function: the completion lock, the merge, the log row, the cache, the grade, the outcomes, the
+     * activity completion state and its events. See docs/server-graded-items.md.
+     *
+     * @param int $instanceid The interactive video instance id.
+     * @param int $userid The learner whose completion this is; never a guest.
+     * @param int $itemid The interaction id.
+     * @param array $detail The completion detail: xp, and any of reportView, duration, timecompleted
+     *      and the type's own keys. id and hasDetails are set here; a missing xp counts as 0.
+     * @param string $logdetails What the learner's log row for the interaction holds (its text1).
+     * @param bool $markdone True to record the completion, false to withdraw it with its log row.
+     * @param bool $replace True when this result replaces the interaction's previous one even with less XP
+     *      (a retake where the last attempt counts); otherwise a mark-done never lowers the stored XP total.
+     * @return \stdClass The updated progress record, as save_progress() returns it.
+     * @throws \coding_exception When called through a subclass that does not override it, for a guest,
+     *      or for an interaction whose content type is not server-graded.
+     * @throws \invalid_parameter_exception When the interaction is not a reachable gradable one of this activity.
+     * @throws \moodle_exception When the completion lock cannot be acquired.
+     */
+    public static function record_graded_completion(
+        int $instanceid,
+        int $userid,
+        int $itemid,
+        array $detail,
+        string $logdetails,
+        bool $markdone = true,
+        bool $replace = false
+    ): \stdClass {
+        // Everything below writes this module's tables; a module that inherits this class keeps its own.
+        if (static::class !== self::class) {
+            throw new \coding_exception(static::class . ' must override record_graded_completion()');
+        }
+        if ($userid <= 1 || isguestuser($userid)) {
+            throw new \coding_exception('record_graded_completion() records a real user\'s completion');
+        }
+
+        $cm = get_coursemodule_from_instance('interactivevideo', $instanceid, 0, false, MUST_EXIST);
+        $toggledid = (string) $itemid;
+        $completioninputs = self::require_gradable_item($instanceid, $toggledid);
+        $type = (string) $completioninputs['rows'][$toggledid]->type;
+        if (!self::is_server_graded_type($type)) {
+            throw new \coding_exception("Interaction {$itemid} is not of a server-graded content type");
+        }
+
+        $completion = (object) $detail;
+        $completion->id = $itemid;
+        // Always true, so that withdrawing a completion removes the log row recording it.
+        $completion->hasDetails = true;
+        $completion = self::clamp_completion_detail($completion, (float) $completioninputs['items'][$toggledid]);
+
+        return self::commit_item_completion(
+            $instanceid,
+            $userid,
+            $completion,
+            $markdone,
+            $type,
+            $logdetails,
+            true,
+            $completioninputs,
+            $cm,
+            $replace
+        );
     }
 
     /**

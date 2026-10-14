@@ -22,6 +22,7 @@ global $CFG;
 require_once($CFG->dirroot . '/mod/interactivevideo/lib.php');
 require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
 require_once($CFG->dirroot . '/course/lib.php');
+require_once($CFG->dirroot . '/mod/interactivevideo/tests/fixtures/servergraded_contenttype.php');
 
 /**
  * Tests for the getcontent fragment callback.
@@ -196,17 +197,17 @@ final class fragment_getcontent_test extends \advanced_testcase {
      *
      * contentid is the one that mattered: contentbank's handler fetches whatever id it is handed,
      * with no regard for which course owns it, so a learner could read any item on the site by
-     * naming it next to an interaction they could legitimately see. An unmapped type is used so the
-     * callback falls through to echoing the arguments, which is what makes them assertable.
+     * naming it next to an interaction they could legitimately see. The fixture type echoes the
+     * arguments, which is what makes them assertable; a learner gets nothing for an unmapped type.
      *
      * @return void
      */
     public function test_posted_arguments_are_replaced_by_the_row(): void {
         $this->resetAfterTest();
-        set_config('enablecontenttypes', 'ivplugin_richtext', 'mod_interactivevideo');
+        set_config('enablecontenttypes', 'ivplugin_richtext,ivtestfixture_graded', 'mod_interactivevideo');
 
         $video = $this->create_video();
-        $itemid = $this->create_item($video, 'nosuchtype', ['contentid' => 11]);
+        $itemid = $this->create_item($video, 'testgraded', ['contentid' => 11]);
         $this->login_as_student($video);
         $modulecontextid = (int) \context_module::instance($video->cmid)->id;
 
