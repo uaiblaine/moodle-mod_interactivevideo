@@ -20,6 +20,7 @@ defined('MOODLE_INTERNAL') || die();
 
 global $CFG;
 require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
+require_once(__DIR__ . '/fixtures/servergraded_contenttype.php');
 
 /**
  * Tests that progress deletion is scoped to the owner and the activity.
@@ -32,6 +33,7 @@ require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
  * @covers     \interactivevideo_util::delete_progress_by_ids
  * @covers     \interactivevideo_util::delete_completion_data
  * @covers     \interactivevideo_util::get_owned_completion_record
+ * @covers     \interactivevideo_util::require_own_clearable_item
  */
 final class delete_progress_test extends \advanced_testcase {
     /**
@@ -127,7 +129,8 @@ final class delete_progress_test extends \advanced_testcase {
     private function delete_own_completion_data(int $recordid, int $itemid, \context $context): string {
         global $USER;
 
-        \interactivevideo_util::get_owned_completion_record($recordid, $context, $USER->id);
+        [$record] = \interactivevideo_util::get_owned_completion_record($recordid, $context, $USER->id);
+        \interactivevideo_util::require_own_clearable_item($itemid, (int) $record->cmid);
 
         return \interactivevideo_util::delete_completion_data($recordid, $itemid, $USER->id, $context->id);
     }
@@ -389,5 +392,80 @@ final class delete_progress_test extends \advanced_testcase {
         $after = $DB->get_record('interactivevideo_completion', ['id' => $completionid]);
         $this->assertNotContains((string) $item->id, json_decode($after->completeditems));
         $this->assertFalse($DB->record_exists('interactivevideo_log', ['id' => $logid]));
+    }
+
+    /**
+     * Enable the fixture type that is server-graded, beside the bundled ones.
+     */
+    private function enable_graded_fixture(): void {
+        $generator = $this->getDataGenerator()->get_plugin_generator('mod_interactivevideo');
+        $generator->enable_bundled_contenttypes();
+        $enabled = array_filter(explode(',', (string) get_config('mod_interactivevideo', 'enablecontenttypes')));
+        $enabled[] = 'ivtestfixture_graded';
+        set_config('enablecontenttypes', implode(',', array_unique($enabled)), 'mod_interactivevideo');
+    }
+
+    /**
+     * A learner cannot withdraw a server-graded result; the same call for a plain item still works.
+     */
+    public function test_own_completion_data_of_a_server_graded_item_is_refused(): void {
+        global $DB;
+        $this->resetAfterTest();
+        $this->enable_graded_fixture();
+        [$course, $instance, , $context, $plain] = $this->setup_activity();
+        $generator = $this->getDataGenerator()->get_plugin_generator('mod_interactivevideo');
+        $graded = $generator->create_item($instance, ['type' => 'testgraded', 'xp' => 10, 'timestamp' => 5]);
+        $student = $this->getDataGenerator()->create_and_enrol($course, 'student');
+        [$completionid, $logid] = $this->seed_progress($instance, $context, $graded, $student->id);
+        $before = $DB->get_record('interactivevideo_completion', ['id' => $completionid]);
+        $this->setUser($student);
+
+        try {
+            $this->delete_own_completion_data($completionid, (int) $graded->id, $context);
+            $this->fail('A learner withdrew a server-graded result');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('servergradeditem', $e->errorcode);
+        }
+        $after = $DB->get_record('interactivevideo_completion', ['id' => $completionid]);
+        $this->assertSame($before->completeditems, $after->completeditems);
+        $this->assertSame($before->completiondetails, $after->completiondetails);
+        $this->assertSame((int) $before->xp, (int) $after->xp);
+        $this->assertTrue($DB->record_exists('interactivevideo_log', ['id' => $logid]), 'the log row was removed');
+
+        // Control: the same learner clears a plain item of the same activity.
+        $DB->set_field(
+            'interactivevideo_completion',
+            'completeditems',
+            json_encode([(string) $plain->id]),
+            ['id' => $completionid]
+        );
+        $this->delete_own_completion_data($completionid, (int) $plain->id, $context);
+        $this->assertNotContains(
+            (string) $plain->id,
+            json_decode($DB->get_field('interactivevideo_completion', 'completeditems', ['id' => $completionid]))
+        );
+    }
+
+    /**
+     * An interaction of another activity cannot be named through this activity's completion row.
+     */
+    public function test_own_completion_data_refuses_an_item_of_another_activity(): void {
+        global $DB;
+        $this->resetAfterTest();
+        [$course, $instance, , $context, $item] = $this->setup_activity();
+        [, , , , $foreignitem] = $this->setup_activity();
+        $student = $this->getDataGenerator()->create_and_enrol($course, 'student');
+        [$completionid] = $this->seed_progress($instance, $context, $item, $student->id);
+        $before = $DB->get_record('interactivevideo_completion', ['id' => $completionid]);
+        $this->setUser($student);
+
+        try {
+            $this->delete_own_completion_data($completionid, (int) $foreignitem->id, $context);
+            $this->fail('An item of another activity was accepted');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('nopermission', $e->errorcode);
+        }
+        $after = $DB->get_record('interactivevideo_completion', ['id' => $completionid]);
+        $this->assertSame($before->completiondetails, $after->completiondetails);
     }
 }
