@@ -1735,8 +1735,10 @@ class Base {
                  <i class="fa fa-check text-success"></i><br><span>${escapeHtml(rdata[2]?.trim())}</span></span></span>`;
         }
         if (data.access.canedit == 1) {
-            res += `<i class="bi bi-trash3 fs-unset text-danger cursor-pointer position-absolute delete-cell" `
-                + `title="${M.util.get_string('delete', 'mod_interactivevideo')}"></i>`;
+            // A link, so keyboard users can reach and activate it; the report's click handler prevents the jump.
+            const label = M.util.get_string('delete', 'mod_interactivevideo');
+            res += `<a href="#" role="button" class="bi bi-trash3 fs-unset text-danger iv-report-cell-action delete-cell" `
+                + `aria-label="${label}" title="${label}"></a>`;
         }
         return res;
     }

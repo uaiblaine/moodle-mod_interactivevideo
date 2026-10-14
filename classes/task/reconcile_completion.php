@@ -38,6 +38,9 @@ use mod_interactivevideo\completion_reconciler;
  * no. Backdating completion timestamps is likewise left to an operator who has decided the history
  * should move.
  *
+ * Each run looks only at what changed since the last one, stops at a time limit and resumes where it
+ * stopped, with a full sweep weekly: {@see completion_reconciler::run_scheduled()}.
+ *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
@@ -58,28 +61,33 @@ class reconcile_completion extends \core\task\scheduled_task {
      * @return void
      */
     public function execute() {
-        $summary = completion_reconciler::run(
-            0,
-            false,
-            function ($message) {
-                mtrace($message);
-            },
-            // Refresh core activity completion for the records that actually changed. Without it the
-            // row is repaired but the mark the learner sees is not, until their next interaction.
-            true,
-            false,
-            false
-        );
+        // Refreshes core activity completion for the records that change: without it the row is
+        // repaired but the mark the learner sees is not, until their next interaction.
+        $summary = completion_reconciler::run_scheduled(function ($message) {
+            mtrace($message);
+        });
 
         mtrace(sprintf(
-            'mod_interactivevideo: scanned %d, changed %d, deduped %d, re-added %d items, '
-                . 'created %d, refreshed %d completion states.',
+            'mod_interactivevideo: %s run since %d; scanned %d, changed %d, deduped %d, re-added %d items, '
+                . 'created %d, refreshed %d completion states, skipped %d, failed %d.',
+            $summary['full'] ? 'full' : 'incremental',
+            $summary['since'],
             $summary['scanned'],
             $summary['changed'],
             $summary['deduped'],
             $summary['addeditems'],
             $summary['created'],
-            $summary['stateupdated']
+            $summary['stateupdated'],
+            $summary['skipped'],
+            $summary['failed']
         ));
+        if ($summary['stopped']) {
+            mtrace(sprintf(
+                'mod_interactivevideo: stopped after %d windows; the next run resumes the %s pass after row id %d.',
+                $summary['windows'],
+                $summary['cursor']['pass'],
+                $summary['cursor']['id']
+            ));
+        }
     }
 }
