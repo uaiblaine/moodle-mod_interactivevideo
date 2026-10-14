@@ -2180,13 +2180,13 @@ final class save_progress_test extends \advanced_testcase {
             'a deciding read in the privacy provider is no longer routed to the primary, or a new one was added'
         );
 
-        // The reconciler's four: the dupe-merge source rows, the per-pair log rows, the
-        // create-or-update completion read, and the backdate gate. What lets it run on replica
-        // sites on every branch instead of refusing pre-5.2.
+        // The reconciler's five: the dupe-merge source rows, the per-pair log rows, the
+        // create-or-update completion read, the committed row the post-commit work reads, and the
+        // backdate gate. What lets it run on replica sites on every branch instead of refusing pre-5.2.
         $reconciler = file_get_contents(__DIR__ . '/../classes/completion_reconciler.php');
         $this->assertNotEmpty($reconciler);
         $this->assertSame(
-            4,
+            5,
             substr_count($reconciler, '\interactivevideo_util::read_from_primary('),
             'a deciding read in the reconciler is no longer routed to the primary, or a new one was added'
         );

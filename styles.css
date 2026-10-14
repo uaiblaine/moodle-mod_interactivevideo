@@ -4254,6 +4254,45 @@ body:has(.interactivevideo-card) #format_tiles_overlay {
     display: block;
 }
 
+/* The report sanitiser drops position-* classes from cell content, so a content type's cell action
+   is placed by this class instead, and the cell is its containing block: it cannot leave the cell.
+   The Flexbook report renders through the same sanitiser. */
+#page-mod-interactivevideo-report #completiontable td.iv-report-cell,
+#page-mod-flexbook-report #completiontable td.iv-report-cell {
+    position: relative;
+}
+
+/* Transparent rather than hidden: a hidden action could not take keyboard focus, and focusing it is
+   what shows it. display overrides the hover-only rule above for the trash icon. */
+#page-mod-interactivevideo-report #completiontable td.iv-report-cell .iv-report-cell-action,
+#page-mod-flexbook-report #completiontable td.iv-report-cell .iv-report-cell-action {
+    position: absolute;
+    left: 2px;
+    bottom: 0;
+    display: block;
+    opacity: 0;
+}
+
+#page-mod-interactivevideo-report #completiontable td.iv-report-cell:hover .iv-report-cell-action,
+#page-mod-flexbook-report #completiontable td.iv-report-cell:hover .iv-report-cell-action,
+#page-mod-interactivevideo-report #completiontable tr:focus-within td.iv-report-cell .iv-report-cell-action,
+#page-mod-flexbook-report #completiontable tr:focus-within td.iv-report-cell .iv-report-cell-action {
+    opacity: 1;
+}
+
+/* Nothing hovers on a touch screen, so the action is always there. */
+@media (hover: none) {
+    #page-mod-interactivevideo-report #completiontable td.iv-report-cell .iv-report-cell-action,
+    #page-mod-flexbook-report #completiontable td.iv-report-cell .iv-report-cell-action {
+        opacity: 1;
+    }
+}
+
+/* What position-absolute gave the trash icon of content types not yet marking it with the class. */
+#page-mod-flexbook-report #completiontable .data-cell .bi.bi-trash3.text-danger {
+    position: absolute;
+}
+
 .path-mod-interactivevideo #completiontable .data-cell i.text-success {
     font-size: unset !important;
 }

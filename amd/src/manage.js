@@ -21,7 +21,7 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
-define(['jquery', 'core/templates'], function($, Templates) {
+define(['jquery', 'core/templates', 'mod_interactivevideo/spreadsheet_export'], function($, Templates, SpreadsheetExport) {
     const bsAffix = $('body').hasClass('bs-5') ? '-bs' : '';
     window.M.version = $('#iv-m-version').data('value');
 
@@ -319,7 +319,7 @@ define(['jquery', 'core/templates'], function($, Templates) {
                         className: "btn btn-sm border-0",
                         messageTop: null,
                         title: null,
-                        exportOptions: {
+                        exportOptions: SpreadsheetExport.spreadsheetSafe({
                             columns: ['.exportable'],
                             format: {
                                 body: function(data) {
@@ -329,13 +329,13 @@ define(['jquery', 'core/templates'], function($, Templates) {
                                     return (div.textContent || div.innerText || "").trim();
                                 }
                             }
-                        }
+                        })
                     },
                     {
                         extend: "csvHtml5",
                         text: '<i class="bi bi-filetype-csv fa-fw fs-unset"></i>',
                         className: "btn btn-sm border-0",
-                        exportOptions: {
+                        exportOptions: SpreadsheetExport.spreadsheetSafe({
                             columns: ['.exportable'],
                             format: {
                                 body: function(data) {
@@ -345,13 +345,13 @@ define(['jquery', 'core/templates'], function($, Templates) {
                                     return (div.textContent || div.innerText || "").trim();
                                 }
                             }
-                        }
+                        })
                     },
                     {
                         extend: "excelHtml5",
                         text: '<i class="bi bi-file-earmark-excel fa-fw fs-unset"></i>',
                         className: "btn btn-sm border-0",
-                        exportOptions: {
+                        exportOptions: SpreadsheetExport.spreadsheetSafe({
                             columns: ['.exportable'],
                             format: {
                                 body: function(data) {
@@ -361,7 +361,7 @@ define(['jquery', 'core/templates'], function($, Templates) {
                                     return (div.textContent || div.innerText || "").trim();
                                 }
                             }
-                        }
+                        })
                     }
                 ],
                 "initComplete": function() {
