@@ -27,6 +27,27 @@ use completion_info;
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 class completion_reconciler {
+    /** @var int Seconds the watermark is moved back by, for clock skew and transactions in flight when it was taken. */
+    public const WATERMARK_OVERLAP = DAYSECS;
+
+    /** @var int How old the last full sweep may get before the scheduled run makes a full one. */
+    public const FULL_SWEEP_INTERVAL = WEEKSECS;
+
+    /** @var int Rows of the swept table per window; 1000 to 2000 measured cheapest per row on block_feedback_tracker. */
+    public const WINDOW_SIZE = 1000;
+
+    /** @var int Windows the scheduled run reads at most, whatever the clock says. */
+    public const MAX_WINDOWS_PER_RUN = 500;
+
+    /** @var int Seconds the scheduled run works before it stops and leaves a cursor for the next. */
+    public const TASK_TIME_LIMIT = 900;
+
+    /** @var int Learners the retry list keeps at most; the most recently added survive. */
+    public const RETRY_CAP = 500;
+
+    /** @var int Scheduled runs a learner is retried in before the list lets go of them. */
+    public const RETRY_ATTEMPTS = 5;
+
     /**
      * Reconcile interactivevideo_completion records against interactivevideo_log.
      *
@@ -41,6 +62,8 @@ class completion_reconciler {
      * from an answer. Promoting them granted the interaction's full configured XP for having opened
      * it, so $promotefromlogs asks for that behaviour explicitly rather than assuming it.
      *
+     * A full run over every pair; {@see self::reconcile()} takes the incremental and bounded forms.
+     *
      * @param int $cmidfilter Limit to a single interactive video instance (0 = all).
      * @param bool $dryrun When true, compute changes without writing them.
      * @param callable|null $report Optional callback invoked as $report(string $message) per changed record.
@@ -48,7 +71,7 @@ class completion_reconciler {
      * @param bool $backdatecompletion When true, backdate activity completion timestamp.
      * @param bool $promotefromlogs When true, also treat a log row with no completion detail as a
      *             completed interaction, inventing the detail and crediting the configured XP.
-     * @return array Summary keys: scanned, changed, created, addeditems, deduped, stateupdated, backdated.
+     * @return array The summary {@see self::reconcile()} returns.
      */
     public static function run(
         $cmidfilter = 0,
@@ -58,35 +81,324 @@ class completion_reconciler {
         $backdatecompletion = false,
         $promotefromlogs = false
     ) {
-        global $DB, $CFG;
+        return self::reconcile([
+            'instanceids' => $cmidfilter > 0 ? [(int) $cmidfilter] : null,
+            'dryrun' => (bool) $dryrun,
+            'updatecompletionstate' => (bool) $updatecompletionstate,
+            'backdatecompletion' => (bool) $backdatecompletion,
+            'promotefromlogs' => (bool) $promotefromlogs,
+        ], $report);
+    }
 
-        // The interactivevideo_util class lives in locallib.php and is not autoloaded.
+    /**
+     * The scheduled run: incremental from the watermark, bounded, resumable, retrying what failed.
+     *
+     * Each run first retries the learners earlier runs failed or skipped (the reconcile_retry list),
+     * then looks only at rows changed since the start of the last completed run, less
+     * WATERMARK_OVERLAP; a full sweep is made instead when the last one is older than
+     * FULL_SWEEP_INTERVAL. The cursor is stored after every window, so a run that dies resumes there;
+     * a run stopped by the time limit or the window cap leaves it too. The watermark moves, to the
+     * start time of the run that began the period, only when a period is finished.
+     *
+     * @param callable|null $report Called as $report(string $message).
+     * @param callable|null $clock Returns the current unix time; time() when null.
+     * @param int $timelimit Seconds to work before stopping (0 = no limit).
+     * @param int $maxwindows Windows to read before stopping (0 = no cap).
+     * @param int $windowsize Rows per window.
+     * @return array The summary {@see self::reconcile()} returns, plus full (bool), since (int) and
+     *      retried (learners taken off the retry list).
+     */
+    public static function run_scheduled(
+        ?callable $report = null,
+        ?callable $clock = null,
+        int $timelimit = self::TASK_TIME_LIMIT,
+        int $maxwindows = self::MAX_WINDOWS_PER_RUN,
+        int $windowsize = self::WINDOW_SIZE
+    ) {
+        global $CFG;
         require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
 
-        if ($updatecompletionstate) {
-            require_once($CFG->libdir . '/completionlib.php');
+        $clock = $clock ?? 'time';
+        $now = (int) $clock();
+        $state = json_decode((string) get_config('mod_interactivevideo', 'reconcile_cursor'), true);
+        if (is_array($state) && isset($state['start'], $state['since'], $state['pass'], $state['t'], $state['id'])) {
+            $start = (int) $state['start'];
+            $since = (int) $state['since'];
+            $full = !empty($state['full']);
+            $resume = ['pass' => (string) $state['pass'], 't' => (int) $state['t'], 'id' => (int) $state['id']];
+        } else {
+            $start = $now;
+            $lastrun = (int) get_config('mod_interactivevideo', 'reconcile_lastrun');
+            $lastfull = (int) get_config('mod_interactivevideo', 'reconcile_lastfull');
+            $full = $lastrun === 0 || $lastfull <= $now - self::FULL_SWEEP_INTERVAL;
+            $since = $full ? 0 : self::since_watermark();
+            $resume = null;
         }
 
-        /* This is a repair job, so a read it cannot trust is worse than not running: answered by a
-           replica that has not caught up, a learner's row reads as missing and the repair creates
-           the duplicate it exists to merge. Every read a write is computed from therefore goes
-           through read_from_primary(), which owns the statement on every branch — a pin on 5.2, a
-           per-read transaction before it — so the run no longer refuses replica sites anywhere.
-           The two scans stay wherever the driver routes them: a stale scan postpones a repair, it
-           cannot cause a bad write, because the rows acted on are re-read from the primary under
-           the learner's lock. Dry runs take the same routed reads, so a preview reports what a
-           live run would actually do. */
+        // One deadline for the whole run: the retries come out of the same budget as the walk.
+        $deadline = $timelimit > 0 ? $now + $timelimit : 0;
+        $late = function () use ($clock, $deadline) {
+            return $deadline > 0 && (int) $clock() >= $deadline;
+        };
+        $retried = 0;
+        $retry = self::process_retries(self::read_retry_list(), $report, $retried, $late);
+        self::write_retry_list($retry);
 
-        $cmcache = [];
+        // Backdating is left to an operator who has decided the history should move, and so is
+        // promoting log rows without a detail.
+        $period = ['start' => $start, 'since' => $since, 'full' => $full];
+        $summary = self::reconcile([
+            'since' => $since,
+            'until' => $start,
+            'updatecompletionstate' => true,
+            'deadline' => $deadline,
+            'maxwindows' => $maxwindows,
+            'windowsize' => $windowsize,
+            'clock' => $clock,
+            'resume' => $resume,
+            // The failures of the windows done so far are kept with the position, or a killed run
+            // would resume past learners nobody is left to retry.
+            'checkpoint' => function (array $cursor, array $failed) use ($period) {
+                set_config('reconcile_cursor', json_encode($period + $cursor), 'mod_interactivevideo');
+                self::write_retry_list(self::merge_retry_lists(self::read_retry_list(), $failed));
+            },
+        ], $report);
 
-        $params = [];
-        $where = '';
-        if ($cmidfilter > 0) {
-            $where = 'WHERE cmid = :cmid';
-            $params['cmid'] = $cmidfilter;
+        self::write_retry_list(self::merge_retry_lists(self::read_retry_list(), $summary['retry']));
+        if ($summary['stopped']) {
+            set_config('reconcile_cursor', json_encode($period + $summary['cursor']), 'mod_interactivevideo');
+        } else {
+            unset_config('reconcile_cursor', 'mod_interactivevideo');
+            set_config('reconcile_lastrun', $start, 'mod_interactivevideo');
+            if ($full) {
+                set_config('reconcile_lastfull', $start, 'mod_interactivevideo');
+            }
+        }
+        $summary['full'] = $full;
+        $summary['since'] = $since;
+        $summary['retried'] = $retried;
+        return $summary;
+    }
+
+    /**
+     * The stored retry list.
+     *
+     * @return array "cmid:userid" => ['n' => attempts so far, 'post' => only the post-commit work is owed]
+     */
+    private static function read_retry_list(): array {
+        $list = json_decode((string) get_config('mod_interactivevideo', 'reconcile_retry'), true);
+        return is_array($list) ? $list : [];
+    }
+
+    /**
+     * Store the retry list, keeping the RETRY_CAP most recently added learners.
+     *
+     * @param array $list As read_retry_list() returns it.
+     * @return void
+     */
+    private static function write_retry_list(array $list): void {
+        if (!$list) {
+            unset_config('reconcile_retry', 'mod_interactivevideo');
+            return;
+        }
+        set_config('reconcile_retry', json_encode(array_slice($list, -self::RETRY_CAP, null, true)), 'mod_interactivevideo');
+    }
+
+    /**
+     * Add a run's failures to the stored list. A learner already on it keeps its attempt count, and
+     * owes the whole repair again unless both say only the post-commit work is left.
+     *
+     * @param array $list The stored list.
+     * @param array $failed "cmid:userid" => ['post' => bool], from a run's summary.
+     * @return array The merged list.
+     */
+    private static function merge_retry_lists(array $list, array $failed): array {
+        foreach ($failed as $key => $entry) {
+            if (isset($list[$key])) {
+                $list[$key]['post'] = $list[$key]['post'] && $entry['post'];
+            } else {
+                $list[$key] = ['n' => 0, 'post' => $entry['post']];
+            }
+        }
+        return $list;
+    }
+
+    /**
+     * Retry the learners on the list: the whole repair, or only the post-commit work it still owes.
+     *
+     * A learner is taken off on success, and dropped, with a [DROP] line, after RETRY_ATTEMPTS
+     * failures; the weekly full sweep still reaches them.
+     *
+     * @param array $list As read_retry_list() returns it.
+     * @param callable|null $report Called as $report(string $message).
+     * @param int $retried Incremented for each learner taken off the list.
+     * @param callable $late Says whether the run's deadline has passed; the rest then wait, untouched.
+     * @return array What is left on the list.
+     */
+    private static function process_retries(array $list, ?callable $report, int &$retried, callable $late): array {
+        $summary = self::empty_summary();
+        foreach ($list as $key => $entry) {
+            if ($late()) {
+                break;
+            }
+            [$cmid, $userid] = array_map('intval', explode(':', (string) $key) + [1 => 0]);
+            $done = false;
+            try {
+                if (!empty($entry['post'])) {
+                    self::after_commit($cmid, $userid, true, false, $summary);
+                    $done = true;
+                } else {
+                    $removed = self::merge_rows($cmid, $userid, false, $report);
+                    $wrote = $removed === null ? null : self::reconcile_pair($cmid, $userid, false, $report, false, $summary);
+                    if ($removed !== null && $wrote !== null) {
+                        $list[$key]['post'] = true;
+                        if ($removed > 0 || $wrote) {
+                            self::after_commit($cmid, $userid, true, false, $summary);
+                        }
+                        $done = true;
+                    }
+                }
+            } catch (\Throwable $e) {
+                self::report_failure($report, $cmid, $userid, $e);
+            }
+            if ($done) {
+                unset($list[$key]);
+                $retried++;
+                continue;
+            }
+            $list[$key]['n'] = (int) ($entry['n'] ?? 0) + 1;
+            if ($list[$key]['n'] >= self::RETRY_ATTEMPTS) {
+                unset($list[$key]);
+                if ($report) {
+                    $report(sprintf('[DROP] cmid=%d userid=%d  left to the weekly full sweep', $cmid, $userid));
+                }
+            }
+        }
+        return $list;
+    }
+
+    /**
+     * The earliest activity an incremental run looks at: the last completed run, less the overlap.
+     *
+     * @return int A unix time, or 0 when no run has completed yet (everything).
+     */
+    public static function since_watermark(): int {
+        $lastrun = (int) get_config('mod_interactivevideo', 'reconcile_lastrun');
+        return $lastrun > 0 ? max(0, $lastrun - self::WATERMARK_OVERLAP) : 0;
+    }
+
+    /**
+     * Read an id option: absent, or a positive whole number.
+     *
+     * @param array $cli The options.
+     * @param string $name The option name.
+     * @return int The id, or 0 when the option was not given.
+     * @throws \moodle_exception When it was given and is not a positive whole number.
+     */
+    private static function cli_id(array $cli, string $name): int {
+        $value = $cli[$name] ?? 0;
+        if ($value === 0 || $value === '' || $value === false || $value === null) {
+            return 0;
+        }
+        // A non-numeric value cast to int is 0, which would mean every activity on the site.
+        if (!preg_match('/^[1-9]\d*$/', (string) $value)) {
+            throw new \moodle_exception('generalexceptionmessage', 'error', '', "--{$name} takes a positive id");
+        }
+        return (int) $value;
+    }
+
+    /**
+     * Translate the command line options into reconcile() options.
+     *
+     * --cmid is the old name of --instanceid: both hold an interactive video instance id, which is
+     * what completion.cmid and log.cmid store. Without --full or --since a run is incremental from
+     * the scheduled run's watermark.
+     *
+     * @param array $cli Options as cli_get_params() returns them.
+     * @return array Options for reconcile().
+     * @throws \moodle_exception When an option is invalid or names nothing.
+     */
+    public static function options_from_cli(array $cli): array {
+        global $DB;
+
+        $instanceid = self::cli_id($cli, 'instanceid');
+        $alias = self::cli_id($cli, 'cmid');
+        if ($instanceid && $alias && $instanceid !== $alias) {
+            throw new \moodle_exception('generalexceptionmessage', 'error', '', '--cmid is an alias of --instanceid; give one');
+        }
+        $instanceid = $instanceid ?: $alias;
+        $courseid = self::cli_id($cli, 'courseid');
+        if ($courseid && $instanceid) {
+            throw new \moodle_exception('generalexceptionmessage', 'error', '', 'Give --courseid or --instanceid, not both');
         }
 
-        $summary = [
+        $instanceids = null;
+        if ($instanceid) {
+            if (!$DB->record_exists('interactivevideo', ['id' => $instanceid])) {
+                throw new \moodle_exception('invalidrecord', 'error', '', 'interactivevideo');
+            }
+            $instanceids = [$instanceid];
+        } else if ($courseid) {
+            if (!$DB->record_exists('course', ['id' => $courseid])) {
+                throw new \moodle_exception('invalidcourseid', 'error');
+            }
+            $instanceids = array_map('intval', $DB->get_fieldset_select('interactivevideo', 'id', 'course = ?', [$courseid]));
+        }
+
+        $full = !empty($cli['full']);
+        $sincearg = trim((string) ($cli['since'] ?? ''));
+        if ($full && $sincearg !== '') {
+            throw new \moodle_exception('generalexceptionmessage', 'error', '', 'Give --full or --since, not both');
+        }
+        if ($full) {
+            $since = 0;
+        } else if ($sincearg !== '') {
+            $since = self::parse_since($sincearg);
+        } else {
+            $since = self::since_watermark();
+        }
+
+        $timelimit = (string) ($cli['time-limit'] ?? '0');
+        if (!preg_match('/^\d+$/', $timelimit)) {
+            throw new \moodle_exception('generalexceptionmessage', 'error', '', '--time-limit takes a number of seconds');
+        }
+
+        return [
+            'instanceids' => $instanceids,
+            'since' => $since,
+            'timelimit' => (int) $timelimit,
+            'dryrun' => !empty($cli['dry-run']),
+            'updatecompletionstate' => !empty($cli['update-completion-state']),
+            'backdatecompletion' => !empty($cli['backdate-completion']),
+            'promotefromlogs' => !empty($cli['promote-from-logs']),
+        ];
+    }
+
+    /**
+     * Read a --since value: a unix time, or a date as YYYY-MM-DD at midnight in the server's timezone.
+     *
+     * @param string $value The option value.
+     * @return int A unix time.
+     * @throws \moodle_exception When the value is neither.
+     */
+    public static function parse_since(string $value): int {
+        if (preg_match('/^\d+$/', $value)) {
+            return (int) $value;
+        }
+        $date = \DateTimeImmutable::createFromFormat('!Y-m-d', $value, \core_date::get_server_timezone_object());
+        if ($date === false || $date->format('Y-m-d') !== $value) {
+            throw new \moodle_exception('generalexceptionmessage', 'error', '', '--since takes a unix time or YYYY-MM-DD');
+        }
+        return $date->getTimestamp();
+    }
+
+    /**
+     * A summary with every counter at zero.
+     *
+     * @return array
+     */
+    private static function empty_summary(): array {
+        return [
             'scanned' => 0,
             'changed' => 0,
             'created' => 0,
@@ -94,424 +406,1092 @@ class completion_reconciler {
             'deduped' => 0,
             'stateupdated' => 0,
             'backdated' => 0,
+            'failed' => 0,
+            'skipped' => 0,
+            'windows' => 0,
+            'stopped' => false,
+            'cursor' => null,
+            'retry' => [],
         ];
+    }
 
-        // First pass: merge duplicate completion rows for the same (cmid, userid).
-        $dupers = $DB->get_recordset_sql(
-            "SELECT cmid, userid
-               FROM {interactivevideo_completion}
-               $where
-           GROUP BY cmid, userid
-             HAVING COUNT(*) > 1",
-            $params
-        );
-        $dupes = [];
-        foreach ($dupers as $dupe) {
-            $dupes[] = $dupe;
+    /**
+     * Merge duplicate completion rows, then put back items whose evidence survived.
+     *
+     * Options, all optional: instanceids (array of interactive video instance ids, null for every
+     * one), since (only rows changed after this unix time: completion rows created, for the merge;
+     * log rows modified, for the repair; 0 for every row), until (with since, the latest change
+     * looked at; the start of the run by default), dryrun, updatecompletionstate,
+     * backdatecompletion and promotefromlogs (see run()), timelimit (seconds, 0 for none), deadline
+     * (a unix time to stop at instead of a time limit),
+     * maxwindows (0 for none), clock (callable returning the time, for tests), resume (a cursor a
+     * stopped run returned), checkpoint (called after every window with the cursor and the
+     * learners to retry so far) and windowsize.
+     *
+     * Each pass walks its own table in windows of WINDOW_SIZE rows: by primary key for a full run,
+     * by (time column, id) for an incremental one, so a window costs the rows it returns rather than
+     * the rows skipped to reach them. It probes from the window's rows outward: the learners in the
+     * window, then all their completion rows or log rows. A learner whose rows show nothing to repair
+     * costs no statement of their own; only those that need a write take the lock and are re-read
+     * from the primary, and the grade, outcome and completion work follows after the lock is gone.
+     * The windows and probes are not routed to the primary: a stale read postpones a repair, it
+     * cannot cause a bad write. The time limit is checked before every window and every learner that
+     * needs a write, the window cap before every window.
+     *
+     * @param array $options See above.
+     * @param callable|null $report Called as $report(string $message).
+     * @return array Summary keys: scanned, changed, created, addeditems, deduped, stateupdated,
+     *      backdated, failed (learners whose repair threw; each is reported as [FAIL] and the run
+     *      carries on), skipped (learners left for a later run), windows (windows read), stopped
+     *      (the time limit or the window cap was reached), cursor (when stopped, the resume value:
+     *      pass, t, id) and retry ("cmid:userid" => ['post' => bool] for the learners to retry).
+     */
+    public static function reconcile(array $options, ?callable $report = null): array {
+        global $CFG;
+
+        // The interactivevideo_util class lives in locallib.php and is not autoloaded.
+        require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
+
+        $options += [
+            'instanceids' => null,
+            'since' => 0,
+            'until' => 0,
+            'dryrun' => false,
+            'updatecompletionstate' => false,
+            'backdatecompletion' => false,
+            'promotefromlogs' => false,
+            'timelimit' => 0,
+            'deadline' => 0,
+            'maxwindows' => 0,
+            'clock' => null,
+            'resume' => null,
+            'checkpoint' => null,
+            'windowsize' => self::WINDOW_SIZE,
+        ];
+        if ($options['updatecompletionstate']) {
+            require_once($CFG->libdir . '/completionlib.php');
         }
-        $dupers->close();
 
-        foreach ($dupes as $dupe) {
-            // Hold the same lock save_progress uses. This is a read-modify-write of rows a learner may
-            // be updating right now, and a merge that raced a live save would write back a pre-save
-            // snapshot — the exact drift this tool exists to repair.
-            $lock = $dryrun ? false : \interactivevideo_util::get_completion_lock($dupe->cmid, $dupe->userid);
-            if (!$dryrun && !$lock) {
-                if ($report) {
-                    $report(sprintf(
-                        '[SKIP] cmid=%d userid=%d  busy, could not acquire lock — rerun to pick it up',
-                        $dupe->cmid,
-                        $dupe->userid
-                    ));
-                }
-                continue;
+        $summary = self::empty_summary();
+        if (is_array($options['instanceids']) && empty($options['instanceids'])) {
+            return $summary;
+        }
+
+        $clock = $options['clock'] ?? 'time';
+        $deadline = (int) $options['deadline'];
+        if (!$deadline && $options['timelimit'] > 0) {
+            $deadline = (int) $clock() + (int) $options['timelimit'];
+        }
+        $since = (int) $options['since'];
+        $sweep = (object) [
+            'options' => $options,
+            'report' => $report,
+            'size' => max(1, (int) $options['windowsize']),
+            'incremental' => $since > 0,
+            'until' => $since > 0 ? ((int) $options['until'] ?: time()) : 0,
+            // Called before every learner that needs a write: a window already read is finished
+            // unless the time is up.
+            'late' => function () use ($clock, $deadline) {
+                return $deadline > 0 && (int) $clock() >= $deadline;
+            },
+        ];
+        // Called before every window.
+        $sweep->stop = function () use ($sweep, $options, &$summary) {
+            if ($options['maxwindows'] > 0 && $summary['windows'] >= $options['maxwindows']) {
+                return true;
             }
-            try {
-                // These rows are what the merge is computed from.
-                $rows = \interactivevideo_util::read_from_primary(
-                    function () use ($DB, $dupe) {
-                        return $DB->get_records(
-                            'interactivevideo_completion',
-                            ['cmid' => $dupe->cmid, 'userid' => $dupe->userid],
-                            'id ASC'
-                        );
-                    },
-                    'interactivevideo_completion'
-                );
-                if (count($rows) < 2) {
-                    // Another process already merged these while we queued for the lock.
+            return ($sweep->late)();
+        };
+
+        $first = ['t' => $since, 'id' => 0];
+        $resume = is_array($options['resume']) ? $options['resume'] : null;
+        $passes = ['dedupe', 'repair'];
+        if ($resume && $resume['pass'] === 'repair') {
+            $passes = ['repair'];
+        }
+        foreach ($passes as $pass) {
+            $from = $resume && $resume['pass'] === $pass ? ['t' => (int) $resume['t'], 'id' => (int) $resume['id']] : $first;
+            $stoppedat = $pass === 'dedupe'
+                ? self::sweep_duplicates($sweep, $from, $summary)
+                : self::sweep_logs($sweep, $from, $summary);
+            if ($stoppedat !== null) {
+                $summary['stopped'] = true;
+                $summary['cursor'] = ['pass' => $pass] + $stoppedat;
+                return $summary;
+            }
+        }
+        return $summary;
+    }
+
+    /**
+     * The short instance list a run is limited to, as a condition on the swept table.
+     *
+     * @param array $options The reconcile() options.
+     * @param string $alias The table alias, with its dot, or ''.
+     * @return array [SQL fragment starting with AND, or empty, named parameters]
+     */
+    private static function instance_filter(array $options, string $alias = ''): array {
+        global $DB;
+        if (!is_array($options['instanceids'])) {
+            return ['', []];
+        }
+        // One activity or one course's activities: a short list.
+        [$insql, $params] = $DB->get_in_or_equal(array_map('intval', $options['instanceids']), SQL_PARAMS_NAMED, 'iv');
+        return [" AND {$alias}cmid $insql", $params];
+    }
+
+    /**
+     * Read the next window of a table: the rows after the cursor, in walk order.
+     *
+     * @param stdClass $sweep The run.
+     * @param string $table interactivevideo_completion or interactivevideo_log.
+     * @param string $timecolumn The column an incremental run walks.
+     * @param array $after The cursor: ['t' => time, 'id' => id].
+     * @return array Rows (id, cmid, userid, t), in walk order.
+     */
+    private static function read_window(stdClass $sweep, string $table, string $timecolumn, array $after): array {
+        global $DB;
+        [$filter, $params] = self::instance_filter($sweep->options);
+        if (!$sweep->incremental) {
+            $rows = $DB->get_records_sql(
+                "SELECT id, cmid, userid, 0 AS t
+                   FROM {{$table}}
+                  WHERE id > :afterid $filter
+               ORDER BY id",
+                ['afterid' => $after['id']] + $params,
+                0,
+                $sweep->size
+            );
+        } else {
+            $rows = $DB->get_records_sql(
+                "SELECT id, cmid, userid, $timecolumn AS t
+                   FROM {{$table}}
+                  WHERE $timecolumn >= :aftertlow
+                    AND ($timecolumn > :aftert OR ($timecolumn = :aftertsame AND id > :afterid))
+                    AND $timecolumn <= :until $filter
+               ORDER BY $timecolumn, id",
+                [
+                    'aftertlow' => $after['t'],
+                    'aftert' => $after['t'],
+                    'aftertsame' => $after['t'],
+                    'afterid' => $after['id'],
+                    'until' => $sweep->until,
+                ] + $params,
+                0,
+                $sweep->size
+            );
+        }
+        return array_values($rows);
+    }
+
+    /**
+     * The rows of one window, as a condition, so a probe can start from them.
+     *
+     * @param stdClass $sweep The run.
+     * @param string $timecolumn The column an incremental run walks.
+     * @param array $from The cursor the window started after.
+     * @param stdClass $last The window's last row.
+     * @return array [SQL condition, named parameters]
+     */
+    private static function window_rows_sql(stdClass $sweep, string $timecolumn, array $from, stdClass $last): array {
+        [$filter, $params] = self::instance_filter($sweep->options);
+        if (!$sweep->incremental) {
+            return ["id > :fromid AND id <= :toid $filter", ['fromid' => $from['id'], 'toid' => (int) $last->id] + $params];
+        }
+        return [
+            "$timecolumn >= :fromtlow AND $timecolumn <= :totlow
+             AND ($timecolumn > :fromt OR ($timecolumn = :fromtsame AND id > :fromid))
+             AND ($timecolumn < :tot OR ($timecolumn = :totsame AND id <= :toid)) $filter",
+            [
+                'fromtlow' => $from['t'],
+                'totlow' => (int) $last->t,
+                'fromt' => $from['t'],
+                'fromtsame' => $from['t'],
+                'fromid' => $from['id'],
+                'tot' => (int) $last->t,
+                'totsame' => (int) $last->t,
+                'toid' => (int) $last->id,
+            ] + $params,
+        ];
+    }
+
+    /**
+     * Where a row of a window sits in the walk, as a cursor.
+     *
+     * @param stdClass $row A window row.
+     * @return array ['t' => time, 'id' => id]
+     */
+    private static function position(stdClass $row): array {
+        return ['t' => (int) $row->t, 'id' => (int) $row->id];
+    }
+
+    /**
+     * The cursor to stop at before a learner: just before the learner's first row in the window.
+     *
+     * Everything before that row belongs to learners already handled, and handling one again is
+     * harmless, so resuming there loses nothing.
+     *
+     * @param array $window The window's rows.
+     * @param int $firstrow The index of the learner's first row.
+     * @param array $from The cursor the window started after.
+     * @return array The cursor.
+     */
+    private static function cursor_before(array $window, int $firstrow, array $from): array {
+        return $firstrow > 0 ? self::position($window[$firstrow - 1]) : $from;
+    }
+
+    /**
+     * The learners of a window in walk order, each with the index of their first row.
+     *
+     * @param array $window The window's rows.
+     * @return array "cmid:userid" => [cmid, userid, first row index]
+     */
+    private static function window_learners(array $window): array {
+        $learners = [];
+        foreach ($window as $index => $row) {
+            $key = $row->cmid . ':' . $row->userid;
+            if (!isset($learners[$key])) {
+                $learners[$key] = [(int) $row->cmid, (int) $row->userid, $index];
+            }
+        }
+        return $learners;
+    }
+
+    /**
+     * Merge the duplicate completion rows of the learners in each window of the completion table.
+     *
+     * @param stdClass $sweep The run.
+     * @param array $cursor Where to start: ['t' => time, 'id' => id].
+     * @param array $summary The run's summary, updated in place.
+     * @return array|null The cursor to resume after when the run stopped, null when the pass finished.
+     */
+    private static function sweep_duplicates(stdClass $sweep, array $cursor, array &$summary): ?array {
+        global $DB;
+        $handled = [];
+        while (true) {
+            if (($sweep->stop)()) {
+                return $cursor;
+            }
+            $window = self::read_window($sweep, 'interactivevideo_completion', 'timecreated', $cursor);
+            if (!$window) {
+                return null;
+            }
+            $summary['windows']++;
+            $last = end($window);
+
+            // From the window's learners outward: every completion row each of them has.
+            [$rowsql, $params] = self::window_rows_sql($sweep, 'timecreated', $cursor, $last);
+            $dupes = [];
+            $rows = $DB->get_recordset_sql(
+                "SELECT c.cmid, c.userid
+                   FROM (SELECT DISTINCT cmid, userid
+                           FROM {interactivevideo_completion}
+                          WHERE $rowsql) w
+                   JOIN {interactivevideo_completion} c ON c.cmid = w.cmid AND c.userid = w.userid
+               GROUP BY c.cmid, c.userid
+                 HAVING COUNT(1) > 1",
+                $params
+            );
+            foreach ($rows as $row) {
+                $dupes[$row->cmid . ':' . $row->userid] = true;
+            }
+            $rows->close();
+
+            foreach (self::window_learners($window) as $key => [$cmid, $userid, $firstrow]) {
+                if (!isset($dupes[$key]) || isset($handled[$key])) {
                     continue;
                 }
-                $keep = array_shift($rows);
-                $items = json_decode($keep->completeditems);
-                $items = is_array($items) ? array_map('strval', $items) : [];
-                $detailstrings = json_decode($keep->completiondetails);
-                $detailstrings = is_array($detailstrings) ? $detailstrings : [];
-                $detailids = [];
-                foreach ($detailstrings as $d) {
-                    $dd = json_decode($d);
-                    if (isset($dd->id)) {
-                        $detailids[(string) $dd->id] = true;
+                if (($sweep->late)()) {
+                    return self::cursor_before($window, $firstrow, $cursor);
+                }
+                $handled[$key] = true;
+                // One learner's bad row must not leave every later learner unrepaired.
+                try {
+                    $removed = self::merge_rows($cmid, $userid, (bool) $sweep->options['dryrun'], $sweep->report);
+                } catch (\Throwable $e) {
+                    self::note_failure($summary, $sweep->report, $cmid, $userid, $e, false);
+                    continue;
+                }
+                if ($removed === null) {
+                    $summary['skipped']++;
+                    $summary['retry'][$key] = ['post' => false];
+                    continue;
+                }
+                $summary['deduped'] += $removed;
+                if ($removed > 0 && !$sweep->options['dryrun']) {
+                    try {
+                        self::after_commit($cmid, $userid, true, false, $summary);
+                    } catch (\Throwable $e) {
+                        // The merge is committed; only the grade, outcome and completion work is owed.
+                        self::note_failure($summary, $sweep->report, $cmid, $userid, $e, true);
                     }
                 }
-                $maxpct = (int) $keep->completionpercentage;
-                $fallbackxp = (float) $keep->xp;
-                $tcompleted = (int) $keep->timecompleted;
-                foreach ($rows as $extra) {
-                    $eitems = json_decode($extra->completeditems);
-                    if (is_array($eitems)) {
-                        foreach ($eitems as $it) {
-                            $it = (string) $it;
-                            if (!in_array($it, $items, true)) {
-                                $items[] = $it;
-                            }
-                        }
-                    }
-                    $edetails = json_decode($extra->completiondetails);
-                    if (is_array($edetails)) {
-                        foreach ($edetails as $d) {
-                            $dd = json_decode($d);
-                            if (isset($dd->id) && !isset($detailids[(string) $dd->id])) {
-                                $detailstrings[] = $d;
-                                $detailids[(string) $dd->id] = true;
-                            }
-                        }
-                    }
-                    $maxpct = max($maxpct, (int) $extra->completionpercentage);
-                    $fallbackxp = max($fallbackxp, (float) $extra->xp);
-                    if ($extra->timecompleted > 0) {
-                        $tcompleted = $tcompleted > 0
-                            ? min($tcompleted, (int) $extra->timecompleted)
-                            : (int) $extra->timecompleted;
-                    }
-                }
-                // Recalculate XP and completion percentage based on the unioned completion details.
-                $decodeddetails = array_map(function ($entry) {
-                    return json_decode($entry);
-                }, $detailstrings);
-                $earnedxp = \mod_interactivevideo\report_helper::sum_earned_xp($decodeddetails, $items);
-                // Kept as a decimal: the column is number(10,2) and save_progress stores fractions.
-                $maxxp = $earnedxp > 0 ? $earnedxp : $fallbackxp;
+            }
 
-                $maxpct = \interactivevideo_util::calculate_completion_percentage(
-                    $items,
-                    \interactivevideo_util::get_completion_items($dupe->cmid),
-                    $maxpct
+            $cursor = self::position($last);
+            if ($sweep->options['checkpoint']) {
+                ($sweep->options['checkpoint'])(['pass' => 'dedupe'] + $cursor, $summary['retry']);
+            }
+            if (count($window) < $sweep->size) {
+                return null;
+            }
+        }
+    }
+
+    /**
+     * Put back the completed items of the learners in each window of the log table who need it.
+     *
+     * @param stdClass $sweep The run.
+     * @param array $cursor Where to start: ['t' => time, 'id' => id].
+     * @param array $summary The run's summary, updated in place.
+     * @return array|null The cursor to resume after when the run stopped, null when the pass finished.
+     */
+    private static function sweep_logs(stdClass $sweep, array $cursor, array &$summary): ?array {
+        global $DB;
+        $options = $sweep->options;
+        $handled = [];
+        $itemscache = [];
+        while (true) {
+            if (($sweep->stop)()) {
+                return $cursor;
+            }
+            $window = self::read_window($sweep, 'interactivevideo_log', 'timemodified', $cursor);
+            if (!$window) {
+                return null;
+            }
+            $summary['windows']++;
+            $last = end($window);
+
+            $learners = array_diff_key(self::window_learners($window), $handled);
+            if ($learners) {
+                // From the window's learners outward: what each has logged, and their completion rows.
+                [$rowsql, $params] = self::window_rows_sql($sweep, 'timemodified', $cursor, $last);
+                $windowpairs = "SELECT DISTINCT cmid, userid FROM {interactivevideo_log} WHERE $rowsql";
+                $logged = [];
+                $rows = $DB->get_recordset_sql(
+                    "SELECT DISTINCT l.cmid, l.userid, l.annotationid
+                       FROM ($windowpairs) w
+                       JOIN {interactivevideo_log} l ON l.cmid = w.cmid AND l.userid = w.userid",
+                    $params
                 );
-
-                if ($report) {
-                    $report(sprintf(
-                        '[DEDUPE] cmid=%d userid=%d  merged %d extra row(s) into id=%d',
-                        $dupe->cmid,
-                        $dupe->userid,
-                        count($rows),
-                        $keep->id
-                    ));
+                foreach ($rows as $row) {
+                    $logged[$row->cmid . ':' . $row->userid][] = (string) $row->annotationid;
                 }
-                if (!$dryrun) {
-                    $transaction = $DB->start_delegated_transaction();
-                    $keep->completeditems = json_encode(array_values($items));
-                    $keep->completiondetails = json_encode(array_values($detailstrings));
-                    $keep->completionpercentage = $maxpct;
-                    $keep->xp = $maxxp;
-                    $keep->timecompleted = $tcompleted;
-                    \interactivevideo_util::write_owned_completion_fields($keep, [
+                $rows->close();
+                $completions = [];
+                $rows = $DB->get_recordset_sql(
+                    "SELECT c.id, c.cmid, c.userid, c.completeditems, c.completiondetails
+                       FROM ($windowpairs) w
+                       JOIN {interactivevideo_completion} c ON c.cmid = w.cmid AND c.userid = w.userid",
+                    $params
+                );
+                foreach ($rows as $row) {
+                    $completions[$row->cmid . ':' . $row->userid][] = $row;
+                }
+                $rows->close();
+
+                foreach ($learners as $key => [$cmid, $userid, $firstrow]) {
+                    $handled[$key] = true;
+                    $summary['scanned']++;
+                    $records = $completions[$key] ?? [];
+                    if (count($records) > 1) {
+                        // A merge that failed or was skipped above; this pass reads one row per learner.
+                        $summary['skipped']++;
+                        $summary['retry'][$key] = ['post' => false];
+                        if ($sweep->report) {
+                            ($sweep->report)(sprintf(
+                                '[SKIP] cmid=%d userid=%d  duplicate completion rows left unmerged',
+                                $cmid,
+                                $userid
+                            ));
+                        }
+                        continue;
+                    }
+                    if (!array_key_exists($cmid, $itemscache)) {
+                        $itemscache[$cmid] = \interactivevideo_util::get_completion_items($cmid);
+                    }
+                    $evidence = self::progress_evidence(
+                        $records ? reset($records) : null,
+                        $logged[$key] ?? [],
+                        $itemscache[$cmid],
+                        (bool) $options['promotefromlogs']
+                    );
+                    if (!$evidence['missing']) {
+                        continue;
+                    }
+                    if (($sweep->late)()) {
+                        unset($handled[$key]);
+                        $summary['scanned']--;
+                        return self::cursor_before($window, $firstrow, $cursor);
+                    }
+                    try {
+                        $wrote = self::reconcile_pair(
+                            $cmid,
+                            $userid,
+                            (bool) $options['dryrun'],
+                            $sweep->report,
+                            (bool) $options['promotefromlogs'],
+                            $summary
+                        );
+                    } catch (\Throwable $e) {
+                        self::note_failure($summary, $sweep->report, $cmid, $userid, $e, false);
+                        continue;
+                    }
+                    if ($wrote === null) {
+                        $summary['skipped']++;
+                        $summary['retry'][$key] = ['post' => false];
+                        continue;
+                    }
+                    if ($wrote) {
+                        try {
+                            self::after_commit(
+                                $cmid,
+                                $userid,
+                                (bool) $options['updatecompletionstate'],
+                                (bool) $options['backdatecompletion'],
+                                $summary
+                            );
+                        } catch (\Throwable $e) {
+                            self::note_failure($summary, $sweep->report, $cmid, $userid, $e, true);
+                        }
+                    }
+                }
+            }
+
+            $cursor = self::position($last);
+            if ($options['checkpoint']) {
+                ($options['checkpoint'])(['pass' => 'repair'] + $cursor, $summary['retry']);
+            }
+            if (count($window) < $sweep->size) {
+                return null;
+            }
+        }
+    }
+
+    /**
+     * Count, report and queue for retry a learner whose repair threw.
+     *
+     * @param array $summary The run's summary, updated in place.
+     * @param callable|null $report Called as $report(string $message).
+     * @param int $cmid The interactive video instance id.
+     * @param int $userid The learner.
+     * @param \Throwable $e What was thrown.
+     * @param bool $post Whether the rows were already written and only the post-commit work failed.
+     * @return void
+     */
+    private static function note_failure(array &$summary, ?callable $report, int $cmid, int $userid, \Throwable $e, bool $post) {
+        $summary['failed']++;
+        $summary['retry'][$cmid . ':' . $userid] = ['post' => $post];
+        self::report_failure($report, $cmid, $userid, $e);
+    }
+
+    /**
+     * What follows a committed repair, outside the learner's lock, as save_progress() does it.
+     *
+     * The grade from the stored XP, the outcomes, and when asked core's activity completion (which
+     * re-evaluates the content types' own rules and raises events) and its backdating. Everything
+     * is derived from the committed row, re-read here, so running it again is harmless; that is
+     * what lets a learner whose post-commit work failed be retried with this alone.
+     *
+     * @param int $interactivevideo The interactive video instance id.
+     * @param int $userid The learner.
+     * @param bool $updatestate Re-derive core activity completion.
+     * @param bool $backdate Backdate it to the recorded completion instant.
+     * @param array $summary The run's summary, updated in place.
+     * @return void
+     */
+    private static function after_commit(int $interactivevideo, int $userid, bool $updatestate, bool $backdate, array &$summary) {
+        global $CFG, $DB;
+
+        $rows = \interactivevideo_util::read_from_primary(
+            function () use ($DB, $interactivevideo, $userid) {
+                return $DB->get_records(
+                    'interactivevideo_completion',
+                    ['cmid' => $interactivevideo, 'userid' => $userid],
+                    'id ASC',
+                    '*',
+                    0,
+                    1
+                );
+            },
+            'interactivevideo_completion'
+        );
+        $cm = get_coursemodule_from_instance('interactivevideo', $interactivevideo, 0, false, IGNORE_MISSING);
+        if (!$rows || !$cm) {
+            return;
+        }
+        $record = reset($rows);
+        $items = json_decode((string) $record->completeditems);
+        $items = is_array($items) ? array_map('strval', $items) : [];
+        $details = json_decode((string) $record->completiondetails);
+        $details = array_map(function ($entry) {
+            return json_decode((string) $entry);
+        }, is_array($details) ? $details : []);
+        $inputs = \interactivevideo_util::get_completion_inputs($interactivevideo);
+
+        $totalmax = array_sum($inputs['items']);
+        \interactivevideo_util::update_grade_from_xp($interactivevideo, $cm->course, $userid, $record->xp, $totalmax);
+        // A repair can earn an outcome the learner's own saves had not.
+        \mod_interactivevideo\local\outcome_mapping::rate_user(
+            'interactivevideo',
+            $interactivevideo,
+            $userid,
+            $inputs['rows'],
+            array_values(array_filter($details, 'is_object')),
+            $items
+        );
+
+        require_once($CFG->libdir . '/completionlib.php');
+        if (!$updatestate || (int) $cm->completion !== COMPLETION_TRACKING_AUTOMATIC) {
+            return;
+        }
+        // For core's read of course_modules_completion, as in save_progress.
+        \interactivevideo_util::pin_tables_to_primary('interactivevideo_completion', 'course_modules_completion');
+        (new completion_info(get_course($cm->course)))->update_state($cm, COMPLETION_UNKNOWN, $userid);
+        $summary['stateupdated']++;
+
+        if (!$backdate) {
+            return;
+        }
+        $tcomplete = (int) $record->timecompleted;
+        if ($tcomplete <= 0) {
+            foreach ($details as $decoded) {
+                if (isset($decoded->timecompleted) && $decoded->timecompleted > 0) {
+                    $tcomplete = max($tcomplete, (int) floor($decoded->timecompleted / 1000));
+                }
+            }
+        }
+        // This answer gates the timemodified write below, so it is routed too.
+        $cmc = \interactivevideo_util::read_from_primary(
+            function () use ($DB, $cm, $userid) {
+                return $DB->get_record('course_modules_completion', ['coursemoduleid' => $cm->id, 'userid' => $userid]);
+            },
+            'course_modules_completion'
+        );
+        if ($cmc && $cmc->completionstate >= COMPLETION_COMPLETE && $tcomplete > 0 && $tcomplete < $cmc->timemodified) {
+            $DB->set_field('course_modules_completion', 'timemodified', $tcomplete, ['id' => $cmc->id]);
+            $summary['backdated']++;
+        }
+    }
+
+    /**
+     * What a completion record and a learner's logged interactions say should be completed.
+     *
+     * Shared by the chunk's decision and the locked repair, so the two cannot disagree about whether
+     * a pair needs a write.
+     *
+     * @param stdClass|null $record The completion row, or null when the learner has none.
+     * @param array $loggedids Interaction ids the learner has a log row for.
+     * @param array $completionitems Map of item id => xp, as get_completion_items() returns it.
+     * @param bool $promotefromlogs Whether a log row without a completion detail counts.
+     * @return array ['completed' => ids, 'details' => detail strings, 'detailids' => id => true,
+     *      'qualifying' => logged ids that count as completed, 'missing' => those not in completed]
+     */
+    private static function progress_evidence(?stdClass $record, array $loggedids, array $completionitems, bool $promotefromlogs) {
+        $completeditems = $record ? json_decode((string) $record->completeditems) : [];
+        $completedset = is_array($completeditems) ? array_map('strval', $completeditems) : [];
+        $details = $record ? json_decode((string) $record->completiondetails) : [];
+        $details = is_array($details) ? $details : [];
+
+        $detailids = [];
+        $liveddetailids = [];
+        foreach ($details as $entry) {
+            $decoded = json_decode($entry);
+            if (isset($decoded->id)) {
+                $detailids[(string) $decoded->id] = true;
+                /* delete_completion_data() does not remove the detail when a teacher clears
+                   one interaction for a learner: it replaces it with {id, deleted: true} and
+                   takes the id out of completeditems. That tombstone is a record of the
+                   deletion, not of a completion, so it must not read as evidence — the
+                   learner reopening the interaction writes a resume-state log row, and the
+                   id would go straight back into completeditems with the percentage behind
+                   it, undoing the deletion the tombstone exists to remember. */
+                if (empty($decoded->deleted)) {
+                    $liveddetailids[(string) $decoded->id] = true;
+                }
+            }
+        }
+
+        $qualifying = [];
+        $missing = [];
+        foreach ($loggedids as $logid) {
+            $logid = (string) $logid;
+            /* interactivevideo_log is not only a completion journal. Content types store
+               per-user state in it for interactions that grade nothing — local_ivreaction
+               keeps one row per comment on an interaction whose hascompletion is 0 — and a
+               row there says nothing about completion. Promoting one put a phantom item into
+               completeditems for every learner who had ever commented. Nothing outside the
+               activity's own gradable interactions can be completed, so nothing else is
+               evidence of a completion. */
+            if (!isset($completionitems[$logid])) {
+                continue;
+            }
+            /* A live completion detail is the evidence. Without one, this row may just as
+               easily be the H5P resume state or the last PDF page, written while the
+               interaction was unfinished and carrying no sign of which it is. */
+            if (!$promotefromlogs && !isset($liveddetailids[$logid])) {
+                continue;
+            }
+            $qualifying[] = $logid;
+            if (!in_array($logid, $completedset, true)) {
+                $missing[] = $logid;
+            }
+        }
+
+        return [
+            'completed' => $completedset,
+            'details' => $details,
+            'detailids' => $detailids,
+            'qualifying' => $qualifying,
+            'missing' => $missing,
+        ];
+    }
+
+    /**
+     * Merge one learner's completion rows in one activity into the oldest.
+     *
+     * The oldest row survives. Completed items are unioned; for an interaction both rows carry a
+     * detail for, the one showing more progress wins ({@see self::detail_shows_more_progress()}). XP
+     * and the percentage are recomputed from the union, and the earliest completion instant and the
+     * earliest reached-the-end instant survive, because dropping either revokes a completion already
+     * awarded. When the union meets the completion rule and no row has an instant, one is stamped as
+     * save_progress() stamps it. The resume point stays the survivor's: no write time is recorded for
+     * it, so which row holds the latest one cannot be told, and a removed row's is used only to fill
+     * an empty one. The logs of the removed rows are repointed and none is deleted; two for one
+     * interaction are read as the newest by {@see \interactivevideo_util::get_newest_log()}.
+     *
+     * After the commit and outside the lock, as save_progress() does, the grade is written from the
+     * merged XP, the outcomes are rated and activity completion is re-derived, which re-evaluates the
+     * content types' own rules as well.
+     *
+     * @param int $interactivevideo The interactive video instance id (completion.cmid).
+     * @param int $userid The learner.
+     * @param bool $dryrun When true, report and write nothing.
+     * @param callable|null $report Called as $report(string $message).
+     * @return int|null The number of rows removed (0 when there was nothing to merge), or null when
+     *      the learner's lock was busy and the pair was left for the next run.
+     */
+    public static function merge_pair(int $interactivevideo, int $userid, bool $dryrun = false, ?callable $report = null): ?int {
+        $removed = self::merge_rows($interactivevideo, $userid, $dryrun, $report);
+        if ($removed && !$dryrun) {
+            $summary = self::empty_summary();
+            self::after_commit($interactivevideo, $userid, true, false, $summary);
+        }
+        return $removed;
+    }
+
+    /**
+     * The locked half of merge_pair(): the merge itself, committed, with nothing after it.
+     *
+     * @param int $interactivevideo The interactive video instance id (completion.cmid).
+     * @param int $userid The learner.
+     * @param bool $dryrun When true, report and write nothing.
+     * @param callable|null $report Called as $report(string $message).
+     * @return int|null The number of rows removed, or null when the learner's lock was busy.
+     */
+    private static function merge_rows(int $interactivevideo, int $userid, bool $dryrun, ?callable $report): ?int {
+        global $CFG, $DB;
+
+        // The interactivevideo_util class lives in locallib.php and is not autoloaded.
+        require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
+
+        // Hold the same lock save_progress uses. This is a read-modify-write of rows a learner may
+        // be updating right now, and a merge that raced a live save would write back a pre-save
+        // snapshot — the exact drift this tool exists to repair.
+        $lock = $dryrun ? false : \interactivevideo_util::get_completion_lock($interactivevideo, $userid);
+        if (!$dryrun && !$lock) {
+            if ($report) {
+                $report(sprintf(
+                    '[SKIP] cmid=%d userid=%d  busy, could not acquire lock — rerun to pick it up',
+                    $interactivevideo,
+                    $userid
+                ));
+            }
+            return null;
+        }
+        try {
+            // These rows are what the merge is computed from.
+            $rows = \interactivevideo_util::read_from_primary(
+                function () use ($DB, $interactivevideo, $userid) {
+                    return $DB->get_records(
+                        'interactivevideo_completion',
+                        ['cmid' => $interactivevideo, 'userid' => $userid],
+                        'id ASC'
+                    );
+                },
+                'interactivevideo_completion'
+            );
+            if (count($rows) < 2) {
+                // Another process already merged these while we queued for the lock.
+                return 0;
+            }
+            $keep = array_shift($rows);
+
+            $items = [];
+            $details = [];
+            $percentage = 0;
+            $fallbackxp = 0.0;
+            $timecompleted = 0;
+            $timeended = 0;
+            foreach (array_merge([$keep], $rows) as $row) {
+                $decoded = json_decode((string) $row->completeditems);
+                foreach (is_array($decoded) ? $decoded : [] as $itemid) {
+                    $items[(string) $itemid] = true;
+                }
+                $decoded = json_decode((string) $row->completiondetails);
+                foreach (is_array($decoded) ? $decoded : [] as $entry) {
+                    $detail = json_decode((string) $entry);
+                    if (!is_object($detail) || !isset($detail->id)) {
+                        continue;
+                    }
+                    $id = (string) $detail->id;
+                    if (!isset($details[$id]) || self::detail_shows_more_progress($detail, $details[$id]['decoded'])) {
+                        $details[$id] = ['entry' => $entry, 'decoded' => $detail];
+                    }
+                }
+                $percentage = max($percentage, (int) $row->completionpercentage);
+                $fallbackxp = max($fallbackxp, (float) $row->xp);
+                $timecompleted = self::earliest($timecompleted, (int) $row->timecompleted);
+                $timeended = self::earliest($timeended, (int) ($row->timeended ?? 0));
+            }
+            $items = array_map('strval', array_keys($items));
+            $detailstrings = array_values(array_column($details, 'entry'));
+            $decodeddetails = array_values(array_column($details, 'decoded'));
+
+            // The newest removed row's resume point, for a survivor that has none.
+            $lastviewed = 0;
+            foreach (array_reverse($rows) as $extra) {
+                if (!empty($extra->lastviewed)) {
+                    $lastviewed = (int) $extra->lastviewed;
+                    break;
+                }
+            }
+
+            $inputs = \interactivevideo_util::get_completion_inputs($interactivevideo);
+            $earnedxp = \mod_interactivevideo\report_helper::sum_earned_xp($decodeddetails, $items);
+            // Kept as a decimal: the column is number(10,2) and save_progress stores fractions.
+            $keep->xp = $earnedxp > 0 ? $earnedxp : $fallbackxp;
+            $keep->completeditems = json_encode($items);
+            $keep->completiondetails = json_encode($detailstrings);
+            $keep->completionpercentage = \interactivevideo_util::calculate_completion_percentage(
+                $items,
+                $inputs['items'],
+                $percentage
+            );
+            if (
+                $timecompleted === 0
+                && \interactivevideo_util::is_progress_complete(
+                    $items,
+                    $inputs['items'],
+                    $inputs['threshold'],
+                    (int) $keep->completionpercentage
+                )
+            ) {
+                $timecompleted = time();
+            }
+            $keep->timecompleted = $timecompleted;
+
+            if ($report) {
+                $report(sprintf(
+                    '[DEDUPE] cmid=%d userid=%d  merged %d extra row(s) into id=%d',
+                    $interactivevideo,
+                    $userid,
+                    count($rows),
+                    $keep->id
+                ));
+            }
+            if ($dryrun) {
+                return count($rows);
+            }
+
+            $transaction = $DB->start_delegated_transaction();
+            \interactivevideo_util::write_owned_completion_fields($keep, [
+                'completeditems',
+                'completiondetails',
+                'completionpercentage',
+                'xp',
+                'timecompleted',
+            ]);
+            /* timeended and lastviewed belong to writers that do not take the lock, so each is written
+               only where it cannot undo one of theirs: timeended is only ever lowered, and the resume
+               point only fills a row that has none. */
+            if ($timeended > 0) {
+                $DB->execute(
+                    "UPDATE {interactivevideo_completion}
+                        SET timeended = :timeended
+                      WHERE id = :id AND (timeended IS NULL OR timeended = 0 OR timeended > :earliest)",
+                    ['timeended' => $timeended, 'earliest' => $timeended, 'id' => $keep->id]
+                );
+            }
+            if ($lastviewed > 0) {
+                $DB->execute(
+                    "UPDATE {interactivevideo_completion}
+                        SET lastviewed = :lastviewed
+                      WHERE id = :id AND (lastviewed IS NULL OR lastviewed = 0)",
+                    ['lastviewed' => $lastviewed, 'id' => $keep->id]
+                );
+            }
+            foreach ($rows as $extra) {
+                $DB->set_field('interactivevideo_log', 'completionid', $keep->id, ['completionid' => $extra->id]);
+                $DB->delete_records('interactivevideo_completion', ['id' => $extra->id]);
+            }
+            $transaction->allow_commit();
+
+            \interactivevideo_util::set_userprogress_cache($keep);
+        } catch (\Throwable $e) {
+            /* Roll back before the lock is released. A lock whose release is itself a database
+               write — the db_record factory — has that release undone by the rollback while the
+               factory has already forgotten about it, so the key stays held until it expires.
+               save_progress carries the same guard for the same reason. */
+            if (isset($transaction) && !$transaction->is_disposed()) {
+                $transaction->rollback($e);
+            }
+            throw $e;
+        } finally {
+            if ($lock) {
+                $lock->release();
+            }
+        }
+
+        return count($rows);
+    }
+
+    /**
+     * Whether a completion detail shows more progress than the one already chosen for its interaction.
+     *
+     * Content types store different details, so the comparison is by field, in this order, and only
+     * on a field both carry: the later timecompleted (a finished attempt, as the quiz types record),
+     * then the higher percentage (how much was watched or answered, as local_ivanalytics records),
+     * then the higher xp. A tie on one field moves to the next; when nothing tells them apart the
+     * detail already chosen, the survivor's, stays.
+     *
+     * @param \stdClass $candidate The detail from a later row.
+     * @param \stdClass $current The detail chosen so far.
+     * @return bool
+     */
+    private static function detail_shows_more_progress(\stdClass $candidate, \stdClass $current): bool {
+        foreach (['timecompleted', 'percentage', 'xp'] as $field) {
+            if (!isset($candidate->$field, $current->$field)) {
+                continue;
+            }
+            if (!is_numeric($candidate->$field) || !is_numeric($current->$field)) {
+                continue;
+            }
+            if ((float) $candidate->$field !== (float) $current->$field) {
+                return (float) $candidate->$field > (float) $current->$field;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * The earlier of two instants, where zero means "not set".
+     *
+     * @param int $current The instant so far, or 0.
+     * @param int $candidate Another instant, or 0.
+     * @return int The earliest non-zero of the two, or 0 when neither is set.
+     */
+    private static function earliest(int $current, int $candidate): int {
+        if ($candidate <= 0) {
+            return $current;
+        }
+        return $current > 0 ? min($current, $candidate) : $candidate;
+    }
+
+    /**
+     * Report a pair whose repair threw.
+     *
+     * @param callable|null $report Called as $report(string $message).
+     * @param int|string $cmid The interactive video instance id.
+     * @param int|string $userid The learner.
+     * @param \Throwable $e What was thrown.
+     * @return void
+     */
+    private static function report_failure(?callable $report, $cmid, $userid, \Throwable $e) {
+        if ($report) {
+            $report(sprintf('[FAIL] cmid=%d userid=%d  %s: %s', $cmid, $userid, get_class($e), $e->getMessage()));
+        }
+    }
+
+    /**
+     * Put back the completed items of one learner whose evidence survived in the log.
+     *
+     * Only the locked write: the grade, outcome and completion work that follows a write is the
+     * caller's, through after_commit(), once the lock is released. The progress cache is written
+     * under the lock, as save_progress() writes it, so a concurrent first read cannot publish the
+     * pre-repair row over it.
+     *
+     * @param int $cmid The interactive video instance id.
+     * @param int $userid The learner.
+     * @param bool $dryrun When true, report and write nothing.
+     * @param callable|null $report Called as $report(string $message).
+     * @param bool $promotefromlogs Treat a log row with no completion detail as a completion.
+     * @param array $summary The run's summary, updated in place.
+     * @return bool|null True when the row was written, false when there was nothing to write (or a
+     *      dry run), null when the learner's lock was busy.
+     */
+    private static function reconcile_pair(
+        int $cmid,
+        int $userid,
+        bool $dryrun,
+        ?callable $report,
+        bool $promotefromlogs,
+        array &$summary
+    ): ?bool {
+        global $DB;
+
+        $lock = $dryrun ? false : \interactivevideo_util::get_completion_lock($cmid, $userid);
+        if (!$dryrun && !$lock) {
+            if ($report) {
+                $report(sprintf(
+                    '[SKIP] cmid=%d userid=%d  busy, could not acquire lock — rerun to pick it up',
+                    $cmid,
+                    $userid
+                ));
+            }
+            return null;
+        }
+        try {
+            $logrows = \interactivevideo_util::read_from_primary(
+                function () use ($DB, $userid, $cmid) {
+                    return $DB->get_records_sql(
+                        "SELECT annotationid, MAX(timemodified) AS timemodified
+                           FROM {interactivevideo_log}
+                          WHERE userid = :userid AND cmid = :cmid
+                       GROUP BY annotationid",
+                        ['userid' => $userid, 'cmid' => $cmid]
+                    );
+                },
+                'interactivevideo_log'
+            );
+            if (empty($logrows)) {
+                return false;
+            }
+            $loggedids = array_keys($logrows);
+
+            /* The completion read is the one that matters most: a replica reporting no row
+               makes $createrecord true, and the insert that follows is the duplicate this pass
+               was written to clean up. */
+            $record = \interactivevideo_util::read_from_primary(
+                function () use ($DB, $cmid, $userid) {
+                    return $DB->get_record('interactivevideo_completion', ['cmid' => $cmid, 'userid' => $userid]);
+                },
+                'interactivevideo_completion'
+            );
+            $createrecord = false;
+            if (!$record) {
+                $record = new stdClass();
+                $record->cmid = $cmid;
+                $record->userid = $userid;
+                $record->timecreated = time();
+                $record->timecompleted = 0;
+                $record->completeditems = '[]';
+                $record->completionpercentage = 0;
+                $record->completiondetails = '[]';
+                $createrecord = true;
+            }
+
+            $completionitems = \interactivevideo_util::get_completion_items($cmid);
+            $evidence = self::progress_evidence($record, $loggedids, $completionitems, $promotefromlogs);
+            $completedset = $evidence['completed'];
+            $details = $evidence['details'];
+            $detailids = $evidence['detailids'];
+            $missing = $evidence['missing'];
+            $completedset = array_merge($completedset, $missing);
+            foreach ($evidence['qualifying'] as $logid) {
+                if (!isset($detailids[$logid])) {
+                    $logtimemodified = isset($logrows[$logid]) ? (int) $logrows[$logid]->timemodified : 0;
+                    $timecompleted = $logtimemodified ? ($logtimemodified * 1000) : (time() * 1000);
+                    // Record what the interaction is configured to be worth. A detail with no xp is
+                    // counted as zero by sum_earned_xp, so omitting it would make the next
+                    // save_progress permanently wipe the XP of every interaction repaired here.
+                    $details[] = json_encode([
+                        'id' => (int) $logid,
+                        'hasDetails' => true,
+                        'timecompleted' => $timecompleted,
+                        'xp' => $completionitems[$logid] ?? 0,
+                    ]);
+                    $detailids[$logid] = true;
+                }
+            }
+
+            /* Nothing to record. The create path is included deliberately: once the rows above
+               have been filtered down to the activity's own gradable interactions, a learner can
+               reach here with log rows and no completion of any kind — someone who only ever
+               commented — and inserting an empty completion row for them records nothing that
+               get_or_create_completion would not make on demand. */
+            if (empty($missing)) {
+                return false;
+            }
+
+            $percentage = \interactivevideo_util::calculate_completion_percentage(
+                $completedset,
+                $completionitems,
+                $record->completionpercentage
+            );
+
+            $decodeddetails = array_map(function ($entry) {
+                return json_decode($entry);
+            }, $details);
+            $record->xp = \mod_interactivevideo\report_helper::sum_earned_xp($decodeddetails, $completedset);
+            $record->completeditems = json_encode(array_values($completedset));
+            $record->completiondetails = json_encode(array_values($details));
+            $record->completionpercentage = $percentage;
+
+            if ($report) {
+                $report(sprintf(
+                    '[%s] cmid=%d userid=%d  +%d item(s) [%s]  -> %d%%',
+                    $createrecord ? 'CREATE' : 'UPDATE',
+                    $cmid,
+                    $userid,
+                    count($missing),
+                    implode(',', $missing),
+                    $percentage
+                ));
+            }
+
+            if (!$dryrun) {
+                $transaction = $DB->start_delegated_transaction();
+                if ($createrecord) {
+                    $record->id = $DB->insert_record('interactivevideo_completion', $record);
+                } else {
+                    \interactivevideo_util::write_owned_completion_fields($record, [
                         'completeditems',
                         'completiondetails',
                         'completionpercentage',
                         'xp',
-                        'timecompleted',
                     ]);
-                    foreach ($rows as $extra) {
-                        $DB->set_field('interactivevideo_log', 'completionid', $keep->id, ['completionid' => $extra->id]);
-                        $DB->delete_records('interactivevideo_completion', ['id' => $extra->id]);
-                    }
-                    $transaction->allow_commit();
+                }
+                $DB->execute(
+                    'UPDATE {interactivevideo_log}
+                        SET completionid = :completionid
+                      WHERE userid = :userid AND cmid = :cmid
+                        AND (completionid IS NULL OR completionid <> :completionid2)',
+                    ['completionid' => $record->id, 'userid' => $userid, 'cmid' => $cmid, 'completionid2' => $record->id]
+                );
+                $transaction->allow_commit();
 
-                    \interactivevideo_util::set_userprogress_cache($keep);
-                }
-                $summary['deduped'] += count($rows);
-            } catch (\Throwable $e) {
-                /* Roll back before the lock is released. A lock whose release is itself a database
-                   write — the db_record factory — has that release undone by the rollback while the
-                   factory has already forgotten about it, so the key stays held until it expires.
-                   save_progress carries the same guard for the same reason. */
-                if (isset($transaction) && !$transaction->is_disposed()) {
-                    $transaction->rollback($e);
-                }
-                throw $e;
-            } finally {
-                if ($lock) {
-                    $lock->release();
-                }
+                // Without this, every affected learner keeps being served the pre-reconciliation
+                // record from the cache for the rest of the TTL, and the run looks like it failed.
+                \interactivevideo_util::set_userprogress_cache($record);
+            }
+
+            if ($createrecord) {
+                $summary['created']++;
+            }
+            $summary['changed']++;
+            $summary['addeditems'] += count($missing);
+            return !$dryrun;
+        } catch (\Throwable $e) {
+            // Roll back before the release, for the reason given in merge_rows().
+            if (isset($transaction) && !$transaction->is_disposed()) {
+                $transaction->rollback($e);
+            }
+            throw $e;
+        } finally {
+            if ($lock) {
+                $lock->release();
             }
         }
-
-        // Second pass: reconcile each completion against the log. Oracle's CONCAT takes exactly two
-        // arguments, and the synthetic key was never read, so plain DISTINCT is both portable and cheaper.
-        $pairsrecordset = $DB->get_recordset_sql(
-            "SELECT DISTINCT cmid, userid
-               FROM {interactivevideo_log}
-               $where
-           ORDER BY cmid, userid",
-            $params
-        );
-
-        foreach ($pairsrecordset as $pair) {
-            $summary['scanned']++;
-            $userid = $pair->userid;
-            $cmid = $pair->cmid;
-
-            $lock = $dryrun ? false : \interactivevideo_util::get_completion_lock($cmid, $userid);
-            if (!$dryrun && !$lock) {
-                if ($report) {
-                    $report(sprintf(
-                        '[SKIP] cmid=%d userid=%d  busy, could not acquire lock — rerun to pick it up',
-                        $cmid,
-                        $userid
-                    ));
-                }
-                continue;
-            }
-            try {
-                $logrows = \interactivevideo_util::read_from_primary(
-                    function () use ($DB, $userid, $cmid) {
-                        return $DB->get_records_sql(
-                            "SELECT annotationid, MAX(timemodified) AS timemodified
-                               FROM {interactivevideo_log}
-                              WHERE userid = :userid AND cmid = :cmid
-                           GROUP BY annotationid",
-                            ['userid' => $userid, 'cmid' => $cmid]
-                        );
-                    },
-                    'interactivevideo_log'
-                );
-                if (empty($logrows)) {
-                    continue;
-                }
-                $loggedids = array_keys($logrows);
-
-                /* The completion read is the one that matters most: a replica reporting no row
-                   makes $createrecord true, and the insert that follows is the duplicate this pass
-                   was written to clean up. */
-                $record = \interactivevideo_util::read_from_primary(
-                    function () use ($DB, $cmid, $userid) {
-                        return $DB->get_record('interactivevideo_completion', ['cmid' => $cmid, 'userid' => $userid]);
-                    },
-                    'interactivevideo_completion'
-                );
-                $createrecord = false;
-                if (!$record) {
-                    $record = new stdClass();
-                    $record->cmid = $cmid;
-                    $record->userid = $userid;
-                    $record->timecreated = time();
-                    $record->timecompleted = 0;
-                    $record->completeditems = '[]';
-                    $record->completionpercentage = 0;
-                    $record->completiondetails = '[]';
-                    $createrecord = true;
-                }
-
-                $completeditems = json_decode($record->completeditems);
-                if (!is_array($completeditems)) {
-                    $completeditems = [];
-                }
-                $completedset = array_map('strval', $completeditems);
-
-                $details = json_decode($record->completiondetails);
-                if (!is_array($details)) {
-                    $details = [];
-                }
-                $detailids = [];
-                $liveddetailids = [];
-                foreach ($details as $entry) {
-                    $decoded = json_decode($entry);
-                    if (isset($decoded->id)) {
-                        $detailids[(string) $decoded->id] = true;
-                        /* delete_completion_data() does not remove the detail when a teacher clears
-                           one interaction for a learner: it replaces it with {id, deleted: true} and
-                           takes the id out of completeditems. That tombstone is a record of the
-                           deletion, not of a completion, so it must not read as evidence — the
-                           learner reopening the interaction writes a resume-state log row, and the
-                           id would go straight back into completeditems with the percentage behind
-                           it, undoing the deletion the tombstone exists to remember. */
-                        if (empty($decoded->deleted)) {
-                            $liveddetailids[(string) $decoded->id] = true;
-                        }
-                    }
-                }
-
-                $completionitems = \interactivevideo_util::get_completion_items($cmid);
-
-                $missing = [];
-                foreach ($loggedids as $logid) {
-                    $logid = (string) $logid;
-                    /* interactivevideo_log is not only a completion journal. Content types store
-                       per-user state in it for interactions that grade nothing — local_ivreaction
-                       keeps one row per comment on an interaction whose hascompletion is 0 — and a
-                       row there says nothing about completion. Promoting one put a phantom item into
-                       completeditems for every learner who had ever commented. Nothing outside the
-                       activity's own gradable interactions can be completed, so nothing else is
-                       evidence of a completion. */
-                    if (!isset($completionitems[$logid])) {
-                        continue;
-                    }
-                    /* A live completion detail is the evidence. Without one, this row may just as
-                       easily be the H5P resume state or the last PDF page, written while the
-                       interaction was unfinished and carrying no sign of which it is. */
-                    if (!$promotefromlogs && !isset($liveddetailids[$logid])) {
-                        continue;
-                    }
-                    if (!in_array($logid, $completedset, true)) {
-                        $completedset[] = $logid;
-                        $missing[] = $logid;
-                    }
-                    if (!isset($detailids[$logid])) {
-                        $logtimemodified = isset($logrows[$logid]) ? (int) $logrows[$logid]->timemodified : 0;
-                        $timecompleted = $logtimemodified ? ($logtimemodified * 1000) : (time() * 1000);
-                        // Record what the interaction is configured to be worth. A detail with no xp is
-                        // counted as zero by sum_earned_xp, so omitting it would make the next
-                        // save_progress permanently wipe the XP of every interaction repaired here.
-                        $details[] = json_encode([
-                            'id' => (int) $logid,
-                            'hasDetails' => true,
-                            'timecompleted' => $timecompleted,
-                            'xp' => $completionitems[$logid] ?? 0,
-                        ]);
-                        $detailids[$logid] = true;
-                    }
-                }
-
-                /* Nothing to record. The create path is included deliberately: once the rows above
-                   have been filtered down to the activity's own gradable interactions, a learner can
-                   reach here with log rows and no completion of any kind — someone who only ever
-                   commented — and inserting an empty completion row for them records nothing that
-                   get_or_create_completion would not make on demand. */
-                if (empty($missing)) {
-                    continue;
-                }
-
-                $percentage = \interactivevideo_util::calculate_completion_percentage(
-                    $completedset,
-                    $completionitems,
-                    $record->completionpercentage
-                );
-
-                $decodeddetails = array_map(function ($entry) {
-                    return json_decode($entry);
-                }, $details);
-                $record->xp = \mod_interactivevideo\report_helper::sum_earned_xp($decodeddetails, $completedset);
-                $record->completeditems = json_encode(array_values($completedset));
-                $record->completiondetails = json_encode(array_values($details));
-                $record->completionpercentage = $percentage;
-
-                if ($report) {
-                    $report(sprintf(
-                        '[%s] cmid=%d userid=%d  +%d item(s) [%s]  -> %d%%',
-                        $createrecord ? 'CREATE' : 'UPDATE',
-                        $cmid,
-                        $userid,
-                        count($missing),
-                        implode(',', $missing),
-                        $percentage
-                    ));
-                }
-
-                if (!$dryrun) {
-                    $transaction = $DB->start_delegated_transaction();
-                    if ($createrecord) {
-                        $record->id = $DB->insert_record('interactivevideo_completion', $record);
-                    } else {
-                        \interactivevideo_util::write_owned_completion_fields($record, [
-                            'completeditems',
-                            'completiondetails',
-                            'completionpercentage',
-                            'xp',
-                        ]);
-                    }
-                    $DB->execute(
-                        'UPDATE {interactivevideo_log}
-                            SET completionid = :completionid
-                          WHERE userid = :userid AND cmid = :cmid
-                            AND (completionid IS NULL OR completionid <> :completionid2)',
-                        ['completionid' => $record->id, 'userid' => $userid, 'cmid' => $cmid, 'completionid2' => $record->id]
-                    );
-                    $transaction->allow_commit();
-
-                    // Without this, every affected learner keeps being served the pre-reconciliation
-                    // record from the cache for the rest of the TTL, and the run looks like it failed.
-                    \interactivevideo_util::set_userprogress_cache($record);
-
-                    if ($updatecompletionstate) {
-                        if (!array_key_exists($cmid, $cmcache)) {
-                            $cmcache[$cmid] = get_coursemodule_from_instance('interactivevideo', $cmid) ?: false;
-                        }
-                        $cm = $cmcache[$cmid];
-                        if ($cm && $cm->completion == COMPLETION_TRACKING_AUTOMATIC) {
-                            $course = (object) ['id' => $cm->course];
-                            $completion = new completion_info($course);
-                            /* The plugin's own reads inside the re-derivation defend themselves;
-                               this pin is for core's read of course_modules_completion, which only
-                               5.2 can route from outside the statement. */
-                            \interactivevideo_util::pin_tables_to_primary(
-                                'interactivevideo_completion',
-                                'course_modules_completion'
-                            );
-                            $completion->update_state($cm, null, $userid);
-                            $summary['stateupdated']++;
-
-                            if ($backdatecompletion) {
-                                $tcomplete = (int) ($record->timecompleted ?? 0);
-                                if ($tcomplete <= 0) {
-                                    foreach ($details as $entry) {
-                                        $decoded = json_decode($entry);
-                                        if (isset($decoded->timecompleted) && $decoded->timecompleted > 0) {
-                                            $tcomplete = max($tcomplete, (int) floor($decoded->timecompleted / 1000));
-                                        }
-                                    }
-                                }
-                                // This answer gates the timemodified write below, so it is routed too.
-                                $cmc = \interactivevideo_util::read_from_primary(
-                                    function () use ($DB, $cm, $userid) {
-                                        return $DB->get_record('course_modules_completion', [
-                                            'coursemoduleid' => $cm->id,
-                                            'userid' => $userid,
-                                        ]);
-                                    },
-                                    'course_modules_completion'
-                                );
-                                if (
-                                    $cmc && $cmc->completionstate >= COMPLETION_COMPLETE
-                                    && $tcomplete > 0 && $tcomplete < $cmc->timemodified
-                                ) {
-                                    $DB->set_field('course_modules_completion', 'timemodified', $tcomplete, ['id' => $cmc->id]);
-                                    $summary['backdated']++;
-                                }
-                            }
-                        }
-                    }
-                }
-
-                if ($createrecord) {
-                    $summary['created']++;
-                }
-                $summary['changed']++;
-                $summary['addeditems'] += count($missing);
-            } catch (\Throwable $e) {
-                // Roll back before the release, for the reason given in the dedupe pass above.
-                if (isset($transaction) && !$transaction->is_disposed()) {
-                    $transaction->rollback($e);
-                }
-                throw $e;
-            } finally {
-                if ($lock) {
-                    $lock->release();
-                }
-            }
-        }
-        $pairsrecordset->close();
-
-        return $summary;
     }
 }

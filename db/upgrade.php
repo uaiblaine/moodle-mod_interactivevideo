@@ -407,6 +407,28 @@ function xmldb_interactivevideo_upgrade($oldversion) {
         upgrade_mod_savepoint(true, 2026090300, 'interactivevideo');
     }
 
+    if ($oldversion < 2026101401) {
+        // The scheduled reconciler walks rows changed since its last run by (time, id). A site that
+        // ran a development build of this step has the single-column indexes; they are replaced.
+        $indexes = [
+            'interactivevideo_log' => ['timemodified', 'timemodifiedid'],
+            'interactivevideo_completion' => ['timecreated', 'timecreatedid'],
+        ];
+        foreach ($indexes as $tablename => [$column, $name]) {
+            $table = new xmldb_table($tablename);
+            $single = new xmldb_index($column, XMLDB_INDEX_NOTUNIQUE, [$column]);
+            if ($dbman->index_exists($table, $single)) {
+                $dbman->drop_index($table, $single);
+            }
+            $index = new xmldb_index($name, XMLDB_INDEX_NOTUNIQUE, [$column, 'id']);
+            if (!$dbman->index_exists($table, $index)) {
+                $dbman->add_index($table, $index);
+            }
+        }
+
+        upgrade_mod_savepoint(true, 2026101401, 'interactivevideo');
+    }
+
     // Enforcement is otherwise silent: an unactivated content type simply stops appearing. Say so
     // while the administrator is looking at the upgrade output.
     interactivevideo_report_unactivated_contenttypes($OUTPUT);

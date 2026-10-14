@@ -26,8 +26,9 @@
  *
  * Usage:
  *   php cli/reconcile_completion.php --dry-run
- *   php cli/reconcile_completion.php
- *   php cli/reconcile_completion.php --cmid=123
+ *   php cli/reconcile_completion.php --full
+ *   php cli/reconcile_completion.php --instanceid=123 --full
+ *   php cli/reconcile_completion.php --help
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
@@ -44,7 +45,12 @@ require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
     [
         'help' => false,
         'dry-run' => false,
+        'instanceid' => 0,
         'cmid' => 0,
+        'courseid' => 0,
+        'since' => '',
+        'full' => false,
+        'time-limit' => 0,
         'update-completion-state' => false,
         'backdate-completion' => false,
         'promote-from-logs' => false,
@@ -65,24 +71,38 @@ if ($options['help']) {
 
 Repairs completion records whose completeditems lost an interaction the record still holds a
 completion detail for, recomputes completionpercentage, and merges any duplicate completion rows for
-the same (cmid, userid). Safe to run repeatedly.
+the same (instance, user). Safe to run repeatedly.
 
 The completion detail is what counts as evidence. A log row on its own is not: interactivevideo_log
 is also where content types keep per-user state — the H5P resume snapshot, the last PDF page, the
 analytics watch log — all written while the interaction is unfinished, and indistinguishable in the
 row from an answer. See --promote-from-logs.
 
+By default a run is incremental: it looks only at learners with activity since the scheduled task's
+last completed run, less a day (a log row modified, for the repair; a completion row created, for
+the merge). Before the task has ever completed, and with --full, it looks at everyone. The command
+line never moves the task's watermark or cursor.
+
 Note: there is intentionally no UNIQUE index on interactivevideo_completion(cmid, userid) so large
 sites avoid a heavy dedupe migration; concurrent first-time creates are serialised by a lock and this
-script cleans up any residual duplicates. Run with --cmid on very large tables to keep it scoped.
+script cleans up any residual duplicates.
 
 Options:
   -h, --help                     Print this help.
   -d, --dry-run                  Report what would change without writing anything.
-      --cmid=N                   Limit to a single interactive video instance (completion.cmid / log.cmid).
+      --instanceid=N             Limit to one interactive video instance (interactivevideo.id, which is
+                                 what completion.cmid and log.cmid hold).
+      --cmid=N                   Old name of --instanceid, kept as an alias: despite the name it takes
+                                 an instance id, not a course module id.
+      --courseid=N               Limit to every interactive video in one course.
+      --since=T                  Only learners with activity after T: a unix time, or YYYY-MM-DD
+                                 (midnight, server timezone). Overrides the watermark.
+      --full                     Ignore the watermark and look at every learner.
+      --time-limit=S             Stop after S seconds and print where it stopped (0 = no limit).
       --update-completion-state  Also refresh core activity completion (course_modules_completion) for
                                  affected users with automatic completion. May raise completion
-                                 events/notifications, so it is off by default.
+                                 events/notifications, so it is off by default. A merge of duplicate
+                                 rows always refreshes it, as a learner's save would.
       --backdate-completion      With --update-completion-state, backdate the activity completion date
                                  (course_modules_completion.timemodified) to the historical completion
                                  instant instead of the reconcile run time. Note: only the activity row
@@ -93,44 +113,44 @@ Options:
                                  full configured XP. Content types that store draft state in the log
                                  (H5P resume, PDF page, analytics watch data) are indistinguishable
                                  from answers there, so this grants XP for unfinished attempts. Use
-                                 it only against data you have checked, ideally with --cmid, and run
-                                 --dry-run first.
+                                 it only against data you have checked, ideally with --instanceid, and
+                                 run --dry-run first.
 
 Examples:
   php cli/reconcile_completion.php --dry-run
-  php cli/reconcile_completion.php --cmid=123
+  php cli/reconcile_completion.php --full --time-limit=1800
+  php cli/reconcile_completion.php --instanceid=123 --full
+  php cli/reconcile_completion.php --courseid=45 --since=2026-10-01
   php cli/reconcile_completion.php --update-completion-state
   php cli/reconcile_completion.php --update-completion-state --backdate-completion
-  php cli/reconcile_completion.php --cmid=123 --promote-from-logs --dry-run
+  php cli/reconcile_completion.php --instanceid=123 --promote-from-logs --dry-run
 ";
     exit(0);
 }
 
-$dryrun = (bool) $options['dry-run'];
-$cmidfilter = (int) $options['cmid'];
-$updatestate = (bool) $options['update-completion-state'];
-$backdate = (bool) $options['backdate-completion'];
-$promotefromlogs = (bool) $options['promote-from-logs'];
-
-if ($backdate && !$updatestate) {
+if ($options['backdate-completion'] && !$options['update-completion-state']) {
     cli_error('--backdate-completion requires --update-completion-state.');
 }
+
+try {
+    $reconcile = \mod_interactivevideo\completion_reconciler::options_from_cli($options);
+} catch (moodle_exception $e) {
+    cli_error($e->getMessage());
+}
+$dryrun = $reconcile['dryrun'];
 
 if ($dryrun) {
     cli_heading('Reconcile completion vs log (DRY RUN — no changes will be written)');
 } else {
     cli_heading('Reconcile completion vs log');
 }
+cli_writeln($reconcile['since'] > 0 ? '  Learners with activity since ' . userdate($reconcile['since']) : '  Every learner');
 
-$summary = \mod_interactivevideo\completion_reconciler::run(
-    $cmidfilter,
-    $dryrun,
+$summary = \mod_interactivevideo\completion_reconciler::reconcile(
+    $reconcile,
     function ($message) {
         cli_writeln('  ' . $message);
-    },
-    $updatestate,
-    $backdate,
-    $promotefromlogs
+    }
 );
 
 cli_heading('Summary');
@@ -141,8 +161,15 @@ cli_writeln("  Completions created:  {$summary['created']}");
 cli_writeln("  Items re-added:       {$summary['addeditems']}");
 cli_writeln("  Completion refreshed: {$summary['stateupdated']}");
 cli_writeln("  Completion backdated: {$summary['backdated']}");
+cli_writeln("  Skipped (rerun):      {$summary['skipped']}");
+cli_writeln("  Failed (see [FAIL]):  {$summary['failed']}");
+cli_writeln("  Windows read:         {$summary['windows']}");
+if ($summary['stopped']) {
+    cli_writeln("  Stopped by --time-limit in the {$summary['cursor']['pass']} pass after row id {$summary['cursor']['id']}; "
+        . "the rows after it were not examined.");
+}
 if ($dryrun) {
     cli_writeln('  (dry run — nothing was written)');
 }
 
-exit(0);
+exit($summary['failed'] > 0 ? 1 : 0);

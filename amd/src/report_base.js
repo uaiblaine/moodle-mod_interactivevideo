@@ -26,6 +26,7 @@ import Ajax from 'core/ajax';
 import {add as addToast} from 'core/toast';
 import ModalEvents from 'core/modal_events';
 import {get_string as getString} from 'core/str';
+import {spreadsheetSafe} from 'mod_interactivevideo/spreadsheet_export';
 
 /**
  * Base Report Class
@@ -1117,19 +1118,19 @@ export default class ReportBase {
                     className: "btn btn-sm border-0",
                     messageTop: null,
                     title: null,
-                    exportOptions: exportOptions
+                    exportOptions: spreadsheetSafe(exportOptions)
                 },
                 {
                     extend: "csvHtml5",
                     text: '<i class="bi bi-filetype-csv fa-fw fs-unset"></i>',
                     className: "btn btn-sm border-0",
-                    exportOptions: exportOptions
+                    exportOptions: spreadsheetSafe(exportOptions)
                 },
                 {
                     extend: "excelHtml5",
                     text: '<i class="bi bi-file-earmark-excel fa-fw fs-unset"></i>',
                     className: "btn btn-sm border-0",
-                    exportOptions: exportOptions
+                    exportOptions: spreadsheetSafe(exportOptions)
                 },
                 {
                     extend: "colvis",
@@ -1668,7 +1669,7 @@ export default class ReportBase {
                     className: "btn btn-sm border-0",
                     messageTop: null,
                     title: null,
-                    exportOptions: {
+                    exportOptions: spreadsheetSafe({
                         columns: ['.exportable'],
                         format: {
                             body: function(data) {
@@ -1678,25 +1679,25 @@ export default class ReportBase {
                                 return text.textContent.replace(/\n/g, ' ').replace(/\t/g, ' ').replace(/\r/g, ' ');
                             }
                         }
-                    }
+                    })
                 },
                 {
                     extend: "csvHtml5",
                     text: '<i class="bi bi-filetype-csv fa-fw fs-unset"></i>',
                     title: title,
                     className: "btn btn-sm border-0",
-                    exportOptions: {
+                    exportOptions: spreadsheetSafe({
                         columns: ['.exportable']
-                    }
+                    })
                 },
                 {
                     extend: "excelHtml5",
                     text: '<i class="bi bi-file-earmark-excel fa-fw fs-unset"></i>',
                     className: "btn btn-sm border-0",
                     title: title,
-                    exportOptions: {
+                    exportOptions: spreadsheetSafe({
                         columns: ['.exportable']
-                    }
+                    })
                 }
             ],
             "initComplete": function() {

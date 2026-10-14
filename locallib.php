@@ -924,7 +924,7 @@ class interactivevideo_util {
      *      completion tracking mode, 'threshold' => percentage, 0 when unset, 'rows' => the reachable
      *      interaction rows themselves, keyed by id, which the outcome rating reads its mappings from]
      */
-    protected static function get_completion_inputs($interactivevideo) {
+    public static function get_completion_inputs($interactivevideo) {
         global $DB;
 
         /* From the primary: these values are the completion calculation's inputs, and the result
@@ -1204,6 +1204,77 @@ class interactivevideo_util {
             return 0;
         }
         return min(100, (int) round(count($counted) / $total * 100));
+    }
+
+    /**
+     * Whether stored progress meets the activity's completion rule.
+     *
+     * With a threshold, the stored percentage decides. Without one, completeness is having completed
+     * every reachable interaction; the stored list can still name an interaction that has since
+     * stopped being reachable, so it is counted against the reachable set rather than by its length.
+     * save_progress() and the reconciler's merge both stamp timecompleted from this answer.
+     *
+     * @param array $completeditems The completed item ids.
+     * @param array $completionitems Map of reachable item id => xp, as get_completion_inputs() returns it.
+     * @param int $threshold The activity's completion percentage, 0 when unset.
+     * @param int $percentage The stored completion percentage.
+     * @return bool
+     */
+    public static function is_progress_complete(array $completeditems, array $completionitems, int $threshold, int $percentage) {
+        if ($threshold > 0) {
+            return $percentage >= $threshold;
+        }
+        $counted = array_intersect(array_map('strval', $completeditems), array_keys($completionitems));
+        return count($completionitems) > 0 && count($counted) === count($completionitems);
+    }
+
+    /**
+     * Write a learner's activity grade from their stored XP.
+     *
+     * The grade item is resolved from the activity, never taken from a request. Item number 0 is the
+     * activity's own item; outcomes attached to it add sibling items that fetch() would refuse to
+     * choose between. Call it outside the completion lock: the gradebook write can take seconds.
+     *
+     * @param int $interactivevideo The interactive video instance id.
+     * @param int $courseid The activity's course, from its course module.
+     * @param int $userid The learner.
+     * @param float $xp The XP stored on the learner's completion row.
+     * @param float $totalmax The configured XP of every reachable gradable interaction.
+     * @return array|null ['grade' => the scaled grade or null, 'gradeitem' => the grade object
+     *      written], or null when the activity has no grade item.
+     */
+    public static function update_grade_from_xp($interactivevideo, $courseid, $userid, $xp, $totalmax) {
+        global $CFG;
+        require_once($CFG->libdir . '/gradelib.php');
+
+        $activitygradeitem = \grade_item::fetch([
+            'iteminstance' => $interactivevideo,
+            'itemtype' => 'mod',
+            'itemmodule' => 'interactivevideo',
+            'itemnumber' => 0,
+            'courseid' => $courseid,
+        ]);
+        if (!$activitygradeitem) {
+            return null;
+        }
+        $computedgrade = \mod_interactivevideo\report_helper::calculate_grade(
+            $xp,
+            $totalmax,
+            (float) $activitygradeitem->grademax
+        );
+        $gradeitem = new stdClass();
+        $gradeitem->userid = $userid;
+        $gradeitem->rawgrade = ($computedgrade === null || $computedgrade <= 0) ? null : $computedgrade;
+        grade_update(
+            'mod/interactivevideo',
+            $courseid,
+            'mod',
+            'interactivevideo',
+            $interactivevideo,
+            0,
+            $gradeitem
+        );
+        return ['grade' => $computedgrade, 'gradeitem' => $gradeitem];
     }
 
     /**
@@ -1795,16 +1866,12 @@ class interactivevideo_util {
             // Derive completeness from the server state rather than the client's snapshot flag, and
             // preserve the original completion instant once it has been reached: reports and the
             // reconciler's backdating both depend on it.
-            // From the row already read above, rather than one column of it again. With no threshold
-            // configured, completeness is having completed every reachable interaction — derived
-            // here rather than taken from the client's own completion flag. The stored list can
-            // still name an interaction that has since stopped being reachable, so it is counted
-            // against the reachable set rather than by its own length.
-            $threshold = $completioninputs['threshold'];
-            $counted = array_intersect(array_map('strval', $completeditemsarr), array_keys($completionitems));
-            $iscomplete = $threshold > 0
-                ? $record->completionpercentage >= $threshold
-                : (count($completionitems) > 0 && count($counted) === count($completionitems));
+            $iscomplete = self::is_progress_complete(
+                $completeditemsarr,
+                $completionitems,
+                $completioninputs['threshold'],
+                (int) $record->completionpercentage
+            );
             if ($iscomplete) {
                 if (empty($record->timecompleted)) {
                     $record->timecompleted = time();
@@ -1838,21 +1905,17 @@ class interactivevideo_util {
                     self::delete_log_files($interactivevideo, $logids);
                     $DB->delete_records_select('interactivevideo_log', $select, $params);
                 } else {
-                    // Check if the log already exists.
-                    $existing = $DB->get_record('interactivevideo_log', [
-                        'annotationid' => $completion->id,
-                        'userid' => $userid,
-                        'completionid' => $record->id,
-                    ]);
+                    // Check if the log already exists. Inside the transaction, so on the primary.
+                    $existing = self::get_newest_log(
+                        'annotationid = :annotationid AND userid = :userid AND completionid = :completionid',
+                        ['annotationid' => $completion->id, 'userid' => $userid, 'completionid' => $record->id]
+                    );
                     if (!$existing) {
                         // A log made before the completion, such as one holding a recording
                         // from H5P content: use it, so there's one log for the interaction.
-                        $existing = $DB->get_record_select(
-                            'interactivevideo_log',
+                        $existing = self::get_newest_log(
                             'annotationid = :annotationid AND userid = :userid AND completionid IS NULL',
-                            ['annotationid' => $completion->id, 'userid' => $userid],
-                            '*',
-                            IGNORE_MULTIPLE
+                            ['annotationid' => $completion->id, 'userid' => $userid]
                         );
                     }
                     if (!$existing) {
@@ -1912,43 +1975,14 @@ class interactivevideo_util {
         // from committed state and are idempotent, while both can take seconds on a large course —
         // holding the lock across them would push concurrent savers into a lock timeout.
 
-        // Update grade. The client's grade, grade item and course are never trusted: the grade item is
-        // resolved from the activity itself and the raw grade is derived from the stored XP.
-        require_once($CFG->libdir . '/gradelib.php');
-        // Item number 0 is the activity's own grade item; outcomes attached to this
-        // activity add sibling items that fetch() would refuse to choose between.
-        $activitygradeitem = \grade_item::fetch([
-            'iteminstance' => $interactivevideo,
-            'itemtype' => 'mod',
-            'itemmodule' => 'interactivevideo',
-            'itemnumber' => 0,
-            'courseid' => $courseid,
-        ]);
-        if ($activitygradeitem) {
-            /* The numerator is the value actually committed under the lock — after the floor against
-               the stored XP — not the value a pre-lock recompute would have produced. */
-            $totalmax = array_sum($completionitems);
-            $computedgrade = \mod_interactivevideo\report_helper::calculate_grade(
-                $record->xp,
-                $totalmax,
-                (float) $activitygradeitem->grademax
-            );
-            $gradeitem = new stdClass();
-            $gradeitem->userid = $userid;
-            $gradeitem->rawgrade = ($computedgrade === null || $computedgrade <= 0) ? null : $computedgrade;
-            grade_update(
-                'mod/interactivevideo',
-                $courseid,
-                'mod',
-                'interactivevideo',
-                $interactivevideo,
-                0,
-                $gradeitem
-            );
-
-            $record->grade = $computedgrade;
+        /* Update grade. The client's grade, grade item and course are never trusted. The numerator is
+           the value actually committed under the lock — after the floor against the stored XP — not
+           the value a pre-lock recompute would have produced. */
+        $graded = self::update_grade_from_xp($interactivevideo, $courseid, $userid, $record->xp, array_sum($completionitems));
+        if ($graded) {
+            $record->grade = $graded['grade'];
             $record->gradeiteminstance = $interactivevideo;
-            $record->gradeitem = $gradeitem;
+            $record->gradeitem = $graded['gradeitem'];
         }
 
         /* Rate the activity's outcomes from the progress committed above, over the same reachable
@@ -2503,6 +2537,27 @@ class interactivevideo_util {
     }
 
     /**
+     * The newest log row matching a condition, or false.
+     *
+     * A merge of duplicate completion rows repoints their logs at the survivor and deletes none, so
+     * one (learner, interaction) can hold several. get_record() on them warns and returns whichever
+     * row the database likes; the most recently modified (highest id on a tie) is the one a replace
+     * updates, so later saves converge on it.
+     *
+     * Not named newest_log(): mod_flexbook's util declares that name on its own table, and a parent
+     * method of the same name would turn it into an override.
+     *
+     * @param string $select SQL condition on interactivevideo_log.
+     * @param array $params Named parameters of the condition.
+     * @return stdClass|false The row, or false when none matches.
+     */
+    public static function get_newest_log(string $select, array $params) {
+        global $DB;
+        $rows = $DB->get_records_select('interactivevideo_log', $select, $params, 'timemodified DESC, id DESC', '*', 0, 1);
+        return $rows ? reset($rows) : false;
+    }
+
+    /**
      * Save log.
      *
      * @param int $userid
@@ -2596,9 +2651,9 @@ class interactivevideo_util {
                 // inserting a second one, and the row it looks for was written by an earlier request,
                 // so nothing pins it. There is no unique index here to catch the duplicate either.
                 $existingrecord = self::read_from_primary(
-                    function () use ($DB, $userid, $annotationid) {
-                        return $DB->get_record(
-                            'interactivevideo_log',
+                    function () use ($userid, $annotationid) {
+                        return self::get_newest_log(
+                            'userid = :userid AND annotationid = :annotationid',
                             ['userid' => $userid, 'annotationid' => $annotationid]
                         );
                     },
@@ -2665,20 +2720,16 @@ class interactivevideo_util {
         try {
             // From the primary: the answer chooses between reusing the learner's row and inserting one.
             $existing = self::read_from_primary(
-                function () use ($DB, $userid, $itemid) {
-                    return $DB->get_records(
-                        'interactivevideo_log',
-                        ['userid' => $userid, 'annotationid' => $itemid],
-                        'id DESC',
-                        'id',
-                        0,
-                        1
+                function () use ($userid, $itemid) {
+                    return self::get_newest_log(
+                        'userid = :userid AND annotationid = :annotationid',
+                        ['userid' => $userid, 'annotationid' => $itemid]
                     );
                 },
                 'interactivevideo_log'
             );
             if ($existing) {
-                return (int) reset($existing)->id;
+                return (int) $existing->id;
             }
             $completion = self::get_or_create_completion($interactivevideo, $userid, true);
             $now = time();
@@ -2803,10 +2854,13 @@ class interactivevideo_util {
      * @return stdClass
      */
     public static function get_log($userid, $cmid, $annotationid, $contextid) {
-        global $DB, $CFG;
+        global $CFG;
         require_once($CFG->libdir . '/filelib.php');
 
-        $record = $DB->get_record('interactivevideo_log', ['userid' => $userid, 'cmid' => $cmid, 'annotationid' => $annotationid]);
+        $record = self::get_newest_log(
+            'userid = :userid AND cmid = :cmid AND annotationid = :annotationid',
+            ['userid' => $userid, 'cmid' => $cmid, 'annotationid' => $annotationid]
+        );
         if ($record) {
             $record->text1 = self::process_text($record->text1, $contextid, 'text1', $record->id);
             $record->text2 = self::process_text($record->text2, $contextid, 'text2', $record->id);

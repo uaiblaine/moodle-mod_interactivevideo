@@ -152,4 +152,64 @@ final class report_sanitiser_test extends \basic_testcase {
         $this->assertStringContainsString('!LAYOUT_CLASS.test(token)', $source);
         $this->assertStringContainsString('stretched-link', $this->read('amd/build/report_view.min.js'));
     }
+
+    /**
+     * A cell action is placed by a plugin class the sanitiser keeps, inside a cell that contains it.
+     *
+     * position-absolute stays dropped; the delete icon this plugin draws carries iv-report-cell-action
+     * instead, and the report's stylesheet places that class within the cell.
+     *
+     * @return void
+     */
+    public function test_cell_actions_are_placed_by_a_kept_plugin_class(): void {
+        $source = $this->read('amd/src/report_view.js');
+        preg_match('/const LAYOUT_CLASS = new RegExp\((.*?)\n\);/s', $source, $pattern);
+        $this->assertNotEmpty($pattern, 'the class deny pattern is where it was');
+        preg_match_all("/'([^']*)'/", $pattern[1], $parts);
+        $deny = '/' . implode('', $parts[1]) . '/';
+        $this->assertSame(1, preg_match($deny, 'position-absolute'), 'position-absolute is no longer dropped');
+        $this->assertSame(0, preg_match($deny, 'iv-report-cell-action'), 'the cell action class is dropped');
+
+        foreach (['amd/src/type/base.js', 'amd/src/report.js', 'plugins/contentbank/amd/src/util.js'] as $file) {
+            $emitter = $this->read($file);
+            $this->assertDoesNotMatchRegularExpression('/position-absolute\s+delete-cell/', $emitter, $file);
+            $this->assertMatchesRegularExpression('/iv-report-cell-action\s+delete-cell/', $emitter, $file);
+            // Focusable and named, so a keyboard or screen reader user can reach it.
+            $this->assertMatchesRegularExpression('/<a href="#" role="button"[^>]*aria-label="\$\{label\}"/s', $emitter, $file);
+            $this->assertDoesNotMatchRegularExpression('/<i class="bi bi-trash3[^>]*delete-cell/', $emitter, $file);
+        }
+        $this->assertStringContainsString(
+            'className: "text-center exportable data-cell iv-report-cell"',
+            $this->read('amd/src/report.js')
+        );
+        $bundles = ['amd/build/type/base.min.js', 'amd/build/report.min.js', 'plugins/contentbank/amd/build/util.min.js'];
+        foreach ($bundles as $file) {
+            $this->assertStringContainsString('iv-report-cell-action', $this->read($file), "{$file} predates the source");
+        }
+
+        $css = $this->read('styles.css');
+        foreach (['interactivevideo', 'flexbook'] as $module) {
+            $this->assertMatchesRegularExpression(
+                "/#page-mod-{$module}-report #completiontable td\.iv-report-cell(?:,\n[^{]*| )\{\s+position: relative;/",
+                $css,
+                "{$module}: the cell is not the action's containing block"
+            );
+            $this->assertMatchesRegularExpression(
+                "/#page-mod-{$module}-report #completiontable td\.iv-report-cell \.iv-report-cell-action(?:,\n[^{]*| )\{\s+"
+                    . "position: absolute;/",
+                $css,
+                "{$module}: the action is not placed"
+            );
+            // Revealed by opacity, never display: a hidden element cannot take the focus that reveals it.
+            $this->assertMatchesRegularExpression(
+                "/#page-mod-{$module}-report #completiontable tr:focus-within td\.iv-report-cell \.iv-report-cell-action"
+                    . "(?:,\n[^{]*| )\{\s+opacity: 1;/",
+                $css,
+                "{$module}: keyboard focus does not show the action"
+            );
+        }
+        preg_match('/td\.iv-report-cell \.iv-report-cell-action \{(.*?)\}/s', $css, $base);
+        $this->assertStringContainsString('opacity: 0;', $base[1]);
+        $this->assertStringNotContainsString('display: none', $base[1]);
+    }
 }
