@@ -332,6 +332,9 @@ class form extends \mod_interactivevideo\form\base_form {
         $errors = parent::validation($data, $files);
         if (empty($data['contentid'])) {
             $errors['contentvalidation'] = get_string('required');
+        } else if (!main::can_use_content((int) $data['contentid'], $this->authoritative_fields()['courseid'])) {
+            // The id is a hidden field: the picker offers only the course's own items, a crafted post any.
+            $errors['contentvalidation'] = get_string('invalidcontentid', 'ivplugin_contentbank');
         }
         return $errors;
     }
