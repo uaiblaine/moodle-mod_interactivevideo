@@ -31,11 +31,11 @@ Example context (json):
          aria-labelledby="iv-title-{{cm.instance}}">
 
         {{^cardonly}}
-            <div id="iv-title-{{cm.instance}}" class="visually-hidden sr-only">
+            <div id="iv-title-{{cm.instance}}" class="visually-hidden">
                 {{formattedname}}
             </div>
             {{#showdescription}}{{#formattedintro}}
-                <div id="iv-desc-{{cm.instance}}" class="visually-hidden sr-only">
+                <div id="iv-desc-{{cm.instance}}" class="visually-hidden">
                     {{{formattedintro}}}
                 </div>
             {{/formattedintro}}{{/showdescription}}
@@ -43,7 +43,7 @@ Example context (json):
         {{/cardonly}}
 
         {{#cardonly}}
-            <div id="iv-title-{{cm.instance}}" class="visually-hidden sr-only">
+            <div id="iv-title-{{cm.instance}}" class="visually-hidden">
                 {{formattedname}}
             </div>
             {{> mod_interactivevideo/cardonly}}
