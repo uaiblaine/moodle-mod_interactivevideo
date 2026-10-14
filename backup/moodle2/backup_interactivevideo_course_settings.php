@@ -15,7 +15,7 @@
 // along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 
 /**
- * TODO describe file backup_interactivevideo_course_settings
+ * Backup step that writes the course-level interactive video settings.
  *
  * @package    mod_interactivevideo
  * @copyright  2025 Sokunthearith Makara <sokunthearithmakara@gmail.com>
