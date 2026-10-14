@@ -148,6 +148,12 @@ class fbform extends \mod_flexbook\form\base_form {
         $errors = parent::validation($data, $files);
         if (empty($data['contentid'])) {
             $errors['contentvalidation'] = get_string('required');
+        } else {
+            // The course of the activity the form was authorised against, not the courseid it posted.
+            $courseid = (int) $this->get_context_for_dynamic_submission()->get_course_context()->instanceid;
+            if (!main::can_use_content((int) $data['contentid'], $courseid)) {
+                $errors['contentvalidation'] = get_string('invalidcontentid', 'ivplugin_contentbank');
+            }
         }
         return $errors;
     }

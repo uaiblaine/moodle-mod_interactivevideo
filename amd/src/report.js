@@ -38,7 +38,7 @@ import './libraries/select2';
 import quickform from './quickform';
 import ModalEvents from 'core/modal_events';
 import Base from 'mod_interactivevideo/type/base';
-import {escapeHtml} from 'mod_interactivevideo/report_view';
+import {escapeHtml, sanitiseReportHtml} from 'mod_interactivevideo/report_view';
 
 /**
  * Parse annotation prop JSON, accepting a JSON string or an already-decoded object.
@@ -432,7 +432,9 @@ const init = async(cmid, groupid, grademax, itemids, completionpercentage, video
                                 'class="completion-detail completion-detail--xp-overridden'
                             );
                         }
-                        return res;
+                        /* Whatever the content type returned, for every rendering DataTables asks for: the
+                           export formatters parse this string into a live element too. */
+                        return sanitiseReportHtml(res);
                     } else {
                         return '-';
                     }
