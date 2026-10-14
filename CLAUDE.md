@@ -238,8 +238,8 @@ rules phpcs does not cover; a clean `phpcs --standard=moodle` says nothing about
 signature without updating its `@param` list will pass phpcs and fail CI.
 
 **CI is the fleet's MAH reusable workflow** (`.github/workflows/ci.yml`, jobs for 5.03 and 4.05;
-replaced upstream's `gha.yml` on this branch). It caps grunt at the 27 inherited eslint warnings
-(`grunt-max-lint-warnings: 27`), so `mdl ci` and GitHub now agree on grunt. The paragraphs below that
+replaced upstream's `gha.yml` on this branch). It caps grunt at the 28 inherited eslint warnings
+(`grunt-max-lint-warnings: 28`), so `mdl ci` and GitHub now agree on grunt. The paragraphs below that
 name `gha.yml` describe the old workflow and are kept for the history of the inherited baseline; the
 MAH leftover gate has no waiver input, so the `leftover` findings below fail GitHub too until cleaned.
 
