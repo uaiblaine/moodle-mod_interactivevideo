@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Changed
+- **Teachers are warned about what the learner reset erases** (version `2026101504`): the activity form now says,
+  under the behaviour options, that "Allow deleting own progress data" also erases the results recorded by
+  server-graded quizzes and questions (attempts, scores, points, completion) and lets the learner answer them
+  again regardless of the retry settings. The behaviour itself is unchanged.
 - **The grunt cap is 27** (version `2026101503`): the one eslint warning in this fork's own code, a
   `space-before-function-paren` in `amd/src/fbmain.js`, is fixed and its build regenerated; the 27 left
   are upstream's.

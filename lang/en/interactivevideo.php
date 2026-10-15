@@ -49,6 +49,7 @@ $string['alignindicatorcenter'] = 'Align interaction indicators center';
 $string['allowcustomtheme'] = 'Allow custom theme';
 $string['allowcustomtheme_desc'] = 'Check to allow users to select a custom theme for the interactive video instance.';
 $string['allowdeleteprogress'] = 'Allow deleting own progress data';
+$string['allowdeleteprogresswarning'] = 'The "Allow deleting own progress data" option lets learners erase their own progress. The reset also erases the results recorded by quizzes and questions graded on the server, including attempts, scores, points and completion, so learners can answer them again regardless of the retry settings.';
 $string['allowedfetchhosts'] = 'Additional provider hosts';
 $string['allowedfetchhosts_desc'] = 'Extra hostnames the plugin may fetch video metadata from, one per line. Only needed for self-hosted providers on a custom domain, such as a Panopto server that is not on panopto.com or panopto.eu. Prefix an entry with "*." to allow its subdomains, for example *.video.example.edu. Leave empty unless a provider fails to load.';
 $string['annotationcontent'] = 'Annotation content';
