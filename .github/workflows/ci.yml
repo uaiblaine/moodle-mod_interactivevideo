@@ -1,0 +1,57 @@
+name: ci
+
+# workflow_dispatch is the manual escape hatch: it lets a run be launched for
+# a push whose commits would otherwise skip CI, without pushing another commit.
+#
+# push is filtered to the branches that are merge targets. Without the filter
+# every push to a feature branch ran the whole pipeline AND the pull_request
+# event ran it again on the same commit - measured at 21 jobs and ~95 billable
+# minutes per run, so exactly double for no extra information. A branch with no
+# pull request open is covered by `mdl ci <repo> --matrix` locally.
+on:
+  push:
+    branches:
+      - main
+      - 'MOODLE_*_STABLE'
+  pull_request:
+  workflow_dispatch:
+
+# Supersede a run when new commits arrive on the same pull request: pushing
+# three fixes in a row otherwise leaves three full pipelines running to the end.
+# Never on main - each merge there is the only run its commit will ever get, and
+# a second merge landing quickly must not cancel the first one's verdict.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  # One reusable-workflow call per supported Moodle branch (version.php
+  # $plugin->supported = [405, 503]) - update these jobs when the supported
+  # range changes, in the same commit as the version.php change. The highest
+  # branch runs the full PHP x DB matrix; the older one runs one DB only.
+  # PHPUnit and Behat run on every runtime leg. The mod has no sibling plugin
+  # dependencies; it calls the uaiblaine fork of MAH's workflow for its leftover
+  # check, which skips the third-party code declared in thirdpartylibs.xml.
+  #
+  # Inputs shared by both jobs, and why (inherited from the upstream fork):
+  # - grunt-max-lint-warnings: 28 is the exact eslint count `mdl ci --only grunt`
+  #   measured on MOODLE_503_STABLE (the highest branch) and on 405 alike:
+  #   27 upstream warnings in amd/src plus one space-before-function-paren in
+  #   fbmain.js. Raise it never; lower it as they are fixed.
+  # - codebase-check-languagepacks false: lang/km and lang/pt_br are shipped.
+  ci-503:
+    name: Moodle 5.03
+    uses: uaiblaine/moodle-workflows/.github/workflows/moodle-plugin-ci.yml@main
+    with:
+      moodle-core-branch: MOODLE_503_STABLE
+      grunt-max-lint-warnings: 28
+      codebase-check-languagepacks: false
+
+  ci-405:
+    name: Moodle 4.05
+    uses: uaiblaine/moodle-workflows/.github/workflows/moodle-plugin-ci.yml@main
+    with:
+      moodle-core-branch: MOODLE_405_STABLE
+      one-db-only: true
+      grunt-max-lint-warnings: 28
+      codebase-check-languagepacks: false

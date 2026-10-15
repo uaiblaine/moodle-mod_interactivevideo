@@ -3,6 +3,15 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Changed
+- **CI runs the fleet's reusable workflow** (`.github/workflows/ci.yml`, one job per supported Moodle
+  branch, 4.5 and 5.3) in place of upstream's `gha.yml`, whose `mariadb:11` service no longer started
+  and which ran every push twice. Unfilled placeholder docblocks in templates, `manage.php`, the two backup/restore step
+  files and three AMD sources now carry real descriptions (the workflow's leftover gate fails on that
+  word); the three AMD builds are regenerated (version `2026101502`). The workflow is the uaiblaine fork
+  of MAH's, whose leftover gate skips the third-party code declared in `thirdpartylibs.xml`, and the repo
+  now ships `COPYING.txt` for the completeness gate.
+
 ### Added
 - **Server-graded interactions** (version `2026101500`). A content type can now keep fields of its
   interactions away from learners and grade them on the server. Its `learner_item()` decides what of

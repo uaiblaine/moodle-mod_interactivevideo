@@ -14,7 +14,7 @@
 // along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 
 /**
- * TODO describe module quickform
+ * Opens the quick settings modal form when a quick-settings link is clicked with ctrl or cmd held.
  *
  * @module     mod_interactivevideo/quickform
  * @copyright  2025 Sokunthearith Makara <sokunthearithmakara@gmail.com>

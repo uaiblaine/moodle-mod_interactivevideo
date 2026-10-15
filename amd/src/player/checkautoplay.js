@@ -14,7 +14,7 @@
 // along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 
 /**
- * TODO describe module checkautoplay
+ * Detects whether the browser allows autoplay by trying to play a muted sample video.
  *
  * @module     mod_interactivevideo/player/checkautoplay
  * @copyright  2025 Sokunthearith Makara <sokunthearithmakara@gmail.com>
