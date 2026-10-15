@@ -4,6 +4,9 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Changed
+- **The grunt cap is 27** (version `2026101503`): the one eslint warning in this fork's own code, a
+  `space-before-function-paren` in `amd/src/fbmain.js`, is fixed and its build regenerated; the 27 left
+  are upstream's.
 - **CI runs the fleet's reusable workflow** (`.github/workflows/ci.yml`, one job per supported Moodle
   branch, 4.5 and 5.3) in place of upstream's `gha.yml`, whose `mariadb:11` service no longer started
   and which ran every push twice. Unfilled placeholder docblocks in templates, `manage.php`, the two backup/restore step
