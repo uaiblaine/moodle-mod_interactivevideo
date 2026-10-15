@@ -237,11 +237,14 @@ column guard, which had no coverage at all.
 rules phpcs does not cover; a clean `phpcs --standard=moodle` says nothing about it. Changing a function
 signature without updating its `@param` list will pass phpcs and fail CI.
 
-**CI is the fleet's MAH reusable workflow** (`.github/workflows/ci.yml`, jobs for 5.03 and 4.05;
-replaced upstream's `gha.yml` on this branch). It caps grunt at the 28 inherited eslint warnings
-(`grunt-max-lint-warnings: 28`), so `mdl ci` and GitHub now agree on grunt. The paragraphs below that
-name `gha.yml` describe the old workflow and are kept for the history of the inherited baseline; the
-MAH leftover gate has no waiver input, so the `leftover` findings below fail GitHub too until cleaned.
+**CI is the fleet workflow through `uaiblaine/moodle-workflows`** (`.github/workflows/ci.yml`, jobs for
+5.03 and 4.05; it replaced upstream's `gha.yml`): MAH's reusable workflow, whose leftover gate in the
+fork skips the third-party code declared in `thirdpartylibs.xml`; the placeholder docblocks it used to
+find are filled in. It caps grunt at the 27 eslint warnings inherited from upstream
+(`grunt-max-lint-warnings: 27`; the 28th, a `space-before-function-paren` in `fbmain.js`, is fixed), and
+`mdl ci` reads that cap from `ci.yml`, so the two agree on grunt. The paragraphs below that name
+`gha.yml` or a bare `--max-lint-warnings 0` describe the old setup and are kept for the history of the
+inherited baseline.
 
 The practical consequence: **`mdl ci` always reports `grunt: FAILED` on this repo, and that is not
 your change.** The eslint leg carries 27 warnings inherited from upstream — `camelcase` in
