@@ -2884,6 +2884,15 @@ function interactivevideo_appearanceandbehavior_form($mform, $current, $sections
 
         $mform->addGroup($group, 'behaviorgroup', '', '', false);
 
+        // The reset also erases results that server-graded interactions recorded, so the teacher is told.
+        $mform->addElement(
+            'static',
+            'allowdeleteprogresswarning',
+            '',
+            '<div class="alert alert-warning small mb-0">' . get_string('allowdeleteprogresswarning', 'mod_interactivevideo')
+                . '</div>'
+        );
+
         // 1.4.5 options.
         // Behavior before completion.
         $controls = [

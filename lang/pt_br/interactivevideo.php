@@ -50,6 +50,7 @@ $string['alignindicatorcenter'] = 'Alinhar indicadores de interação ao centro'
 $string['allowcustomtheme'] = 'Permitir tema personalizado';
 $string['allowcustomtheme_desc'] = 'Marque para permitir que os usuários selecionem um tema personalizado para a instância do vídeo interativo.';
 $string['allowdeleteprogress'] = 'Permitir excluir os próprios dados de progresso';
+$string['allowdeleteprogresswarning'] = 'A opção "Permitir excluir os próprios dados de progresso" permite que os alunos apaguem o próprio progresso. A redefinição também apaga os resultados registrados por questionários e perguntas corrigidos no servidor, incluindo tentativas, notas, pontos e conclusão, e os alunos podem respondê-los novamente, independentemente das configurações de novas tentativas.';
 $string['allowedfetchhosts'] = 'Hosts adicionais de provedores';
 $string['allowedfetchhosts_desc'] = 'Nomes de host extras dos quais o plugin pode buscar metadados de vídeo, um por linha. Necessário apenas para provedores auto-hospedados em domínio próprio, como um servidor Panopto que não esteja em panopto.com ou panopto.eu. Prefixe uma entrada com "*." para permitir seus subdomínios, por exemplo *.video.exemplo.edu. Deixe em branco a menos que um provedor não carregue.';
 $string['annotationcontent'] = 'Conteúdo da anotação';
