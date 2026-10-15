@@ -15,7 +15,7 @@
 // along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 
 /**
- * TODO describe file restore_itneractivevideo_course_settings
+ * Restore step that reads the course-level interactive video settings.
  *
  * @package    mod_interactivevideo
  * @copyright  2025 Sokunthearith Makara <sokunthearithmakara@gmail.com>
