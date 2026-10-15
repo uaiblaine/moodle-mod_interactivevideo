@@ -132,7 +132,7 @@ export default class InteractiveVideo extends Base {
              *
              * @param {number|string} annoId Annotation id
              */
-            const handleSegmentEnded = async (annoId) => {
+            const handleSegmentEnded = async(annoId) => {
                 if (!annoId || self._segmentEnded === annoId) {
                     return;
                 }
