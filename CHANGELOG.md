@@ -11,6 +11,11 @@ All notable changes to this project will be documented in this file.
   the fallback for a column with no content type module; the `##` segments stay escaped.
 
 ### Changed
+- **The report's pictures load lazily, and a content type's report view learns the group** (version
+  `2026101506`): the participant pictures in the report table carry `loading="lazy"`, and
+  `displayReportView()` receives the report's group as a fifth argument, which `local_ivanalytics`
+  uses to aggregate its report on the server instead of being handed every learner id. Content types
+  that ignore the argument are unaffected.
 - **Teachers are warned about what the learner reset erases** (version `2026101504`): the activity form now says,
   under the behaviour options, that "Allow deleting own progress data" also erases the results recorded by
   server-graded quizzes and questions (attempts, scores, points, completion) and lets the learner answer them
