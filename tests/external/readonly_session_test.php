@@ -44,6 +44,7 @@ use mod_interactivevideo\local\plugins_catalog;
  * @covers     \mod_interactivevideo\external\get_interaction_content
  * @covers     \mod_interactivevideo\external\get_plugins_catalog
  * @covers     \mod_interactivevideo\external\get_report_page
+ * @covers     \mod_interactivevideo\external\get_report_export_chunk
  */
 final class readonly_session_test extends \advanced_testcase {
     /**
@@ -137,6 +138,7 @@ final class readonly_session_test extends \advanced_testcase {
             [
                 'mod_interactivevideo_get_interaction_content',
                 'mod_interactivevideo_get_plugins_catalog',
+                'mod_interactivevideo_get_report_export_chunk',
                 'mod_interactivevideo_get_report_page',
             ],
             $declared
@@ -222,6 +224,38 @@ final class readonly_session_test extends \advanced_testcase {
         $this->assertFalse($result['error'], json_encode($result['exception'] ?? null));
         $this->assertSame([(int) $learner->id], array_column($result['data']['data'], 'id'));
         $this->assertSame([], self::changed_keys($before, $after), 'get_report_page changed $SESSION');
+    }
+
+    /**
+     * A teacher reading an export chunk leaves $SESSION as it found it.
+     *
+     * The control is the learner's row in the answer: the whole chunk was read. The session the service
+     * closes for sites without read-only sessions is not observable here: PHPUnit runs without one.
+     *
+     * @return void
+     */
+    public function test_reading_an_export_chunk_leaves_the_session_untouched(): void {
+        global $CFG;
+
+        $this->resetAfterTest();
+        $course = $this->getDataGenerator()->create_course();
+        $video = $this->getDataGenerator()->create_module('interactivevideo', ['course' => $course->id]);
+        $learner = $this->getDataGenerator()->create_and_enrol($course, 'student');
+        $teacher = $this->getDataGenerator()->create_and_enrol($course, 'editingteacher');
+        $CFG->enable_read_only_sessions = true;
+
+        $this->begin_request($teacher);
+        $before = self::session_snapshot();
+        $result = external_api::call_external_function(
+            'mod_interactivevideo_get_report_export_chunk',
+            ['instanceid' => (int) $video->id],
+            true
+        );
+        $after = self::session_snapshot();
+
+        $this->assertFalse($result['error'], json_encode($result['exception'] ?? null));
+        $this->assertSame([(string) $learner->id], array_column($result['data']['rows'], 0));
+        $this->assertSame([], self::changed_keys($before, $after), 'get_report_export_chunk changed $SESSION');
     }
 
     /**

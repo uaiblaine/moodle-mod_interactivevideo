@@ -24,7 +24,7 @@ timeout, possibly pgbouncer, and read replicas.
 | P4 | **Interaction columns neither sort nor search on the server in v1.** They render from the page's `completiondetails` exactly as today. A normalised per-item table is a later, optional step (section 3.3). |
 | P5 | The page query uses `get_records_sql($sql, $params, $start, $length)`: one statement and no cursor. `length` is capped at 100, and "All" (-1) is refused. A request past half the population runs in reverse order (section 4.3). |
 | P6 | **No new index.** The ones that were measured go unused, because of the LEFT JOIN that keeps learners who have not started (section 4.4). |
-| P7 | **Export moves to the server**, using `\core\dataformat`. Up to 50,000 rows it streams synchronously. Above that, an adhoc task writes a file and notifies the requester. The rows come in keyset chunks, not from a recordset (section 7). |
+| P7 | **Export moves to the server**, using `\core\dataformat`. Up to `reportexportsyncmax` rows (default 25,000) it streams synchronously. Above that, the export is bound to the tab that asks: the tab reads keyset chunks from a read-only web service and builds the file itself (owner's decision, superseding the adhoc task first built). The rows come in keyset chunks, not from a recordset (section 7). |
 | P8 | **Interim guard**, shippable before paging: for a population above `reportmaxlearners`, "All participants" asks for a group, and the export (P7) ships with the guard (section 8). |
 | P9 | Content types keep the `displayReportView(annotation, tabledata, ReportBase, root, groupid)` contract whenever the population they are given is at or below the threshold. Above it, only a type that opts in gets the page rows. Every other type shows a "choose a group" message (section 5). |
 
@@ -363,19 +363,26 @@ not the database.
   `(lastname, firstname, id)`, each taken after the previous chunk's last key, are short statements:
   safe under pgbouncer, servable by a replica, bounded in RSS (85 MB measured), and the same on
   MariaDB. The price is 10 % more time.
-- **Synchronous up to `reportexportsyncmax` rows (default 50,000).** The export uses
-  `\core\dataformat::download_data()`, which streams. At the measured rates, 50k rows are about 3.5 s
-  of CSV or 6.5 s of Excel. That is far from the balancer's 240 s, and it holds a web worker for
-  seconds rather than minutes.
-- **Above it, an adhoc task.** `\mod_interactivevideo\task\export_report` gets the custom data
-  `{cmid, groupid, format, search, filters}` and `set_userid()` the requester. It is queued with
-  `queue_adhoc_task($task, true)`, so a second click does not queue a duplicate. It runs on a cron
-  node, so no web timeout applies. At run time it checks `viewreport` and `resolve_report_group()`
-  again as the requester (the capability may have been removed since the click). It writes through
-  `write_data_to_filearea()` into a `reportexport` file area in the module context, with `itemid` set
-  to the task id and the requester recorded in the file's `userid`. Then it sends a notification
-  through a new message provider, with the link. `pluginfile` serves the file only to that user,
-  holding `viewreport` now. A scheduled task deletes exports older than 24 hours.
+- **Synchronous up to `reportexportsyncmax` rows (default 25,000).** The export uses
+  `\core\dataformat::download_data()`, which streams and closes the session first. At the measured
+  rates, 25k rows are about 1.8 s of CSV or 3.3 s of Excel. That is far from the balancer's 240 s, and
+  it holds a web worker for seconds rather than minutes. The page fetches it as a blob
+  (`amd/src/report_tab_export.js`) instead of posting the form, so it can show progress at once and
+  re-enable the buttons when the file has arrived; the name comes from `Content-Disposition`.
+  `report_export.php` refuses a population above the limit.
+- **Above it, the export is bound to the tab** (owner's decision, 2026-10-19; it replaced an adhoc
+  task that wrote a file, notified the requester and kept the file for 24 hours). The tab calls
+  `mod_interactivevideo_get_report_export_chunk` (instance id, group, cursor = last user id, chunk size
+  capped at 5,000) until it answers `done`, shows "N of M learners" from the first chunk's `total`, has
+  a Cancel button that stops between chunks, writes the CSV (UTF-8 BOM) or XLSX (inline strings, zipped
+  by the bundled JSZip) and downloads it through an object URL. The service checks the instance's
+  context, `viewreport` and `resolve_report_group()` on every call, writes nothing, is declared
+  `readonlysession` and closes the session itself, so the teacher's other tabs never wait on it. Its
+  keyset is the user id alone (the tab carries one integer between calls); the streamed file keeps the
+  name order. Nothing is stored on the server, so there is no file area, retention, notification or
+  privacy declaration; a closed tab leaves nothing behind. The browser's memory is the cost: measured in
+  Node 22 (V8), an XLSX of 200,000 learners and 15 columns peaked at 517 MB and a CSV at 139 MB, so the
+  page estimates the peak from learners × columns and warns above 256 MB before it builds the file.
 - **Columns** mirror today's exportable ones: name, identity fields, custom fields formatted,
   started, completed, %, XP, outcomes, one cell per interaction. The interaction cell is the
   `reportView` stored in `completiondetails`, run through `html_to_text()`. This is a **parity gap**:
@@ -385,13 +392,14 @@ not the database.
 - **Formula escaping.** Every offered format, CSV included, extends `spout_base`, which runs
   `\core\dataformat::escape_spreadsheet_formula()` on each data cell (`spout_base.php:128`, 4.5 and
   5.3). The header row is written without it (`start_sheet()`), so the export escapes its headers,
-  where interaction titles and profile field names can start a formula.
+  where interaction titles and profile field names can start a formula. The tab-bound export gets
+  both escapes on the server (`report_export::chunk()` and `get_columns()`) and writes every cell
+  verbatim.
 - **Excluded formats.** The JSON and HTML formats are not offered: the JSON writer's heap grew to
   125 MB.
-- **What the infrastructure needs.** It needs new lang strings (the message provider, the task, the
-  file area), `db/messages.php`, and a privacy provider update. The file area holds many learners'
-  data, owned by the requester: declare it in the metadata, export and delete it for the requester,
-  and state the 24 h retention as the mitigation for the learners' side.
+- **What the infrastructure needs.** A web service and its lang strings. The background design needed
+  a message provider, a file area with its privacy declarations, an adhoc and a scheduled task; the
+  upgrade to `2026101902` deletes the files and waiting tasks it left.
 
 ## 8. Interim guard (shippable first)
 
@@ -432,8 +440,8 @@ One report view of 200k learners:
   export chunks are the same. Nothing in this design needs `fetchbuffersize > 0`.
 - **Balancer timeout.** No synchronous request in this design approaches 240 s. The longest is a
   50k-row synchronous Excel export, about 6.5 s at the measured rate.
-- **Cron nodes.** A 200k Excel export is about 26 s of one cron process. Duplicates are refused when
-  queued.
+- **Cron nodes.** Not used by the export: above the limit the tab builds the file, from 40 chunk calls
+  of about 0.4 s each at 200k learners (estimated from the 70 µs a row measured above).
 
 ## 10. Phases and stop points
 
@@ -456,7 +464,7 @@ One report view of 200k learners:
    (0.1-0.14 s per page)?
 3. The copy button disappears in server mode. Is the server export (CSV or Excel) enough?
 4. Is filtering by an interaction's result needed, which is the per-item table of 3.3?
-5. Export retention of 24 hours?
+5. Export retention of 24 hours? (Settled: nothing is stored; the export is bound to the tab.)
 
 ## 12. Not measured
 

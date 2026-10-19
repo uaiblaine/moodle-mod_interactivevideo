@@ -291,13 +291,15 @@ class outcome_mapping {
      *
      * One query for the whole report: the reports load every user at once, so reading this
      * per row would be a query per learner. Outcomes a learner has no rating on are left out
-     * rather than stored as null, so the count of ratings is the size of their entry.
+     * rather than stored as null, so the count of ratings is the size of their entry. The tab-bound
+     * report export narrows it to one chunk's learners, which it reads once per chunk.
      *
      * @param string $modname Module name.
      * @param int $instanceid The activity instance id.
+     * @param array|null $userids Only these learners, or null for every learner.
      * @return array User id => [outcome id => level].
      */
-    public static function report_ratings(string $modname, int $instanceid): array {
+    public static function report_ratings(string $modname, int $instanceid, ?array $userids = null): array {
         global $DB;
 
         $items = self::get_outcome_grade_items($modname, $instanceid);
@@ -311,10 +313,19 @@ class outcome_mapping {
         }
 
         [$insql, $params] = $DB->get_in_or_equal(array_keys($itemids), SQL_PARAMS_NAMED, 'gitem');
+        $select = "itemid {$insql} AND finalgrade IS NOT NULL";
+        if ($userids !== null) {
+            if (!$userids) {
+                return [];
+            }
+            [$usersql, $userparams] = $DB->get_in_or_equal(array_map('intval', $userids), SQL_PARAMS_NAMED, 'guser');
+            $select .= " AND userid {$usersql}";
+            $params += $userparams;
+        }
         $ratings = [];
         $rs = $DB->get_recordset_select(
             'grade_grades',
-            "itemid {$insql} AND finalgrade IS NOT NULL",
+            $select,
             $params,
             '',
             'id, itemid, userid, finalgrade'
