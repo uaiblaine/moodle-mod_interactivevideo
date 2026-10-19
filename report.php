@@ -41,6 +41,32 @@ $context = \context_module::instance($cm->id);
    ajax.php decides the same again for the data, since that request can be sent without this page. */
 $group = \interactivevideo_util::resolve_report_group($cm, $context, (int) groups_get_activity_group($cm, true));
 
+/* The table loads its whole population in one request, which ajax.php refuses above reportmaxlearners.
+   When all participants are too many, "All participants" leaves the group menu and the report opens on
+   the first group the viewer may choose, through core's own menu parameter so that the session and the
+   menu agree. A population still too large gets a notice and keeps the server export. */
+$hideallparticipants = false;
+$toolarge = false;
+if (\mod_interactivevideo\local\report_population::max_learners() > 0) {
+    $hideallparticipants = \mod_interactivevideo\local\report_population::too_large((int) $course->id, 0);
+    if ($hideallparticipants && $group === 0) {
+        $firstgroup = \mod_interactivevideo\local\report_population::first_allowed_group($cm);
+        /* Once only: the flag stops a loop should core decline the group. The page never reads the
+           group parameter itself; core's menu does, above. */
+        if ($firstgroup && !optional_param('firstgroup', 0, PARAM_BOOL)) {
+            $params = ['id' => $cm->id, 'group' => $firstgroup, 'firstgroup' => 1];
+            $embed = optional_param('embed', 0, PARAM_INT);
+            if ($embed) {
+                $params['embed'] = $embed;
+            }
+            redirect(new moodle_url('/mod/interactivevideo/report.php', $params));
+        }
+    }
+    $toolarge = $group === 0
+        ? $hideallparticipants
+        : \mod_interactivevideo\local\report_population::too_large((int) $course->id, $group);
+}
+
 // Get content types for requirements setup.
 $contenttypes = \interactivevideo_util::get_all_activitytypes();
 \mod_interactivevideo\report_helper::setup_page_requirements(
@@ -70,6 +96,11 @@ $data = \mod_interactivevideo\report_helper::prepare_template_data(
     $context,
     $items
 );
+
+if ($hideallparticipants) {
+    $data['reporttable']['groupselector'] = groups_print_activity_menu($cm, $PAGE->url, true, true);
+}
+$data['reporttable']['export'] = \mod_interactivevideo\local\report_export::template_context($cm, $group, $toolarge);
 
 echo $OUTPUT->header();
 echo $OUTPUT->render_from_template('mod_interactivevideo/pagenav', $data['pagenav']);
@@ -119,6 +150,8 @@ $PAGE->requires->js_call_amd('mod_interactivevideo/report', "init", [
     [
         'canedit' => has_capability('mod/interactivevideo:editreport', $context),
         'canview' => has_capability('mod/interactivevideo:viewreport', $context),
+        // The table is not requested at all: ajax.php would refuse it, and the page already says why.
+        'toolarge' => $toolarge,
     ],
 ]);
 

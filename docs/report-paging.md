@@ -382,9 +382,10 @@ not the database.
   the client export today renders the cell through the content type's JavaScript `renderReportView()`,
   which can differ from the stored HTML. Types that need a richer export cell would need a PHP hook,
   for example `report_export_cell(stdClass $detail): string` on the content type's PHP class.
-- **Formula escaping.** The OpenSpout formats (Excel, ODS) escape formulas themselves
-  (`spout_base.php:128`). CSV does not, so the callback runs `\core\dataformat::escape_spreadsheet_formula()`
-  on each text cell, as the client's `spreadsheetSafe()` does today.
+- **Formula escaping.** Every offered format, CSV included, extends `spout_base`, which runs
+  `\core\dataformat::escape_spreadsheet_formula()` on each data cell (`spout_base.php:128`, 4.5 and
+  5.3). The header row is written without it (`start_sheet()`), so the export escapes its headers,
+  where interaction titles and profile field names can start a formula.
 - **Excluded formats.** The JSON and HTML formats are not offered: the JSON writer's heap grew to
   125 MB.
 - **What the infrastructure needs.** It needs new lang strings (the message provider, the task, the

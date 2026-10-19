@@ -1,0 +1,64 @@
+{{!
+    This file is part of Moodle - http://moodle.org/
+
+    Moodle is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    (at your option) any later version.
+
+    Moodle is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
+}}
+{{!
+    @template mod_interactivevideo/reportexport
+
+    The report's server export, and the notice shown when the population is too large for the table.
+
+    Context variables required for this template:
+    * actionurl - The export endpoint.
+    * cmid - The course module id.
+    * groupid - The group the report shows, 0 for all participants.
+    * sesskey - The session key.
+    * formats - The offered formats, each with a value and a label.
+    * hasformats - Whether any format is offered.
+    * toolarge - Whether the population is too large for the table.
+    * maxlearners - The largest population the table loads.
+
+    Example context (json):
+    {
+        "actionurl": "https://example.com/mod/interactivevideo/report_export.php",
+        "cmid": 12,
+        "groupid": 0,
+        "sesskey": "abc123",
+        "formats": [
+            {"value": "csv", "label": "Comma separated values (.csv)"},
+            {"value": "excel", "label": "Microsoft Excel (.xlsx)"}
+        ],
+        "hasformats": true,
+        "toolarge": true,
+        "maxlearners": 25000
+    }
+}}
+<div class="iv-report-export my-2" data-region="reportexport">
+    {{#toolarge}}
+    <div class="alert alert-warning" role="alert">
+        {{#str}}reporttoolarge, mod_interactivevideo, {{maxlearners}}{{/str}}
+    </div>
+    {{/toolarge}}
+    {{#hasformats}}
+    <form method="post" action="{{actionurl}}" class="d-flex flex-wrap align-items-center">
+        <input type="hidden" name="id" value="{{cmid}}">
+        <input type="hidden" name="group" value="{{groupid}}">
+        <input type="hidden" name="sesskey" value="{{sesskey}}">
+        <span class="small text-muted m-1">{{#str}}reportexportlabel, mod_interactivevideo{{/str}}</span>
+        {{#formats}}
+        <button type="submit" name="format" value="{{value}}" class="btn btn-sm btn-outline-secondary m-1">{{label}}</button>
+        {{/formats}}
+    </form>
+    {{/hasformats}}
+</div>
