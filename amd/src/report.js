@@ -43,6 +43,7 @@ import Base from 'mod_interactivevideo/type/base';
 import {sanitiseReportHtml} from 'mod_interactivevideo/report_view';
 import {addPictures} from 'mod_interactivevideo/report_picture';
 import {interactionSortValue} from 'mod_interactivevideo/report_sort';
+import {init as initExport} from 'mod_interactivevideo/report_tab_export';
 
 /**
  * Parse annotation prop JSON, accepting a JSON string or an already-decoded object.
@@ -118,6 +119,8 @@ const shapeServerRow = (row) => {
  */
 const init = async(cmid, groupid, grademax, itemids, completionpercentage, videourl, videotype, cm, courseid, start, end,
     posterimage, name, access) => {
+    // First, and apart from the table: the export works on the whole population, whatever the table loads.
+    initExport(document.querySelector('[data-region="reportexport"]'));
     window.JSZip = JSZip;
     let player;
     const isBS5 = $('body').hasClass('bs-5');

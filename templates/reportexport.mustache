@@ -17,12 +17,18 @@
 {{!
     @template mod_interactivevideo/reportexport
 
-    The report's server export, and the notice shown when the table pages on the server.
+    The report's export, and the notice shown when the table pages on the server.
+
+    Up to reportexportsyncmax learners the buttons fetch the file report_export.php streams; above it the
+    page builds the file itself from mod_interactivevideo_get_report_export_chunk. Either way
+    mod_interactivevideo/report_tab_export takes the click, and the progress region below shows at once.
 
     Context variables required for this template:
     * actionurl - The export endpoint.
     * cmid - The course module id.
+    * instanceid - The interactivevideo instance id.
     * groupid - The group the report shows, 0 for all participants.
+    * tabexport - Whether the export is built in this tab, the population being above reportexportsyncmax.
     * sesskey - The session key.
     * formats - The offered formats, each with a value and a label.
     * hasformats - Whether any format is offered.
@@ -33,7 +39,9 @@
     {
         "actionurl": "https://example.com/mod/interactivevideo/report_export.php",
         "cmid": 12,
+        "instanceid": 7,
         "groupid": 0,
+        "tabexport": true,
         "sesskey": "abc123",
         "formats": [
             {"value": "csv", "label": "Comma separated values (.csv)"},
@@ -51,7 +59,9 @@
     </div>
     {{/paged}}
     {{#hasformats}}
-    <form method="post" action="{{actionurl}}" class="d-flex flex-wrap align-items-center">
+    <form method="post" action="{{actionurl}}" class="d-flex flex-wrap align-items-center"
+        data-region="reportexport-form" data-instanceid="{{instanceid}}" data-groupid="{{groupid}}"
+        data-tabexport="{{#tabexport}}1{{/tabexport}}{{^tabexport}}0{{/tabexport}}">
         <input type="hidden" name="id" value="{{cmid}}">
         <input type="hidden" name="group" value="{{groupid}}">
         <input type="hidden" name="sesskey" value="{{sesskey}}">
@@ -60,5 +70,17 @@
         <button type="submit" name="format" value="{{value}}" class="btn btn-sm btn-outline-secondary m-1">{{label}}</button>
         {{/formats}}
     </form>
+    <div class="iv-report-export-progress d-none align-items-center flex-wrap small m-1" data-region="reportexport-progress">
+        <span class="spinner-border spinner-border-sm iv-mr-2" data-region="reportexport-spinner" aria-hidden="true"></span>
+        <span class="iv-mr-2" data-region="reportexport-status" role="status" aria-live="polite">
+            {{#str}}reportexportpreparing, mod_interactivevideo{{/str}}
+        </span>
+        <button type="button" class="btn btn-sm btn-primary m-1 d-none" data-action="reportexport-continue">
+            {{#str}}reportexportcontinue, mod_interactivevideo{{/str}}
+        </button>
+        <button type="button" class="btn btn-sm btn-outline-secondary m-1" data-action="reportexport-cancel">
+            {{#str}}reportexportcancel, mod_interactivevideo{{/str}}
+        </button>
+    </div>
     {{/hasformats}}
 </div>

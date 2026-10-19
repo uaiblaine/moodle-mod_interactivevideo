@@ -17,8 +17,9 @@
 /**
  * Exports an interactive video report on the server.
  *
- * Up to reportexportsyncmax learners the file streams in this request; above that an ad hoc task
- * writes it and notifies the requester, so no request comes near the balancer's timeout.
+ * Up to reportexportsyncmax learners the file streams in this request. A larger population is refused
+ * here: the report page builds that export in the tab that asks for it, from
+ * mod_interactivevideo_get_report_export_chunk, so no request comes near the balancer's timeout.
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine
@@ -48,14 +49,9 @@ $format = report_export::require_format($format);
 // The same group rule as the report's own data request: the posted group is only a request.
 $groupid = interactivevideo_util::resolve_report_group($cm, $context, $groupid);
 
-if (report_export::runs_in_background($course->id, $groupid)) {
-    $queued = \mod_interactivevideo\task\export_report::queue($cm, $groupid, $format, (int) $USER->id);
-    redirect(
-        new moodle_url('/mod/interactivevideo/report.php', ['id' => $cm->id]),
-        get_string($queued ? 'reportexportqueued' : 'reportexportalreadyqueued', 'mod_interactivevideo', report_export::sync_max()),
-        null,
-        \core\output\notification::NOTIFY_INFO
-    );
+// The page sends a larger population to the tab-bound export; a request arriving here anyway is refused.
+if (report_export::is_tab_export($course->id, $groupid)) {
+    throw new moodle_exception('reportexportinpage', 'mod_interactivevideo', '', report_export::sync_max());
 }
 
 (new report_export($cm, $context, $groupid))->download($format);
