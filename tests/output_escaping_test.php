@@ -45,13 +45,15 @@ final class output_escaping_test extends \advanced_testcase {
     }
 
     /**
-     * Every reportView value reaching markup is escaped first.
+     * Every reportView value reaching markup is escaped or sanitised first.
      *
      * reportView is written by the learner's own browser and stored verbatim, then rendered as HTML
      * in a teacher's report — so an unescaped segment is a student-to-teacher escalation. The rule
      * is checked at the interpolation rather than at the value, because the segments land in three
      * different HTML contexts (a single-quoted tooltip title on an element carrying html="true", a
      * double-quoted class attribute, and an element body) and it is the interpolation that decides.
+     * A whole value that is a span of markup (local_ivanalytics stores one) goes through
+     * sanitiseReportHtml()'s allowlist instead of being escaped; the segments stay escaped.
      *
      * @return void
      */
@@ -69,8 +71,8 @@ final class output_escaping_test extends \advanced_testcase {
                     continue;
                 }
                 $checked++;
-                $this->assertStringContainsString(
-                    'escapeHtml(',
+                $this->assertMatchesRegularExpression(
+                    '/\b(escapeHtml|sanitiseReportHtml)\(/',
                     $expression,
                     "Unescaped reportView interpolation in {$relative}: \${{$expression}}"
                 );
@@ -85,7 +87,7 @@ final class output_escaping_test extends \advanced_testcase {
     }
 
     /**
-     * The escaping is in the compiled bundles Moodle actually serves, not only in the source.
+     * The escaping or sanitising is in the compiled bundles Moodle actually serves, not only in the source.
      *
      * amd/build is tracked in git and is what a browser loads; a fix left unbuilt is a fix that is
      * not deployed, and nothing else in the pipeline compares the two.
@@ -98,8 +100,8 @@ final class output_escaping_test extends \advanced_testcase {
         foreach ($this->report_renderers() as $source => $build) {
             $compiled = file_get_contents($CFG->dirroot . '/mod/interactivevideo/' . $build);
             $this->assertNotFalse($compiled, "Could not read {$build}");
-            $this->assertStringContainsString(
-                'escapeHtml',
+            $this->assertMatchesRegularExpression(
+                '/\b(escapeHtml|sanitiseReportHtml)\b/',
                 $compiled,
                 "{$build} was not rebuilt after {$source} changed"
             );
