@@ -383,6 +383,21 @@ export default class ReportBase {
     }
 
     /**
+     * Show or hide the table's loading indicator.
+     *
+     * @param {Object} api The DataTables API.
+     * @param {Boolean} show Whether to show it.
+     */
+    static setProcessing(api, show) {
+        // The processing() API arrived in DataTables 2; the bundled 1.13 has only the internal display function.
+        if (typeof api.processing === 'function') {
+            api.processing(show);
+            return;
+        }
+        $.fn.dataTable.ext.internal._fnProcessingDisplay(api.settings()[0], show);
+    }
+
+    /**
      * Replace DataTables' own handler of the global search box with the pattern of the learner search in
      * local_ivanalytics: nothing is applied below two characters, case and accents are ignored, and
      * typing is answered at once.
@@ -417,7 +432,7 @@ export default class ReportBase {
             }
             if (term === applied) {
                 if (server && waiting && !drawing) {
-                    api.processing(false);
+                    ReportBase.setProcessing(api, false);
                 }
                 waiting = false;
                 return;
@@ -433,7 +448,7 @@ export default class ReportBase {
                 return;
             }
             waiting = true;
-            api.processing(true);
+            ReportBase.setProcessing(api, true);
             timer = setTimeout(apply, SEARCH_DEBOUNCE);
         });
     }
@@ -1727,6 +1742,9 @@ export default class ReportBase {
         // Every page, sort, search and filter is a request: show at once that one is running, or it gets clicked again.
         options.language.processing = '<span class="spinner-border spinner-border-sm iv-mr-1" aria-hidden="true"></span>'
             + M.util.get_string('datatableprocessing', 'mod_interactivevideo');
+        // DataTables 1.13 builds the processing element only where the dom string has an "r": without it the
+        // indicator above is never drawn, however processing is set.
+        options.dom = options.dom.replace('>t<', '>rt<');
         return Object.assign(options, {
             serverSide: true,
             processing: true,

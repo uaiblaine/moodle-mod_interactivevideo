@@ -100,7 +100,18 @@ final class report_search_client_test extends \basic_testcase {
         $source = $this->source();
         $this->assertStringContainsString('const SEARCH_DEBOUNCE = 300;', $source);
         $this->assertMatchesRegularExpression(
-            '/waiting = true;\s*api\.processing\(true\);\s*timer = setTimeout\(apply, SEARCH_DEBOUNCE\);/',
+            '/waiting = true;\s*ReportBase\.setProcessing\(api, true\);\s*timer = setTimeout\(apply, SEARCH_DEBOUNCE\);/',
+            $source
+        );
+        // The bundled DataTables is 1.13, which has no processing() API: calling it threw before the search was
+        // scheduled, so typing in a server-side table searched nothing. Only the helper may call it, behind a check.
+        $this->assertSame(1, preg_match_all('/\bapi\.processing\(/', $source));
+        // Without an "r" in the dom string DataTables 1.13 never creates the processing element to show.
+        $this->assertStringContainsString("options.dom = options.dom.replace('>t<', '>rt<');", $source);
+        $this->assertStringContainsString("'>t<'row mt-2'", $source);
+        $this->assertMatchesRegularExpression(
+            "/if \(typeof api\.processing === 'function'\) \{\s*api\.processing\(show\);\s*return;\s*\}\s*"
+                . "\\\$\.fn\.dataTable\.ext\.internal\._fnProcessingDisplay\(api\.settings\(\)\[0\], show\);/",
             $source
         );
         $this->assertStringContainsString('searchDelay: SEARCH_DEBOUNCE,', $source);
