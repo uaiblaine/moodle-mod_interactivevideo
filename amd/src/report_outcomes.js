@@ -191,18 +191,42 @@ const summarise = (rows, definition) => {
 };
 
 /**
+ * How the learners of a server-side table are spread across one outcome's scale.
+ *
+ * The same figures as summarise(), counted by the server over every learner the search and filters
+ * leave rather than over the rows of one page.
+ *
+ * @param {Object} aggregates The table's aggregates: learners, and outcomes with their levels.
+ * @param {Object} definition One outcome definition.
+ * @returns {Object} rated, total and a count per level.
+ */
+const summariseServer = (aggregates, definition) => {
+    const counts = definition.levels.map(() => 0);
+    let rated = 0;
+    const outcome = (aggregates.outcomes || []).find((entry) => Number(entry.outcomeid) === Number(definition.id));
+    (outcome ? outcome.levels : []).forEach((entry) => {
+        const level = Number(entry.level);
+        if (level >= 1 && level <= counts.length) {
+            counts[level - 1] += Number(entry.learners) || 0;
+            rated += Number(entry.learners) || 0;
+        }
+    });
+    return {rated: rated, total: Number(aggregates.learners) || 0, counts: counts};
+};
+
+/**
  * The summary body for every outcome.
  *
- * @param {Array} rows The table rows.
+ * @param {Function} summariser Gives one outcome's rated, total and counts per level.
  * @param {Array} definitions The outcome definitions.
  * @param {String} ratedlabel The "Rated" label.
  * @param {String} fedbylabel The "Rated from" label.
  * @returns {String} The HTML.
  */
-const summaryHtml = (rows, definitions, ratedlabel, fedbylabel) => {
+const summaryHtml = (summariser, definitions, ratedlabel, fedbylabel) => {
     const percent = (count, total) => (total > 0 ? Math.round((count / total) * 1000) / 10 : 0);
     return definitions.map((definition) => {
-        const summary = summarise(rows, definition);
+        const summary = summariser(definition);
         const levels = definition.levels.map((label, index) => {
             const count = summary.counts[index];
             return `<li class="list-group-item d-flex flex-wrap align-items-center justify-content-between">
@@ -281,9 +305,12 @@ const showModal = async(ModalFactory, title, body) => {
  * @param {Object} tabledata The DataTables instance.
  * @param {Object} ModalFactory The modal class this page resolved for its Moodle version.
  * @param {Array} definitions The outcome definitions.
+ * @param {Function|null} getAggregates For a table paging on the server, gives the server's aggregates of
+ *     its current search and filters, from which the summary is drawn; without it the summary counts the
+ *     rows in the table.
  * @returns {void}
  */
-export const init = (tabledata, ModalFactory, definitions) => {
+export const init = (tabledata, ModalFactory, definitions, getAggregates = null) => {
     if (!definitions.length) {
         return;
     }
@@ -295,12 +322,16 @@ export const init = (tabledata, ModalFactory, definitions) => {
         e.preventDefault();
 
         // Whatever is in the table right now: the chosen group and any active filters.
-        const rows = tabledata.rows({search: 'applied'}).data().toArray();
+        const aggregates = getAggregates ? getAggregates() : null;
+        const rows = aggregates ? [] : tabledata.rows({search: 'applied'}).data().toArray();
+        const summariser = aggregates
+            ? (definition) => summariseServer(aggregates, definition)
+            : (definition) => summarise(rows, definition);
         const title = await getString('outcomes', 'grades');
         const ratedlabel = await getString('outcomesreportrated', 'mod_interactivevideo');
         const fedbylabel = await getString('outcomesreportfedby', 'mod_interactivevideo');
 
-        await showModal(ModalFactory, title, summaryHtml(rows, definitions, ratedlabel, fedbylabel));
+        await showModal(ModalFactory, title, summaryHtml(summariser, definitions, ratedlabel, fedbylabel));
     });
 
     $(document).on('click keydown', '[data-region="outcomecell"]', async function(e) {

@@ -40,7 +40,7 @@ namespace mod_interactivevideo\local;
  */
 class report_export {
     /** @var int The synchronous limit while the reportexportsyncmax setting has never been saved. */
-    const DEFAULT_SYNC_MAX = 50000;
+    const DEFAULT_SYNC_MAX = 25000;
 
     /** @var int Rows per keyset chunk. */
     const CHUNK_SIZE = 5000;
@@ -246,10 +246,10 @@ class report_export {
      *
      * @param \stdClass|\cm_info $cm The course module of the activity.
      * @param int $groupid The group the report shows.
-     * @param bool $toolarge Whether the population is too large for the table.
+     * @param bool $paged Whether the table pages on the server, its population being above reportmaxlearners.
      * @return array The context of the reportexport template.
      */
-    public static function template_context($cm, int $groupid, bool $toolarge): array {
+    public static function template_context($cm, int $groupid, bool $paged): array {
         $formats = array_map(fn($format) => [
             'value' => $format,
             'label' => get_string('dataformat', 'dataformat_' . $format),
@@ -261,7 +261,7 @@ class report_export {
             'sesskey' => sesskey(),
             'formats' => $formats,
             'hasformats' => !empty($formats),
-            'toolarge' => $toolarge,
+            'paged' => $paged,
             'maxlearners' => report_population::max_learners(),
         ];
     }

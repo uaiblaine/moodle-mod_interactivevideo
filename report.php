@@ -41,31 +41,11 @@ $context = \context_module::instance($cm->id);
    ajax.php decides the same again for the data, since that request can be sent without this page. */
 $group = \interactivevideo_util::resolve_report_group($cm, $context, (int) groups_get_activity_group($cm, true));
 
-/* The table loads its whole population in one request, which ajax.php refuses above reportmaxlearners.
-   When all participants are too many, "All participants" leaves the group menu and the report opens on
-   the first group the viewer may choose, through core's own menu parameter so that the session and the
-   menu agree. A population still too large gets a notice and keeps the server export. */
-$hideallparticipants = false;
-$toolarge = false;
-if (\mod_interactivevideo\local\report_population::max_learners() > 0) {
-    $hideallparticipants = \mod_interactivevideo\local\report_population::too_large((int) $course->id, 0);
-    if ($hideallparticipants && $group === 0) {
-        $firstgroup = \mod_interactivevideo\local\report_population::first_allowed_group($cm);
-        /* Once only: the flag stops a loop should core decline the group. The page never reads the
-           group parameter itself; core's menu does, above. */
-        if ($firstgroup && !optional_param('firstgroup', 0, PARAM_BOOL)) {
-            $params = ['id' => $cm->id, 'group' => $firstgroup, 'firstgroup' => 1];
-            $embed = optional_param('embed', 0, PARAM_INT);
-            if ($embed) {
-                $params['embed'] = $embed;
-            }
-            redirect(new moodle_url('/mod/interactivevideo/report.php', $params));
-        }
-    }
-    $toolarge = $group === 0
-        ? $hideallparticipants
-        : \mod_interactivevideo\local\report_population::too_large((int) $course->id, $group);
-}
+/* Hybrid mode (docs/report-paging.md, P1). Up to reportmaxlearners the table loads its whole population
+   in one request, as it always has; ajax.php refuses that request above it. Above it, the table pages on
+   the server through mod_interactivevideo_get_report_page, so "All participants" and every group stay
+   in the menu whatever their size. 0 means no limit, and then nothing is counted. */
+$servermode = \mod_interactivevideo\local\report_population::too_large((int) $course->id, $group);
 
 // Get content types for requirements setup.
 $contenttypes = \interactivevideo_util::get_all_activitytypes();
@@ -97,10 +77,7 @@ $data = \mod_interactivevideo\report_helper::prepare_template_data(
     $items
 );
 
-if ($hideallparticipants) {
-    $data['reporttable']['groupselector'] = groups_print_activity_menu($cm, $PAGE->url, true, true);
-}
-$data['reporttable']['export'] = \mod_interactivevideo\local\report_export::template_context($cm, $group, $toolarge);
+$data['reporttable']['export'] = \mod_interactivevideo\local\report_export::template_context($cm, $group, $servermode);
 
 echo $OUTPUT->header();
 echo $OUTPUT->render_from_template('mod_interactivevideo/pagenav', $data['pagenav']);
@@ -150,8 +127,19 @@ $PAGE->requires->js_call_amd('mod_interactivevideo/report', "init", [
     [
         'canedit' => has_capability('mod/interactivevideo:editreport', $context),
         'canview' => has_capability('mod/interactivevideo:viewreport', $context),
-        // The table is not requested at all: ajax.php would refuse it, and the page already says why.
-        'toolarge' => $toolarge,
+        // The table pages on the server: ajax.php would refuse its rows, and the page says why.
+        'servermode' => $servermode,
+        // The largest population a content type's displayReportView() is handed whole.
+        'maxlearners' => \mod_interactivevideo\local\report_population::max_learners(),
+        // The column headers' start controls show once any learner has progress, as the rows would show.
+        'hascompletion' => $servermode && $DB->record_exists('interactivevideo_completion', ['cmid' => $cm->instance]),
+        // Interaction columns sort in the browser only, and only up to interaction_sort_max().
+        'interactionsort' => !$servermode
+            && \mod_interactivevideo\local\report_population::interaction_sort_allowed((int) $course->id, $group),
+        // The sorts the server applies; every other column is not sortable in server mode.
+        'sortable' => array_keys(\mod_interactivevideo\local\report_page::sort_expressions(
+            \mod_interactivevideo\local\report_rows::report_fields()
+        )),
     ],
 ]);
 

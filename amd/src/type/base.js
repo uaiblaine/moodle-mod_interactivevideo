@@ -1461,6 +1461,22 @@ class Base {
     }
 
     /**
+     * Which rows displayReportView() needs when the report table pages on the server.
+     *
+     * 'rows', the default, means every learner of the report: above reportmaxlearners the report then
+     * asks for a group of up to that many and hands over that group's rows, or shows a "choose a group"
+     * message instead of calling displayReportView() at all. 'server' means the type derives its own
+     * population on the server, so it is handed the page's rows and the group id whatever the size
+     * (docs/report-paging.md, section 5). A type that reads the rows for counts or lists must not declare
+     * 'server', or it reports on one page as if it were everyone.
+     *
+     * @returns {string} 'rows' or 'server'
+     */
+    static get reportScope() {
+        return 'rows';
+    }
+
+    /**
      * View when the report viewer clicks on the title of the interaction item on the report page
      * @param {Object} annotation the annotation
      * @returns {void}

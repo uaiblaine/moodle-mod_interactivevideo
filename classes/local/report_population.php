@@ -39,7 +39,7 @@ namespace mod_interactivevideo\local;
  */
 class report_population {
     /** @var int The limit while the reportmaxlearners setting has never been saved. */
-    const DEFAULT_MAX_LEARNERS = 25000;
+    const DEFAULT_MAX_LEARNERS = 10000;
 
     /**
      * The largest population the report table may load, 0 for no limit.
@@ -52,6 +52,31 @@ class report_population {
             return self::DEFAULT_MAX_LEARNERS;
         }
         return max(0, (int) $value);
+    }
+
+    /**
+     * The largest population whose client-side table sorts its interaction columns, 0 for no limit.
+     *
+     * The one place that limit is read. Sorting an interaction column parses every row's completion
+     * details in the browser, and the owner's bound is an answer within two seconds; for now it is the
+     * report's own limit, so every client-side table sorts them.
+     *
+     * @return int
+     */
+    public static function interaction_sort_max(): int {
+        return self::max_learners();
+    }
+
+    /**
+     * Whether the client-side table of a course or group sorts its interaction columns.
+     *
+     * @param int $courseid The course of the activity.
+     * @param int $groupid A group to narrow to, 0 for all participants.
+     * @return bool
+     */
+    public static function interaction_sort_allowed(int $courseid, int $groupid): bool {
+        $max = self::interaction_sort_max();
+        return $max === 0 || self::count($courseid, $groupid) <= $max;
     }
 
     /**

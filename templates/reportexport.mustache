@@ -17,7 +17,7 @@
 {{!
     @template mod_interactivevideo/reportexport
 
-    The report's server export, and the notice shown when the population is too large for the table.
+    The report's server export, and the notice shown when the table pages on the server.
 
     Context variables required for this template:
     * actionurl - The export endpoint.
@@ -26,7 +26,7 @@
     * sesskey - The session key.
     * formats - The offered formats, each with a value and a label.
     * hasformats - Whether any format is offered.
-    * toolarge - Whether the population is too large for the table.
+    * paged - Whether the table pages on the server, its population being above maxlearners.
     * maxlearners - The largest population the table loads.
 
     Example context (json):
@@ -40,16 +40,16 @@
             {"value": "excel", "label": "Microsoft Excel (.xlsx)"}
         ],
         "hasformats": true,
-        "toolarge": true,
-        "maxlearners": 25000
+        "paged": true,
+        "maxlearners": 10000
     }
 }}
 <div class="iv-report-export my-2" data-region="reportexport">
-    {{#toolarge}}
-    <div class="alert alert-warning" role="alert">
-        {{#str}}reporttoolarge, mod_interactivevideo, {{maxlearners}}{{/str}}
+    {{#paged}}
+    <div class="alert alert-info" role="status">
+        {{#str}}reportpaged, mod_interactivevideo, {{maxlearners}}{{/str}}
     </div>
-    {{/toolarge}}
+    {{/paged}}
     {{#hasformats}}
     <form method="post" action="{{actionurl}}" class="d-flex flex-wrap align-items-center">
         <input type="hidden" name="id" value="{{cmid}}">

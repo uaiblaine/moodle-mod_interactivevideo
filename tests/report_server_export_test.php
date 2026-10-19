@@ -436,7 +436,7 @@ final class report_server_export_test extends \advanced_testcase {
         $this->assertFalse(report_export::runs_in_background((int) $this->course->id, 0));
 
         unset_config('reportexportsyncmax', 'mod_interactivevideo');
-        $this->assertSame(50000, report_export::sync_max());
+        $this->assertSame(25000, report_export::sync_max());
     }
 
     /**
