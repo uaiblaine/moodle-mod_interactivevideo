@@ -43,6 +43,7 @@ use mod_interactivevideo\local\plugins_catalog;
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  * @covers     \mod_interactivevideo\external\get_interaction_content
  * @covers     \mod_interactivevideo\external\get_plugins_catalog
+ * @covers     \mod_interactivevideo\external\get_report_page
  */
 final class readonly_session_test extends \advanced_testcase {
     /**
@@ -133,7 +134,11 @@ final class readonly_session_test extends \advanced_testcase {
         sort($declared);
 
         $this->assertSame(
-            ['mod_interactivevideo_get_interaction_content', 'mod_interactivevideo_get_plugins_catalog'],
+            [
+                'mod_interactivevideo_get_interaction_content',
+                'mod_interactivevideo_get_plugins_catalog',
+                'mod_interactivevideo_get_report_page',
+            ],
             $declared
         );
     }
@@ -186,6 +191,37 @@ final class readonly_session_test extends \advanced_testcase {
         $this->assertFalse($result['error'], json_encode($result['exception'] ?? null));
         $this->assertStringContainsString('Stored body', $result['data']['html']);
         $this->assertSame([], self::changed_keys($before, $after), 'get_interaction_content changed $SESSION');
+    }
+
+    /**
+     * A teacher reading a report page, with its footer and filter options, leaves $SESSION as it found it.
+     *
+     * The control is the learner's row in the answer: the whole query ran.
+     *
+     * @return void
+     */
+    public function test_reading_a_report_page_leaves_the_session_untouched(): void {
+        global $CFG;
+
+        $this->resetAfterTest();
+        $course = $this->getDataGenerator()->create_course();
+        $video = $this->getDataGenerator()->create_module('interactivevideo', ['course' => $course->id]);
+        $learner = $this->getDataGenerator()->create_and_enrol($course, 'student');
+        $teacher = $this->getDataGenerator()->create_and_enrol($course, 'editingteacher');
+        $CFG->enable_read_only_sessions = true;
+
+        $this->begin_request($teacher);
+        $before = self::session_snapshot();
+        $result = external_api::call_external_function(
+            'mod_interactivevideo_get_report_page',
+            ['cmid' => (int) $video->id, 'withaggregates' => true, 'withoptions' => true],
+            true
+        );
+        $after = self::session_snapshot();
+
+        $this->assertFalse($result['error'], json_encode($result['exception'] ?? null));
+        $this->assertSame([(int) $learner->id], array_column($result['data']['data'], 'id'));
+        $this->assertSame([], self::changed_keys($before, $after), 'get_report_page changed $SESSION');
     }
 
     /**

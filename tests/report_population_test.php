@@ -67,13 +67,13 @@ final class report_population_test extends \advanced_testcase {
     }
 
     /**
-     * The limit is 25,000 until the setting is saved, and 0 means no limit.
+     * The limit is 10,000 until the setting is saved, and 0 means no limit.
      *
      * @return void
      */
     public function test_the_limit_defaults_and_reads_the_setting(): void {
         unset_config('reportmaxlearners', 'mod_interactivevideo');
-        $this->assertSame(25000, report_population::max_learners());
+        $this->assertSame(10000, report_population::max_learners());
 
         set_config('reportmaxlearners', '7', 'mod_interactivevideo');
         $this->assertSame(7, report_population::max_learners());
@@ -211,34 +211,52 @@ final class report_population_test extends \advanced_testcase {
     }
 
     /**
-     * The report page hides "All participants" above the limit, opens on a group, and skips the table.
+     * Interaction columns sort in the browser up to interaction_sort_max(), which is the report's limit for now.
      *
      * @return void
      */
-    public function test_the_report_page_applies_the_guard(): void {
+    public function test_interaction_sorting_follows_its_limit(): void {
+        set_config('reportmaxlearners', '2', 'mod_interactivevideo');
+        $this->assertSame(2, report_population::interaction_sort_max());
+        $this->assertTrue(report_population::interaction_sort_allowed((int) $this->course->id, (int) $this->group->id), 'at it');
+        $this->assertFalse(report_population::interaction_sort_allowed((int) $this->course->id, 0), 'three learners');
+
+        set_config('reportmaxlearners', '0', 'mod_interactivevideo');
+        $this->assertTrue(report_population::interaction_sort_allowed((int) $this->course->id, 0), 'no limit');
+    }
+
+    /**
+     * The report page pages on the server above the limit instead of refusing, and keeps "All participants".
+     *
+     * Structural, because report.php is a script: what is pinned is that the switch is the population of
+     * the group the page shows, that the page tells its JavaScript, and that the JavaScript then asks for
+     * no row up front.
+     *
+     * @return void
+     */
+    public function test_the_report_page_pages_above_the_limit(): void {
         $source = file_get_contents(__DIR__ . '/../report.php');
 
         $this->assertStringContainsString(
-            '$hideallparticipants = \mod_interactivevideo\local\report_population::too_large((int) $course->id, 0);',
+            '$servermode = \mod_interactivevideo\local\report_population::too_large((int) $course->id, $group);',
             $source
         );
-        $this->assertStringContainsString('report_population::first_allowed_group($cm);', $source);
-        $this->assertStringContainsString("if (\$firstgroup && !optional_param('firstgroup', 0, PARAM_BOOL)) {", $source);
-        $this->assertStringContainsString("'group' => \$firstgroup, 'firstgroup' => 1];", $source);
+        $this->assertStringContainsString("'servermode' => \$servermode,", $source);
         $this->assertStringContainsString(
-            "redirect(new moodle_url('/mod/interactivevideo/report.php', \$params));",
+            "'maxlearners' => " . '\mod_interactivevideo\local\report_population::max_learners(),',
             $source
         );
-        $this->assertStringContainsString('groups_print_activity_menu($cm, $PAGE->url, true, true);', $source);
-        $this->assertStringContainsString("'toolarge' => \$toolarge,", $source);
+        // Phase 1 hid "All participants" and redirected to a group; server mode makes it usable.
+        $this->assertStringNotContainsString('groups_print_activity_menu($cm, $PAGE->url, true, true)', $source);
+        $this->assertStringNotContainsString('first_allowed_group', $source);
 
         $js = file_get_contents(__DIR__ . '/../amd/src/report.js');
-        $this->assertMatchesRegularExpression(
-            "/if \(access\.toolarge\) \{\s*\\$\('#background-loading'\)\.hide\(\);\s*return;\s*\}\s*"
-                . "\\$\('#background-loading'\)\.show\(\);\s*const getReportData/",
+        $this->assertStringContainsString('const serverMode = Boolean(access.servermode);', $js);
+        $this->assertStringContainsString(
+            'const getReportData = serverMode ? $.Deferred().resolve([]).promise() : requestAllRows();',
             $js
         );
         $bundle = file_get_contents(__DIR__ . '/../amd/build/report.min.js.map');
-        $this->assertStringContainsString('if (access.toolarge) {', $bundle, 'the report bundle predates the source');
+        $this->assertStringContainsString('requestAllRows()', $bundle, 'the report bundle predates the source');
     }
 }

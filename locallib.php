@@ -2525,58 +2525,11 @@ class interactivevideo_util {
         }
         $coursecontext = \context_course::instance($courseid);
 
-        // Prepare user fields using the modern Moodle API.
-        $identityfields = get_config('mod_interactivevideo', 'reportfields');
-        $extrafields = !empty($identityfields) ? explode(',', $identityfields) : [];
-        $extrafields = array_map('strtolower', $extrafields);
-
-        // Fetch custom field metadata once to avoid N+1 queries.
-        $customfieldmetadata = [];
-        if (!empty($extrafields)) {
-            $customfieldshortnames = [];
-            foreach ($extrafields as $field) {
-                if (strpos($field, 'profile_field_') === 0) {
-                    $customfieldshortnames[] = str_replace('profile_field_', '', $field);
-                }
-            }
-            if (!empty($customfieldshortnames)) {
-                [$insql, $inparams] = $DB->get_in_or_equal($customfieldshortnames, SQL_PARAMS_NAMED);
-                $customfieldmetadata = $DB->get_records_select(
-                    'user_info_field',
-                    "shortname $insql",
-                    $inparams,
-                    '',
-                    'shortname, datatype as type, id'
-                );
-                $customfieldmetadata = array_change_key_case($customfieldmetadata, CASE_LOWER);
-            }
-        }
-
-        // Pre-instantiate field objects and prepare mapping to avoid overhead inside the student loop.
-        $fieldobjects = [];
-        $customfieldmap = [];
-        foreach ($extrafields as $field) {
-            if (strpos($field, 'profile_field_') === 0) {
-                $shortname = str_replace('profile_field_', '', $field);
-                $metadata = $customfieldmetadata[$shortname] ?? null;
-                if ($metadata) {
-                    if (!isset($fieldobjects[$metadata->id])) {
-                        require_once($CFG->dirroot . '/user/profile/field/' . $metadata->type . '/field.class.php');
-                        $classname = 'profile_field_' . $metadata->type;
-                        $fieldobjects[$metadata->id] = new $classname($metadata->id);
-                    }
-                    $customfieldmap[$field] = [
-                        'shortname' => $shortname,
-                        'type' => $metadata->type,
-                        'id' => $metadata->id,
-                        'lowercased' => strtolower($field),
-                    ];
-                }
-            }
-        }
+        // The report fields, custom profile field objects, picture fields and outcome count, read once.
+        $builder = new \mod_interactivevideo\local\report_rows($PAGE, (int) $interactivevideo);
 
         // We use for_userpic() as a base and add identity fields.
-        $userfields = \core_user\fields::for_userpic()->with_identity($context)->including(...$extrafields);
+        $userfields = $builder->user_fields($context);
         $fieldsql = $userfields->get_sql('u', true, '', '', false);
 
         // Graded roles.
@@ -2627,51 +2580,15 @@ class interactivevideo_util {
         }
 
         // The outcome column's data, read once for the whole report rather than per row.
-        $outcometotal = count(\mod_interactivevideo\local\outcome_mapping::get_outcome_grade_items(
-            'interactivevideo',
-            (int) $interactivevideo
-        ));
-        $outcomeratings = $outcometotal > 0
+        $outcomeratings = $builder->get_outcome_total() > 0
             ? \mod_interactivevideo\local\outcome_mapping::report_ratings('interactivevideo', (int) $interactivevideo)
             : [];
-
-        // The picture's fields rather than its markup: the report's JavaScript draws it.
-        $pictures = new \mod_interactivevideo\local\report_picture($PAGE);
 
         $records = [];
         $rs = $DB->get_recordset_sql($sql, $params);
         foreach ($rs as $record) {
-            $record->fullname = fullname($record);
-            $pictures->add_to($record, $record->fullname);
-
-            // Handle custom fields efficiently using the pre-calculated map.
-            $record->customfields = [];
-            foreach ($customfieldmap as $info) {
-                $field = $info['lowercased'];
-                if (isset($record->{$field})) {
-                    $fieldobj = $fieldobjects[$info['id']];
-                    $fieldobj->data = $record->{$field};
-                    $formatted = $fieldobj->display_data();
-
-                    $record->customfields[] = [
-                        'shortname' => $info['shortname'],
-                        'type' => $info['type'],
-                        'value' => $record->{$field}, // Raw value.
-                        'formatted' => $formatted,
-                    ];
-                } else {
-                    $record->{$field} = '';
-                }
-            }
-
-            if ($outcometotal > 0) {
-                $record->outcomes = \mod_interactivevideo\local\outcome_mapping::report_row(
-                    $outcomeratings[$record->id] ?? [],
-                    $outcometotal
-                );
-            }
-
-            $records[$record->id] = $record;
+            // Full name, picture fields, custom fields and outcomes, as the paged report shapes them too.
+            $records[$record->id] = $builder->shape($record, $outcomeratings[$record->id] ?? []);
         }
         $rs->close();
 

@@ -38,6 +38,17 @@ $functions = [
            and the fragment it replaces was never reachable by token either. */
         'readonlysession' => true,
     ],
+    'mod_interactivevideo_get_report_page' => [
+        'classname' => mod_interactivevideo\external\get_report_page::class,
+        'description' => 'One page of an interactive video report, for its server-side table',
+        'type' => 'read',
+        'ajax' => true,
+        'capabilities' => 'mod/interactivevideo:viewreport',
+        /* It writes nothing, session included, so a teacher paging a large report holds no lock that their
+           other tabs wait behind, and a site with read replicas can serve every page from one. Not offered
+           to any service: the report page is the only caller. */
+        'readonlysession' => true,
+    ],
     'mod_interactivevideo_get_plugins_catalog' => [
         'classname' => mod_interactivevideo\external\get_plugins_catalog::class,
         'description' => 'Fetch available content type plugins catalog',

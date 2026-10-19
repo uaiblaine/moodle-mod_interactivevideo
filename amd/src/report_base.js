@@ -36,6 +36,208 @@ export default class ReportBase {
     /** @type {number} Monotonic id to ignore stale async nav updates. */
     static completionDetailNavGeneration = 0;
 
+    /** @type {number} The largest page a server-side table asks for; the server refuses more. */
+    static SERVER_MAX_LENGTH = 100;
+
+    /** @type {number} How many pages the completion detail navigation passes over looking for a detail. */
+    static SERVER_NAV_MAX_PAGES = 10;
+
+    /**
+     * Whether a table pages on the server.
+     *
+     * Read from the table rather than passed in, so that every helper below keeps its client-side
+     * behaviour for a caller that never opted in, mod_flexbook's report among them.
+     *
+     * @param {Object} tabledata The DataTable instance.
+     * @returns {Boolean}
+     */
+    static isServerSide(tabledata) {
+        try {
+            return Boolean(tabledata && tabledata.page.info().serverSide);
+        } catch (e) {
+            return false;
+        }
+    }
+
+    /**
+     * Reload a server-side table on its current page, after a write changed its rows.
+     *
+     * The rows are not patched in place: the server's page, counts and footer are the truth, and a
+     * reset can move a learner out of the filtered set. The footer's figures are asked for again too.
+     *
+     * @param {Object} tabledata The DataTable instance.
+     */
+    static reloadServerTable(tabledata) {
+        tabledata.settings()[0].ivAggregatesStale = true;
+        tabledata.ajax.reload(null, false);
+    }
+
+    /**
+     * Whether a write since the last draw asked for the footer's figures again, clearing the request.
+     *
+     * @param {Object} settings The DataTables settings object the ajax function receives.
+     * @returns {Boolean}
+     */
+    static takeStaleAggregates(settings) {
+        const stale = Boolean(settings && settings.ivAggregatesStale);
+        if (settings) {
+            settings.ivAggregatesStale = false;
+        }
+        return stale;
+    }
+
+    /**
+     * The first or last second of a day picked in a date input, in the viewer's time zone.
+     *
+     * The client-side filters compare the same local day bounds.
+     *
+     * @param {String} value The input's value, yyyy-mm-dd.
+     * @param {Boolean} end Whether the last second is wanted.
+     * @returns {Number} A Unix time, 0 for an empty or unreadable input.
+     */
+    static dayBound(value, end) {
+        if (!value) {
+            return 0;
+        }
+        const date = new Date(value);
+        if (isNaN(date.getTime())) {
+            return 0;
+        }
+        if (end) {
+            date.setHours(23, 59, 59);
+        } else {
+            date.setHours(0, 0, 0);
+        }
+        return Math.floor(date.getTime() / 1000);
+    }
+
+    /**
+     * The filters of the filter region and the column headers, in the shape the report page service takes.
+     *
+     * The interaction columns' checkboxes are not among them: the server does not filter on an
+     * interaction (docs/report-paging.md, P4), and server mode removes those boxes.
+     *
+     * @param {Array} profileFields The filter region's fields: index, name and type.
+     * @returns {Array} Filters: name, values, exact, from, to.
+     */
+    static getServerFilters(profileFields) {
+        const filters = [];
+        const boxes = (name, selector, choices) => {
+            const ticked = Object.keys(choices).filter((choice) => $(`${selector}${choices[choice]}`).is(':checked'));
+            if ($(`${selector}${Object.values(choices)[0]}`).length && ticked.length < Object.keys(choices).length) {
+                filters.push({name, values: ticked});
+            }
+        };
+        boxes('started', 'th#timecreated input', {started: '[data-start=true]', notstarted: '[data-start=false]'});
+        boxes('completed', 'th#timecompleted input', {completed: '[data-completed=true]', inprogress: '[data-completed=false]'});
+        boxes('percentage', 'th#completionpercentage input', {less: '.less', more: '.more'});
+        boxes('rated', 'th#outcomes input', {rated: '[data-rated=true]', unrated: '[data-rated=false]'});
+
+        const range = (name, start, end) => {
+            const from = ReportBase.dayBound($(start).val(), false);
+            const to = ReportBase.dayBound($(end).val(), true);
+            if (from || to) {
+                filters.push({name, from, to});
+            }
+        };
+        range('timecreated', '#timecreatedstart', '#timecreatedend');
+        range('timecompleted', '#timecompletedstart', '#timecompletedend');
+
+        (profileFields || []).forEach((field) => {
+            if (field.type === 'datetime') {
+                range(field.name, `#filter-${field.index}-start`, `#filter-${field.index}-end`);
+                return;
+            }
+            const input = $(`#filterregion #filter-${field.index}`);
+            if (!input.length) {
+                return;
+            }
+            const exact = input.is('select');
+            const value = input.val();
+            const values = (Array.isArray(value) ? value : String(value || '').split('|'))
+                .map((term) => String(term).trim())
+                .filter((term) => term.length > 0);
+            if (values.length) {
+                filters.push({name: field.name, values, exact});
+            }
+        });
+        return filters;
+    }
+
+    /**
+     * Redraw a server-side table when a filter changes; the ajax function reads the filters from the page.
+     *
+     * Delegated, because the filter region is built once the first page has arrived. A typed term waits
+     * a second, as the client-side filters do.
+     *
+     * @param {Object} tabledata The DataTable instance.
+     */
+    static registerServerFilters(tabledata) {
+        let timer = null;
+        $(document).off('.ivServerFilters')
+            .on('keyup.ivServerFilters change.ivServerFilters', '#filterregion :input', function(e) {
+                if (timer) {
+                    clearTimeout(timer);
+                }
+                timer = setTimeout(() => tabledata.draw(), e.type === 'keyup' ? 1000 : 0);
+            });
+        // Inside a column header, so the click must not also sort.
+        const headers = '#reporttable th#timecreated input, #reporttable th#timecompleted input,'
+            + ' #reporttable th#completionpercentage input, #reporttable th#outcomes input';
+        $(headers).on('click', function(e) {
+            e.stopPropagation();
+            tabledata.draw();
+        });
+    }
+
+    /**
+     * Write a server-side table's footer from the server's figures over the filtered learners.
+     *
+     * The same cells as the client-side footer, except the interaction columns', which the server does
+     * not count: their completion lives in a JSON column no index serves (docs/report-paging.md, 3.3).
+     *
+     * @param {Object} api The DataTables API.
+     * @param {Array} columns The column definitions.
+     * @param {Object|null} figures The aggregates of the last answer that carried them.
+     */
+    static writeServerFooter(api, columns, figures) {
+        const footer = (prop) => {
+            const index = columns.findIndex((column) => column.data === prop);
+            return index >= 0 ? api.column(index).footer() : null;
+        };
+        const learners = figures ? Number(figures.learners) || 0 : 0;
+        const share = (count) => (learners > 0 ? ((count / learners) * 100).toFixed(1) + '%' : '0%');
+        const number = (value) => (learners > 0 ? Number(value) || 0 : 0);
+        const string = (key) => M.util.get_string(key, 'mod_interactivevideo');
+        const range = `<small>${string('avg')} (${string('min')}/${string('max')})</small><br>`;
+
+        const started = figures ? Number(figures.started) || 0 : 0;
+        const completed = figures ? Number(figures.completed) || 0 : 0;
+        const cells = {
+            timecreated: `<small>${string('started')}</small><br>${share(started)} (${started}/${learners})`,
+            timecompleted: `<small>${string('completed')}</small><br>${share(completed)} (${completed}/${learners})`,
+            xp: `${range}${number(figures?.avgxp).toFixed(1)} (${number(figures?.minxp)}/${number(figures?.maxxp)})`,
+            completionpercentage: `${range}${number(figures?.avgpercentage).toFixed(1)}%`
+                + ` (${number(figures?.minpercentage)}/${number(figures?.maxpercentage)})`,
+        };
+        if (figures && figures.outcomesrated !== undefined) {
+            const rated = Number(figures.outcomesrated) || 0;
+            cells.outcomes = `<small>${M.util.get_string('outcomesreportrated', 'mod_interactivevideo')}</small><br>`
+                + `${share(rated)} (${rated}/${learners})`;
+        }
+        Object.keys(cells).forEach((prop) => {
+            const cell = footer(prop);
+            if (cell) {
+                cell.innerHTML = cells[prop];
+            }
+        });
+        columns.forEach((column, index) => {
+            if (column.itemid && api.column(index).footer()) {
+                api.column(index).footer().innerHTML = '';
+            }
+        });
+    }
+
     /**
      * Get the standard export options for DataTables buttons.
      *
@@ -83,7 +285,8 @@ export default class ReportBase {
                          data-index="${element.index}"/>`;
                 break;
             case 'menu':
-                var options = data.map(x => x[element.name]);
+                // In server mode the options come from the server, the table holding only one page.
+                var options = Array.isArray(element.options) ? element.options.slice() : data.map(x => x[element.name]);
                 options = [...new Set(options)];
                 options = options.filter(x => x !== '');
                 if (options.length > 1) {
@@ -99,7 +302,7 @@ export default class ReportBase {
                 }
                 break;
             case 'checkbox':
-                var optionsc = data.map(x => x[element.name]);
+                var optionsc = Array.isArray(element.options) ? element.options.slice() : data.map(x => x[element.name]);
                 optionsc = [...new Set(optionsc)];
                 optionsc = optionsc.filter(x => x !== '');
                 if (optionsc.length > 1) {
@@ -740,8 +943,66 @@ export default class ReportBase {
             }
         }
 
-        nav.find('[data-direction="previous"]').prop('disabled', !hasUsers || context.index <= 0);
-        nav.find('[data-direction="next"]').prop('disabled', !hasUsers || context.index >= context.users.length - 1);
+        // In server mode the list is the page's, and the table's other pages lie beyond either end of it.
+        const paging = ReportBase.getServerPaging(context.tabledata);
+        nav.find('[data-direction="previous"]').prop('disabled', !(hasUsers && context.index > 0) && !paging.previous);
+        nav.find('[data-direction="next"]')
+            .prop('disabled', !(hasUsers && context.index < context.users.length - 1) && !paging.next);
+    }
+
+    /**
+     * Whether a server-side table has a page before and after the current one.
+     *
+     * @param {Object} tabledata The DataTable instance.
+     * @returns {Object} previous and next, both false for a client-side table.
+     */
+    static getServerPaging(tabledata) {
+        if (!ReportBase.isServerSide(tabledata)) {
+            return {previous: false, next: false};
+        }
+        const info = tabledata.page.info();
+        return {previous: info.page > 0, next: info.page < info.pages - 1};
+    }
+
+    /**
+     * Continue the completion detail navigation on the table's next or previous page.
+     *
+     * The table pages, and the detail opens on the first learner of the new page who has a detail for the
+     * interaction (the last, going back). A page without one is passed over, up to
+     * {@see ReportBase.SERVER_NAV_MAX_PAGES} pages, so a sparse interaction cannot walk the whole report.
+     *
+     * @param {Object} context Navigation context.
+     * @param {String} direction previous or next.
+     * @returns {Promise}
+     */
+    static async pageCompletionDetail(context, direction) {
+        const tabledata = context.tabledata;
+        await ReportBase.closeCompletionDetailModal();
+        for (let pages = 0; pages < ReportBase.SERVER_NAV_MAX_PAGES; pages++) {
+            const paging = ReportBase.getServerPaging(tabledata);
+            if (!(direction === 'previous' ? paging.previous : paging.next)) {
+                return;
+            }
+            await new Promise((resolve) => {
+                tabledata.one('draw', resolve);
+                tabledata.page(direction).draw('page');
+            });
+            const users = ReportBase.getCompletionDetailNavUsers(tabledata, context.itemId, context.maxXp);
+            if (users.length) {
+                const target = direction === 'previous' ? users[users.length - 1] : users[0];
+                await ReportBase.openCompletionDetail({
+                    ...context,
+                    users,
+                    userid: target.userid,
+                    fullname: target.fullname,
+                    pictureonly: target.pictureonly,
+                    xp: target.xp,
+                    maxXp: target.maxXp,
+                    completionid: target.completionid || '',
+                });
+                return;
+            }
+        }
     }
 
     /**
@@ -774,13 +1035,14 @@ export default class ReportBase {
             e.preventDefault();
             e.stopPropagation();
 
-            if (!Array.isArray(context.users) || context.users.length === 0) {
-                return;
-            }
-
             const direction = $(this).data('direction');
+            const users = Array.isArray(context.users) ? context.users : [];
             const targetIndex = direction === 'previous' ? context.index - 1 : context.index + 1;
-            if (targetIndex < 0 || targetIndex >= context.users.length) {
+            if (targetIndex < 0 || targetIndex >= users.length) {
+                const paging = ReportBase.getServerPaging(context.tabledata);
+                if (direction === 'previous' ? paging.previous : paging.next) {
+                    await ReportBase.pageCompletionDetail(context, direction);
+                }
                 return;
             }
 
@@ -981,6 +1243,11 @@ export default class ReportBase {
         if (!tabledata || !context.userid) {
             return;
         }
+        // The server's row and footer are the truth: reload the page rather than patch it.
+        if (ReportBase.isServerSide(tabledata)) {
+            ReportBase.reloadServerTable(tabledata);
+            return;
+        }
 
         let rowApi;
         try {
@@ -1059,7 +1326,13 @@ export default class ReportBase {
     /**
      * Get the default DataTable options.
      *
+     * Client-side unless params.serverSide is given, which is opt-in: mod_flexbook's report builds its
+     * table here too and never passes it. In server mode the table asks params.serverSide.ajax for each
+     * page, sorts only the columns params.serverSide.isOrderable accepts, keeps a saved state within the
+     * server's limits, and writes its footer from params.serverSide.getAggregates().
+     *
      * @param {Object} params Configuration parameters.
+     * @param {Object} [params.serverSide] ajax(request, callback, settings), isOrderable(index), getAggregates().
      * @returns {Object}
      */
     static getDataTableOptions(params) {
@@ -1070,10 +1343,11 @@ export default class ReportBase {
             itemids,
             profileFields,
             isBS5,
-            data
+            data,
+            serverSide
         } = params;
 
-        return {
+        const options = {
             "data": data,
             "columns": columns,
             "language": {
@@ -1352,6 +1626,32 @@ export default class ReportBase {
                 }
             }
         };
+
+        if (!serverSide) {
+            return options;
+        }
+
+        delete options.data;
+        // Every page, sort, search and filter is a request: show at once that one is running, or it gets clicked again.
+        options.language.processing = '<span class="spinner-border spinner-border-sm iv-mr-1" aria-hidden="true"></span>'
+            + M.util.get_string('datatableprocessing', 'mod_interactivevideo');
+        return Object.assign(options, {
+            serverSide: true,
+            processing: true,
+            ajax: serverSide.ajax,
+            // The search reaches the database; a pause in typing sends it, not every key.
+            searchDelay: 400,
+            lengthMenu: [10, 25, 50, ReportBase.SERVER_MAX_LENGTH],
+            stateLoadParams: function(settings, state) {
+                // A state saved by the client-side table may sort a column the server does not, or show "All".
+                state.order = (state.order || []).filter((entry) => serverSide.isOrderable(entry[0]));
+                const length = Number(state.length);
+                state.length = length > 0 ? Math.min(length, ReportBase.SERVER_MAX_LENGTH) : 25;
+            },
+            footerCallback: function() {
+                ReportBase.writeServerFooter(this.api(), columns, serverSide.getAggregates());
+            },
+        });
     }
 
     /**
@@ -1372,8 +1672,24 @@ export default class ReportBase {
             contextid = M.cfg.contextid
         } = config;
 
-        tabledata.on("select deselect", function(e) {
+        /* A server-side draw replaces the rows, and DataTables Select forgets every row that left the page,
+           so in server mode the selection is kept here across draws: user id => completion id. */
+        const serverSide = ReportBase.isServerSide(tabledata);
+        const selection = new Map();
+
+        tabledata.on("select deselect", function(e, dt, type, indexes) {
             e.stopImmediatePropagation();
+            if (serverSide && type === 'row') {
+                tabledata.rows(indexes).every(function() {
+                    const row = this.data() || {};
+                    if (e.type === 'select' && row.completionid) {
+                        selection.set(String(row.id), row.completionid);
+                    } else if (e.type === 'deselect') {
+                        selection.delete(String(row.id));
+                    }
+                    return true;
+                });
+            }
             var selectedRows = tabledata.rows({selected: true});
 
             // Update checkboxes.
@@ -1388,23 +1704,50 @@ export default class ReportBase {
 
             $('#bulkactions').remove();
 
-            if (selectedRows.count() > 0 && selectedRows.count() <= 20) {
+            // No "select all matching" in either mode: on a large report that would be a mass delete in one click.
+            const count = serverSide ? selection.size : selectedRows.count();
+            if (count > 0 && count <= 20) {
                 $('#completiontable_length').after(`<div class="d-flex align-items-center" id="bulkactions">
                     <button class="btn btn-sm btn-danger iv-ml-1" id="bulkdelete">
                         <i class="bi bi-trash3 iv-mr-1 fs-unset"></i>${M.util.get_string('delete', 'mod_interactivevideo')}
-                         (${selectedRows.count()})
+                         (${count})
                     </button>
                     </div>`);
             }
         });
 
+        if (serverSide) {
+            // Tick again the rows of the new page that were selected, dropping any whose progress is gone.
+            tabledata.on('draw', function() {
+                tabledata.rows((index, row) => selection.has(String(row.id))).every(function() {
+                    const row = this.data() || {};
+                    if (row.completionid) {
+                        this.select();
+                    } else {
+                        selection.delete(String(row.id));
+                    }
+                    return true;
+                });
+            });
+        }
+
+        let deleting = false;
         $(document).on('click', '#bulkdelete', function() {
+            if (deleting) {
+                return;
+            }
             let selectedRows = tabledata.rows({selected: true});
             let selectedData = selectedRows.data().toArray();
-            let selectedIds = selectedData.map(x => x.completionid);
-            let selectedUsers = selectedData.map(x => x.id);
+            let selectedIds = serverSide ? [...selection.values()] : selectedData.map(x => x.completionid);
+            let selectedUsers = serverSide ? [...selection.keys()] : selectedData.map(x => x.id);
 
             const bulkDelete = async() => {
+                // Pressed again while the request runs, the button would send the same delete twice.
+                if (deleting) {
+                    return;
+                }
+                deleting = true;
+                $('#bulkdelete').prop('disabled', true);
                 if (wsMethod) {
                     const Ajax = await import('core/ajax');
                     const res = await Ajax.call([{
@@ -1448,6 +1791,19 @@ export default class ReportBase {
             };
 
             const finalizeDelete = () => {
+                deleting = false;
+                if (serverSide) {
+                    selection.clear();
+                    tabledata.rows().deselect();
+                    $('#bulkactions').remove();
+                    ReportBase.reloadServerTable(tabledata);
+                    require(['core/toast'], (Toast) => {
+                        Toast.add(M.util.get_string('completionresetsuccess', 'mod_interactivevideo'), {
+                            type: 'success'
+                        });
+                    });
+                    return;
+                }
                 selectedRows.every(function() {
                     let targetdata = this.data();
                     targetdata.completionpercentage = 0;
@@ -1470,6 +1826,8 @@ export default class ReportBase {
             };
 
             const showError = () => {
+                deleting = false;
+                $('#bulkdelete').prop('disabled', false);
                 require(['core/toast'], (Toast) => {
                     Toast.add(M.util.get_string('completionreseterror', 'mod_interactivevideo'), {
                         type: 'error'
@@ -1512,8 +1870,36 @@ export default class ReportBase {
             e.preventDefault();
             const recordid = $(this).data('record');
             let $this = $(this);
+            // A reset already sent for this row is not sent again.
+            if ($this.prop('disabled')) {
+                return;
+            }
+
+            // In server mode the row comes back from the server; otherwise it is cleared in place.
+            const clearRow = () => {
+                if (ReportBase.isServerSide(tabledata)) {
+                    tabledata.row($this.closest('tr')).deselect();
+                    ReportBase.reloadServerTable(tabledata);
+                    return;
+                }
+                let targetdata = tabledata.row($this.closest('tr')).data();
+                targetdata.completionpercentage = 0;
+                targetdata.timecompleted = 0;
+                targetdata.xp = 0;
+                targetdata.timecreated = 0;
+                targetdata.completeditems = null;
+                targetdata.completiondetails = null;
+                targetdata.completionid = null;
+                let row = tabledata.row($this.closest('tr'));
+                row.data(targetdata);
+                row.deselect();
+                tabledata.draw();
+            };
 
             const performReset = async() => {
+                $this.prop('disabled', true);
+                // The button goes with its row once the reset lands; after an error it is pressable again.
+                setTimeout(() => $this.prop('disabled', false), 3000);
                 if (config.wsMethod) {
                     const res = await Ajax.call([{
                         methodname: config.wsMethod,
@@ -1526,18 +1912,7 @@ export default class ReportBase {
                     }])[0];
 
                     if (res.status == 'success') {
-                        let targetdata = tabledata.row($this.closest('tr')).data();
-                        targetdata.completionpercentage = 0;
-                        targetdata.timecompleted = 0;
-                        targetdata.xp = 0;
-                        targetdata.timecreated = 0;
-                        targetdata.completeditems = null;
-                        targetdata.completiondetails = null;
-                        targetdata.completionid = null;
-                        let row = tabledata.row($this.closest('tr'));
-                        row.data(targetdata);
-                        row.deselect();
-                        tabledata.draw();
+                        clearRow();
                         addToast(M.util.get_string('completionresetsuccess', 'mod_interactivevideo'), {
                             type: 'success'
                         });
@@ -1561,18 +1936,7 @@ export default class ReportBase {
                         },
                         success: function(response) {
                             if (response == 'deleted') {
-                                let targetdata = tabledata.row($this.closest('tr')).data();
-                                targetdata.completionpercentage = 0;
-                                targetdata.timecompleted = 0;
-                                targetdata.xp = 0;
-                                targetdata.timecreated = 0;
-                                targetdata.completeditems = null;
-                                targetdata.completiondetails = null;
-                                targetdata.completionid = null;
-                                let row = tabledata.row($this.closest('tr'));
-                                row.data(targetdata);
-                                row.deselect();
-                                tabledata.draw();
+                                clearRow();
                                 addToast(M.util.get_string('completionresetsuccess', 'mod_interactivevideo'), {
                                     type: 'success'
                                 });
