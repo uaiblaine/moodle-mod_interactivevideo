@@ -219,6 +219,8 @@ const init = async(cmid, groupid, grademax, itemids, completionpercentage, video
                     }
                     // Put _target=blank to open the user profile in a new tab (use regex)
                     data = data.replace(/<a /g, '<a target="_blank" ');
+                    // A long page can run below the fold; its pictures load as they scroll into view.
+                    data = data.replace(/<img /g, '<img loading="lazy" ');
                     return `<div class="d-flex align-items-center">
                     ${access.canedit == 1 ? `<input class="iv-mr-3 bulk" type="checkbox"
                          data-record="${row.completionid}" ${row.timecreated > 0 ? '' : 'disabled'}
@@ -675,7 +677,7 @@ const init = async(cmid, groupid, grademax, itemids, completionpercentage, video
                 $('#annotation-modal .modal-body').fadeIn(300);
                 let module = relContentTypeAmd[theAnnotation.type];
                 if (module) {
-                    module.displayReportView(theAnnotation, tabledatajson, ReportBase, root);
+                    module.displayReportView(theAnnotation, tabledatajson, ReportBase, root, groupid);
                 } else {
                     let matchingContentTypes = contentTypes.find(x => x.name === theAnnotation.type);
                     let amdmodule = matchingContentTypes?.amdmodule;
@@ -687,7 +689,7 @@ const init = async(cmid, groupid, grademax, itemids, completionpercentage, video
                         new Module(player, itemsdata, cmid, courseid, null,
                             completionpercentage, null, grademax, videotype, null,
                             end - start, start, end, theAnnotation.prop, cm)
-                            .displayReportView(theAnnotation, tabledatajson, ReportBase, root);
+                            .displayReportView(theAnnotation, tabledatajson, ReportBase, root, groupid);
                     });
                 }
                 $(this).find('.close-modal').focus();
