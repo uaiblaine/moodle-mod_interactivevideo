@@ -3,6 +3,13 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Fixed
+- **Report cells show the markup a content type stores instead of its tags** (version `2026101505`): the
+  Analytics column of `local_ivanalytics` printed `<span>2%</span>` as text, because the report escaped
+  every `reportView` that is not in the `##` format. Those values are now sanitised (the same allowlist
+  the report applies to the whole cell) rather than escaped, in the shared content type renderer and in
+  the fallback for a column with no content type module; the `##` segments stay escaped.
+
 ### Changed
 - **Teachers are warned about what the learner reset erases** (version `2026101504`): the activity form now says,
   under the behaviour options, that "Allow deleting own progress data" also erases the results recorded by
