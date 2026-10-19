@@ -61,7 +61,7 @@ final class report_sanitiser_test extends \basic_testcase {
         $this->assertDoesNotMatchRegularExpression('/return\s+res\s*;/', $between);
 
         $this->assertStringContainsString(
-            "import {escapeHtml, sanitiseReportHtml} from 'mod_interactivevideo/report_view';",
+            "import {sanitiseReportHtml} from 'mod_interactivevideo/report_view';",
             $report
         );
     }

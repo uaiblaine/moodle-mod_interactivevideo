@@ -11,6 +11,17 @@ All notable changes to this project will be documented in this file.
   the fallback for a column with no content type module; the `##` segments stay escaped.
 
 ### Changed
+- **The report's data request sends the participant pictures' fields instead of their markup** (version
+  `2026101507`): `get_report_data_by_group` rendered core's user picture twice for every learner of the
+  course (`picture` and `pictureonly`), which was four fifths of the request. A row now carries
+  `pictureurl` (only when core draws an image), `initials` (otherwise), `picturedefault` and, when it
+  differs from `fullname`, `picturename`; the user's context id comes with the row, so a learner with a
+  picture costs no query. The report's JavaScript (`mod_interactivevideo/report_picture`) draws the same
+  two strings core rendered before anything reads the rows, so content types still find `picture` and
+  `pictureonly` in what `displayReportView()` receives. The one difference is deliberate: a name is
+  escaped in the text beside the picture, where core prints it raw. Measured on 5.3 with 10,000
+  learners, warm, from the CLI: the action's PHP time fell from 3.3 s to 0.9 s and its response from
+  9.7 MB to 5.3 MB; drawing the pictures in the browser takes about 15 ms.
 - **The report's pictures load lazily, and a content type's report view learns the group** (version
   `2026101506`): the participant pictures in the report table carry `loading="lazy"`, and
   `displayReportView()` receives the report's group as a fifth argument, which `local_ivanalytics`

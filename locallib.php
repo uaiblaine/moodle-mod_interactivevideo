@@ -2503,6 +2503,9 @@ class interactivevideo_util {
     /**
      * Get completion data by group for report.
      *
+     * A row carries the fields of its participant picture, not the picture's markup, which the
+     * report's JavaScript draws ({@see \mod_interactivevideo\local\report_picture}).
+     *
      * @param int $interactivevideo
      * @param int $group
      * @param int $contextid
@@ -2510,7 +2513,7 @@ class interactivevideo_util {
      * @return array
      */
     public static function get_report_data_by_group($interactivevideo, $group, $contextid, $courseid = 0) {
-        global $DB, $OUTPUT, $PAGE, $CFG;
+        global $DB, $PAGE, $CFG;
         require_once($CFG->dirroot . '/user/profile/lib.php');
         require_once($CFG->dirroot . '/user/lib.php');
         $context = \context::instance_by_id($contextid);
@@ -2586,30 +2589,39 @@ class interactivevideo_util {
         if ($group == 0) {
             // Get all enrolled users (student only).
             $sql = "SELECT {$fieldsql->selects}, ac.timecompleted, ac.timecreated,
-                           ac.completionpercentage, ac.completeditems, ac.xp, ac.completiondetails, ac.id as completionid
+                           ac.completionpercentage, ac.completeditems, ac.xp, ac.completiondetails, ac.id as completionid,
+                           uctx.id AS contextid
                     FROM {user} u
                     {$fieldsql->joins}
                     LEFT JOIN {interactivevideo_completion} ac ON ac.userid = u.id AND ac.cmid = :cmid
+                    LEFT JOIN {context} uctx ON uctx.instanceid = u.id AND uctx.contextlevel = :usercontextlevel
                     WHERE u.id IN (SELECT userid FROM {role_assignments} WHERE contextid = :coursecontextid AND roleid $inparams)
                     ORDER BY u.lastname, u.firstname";
             $params = array_merge(
                 $fieldsql->params,
-                ['cmid' => $interactivevideo, 'coursecontextid' => $coursecontext->id],
+                ['cmid' => $interactivevideo, 'coursecontextid' => $coursecontext->id, 'usercontextlevel' => CONTEXT_USER],
                 $inparamsvalues
             );
         } else {
             // Get users in group (student only).
             $sql = "SELECT {$fieldsql->selects}, ac.timecompleted, ac.timecreated,
-                           ac.completionpercentage, ac.completeditems, ac.xp, ac.completiondetails, ac.id as completionid
+                           ac.completionpercentage, ac.completeditems, ac.xp, ac.completiondetails, ac.id as completionid,
+                           uctx.id AS contextid
                     FROM {user} u
                     {$fieldsql->joins}
                     LEFT JOIN {interactivevideo_completion} ac ON ac.userid = u.id AND ac.cmid = :cmid
+                    LEFT JOIN {context} uctx ON uctx.instanceid = u.id AND uctx.contextlevel = :usercontextlevel
                     WHERE u.id IN (SELECT userid FROM {groups_members} WHERE groupid = :groupid)
                     AND u.id IN (SELECT userid FROM {role_assignments} WHERE contextid = :coursecontextid AND roleid $inparams)
                     ORDER BY u.lastname, u.firstname";
             $params = array_merge(
                 $fieldsql->params,
-                ['cmid' => $interactivevideo, 'groupid' => $group, 'coursecontextid' => $coursecontext->id],
+                [
+                    'cmid' => $interactivevideo,
+                    'groupid' => $group,
+                    'coursecontextid' => $coursecontext->id,
+                    'usercontextlevel' => CONTEXT_USER,
+                ],
                 $inparamsvalues
             );
         }
@@ -2623,19 +2635,14 @@ class interactivevideo_util {
             ? \mod_interactivevideo\local\outcome_mapping::report_ratings('interactivevideo', (int) $interactivevideo)
             : [];
 
+        // The picture's fields rather than its markup: the report's JavaScript draws it.
+        $pictures = new \mod_interactivevideo\local\report_picture($PAGE);
+
         $records = [];
         $rs = $DB->get_recordset_sql($sql, $params);
         foreach ($rs as $record) {
-            // Render the photo of the user.
-            $userpic = new \user_picture($record);
-            $userpic->link = false;
-            $userpic->includefullname = true;
-            $record->pictureonly = $OUTPUT->render($userpic);
-            $userpic->courseid = $courseid;
-            $userpic->link = true;
-            $userpic->popup = true;
-            $record->picture = $OUTPUT->render($userpic);
             $record->fullname = fullname($record);
+            $pictures->add_to($record, $record->fullname);
 
             // Handle custom fields efficiently using the pre-calculated map.
             $record->customfields = [];

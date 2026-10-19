@@ -39,6 +39,7 @@ import quickform from './quickform';
 import ModalEvents from 'core/modal_events';
 import Base from 'mod_interactivevideo/type/base';
 import {sanitiseReportHtml} from 'mod_interactivevideo/report_view';
+import {addPictures} from 'mod_interactivevideo/report_picture';
 
 /**
  * Parse annotation prop JSON, accepting a JSON string or an already-decoded object.
@@ -141,6 +142,8 @@ const init = async(cmid, groupid, grademax, itemids, completionpercentage, video
     let tabledata;
 
     $.when(getReportData).done(async(data) => {
+        // Before anything reads the rows: the server sends the pictures' fields, not their markup.
+        addPictures(data, courseid);
         contentTypes = itemsdata.map(x => parseAnnotationProp(x));
         // Unique content types based on name.
         contentTypes = contentTypes.filter((value, index, self) =>
