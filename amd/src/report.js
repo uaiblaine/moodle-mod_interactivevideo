@@ -108,6 +108,12 @@ const init = async(cmid, groupid, grademax, itemids, completionpercentage, video
 
     require(['theme_boost/bootstrap/tooltip']);
 
+    // The population is above the site's limit: the server refuses the rows, and the page says why.
+    if (access.toolarge) {
+        $('#background-loading').hide();
+        return;
+    }
+
     $('#background-loading').show();
 
     const getReportData = $.ajax({
@@ -142,6 +148,14 @@ const init = async(cmid, groupid, grademax, itemids, completionpercentage, video
     let tabledata;
 
     $.when(getReportData).done(async(data) => {
+        // A refusal from ajax.php arrives as HTTP 200 with an error body, not as the rows.
+        if (!Array.isArray(data)) {
+            $('#background-loading').hide();
+            const message = document.createElement('div');
+            message.textContent = (data && (data.error || data.errorcode)) || '';
+            Notification.addNotification({message: message.innerHTML, type: 'error'});
+            return;
+        }
         // Before anything reads the rows: the server sends the pictures' fields, not their markup.
         addPictures(data, courseid);
         contentTypes = itemsdata.map(x => parseAnnotationProp(x));
@@ -351,6 +365,10 @@ const init = async(cmid, groupid, grademax, itemids, completionpercentage, video
             isBS5,
             data
         });
+
+        /* The server export above the table replaces the copy, CSV and Excel buttons, which saw only the
+           rows in this browser; the column picker stays. */
+        datatableOptions.buttons = datatableOptions.buttons.filter(button => button.extend === 'colvis');
 
         Object.assign(datatableOptions, {
             "deferRender": true,
