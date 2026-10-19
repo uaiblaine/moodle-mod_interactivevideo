@@ -3,6 +3,23 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Added
+- **Very large reports are guarded, and the report exports on the server** (version `2026101900`). The
+  report table loads every learner in one request, which at 200,000 learners needed 623 MB of PHP heap
+  and died under `memory_limit` 512M. A new setting, `reportmaxlearners` (default 25,000, 0 for no
+  limit), bounds it: `get_report_data_by_group` counts the population first and refuses a larger one
+  with a localised message, the report page then hides "All participants" and opens on the first
+  group the viewer may choose, and `get_logs_by_userids` refuses a longer id list rather than cutting
+  it. The copy, CSV and Excel buttons, which exported only the rows in the browser, are replaced by an
+  export built on the server from the whole population (CSV or Excel), in keyset chunks of 5,000
+  rows: up to `reportexportsyncmax` learners (default 50,000) it downloads at once, and above that an
+  ad hoc task writes the file, checks the requester's access again when it runs, and notifies them
+  (new message provider); the file is served only to that requester while they hold `viewreport` and
+  may still read its group, and deleted after a day by a new scheduled task. Header cells are neutralised
+  against spreadsheet formulas, which core's writers do for the data cells only. An interaction's cell is the text of the stored
+  `reportView`, which can be less than what the content type's JavaScript shows in the table.
+  `mod_flexbook`'s report keeps its own buttons.
+
 ### Fixed
 - **Report cells show the markup a content type stores instead of its tags** (version `2026101505`): the
   Analytics column of `local_ivanalytics` printed `<span>2%</span>` as text, because the report escaped

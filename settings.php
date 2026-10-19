@@ -332,6 +332,24 @@ $rsettings->add(new admin_setting_configmultiselect(
     $fields
 ));
 
+// The largest population the report table loads in one request.
+$rsettings->add(new admin_setting_configtext(
+    'mod_interactivevideo/reportmaxlearners',
+    get_string('reportmaxlearners', 'mod_interactivevideo'),
+    get_string('reportmaxlearners_desc', 'mod_interactivevideo'),
+    \mod_interactivevideo\local\report_population::DEFAULT_MAX_LEARNERS,
+    PARAM_INT
+));
+
+// The largest report export that streams in the request; larger ones are prepared in the background.
+$rsettings->add(new admin_setting_configtext(
+    'mod_interactivevideo/reportexportsyncmax',
+    get_string('reportexportsyncmax', 'mod_interactivevideo'),
+    get_string('reportexportsyncmax_desc', 'mod_interactivevideo'),
+    \mod_interactivevideo\local\report_export::DEFAULT_SYNC_MAX,
+    PARAM_INT
+));
+
 $ADMIN->add('modivfolder', $rsettings);
 
 // Provider APIs node.
