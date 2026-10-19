@@ -316,6 +316,8 @@ switch ($action) {
         require_login($cm->course, false, $cm);
         require_capability('mod/interactivevideo:viewreport', $modulecontext);
         $groupid = interactivevideo_util::resolve_report_group($cm, $modulecontext, required_param('groupid', PARAM_INT));
+        // Counted before any row is built: a population above the limit would exhaust the worker's memory.
+        \mod_interactivevideo\local\report_population::require_within_limit((int) $cm->course, $groupid);
         $ctxid = context_course::instance($cm->course)->id;
         echo json_encode(array_values(
             interactivevideo_util::get_report_data_by_group($cmid, $groupid, $ctxid, $cm->course)
@@ -387,6 +389,8 @@ switch ($action) {
         if (!has_capability('mod/interactivevideo:viewreport', $modulecontext)) {
             $userids = array_values(array_intersect($userids, [(int) $USER->id]));
         }
+        // The report hands a content type at most its limit of learners; a longer list is refused, not cut.
+        \mod_interactivevideo\local\report_population::require_ids_within_limit(count($userids));
         if (empty($userids)) {
             echo json_encode([]);
             break;

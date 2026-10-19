@@ -24,6 +24,7 @@ use core_privacy\local\request\helper;
 use core_privacy\local\request\transform;
 use core_privacy\local\request\userlist;
 use core_privacy\local\request\writer;
+use mod_interactivevideo\local\report_export;
 use stdClass;
 
 /**
@@ -85,6 +86,11 @@ class provider implements
         // Outcome ratings computed from interaction scores live in the gradebook.
         $collection->add_subsystem_link('core_grades', [], 'privacy:metadata:core_grades');
 
+        /* A report export is a file owned by the teacher who asked for it, holding every learner's row.
+           It is that teacher's data here; the learners' side is bounded by its one-day retention. */
+        $collection->add_subsystem_link('core_files', [], 'privacy:metadata:reportexport');
+        $collection->add_subsystem_link('core_message', [], 'privacy:metadata:core_message');
+
         return $collection;
     }
 
@@ -124,6 +130,18 @@ class provider implements
                 WHERE ivc.userid = :userid";
         $contextlist->add_from_sql($sql, $params);
 
+        // Report exports the user asked for.
+        $sql = "SELECT ctx.id
+                FROM {context} ctx
+                JOIN {course_modules} cm ON cm.id = ctx.instanceid AND ctx.contextlevel = :contextlevel
+                JOIN {modules} m ON m.id = cm.module AND m.name = :modname
+                JOIN {files} f ON f.contextid = ctx.id
+                WHERE f.component = :component AND f.filearea = :filearea AND f.userid = :userid";
+        $contextlist->add_from_sql($sql, $params + [
+            'component' => 'mod_interactivevideo',
+            'filearea' => report_export::FILEAREA,
+        ]);
+
         return $contextlist;
     }
 
@@ -158,6 +176,17 @@ class provider implements
                 JOIN {interactivevideo_log} d ON d.cmid = iv.id
                 WHERE cm.id = :instanceid";
         $userlist->add_from_sql("userid", $sql, $params);
+
+        // Requesters of the report exports stored in this context.
+        $sql = "SELECT f.userid
+                FROM {files} f
+                WHERE f.contextid = :contextid AND f.component = :component AND f.filearea = :filearea
+                  AND f.filename <> '.'";
+        $userlist->add_from_sql("userid", $sql, [
+            'contextid' => $context->id,
+            'component' => 'mod_interactivevideo',
+            'filearea' => report_export::FILEAREA,
+        ]);
     }
 
     /**
@@ -192,6 +221,7 @@ class provider implements
             writer::with_context($context)->export_data([], $data);
             helper::export_context_files($context, $user);
         }
+        self::export_report_exports($contexts, (int) $userid);
 
         [$insql, $inparams] = $DB->get_in_or_equal($contexts, SQL_PARAMS_NAMED);
 
@@ -353,6 +383,7 @@ class provider implements
         if (empty($instanceids)) {
             return;
         }
+        get_file_storage()->delete_area_files($context->id, 'mod_interactivevideo', report_export::FILEAREA);
         [$insql, $inparams] = $DB->get_in_or_equal($instanceids, SQL_PARAMS_NAMED);
 
         /* From the primary: rows written within the replica-latency window would otherwise survive
@@ -422,6 +453,39 @@ class provider implements
                 \interactivevideo_util::delete_user_data_for_instance($instanceid, $userid);
             }
         }
+        if ($instanceids) {
+            report_export::delete_user_exports($context->id, $userlist->get_userids());
+        }
+    }
+
+    /**
+     * Export the report exports a user asked for, which are files of theirs.
+     *
+     * @param array $contextids Module context ids.
+     * @param int $userid The user.
+     * @return void
+     */
+    protected static function export_report_exports(array $contextids, int $userid): void {
+        global $DB;
+
+        [$insql, $params] = $DB->get_in_or_equal($contextids, SQL_PARAMS_NAMED, 'rex');
+        $params += ['component' => 'mod_interactivevideo', 'filearea' => report_export::FILEAREA, 'userid' => $userid];
+        $exports = $DB->get_records_sql(
+            "SELECT MIN(f.id) AS id, f.contextid, f.itemid
+               FROM {files} f
+              WHERE f.contextid $insql AND f.component = :component AND f.filearea = :filearea
+                AND f.userid = :userid AND f.filename <> '.'
+           GROUP BY f.contextid, f.itemid",
+            $params
+        );
+        foreach ($exports as $export) {
+            writer::with_context(\context::instance_by_id($export->contextid))->export_area_files(
+                [get_string('privacy:path:reportexports', 'mod_interactivevideo')],
+                'mod_interactivevideo',
+                report_export::FILEAREA,
+                (int) $export->itemid
+            );
+        }
     }
 
     /**
@@ -473,6 +537,9 @@ class provider implements
         $userid = $contextlist->get_user()->id;
         foreach (self::instance_ids_in_contexts($contextids) as $instanceid) {
             \interactivevideo_util::delete_user_data_for_instance($instanceid, $userid);
+        }
+        foreach ($contextids as $contextid) {
+            report_export::delete_user_exports((int) $contextid, [(int) $userid]);
         }
     }
 }
