@@ -211,7 +211,7 @@ class report_page {
     }
 
     /**
-     * The global search: first name, last name, full name and email, case-insensitive, anywhere in them.
+     * The global search: first name, last name, full name and email, case- and accent-insensitive, anywhere in them.
      *
      * @param string $search The search.
      * @return void
@@ -230,7 +230,7 @@ class report_page {
         $any = [];
         foreach ($fields as $field) {
             // One placeholder per field: a named placeholder appears once in a statement.
-            $any[] = $DB->sql_like($field, $this->param($like, $this->conditionparams), false);
+            $any[] = search_sql::sql_like_ai($field, $this->param($like, $this->conditionparams));
         }
         $this->conditions[] = '(' . implode(' OR ', $any) . ')';
     }
@@ -405,7 +405,7 @@ class report_page {
     }
 
     /**
-     * Values against a column: one of them exactly, or any of them as a case-insensitive substring.
+     * Values against a column: one of them exactly, or any of them as a case- and accent-insensitive substring.
      *
      * @param string $column The SQL column, from a fixed map.
      * @param array $values The values or search terms.
@@ -423,7 +423,7 @@ class report_page {
         $any = [];
         foreach ($values as $value) {
             $like = '%' . $DB->sql_like_escape($value) . '%';
-            $any[] = $DB->sql_like($column, $this->param($like, $this->conditionparams), false);
+            $any[] = search_sql::sql_like_ai($column, $this->param($like, $this->conditionparams));
         }
         return '(' . implode(' OR ', $any) . ')';
     }

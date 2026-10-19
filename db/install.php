@@ -34,4 +34,7 @@ function xmldb_interactivevideo_install() {
 
     require_once($CFG->dirroot . '/mod/interactivevideo/db/upgrade.php');
     interactivevideo_report_unactivated_contenttypes($OUTPUT);
+
+    // The report table's search folds accents on PostgreSQL through this extension, when it can be created.
+    \mod_interactivevideo\local\search_sql::ensure_unaccent();
 }

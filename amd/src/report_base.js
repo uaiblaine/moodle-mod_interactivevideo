@@ -28,6 +28,39 @@ import ModalEvents from 'core/modal_events';
 import {get_string as getString} from 'core/str';
 import {spreadsheetSafe} from 'mod_interactivevideo/spreadsheet_export';
 
+/** The shortest global search that is applied: one character would match nearly every row. */
+const SEARCH_MIN_LENGTH = 2;
+
+/** Milliseconds the global search waits after the last key before it asks the server. */
+const SEARCH_DEBOUNCE = 300;
+
+/**
+ * Fold a string for comparison: no accents, no case, as the learner search of local_ivanalytics does.
+ *
+ * @param {*} value The value; anything that is not a string is returned as it is.
+ * @returns {*} The folded string.
+ */
+const normalise = (value) => typeof value === 'string'
+    ? value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    : value;
+
+let searchTypesFolded = false;
+
+/**
+ * Make DataTables compare folded cell data. DataTables 1.13 compares raw strings, so "joao" would miss
+ * "Joao" with a tilde; the typed term is folded by the callers with the same function.
+ */
+const foldSearchTypes = () => {
+    if (searchTypesFolded) {
+        return;
+    }
+    searchTypesFolded = true;
+    ['string', 'html'].forEach((type) => {
+        const previous = $.fn.dataTable.ext.type.search[type];
+        $.fn.dataTable.ext.type.search[type] = (data) => normalise(previous ? previous(data) : data);
+    });
+};
+
 /**
  * Base Report Class
  */
@@ -350,6 +383,62 @@ export default class ReportBase {
     }
 
     /**
+     * Replace DataTables' own handler of the global search box with the pattern of the learner search in
+     * local_ivanalytics: nothing is applied below two characters, case and accents are ignored, and
+     * typing is answered at once.
+     *
+     * Client-side the table filters in the browser, so the folded term is applied on every key. Server-side
+     * the loading indicator shows on the key, the request waits 300 ms after the last one, and an answer
+     * that is no longer the latest is dropped by DataTables' draw counter. The box keeps what was typed;
+     * the server folds the term itself.
+     *
+     * @param {Object} api The DataTables API.
+     * @param {Boolean} server Whether the table pages on the server.
+     */
+    static bindSearchBox(api, server) {
+        const input = $(api.table().container()).find('.dataTables_filter input');
+        let timer = null;
+        let applied = '';
+        let waiting = false;
+        let drawing = false;
+        if (server) {
+            api.on('preXhr.ivSearch', () => {
+                drawing = true;
+            }).on('xhr.ivSearch', () => {
+                drawing = false;
+            });
+        }
+        input.off('.DT').on('input.ivSearch search.ivSearch', () => {
+            const typed = String(input.val() || '').trim();
+            const term = typed.length >= SEARCH_MIN_LENGTH ? typed : '';
+            if (timer) {
+                clearTimeout(timer);
+                timer = null;
+            }
+            if (term === applied) {
+                if (server && waiting && !drawing) {
+                    api.processing(false);
+                }
+                waiting = false;
+                return;
+            }
+            const apply = () => {
+                timer = null;
+                waiting = false;
+                applied = term;
+                api.search(server ? term : normalise(term)).draw();
+            };
+            if (!server) {
+                apply();
+                return;
+            }
+            waiting = true;
+            api.processing(true);
+            timer = setTimeout(apply, SEARCH_DEBOUNCE);
+        });
+    }
+
+    /**
      * Apply a debounced search to a table column.
      *
      * @param {Object} tabledata The DataTable instance.
@@ -382,9 +471,10 @@ export default class ReportBase {
             let regex = '';
 
             if (isSelect) {
-                regex = terms.map(term => `^${$.fn.dataTable.util.escapeRegex(term)}$`).join('|');
+                regex = terms.map(term => `^${$.fn.dataTable.util.escapeRegex(normalise(term))}$`).join('|');
             } else {
-                regex = terms.join('|');
+                // The cell data is folded by the search type, so the term is folded the same way.
+                regex = terms.map(normalise).join('|');
             }
 
             tabledata.column(index).search(regex, true, false).draw();
@@ -1347,6 +1437,7 @@ export default class ReportBase {
             serverSide
         } = params;
 
+        foldSearchTypes();
         const options = {
             "data": data,
             "columns": columns,
@@ -1554,6 +1645,7 @@ export default class ReportBase {
                 });
             },
             "initComplete": function() {
+                ReportBase.bindSearchBox(this.api(), Boolean(serverSide));
                 let $reportTable = $('#reporttable');
                 if (hasCompletion) {
                     $reportTable.find('th .controls').removeClass("d-none");
@@ -1640,7 +1732,7 @@ export default class ReportBase {
             processing: true,
             ajax: serverSide.ajax,
             // The search reaches the database; a pause in typing sends it, not every key.
-            searchDelay: 400,
+            searchDelay: SEARCH_DEBOUNCE,
             lengthMenu: [10, 25, 50, ReportBase.SERVER_MAX_LENGTH],
             stateLoadParams: function(settings, state) {
                 // A state saved by the client-side table may sort a column the server does not, or show "All".
@@ -1984,6 +2076,7 @@ export default class ReportBase {
      * @param {string} title - The title used for export options.
      */
     static renderAnnotationLogs(data, node, title) {
+        foldSearchTypes();
         let tableOptions = {
             "data": data.rows,
             "deferRender": true,
@@ -2065,6 +2158,7 @@ export default class ReportBase {
                 }
             ],
             "initComplete": function() {
+                ReportBase.bindSearchBox(this.api(), false);
                 $(`${node} table`)
                     .wrap("<div style='overflow:auto;position:relative;width:100%' class='completiontablewrapper'></div>");
                 $(`${node} .dataTables_length`).addClass("d-inline iv-ml-1");
