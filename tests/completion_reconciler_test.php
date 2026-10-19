@@ -801,7 +801,8 @@ final class completion_reconciler_test extends \advanced_testcase {
                 "upgrade left the single-column index on {$tablename}"
             );
         }
-        $this->assertEquals(2026101401, get_config('mod_interactivevideo', 'version'));
+        // At least this step's savepoint: later steps run after it in the same upgrade.
+        $this->assertGreaterThanOrEqual(2026101401, (int) get_config('mod_interactivevideo', 'version'));
 
         // A fresh install builds from install.xml, which this test site was installed from before any edit.
         $xmldb = new \xmldb_file($CFG->dirroot . '/mod/interactivevideo/db/install.xml');
