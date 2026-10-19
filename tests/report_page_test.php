@@ -17,6 +17,7 @@
 namespace mod_interactivevideo;
 
 use mod_interactivevideo\local\report_page;
+use mod_interactivevideo\local\search_sql;
 
 defined('MOODLE_INTERNAL') || die();
 
@@ -36,6 +37,7 @@ require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  * @covers     \mod_interactivevideo\local\report_page
  * @covers     \mod_interactivevideo\local\report_rows
+ * @covers     \mod_interactivevideo\local\search_sql
  */
 final class report_page_test extends \advanced_testcase {
     /** @var \stdClass The course. */
@@ -267,6 +269,127 @@ final class report_page_test extends \advanced_testcase {
         $this->assertSame(7, $this->page('z')->filtered());
         // A LIKE wildcard is a character to find, not a pattern.
         $this->assertSame([], $this->listed('%%'));
+    }
+
+    /**
+     * Enrol an extra learner with accents in the name, whom the lettered learners do not include.
+     *
+     * @return \stdClass
+     */
+    private function accented_learner(): \stdClass {
+        return $this->getDataGenerator()->create_and_enrol($this->course, 'student', [
+            'firstname' => 'José',
+            'lastname' => 'Álvares',
+            'email' => 'jose.alvares@example.com',
+        ]);
+    }
+
+    /**
+     * The ids of the rows a search lists.
+     *
+     * @param string $search The search.
+     * @param array $filters The filters.
+     * @return array
+     */
+    private function listed_ids(string $search, array $filters = []): array {
+        return array_map(fn($row) => (int) $row->id, array_values($this->page($search, $filters)->rows(0, 100, 'name', 'asc')));
+    }
+
+    /**
+     * Skip where the database cannot fold accents: PostgreSQL without the unaccent extension.
+     *
+     * @return void
+     */
+    private function require_accent_folding(): void {
+        global $DB;
+        if ($DB->get_dbfamily() === 'postgres' && !search_sql::has_unaccent()) {
+            $this->markTestSkipped('The PostgreSQL unaccent extension is not installed on this site.');
+        }
+    }
+
+    /**
+     * The global search ignores accents and case, in the name and in the email.
+     *
+     * MariaDB does it through the collation; PostgreSQL needs the unaccent extension.
+     *
+     * @return void
+     */
+    public function test_the_search_ignores_accents(): void {
+        $this->require_accent_folding();
+        $jose = $this->accented_learner();
+        $this->assertSame([(int) $jose->id], $this->listed_ids('jose'), 'unaccented query, accented name');
+        $this->assertSame([(int) $jose->id], $this->listed_ids('ÁLVARES'), 'accented upper case query, accented name');
+        $this->assertSame([(int) $jose->id], $this->listed_ids('jose alvares'), 'the full name');
+        $this->assertSame([(int) $jose->id], $this->listed_ids('JOSÉ'), 'the accent typed too');
+        $this->assertSame([], $this->listed_ids('josz'), 'control: a term nobody matches');
+    }
+
+    /**
+     * Case never matters, on every database, with or without the extension.
+     *
+     * @return void
+     */
+    public function test_the_search_ignores_case(): void {
+        $jose = $this->accented_learner();
+        $this->assertSame([(int) $jose->id], $this->listed_ids('JOSÉ'));
+        $this->assertSame([(int) $jose->id], $this->listed_ids('jose.ALVARES@'));
+        $this->assertSame([], $this->listed_ids('JOSÉX'), 'control');
+    }
+
+    /**
+     * One character applies no search, and a LIKE wildcard is a character to find.
+     *
+     * @return void
+     */
+    public function test_one_character_applies_nothing_and_wildcards_are_literal(): void {
+        $this->assertSame(7, $this->page('é')->filtered(), 'one character: no search');
+        $this->assertSame(7, $this->page(' j ')->filtered(), 'a trimmed single character: no search');
+        $this->assertSame(0, $this->page('zz')->filtered(), 'control: two characters search');
+        $this->assertSame([], $this->listed('a_'), 'an underscore is not any character');
+        $this->assertSame([], $this->listed('%a'), 'a percent is not any text');
+    }
+
+    /**
+     * The text filters of a profile field and a user column fold accents and case alike.
+     *
+     * @return void
+     */
+    public function test_the_text_filters_ignore_accents(): void {
+        $this->require_accent_folding();
+        $nick = $this->getDataGenerator()->create_custom_profile_field([
+            'datatype' => 'text',
+            'shortname' => 'nick',
+            'name' => 'Nick',
+        ]);
+        set_config('reportfields', 'email,idnumber,profile_field_nick', 'mod_interactivevideo');
+        $jose = $this->accented_learner();
+        $this->profile_for($jose, $nick, 'Café');
+        $this->assertSame(
+            [(int) $jose->id],
+            $this->listed_ids('', [['name' => 'profile_field_nick', 'values' => ['CAFE']]]),
+            'profile text'
+        );
+        $this->assertSame([], $this->listed_ids('', [['name' => 'profile_field_nick', 'values' => ['cafz']]]), 'control');
+        $this->assertSame(
+            [(int) $jose->id],
+            $this->listed_ids('', [['name' => 'lastname', 'values' => ['alvares']]]),
+            'user column'
+        );
+    }
+
+    /**
+     * The fallback: where the extension is missing the search is still case-insensitive, through core's LIKE.
+     *
+     * @return void
+     */
+    public function test_sql_like_ai_matches_the_database_family(): void {
+        global $DB;
+        $sql = search_sql::sql_like_ai('u.firstname', ':p');
+        if (search_sql::has_unaccent()) {
+            $this->assertStringContainsString('unaccent(u.firstname) ILIKE unaccent(:p)', $sql);
+        } else {
+            $this->assertSame($DB->sql_like('u.firstname', ':p', false, false), $sql);
+        }
     }
 
     /**
