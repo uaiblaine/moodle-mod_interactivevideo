@@ -38,7 +38,7 @@ import './libraries/select2';
 import quickform from './quickform';
 import ModalEvents from 'core/modal_events';
 import Base from 'mod_interactivevideo/type/base';
-import {escapeHtml, sanitiseReportHtml} from 'mod_interactivevideo/report_view';
+import {sanitiseReportHtml} from 'mod_interactivevideo/report_view';
 
 /**
  * Parse annotation prop JSON, accepting a JSON string or an already-decoded object.
@@ -416,11 +416,12 @@ const init = async(cmid, groupid, grademax, itemids, completionpercentage, video
                                 data: data,
                             });
                         } else {
-                            /* Escaped: this branch runs when no content type module is registered
-                               for the column, and the string it renders is the learner's own. */
+                            /* Sanitised, not escaped: this branch runs when no content type module is
+                               registered for the column, and the string it renders is the learner's own,
+                               which may be a span of markup. */
                             res = `<span class="completion-detail ${details.hasDetails ? 'cursor-pointer' : ''}"
                                  data-id="${itemid}" data-userid="${row.id}"
-                                 data-type="${ctype}">${escapeHtml(reportView)}</span>`;
+                                 data-type="${ctype}">${sanitiseReportHtml(reportView)}</span>`;
                             if (access.canedit == 1) {
                                 const label = M.util.get_string('delete', 'mod_interactivevideo');
                                 res += `<a href="#" role="button" aria-label="${label}" title="${label}"
