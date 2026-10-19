@@ -1,6 +1,6 @@
-# GF_menu_keeps_all_participants: the report menu still offers All participants.
+# GF_menu_keeps_all_participants: the report page never switches to server-side paging above the limit.
 BEGIN {
-    $from = q~groups_print_activity_menu($cm, $PAGE->url, true, true);~;
-    $to = q~groups_print_activity_menu($cm, $PAGE->url, true);~;
+    $from = q~$servermode = \mod_interactivevideo\local\report_population::too_large((int) $course->id, $group);~;
+    $to = q~$servermode = false;~;
 }
 s/\Q$from\E/$to/;

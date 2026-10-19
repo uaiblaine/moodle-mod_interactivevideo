@@ -4,6 +4,26 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Added
+- **Very large reports page on the server instead of being refused** (version `2026101901`). Up to
+  `reportmaxlearners` learners (default now 10,000, was 25,000) the report table loads every row in the
+  browser as before; above it, the table runs DataTables' server-side processing against a new web
+  service, `mod_interactivevideo_get_report_page` (read-only session, `viewreport`, the report's group
+  rule), one page of at most 100 rows at a time, so "All participants" and every group stay in the menu
+  whatever their size. The server sorts by name (the default in that mode), first or last name, the report
+  fields that are user columns, start and completion time, percentage and XP, through an allowlist;
+  searches first name, last name, full name and email; applies the filter region's and the column
+  headers' filters, the outcome column's included; counts the footer's figures and the outcome summary
+  over the filtered learners; and offers select filters the values the population holds, up to 100. A
+  page past the middle runs in reverse order, so the last page costs what the first does. The selection
+  for bulk delete survives paging (still at most 20 rows), every reset, delete or XP change reloads the
+  page, the completion detail's previous and next continue across pages, and every request shows a
+  loading indicator at once. Interaction columns do not sort or filter on the server. A content type's
+  report (`displayReportView`) is handed every row of a population within the limit, or, above it, only
+  when the type declares `static get reportScope() { return 'server'; }`; otherwise the viewer is asked
+  for a group of up to the limit. In the browser, interaction columns now sort by the learner's
+  percentage, XP or completion on that interaction rather than by the cell's markup, and the copy button
+  is back (it copies the rows in the browser; it is not offered in server mode). `reportexportsyncmax`
+  now defaults to 25,000 (was 50,000). Sites keep the values they saved for both settings.
 - **Very large reports are guarded, and the report exports on the server** (version `2026101900`). The
   report table loads every learner in one request, which at 200,000 learners needed 623 MB of PHP heap
   and died under `memory_limit` 512M. A new setting, `reportmaxlearners` (default 25,000, 0 for no
