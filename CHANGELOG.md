@@ -48,6 +48,23 @@ All notable changes to this project will be documented in this file.
   the fallback for a column with no content type module; the `##` segments stay escaped.
 
 ### Changed
+- **A report export above `reportexportsyncmax` is built in the browser tab that asks for it**
+  (version `2026101902`), replacing the background export of `2026101900`. Up to the limit (default
+  25,000 learners) the server still streams the file; above it the report page reads the learners from a
+  new read-only web service, `mod_interactivevideo_get_report_export_chunk` (`viewreport`, the report's
+  group rule, at most 5,000 learners a call, keyed by the last user id), shows "Preparing the export: N of
+  M learners" with a Cancel button, writes the CSV (with a UTF-8 byte order mark) or XLSX itself and
+  downloads it. Nothing is stored on the server, and a closed tab leaves nothing behind; the service
+  releases the session at once, so other tabs keep working while the export runs. Every export click now
+  disables the buttons and shows progress immediately, and the file streamed by the server is fetched in
+  the page rather than posted, so the buttons come back when it has downloaded. Before building an XLSX
+  or CSV large enough to need a lot of memory in the browser (estimated from the learners and columns;
+  about 520 MB for an XLSX of 200,000 learners and 15 columns, measured), the page warns and asks to go
+  on. Header and data cells reach the browser already neutralised against spreadsheet formulas. Removed
+  with the background path: the `export_report` ad hoc task, the `cleanup_report_exports` scheduled task,
+  the report export notification (message provider), the `reportexport` file area and its privacy
+  declarations; the upgrade deletes the files that area still holds and the exports still waiting for
+  cron. `report_export.php` now refuses a population above the limit.
 - **The report's data request sends the participant pictures' fields instead of their markup** (version
   `2026101507`): `get_report_data_by_group` rendered core's user picture twice for every learner of the
   course (`picture` and `pictureonly`), which was four fifths of the request. A row now carries

@@ -47,14 +47,4 @@ $tasks = [
         'dayofweek' => '*',
         'month' => '*',
     ],
-    [
-        'classname' => 'mod_interactivevideo\task\cleanup_report_exports',
-        'blocking' => 0,
-        // Hourly, so an export outlives its day of retention by an hour at most.
-        'minute' => 'R',
-        'hour' => '*',
-        'day' => '*',
-        'dayofweek' => '*',
-        'month' => '*',
-    ],
 ];

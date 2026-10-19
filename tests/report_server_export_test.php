@@ -24,7 +24,7 @@ global $CFG;
 require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
 
 /**
- * The server export reads the whole population in keyset chunks, and serves a stored export to its requester only.
+ * The server export reads the whole population in keyset chunks, and streams it up to reportexportsyncmax.
  *
  * Named apart from report_export_test, which pins the browser's spreadsheet buttons that mod_flexbook
  * still uses. The metadata stays in the class docblock because the plugin still supports 4.5, whose
@@ -211,10 +211,11 @@ final class report_server_export_test extends \advanced_testcase {
     }
 
     /**
-     * A data cell that starts a formula reaches the file neutralised.
+     * A data cell that starts a formula reaches the streamed file neutralised.
      *
-     * The escape is core's (spout_base, which the CSV dataformat extends); this pins that the export
-     * relies on it for the cells and that it holds for the file a teacher downloads.
+     * The escape is core's (spout_base, which the CSV dataformat extends); this pins that the streamed
+     * export relies on it for the cells. The tab-bound export escapes its own cells
+     * (get_report_export_chunk_test).
      *
      * @return void
      */
@@ -222,8 +223,11 @@ final class report_server_export_test extends \advanced_testcase {
         $this->student('=HYPERLINK("http://example.com")', 'Alves');
         $export = new report_export($this->cm, $this->context, 0);
 
-        $file = $export->write_to_filearea('csv', 5, (int) $this->teacher->id);
-        $this->assertStringContainsString("'=HYPERLINK(", $file->get_content());
+        ob_start();
+        $export->download('csv');
+        $content = ob_get_clean();
+        $this->assertStringContainsString("'=HYPERLINK(", $content);
+        $this->assertStringNotContainsString(',=HYPERLINK(', $content);
     }
 
     /**
@@ -241,199 +245,27 @@ final class report_server_export_test extends \advanced_testcase {
     }
 
     /**
-     * The stored export is owned by its requester, and a retry replaces it.
+     * An export above reportexportsyncmax is built in the tab, and 0 keeps every export on the server.
+     *
+     * The page's controls carry the same decision, so the buttons take the path the endpoint accepts.
      *
      * @return void
      */
-    public function test_the_stored_export_is_owned_by_its_requester(): void {
-        $this->student('Ana', 'Alves');
-        $this->setUser($this->teacher);
-        $export = new report_export($this->cm, $this->context, 0);
-
-        $file = $export->write_to_filearea('csv', 42, (int) $this->teacher->id);
-        $this->assertSame((int) $this->context->id, (int) $file->get_contextid());
-        $this->assertSame(report_export::FILEAREA, $file->get_filearea());
-        $this->assertSame(42, (int) $file->get_itemid());
-        $this->assertSame((int) $this->teacher->id, (int) $file->get_userid());
-        $this->assertStringEndsWith('.csv', $file->get_filename());
-        $this->assertSame('/0/', $file->get_filepath(), 'the group it was written for');
-        $content = $file->get_content();
-        $this->assertStringContainsString(get_string('timestarted', 'mod_interactivevideo'), $content);
-        $this->assertStringContainsString('Alves', $content);
-
-        // A retried task writes the same item again rather than failing on the file left behind.
-        $export->write_to_filearea('csv', 42, (int) $this->teacher->id);
-        $files = get_file_storage()->get_area_files(
-            $this->context->id,
-            'mod_interactivevideo',
-            report_export::FILEAREA,
-            42,
-            '',
-            false
-        );
-        $this->assertCount(1, $files);
-    }
-
-    /**
-     * Store an export for the teacher.
-     *
-     * @return \stored_file
-     */
-    private function stored_export(): \stored_file {
-        $this->setUser($this->teacher);
-        return (new report_export($this->cm, $this->context, 0))->write_to_filearea('csv', 7, (int) $this->teacher->id);
-    }
-
-    /**
-     * Only the requester downloads the export, while they hold viewreport and within its retention.
-     *
-     * @return void
-     */
-    public function test_only_the_requester_downloads_the_export(): void {
-        $file = $this->stored_export();
-        $this->assertTrue(report_export::can_download($file, $this->cm, $this->context), 'control: the requester');
-
-        $colleague = $this->getDataGenerator()->create_and_enrol($this->course, 'editingteacher');
-        $this->setUser($colleague);
-        $this->assertTrue(has_capability('mod/interactivevideo:viewreport', $this->context));
-        $this->assertFalse(report_export::can_download($file, $this->cm, $this->context), 'another teacher');
-
-        $this->setGuestUser();
-        $this->assertFalse(report_export::can_download($file, $this->cm, $this->context), 'a guest');
-    }
-
-    /**
-     * The requester loses the export with the capability.
-     *
-     * @return void
-     */
-    public function test_the_requester_without_viewreport_is_refused(): void {
-        global $DB;
-        $file = $this->stored_export();
-        $roleid = (int) $DB->get_field('role', 'id', ['shortname' => 'editingteacher'], MUST_EXIST);
-        assign_capability('mod/interactivevideo:viewreport', CAP_PROHIBIT, $roleid, $this->context->id, true);
-
-        $this->assertFalse(report_export::can_download($file, $this->cm, $this->context));
-    }
-
-    /**
-     * The requester loses a group's export with the group, as they would lose the group's report.
-     *
-     * @return void
-     */
-    public function test_the_requester_who_left_the_group_is_refused(): void {
-        global $DB;
-        $instance = $this->getDataGenerator()->create_module('interactivevideo', [
-            'course' => $this->course->id,
-            'groupmode' => SEPARATEGROUPS,
-        ]);
-        $cm = get_coursemodule_from_id('interactivevideo', $instance->cmid, 0, false, MUST_EXIST);
-        $context = \context_module::instance($cm->id);
-        $group = $this->getDataGenerator()->create_group(['courseid' => $this->course->id]);
-        $this->getDataGenerator()->create_group_member(['groupid' => $group->id, 'userid' => $this->teacher->id]);
-        $roleid = (int) $DB->get_field('role', 'id', ['shortname' => 'editingteacher'], MUST_EXIST);
-        assign_capability('moodle/site:accessallgroups', CAP_PROHIBIT, $roleid, $context->id, true);
-        $this->setUser($this->teacher);
-        $file = (new report_export($cm, $context, (int) $group->id))->write_to_filearea('csv', 8, (int) $this->teacher->id);
-        $this->assertTrue(report_export::can_download($file, $cm, $context), 'control: still a member');
-
-        groups_remove_member($group->id, $this->teacher->id);
-        $this->assertFalse(report_export::can_download($file, $cm, $context));
-    }
-
-    /**
-     * An export past its retention is not served, even before the cleanup deletes it.
-     *
-     * @return void
-     */
-    public function test_an_expired_export_is_not_served(): void {
-        global $DB;
-        $file = $this->stored_export();
-        $DB->set_field('files', 'timecreated', time() - report_export::RETENTION - 60, ['id' => $file->get_id()]);
-        $file = get_file_storage()->get_file_by_id($file->get_id());
-
-        $this->assertFalse(report_export::can_download($file, $this->cm, $this->context));
-    }
-
-    /**
-     * An export of one activity is not served through another activity's context.
-     *
-     * @return void
-     */
-    public function test_an_export_belongs_to_its_activity(): void {
-        $file = $this->stored_export();
-        $other = $this->getDataGenerator()->create_module('interactivevideo', ['course' => $this->course->id]);
-
-        $othercm = get_coursemodule_from_id('interactivevideo', $other->cmid, 0, false, MUST_EXIST);
-        $this->assertFalse(report_export::can_download($file, $othercm, \context_module::instance($other->cmid)));
-    }
-
-    /**
-     * pluginfile serves the export area only through can_download(), and only as a download.
-     *
-     * Structural, because a file that is served ends the request: what is pinned is that the area is
-     * listed and that its branch asks can_download() before send_stored_file().
-     *
-     * @return void
-     */
-    public function test_pluginfile_serves_the_area_through_the_rule(): void {
-        $source = file_get_contents(__DIR__ . '/../lib.php');
-        $this->assertStringContainsString(
-            '$exportareas = [\\mod_interactivevideo\\local\\report_export::FILEAREA];',
-            $source
-        );
-        $this->assertMatchesRegularExpression(
-            '/if \(in_array\(\$filearea, \$exportareas, true\)\) \{\s*'
-                . 'if \(!\\\\mod_interactivevideo\\\\local\\\\report_export::can_download\(\$file, \$cm, \$context\)\) \{\s*'
-                . 'send_file_not_found\(\);\s*\}\s*'
-                . 'send_stored_file\(\$file, 0, 0, true, \$options\);/',
-            $source
-        );
-    }
-
-    /**
-     * The cleanup deletes exports past their retention and keeps the fresh ones.
-     *
-     * @return void
-     */
-    public function test_the_cleanup_deletes_expired_exports(): void {
-        global $DB;
-        $export = new report_export($this->cm, $this->context, 0);
-        $old = $export->write_to_filearea('csv', 1, (int) $this->teacher->id);
-        $export->write_to_filearea('csv', 2, (int) $this->teacher->id);
-        $DB->set_field_select(
-            'files',
-            'timecreated',
-            time() - report_export::RETENTION - 60,
-            'component = ? AND filearea = ? AND itemid = ?',
-            ['mod_interactivevideo', report_export::FILEAREA, 1]
-        );
-
-        $this->expectOutputString("Report exports deleted: 1\n");
-        (new \mod_interactivevideo\task\cleanup_report_exports())->execute();
-
-        $fs = get_file_storage();
-        $this->assertTrue($fs->is_area_empty($this->context->id, 'mod_interactivevideo', report_export::FILEAREA, 1, true));
-        $this->assertFalse($fs->is_area_empty($this->context->id, 'mod_interactivevideo', report_export::FILEAREA, 2));
-        $this->assertFalse($fs->file_exists_by_hash($old->get_pathnamehash()));
-    }
-
-    /**
-     * An export above reportexportsyncmax goes to the background, and 0 keeps every export in the request.
-     *
-     * @return void
-     */
-    public function test_large_exports_go_to_the_background(): void {
+    public function test_large_exports_are_built_in_the_tab(): void {
         $this->student('Ana', 'Alves');
         $this->student('Bia', 'Brito');
 
         set_config('reportexportsyncmax', '2', 'mod_interactivevideo');
-        $this->assertFalse(report_export::runs_in_background((int) $this->course->id, 0), 'at the limit');
+        $this->assertFalse(report_export::is_tab_export((int) $this->course->id, 0), 'at the limit');
+        $this->assertFalse(report_export::template_context($this->cm, 0, false)['tabexport'], 'at the limit');
         $this->student('Caio', 'Costa');
-        $this->assertTrue(report_export::runs_in_background((int) $this->course->id, 0));
+        $this->assertTrue(report_export::is_tab_export((int) $this->course->id, 0));
+        $context = report_export::template_context($this->cm, 0, false);
+        $this->assertTrue($context['tabexport']);
+        $this->assertSame((int) $this->instance->id, $context['instanceid']);
 
         set_config('reportexportsyncmax', '0', 'mod_interactivevideo');
-        $this->assertFalse(report_export::runs_in_background((int) $this->course->id, 0));
+        $this->assertFalse(report_export::is_tab_export((int) $this->course->id, 0));
 
         unset_config('reportexportsyncmax', 'mod_interactivevideo');
         $this->assertSame(25000, report_export::sync_max());
@@ -457,7 +289,7 @@ final class report_server_export_test extends \advanced_testcase {
     }
 
     /**
-     * The export endpoint authorises, resolves the group and sends large exports to the task.
+     * The export endpoint authorises, resolves the group and refuses to stream an export above the limit.
      *
      * Structural, because the endpoint ends the request: what is pinned is the order of its checks.
      *
@@ -471,8 +303,11 @@ final class report_server_export_test extends \advanced_testcase {
                 . 'require_sesskey\(\);.*?'
                 . 'report_export::require_format\(\$format\);.*?'
                 . 'interactivevideo_util::resolve_report_group\(\$cm, \$context, \$groupid\);.*?'
-                . 'report_export::runs_in_background\(.*?export_report::queue\(.*?->download\(\$format\)/s',
+                . 'if \(report_export::is_tab_export\(\$course->id, \$groupid\)\) \{\s*'
+                . "throw new moodle_exception\\('reportexportinpage'.*?"
+                . '->download\(\$format\)/s',
             $source
         );
+        $this->assertStringNotContainsString('export_report::queue', $source);
     }
 }

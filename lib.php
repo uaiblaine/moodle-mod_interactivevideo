@@ -610,10 +610,8 @@ function interactivevideo_pluginfile($course, $cm, $context, $filearea, $args, $
     // Deliberately readable without a session: the office and document viewers are external services
     // that fetch these themselves, and the poster image is rendered on the course page.
     $openareas = ['public', 'posterimage'];
-    // A report export holds every learner's row, so only its requester may read it.
-    $exportareas = [\mod_interactivevideo\local\report_export::FILEAREA];
 
-    if (!in_array($filearea, array_merge($itemareas, $logareas, $instanceareas, $openareas, $exportareas), true)) {
+    if (!in_array($filearea, array_merge($itemareas, $logareas, $instanceareas, $openareas), true)) {
         send_file_not_found();
     }
 
@@ -645,13 +643,6 @@ function interactivevideo_pluginfile($course, $cm, $context, $filearea, $args, $
     $file = $fs->get_file($context->id, 'mod_interactivevideo', $filearea, $itemid, $filepath, $filename);
     if (!$file) {
         send_file_not_found();
-    }
-
-    if (in_array($filearea, $exportareas, true)) {
-        if (!\mod_interactivevideo\local\report_export::can_download($file, $cm, $context)) {
-            send_file_not_found();
-        }
-        send_stored_file($file, 0, 0, true, $options);
     }
 
     // Finally send the file.
