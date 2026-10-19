@@ -49,6 +49,17 @@ $functions = [
            to any service: the report page is the only caller. */
         'readonlysession' => true,
     ],
+    'mod_interactivevideo_get_report_export_chunk' => [
+        'classname' => mod_interactivevideo\external\get_report_export_chunk::class,
+        'description' => 'One chunk of an interactive video report export that the browser tab builds itself',
+        'type' => 'read',
+        'ajax' => true,
+        'capabilities' => 'mod/interactivevideo:viewreport',
+        /* A large export is one call per 5,000 learners while the teacher waits, so none of them may hold the
+           lock their other tabs need. It writes nothing, and execute() closes the session for sites without
+           read-only sessions. Not offered to any service: the report page is the only caller. */
+        'readonlysession' => true,
+    ],
     'mod_interactivevideo_get_plugins_catalog' => [
         'classname' => mod_interactivevideo\external\get_plugins_catalog::class,
         'description' => 'Fetch available content type plugins catalog',

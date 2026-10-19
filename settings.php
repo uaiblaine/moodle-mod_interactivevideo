@@ -341,7 +341,7 @@ $rsettings->add(new admin_setting_configtext(
     PARAM_INT
 ));
 
-// The largest report export that streams in the request; larger ones are prepared in the background.
+// The largest report export that streams in the request; a larger one is built in the tab that asks for it.
 $rsettings->add(new admin_setting_configtext(
     'mod_interactivevideo/reportexportsyncmax',
     get_string('reportexportsyncmax', 'mod_interactivevideo'),

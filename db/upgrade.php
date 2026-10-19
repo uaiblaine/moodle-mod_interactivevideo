@@ -429,6 +429,15 @@ function xmldb_interactivevideo_upgrade($oldversion) {
         upgrade_mod_savepoint(true, 2026101401, 'interactivevideo');
     }
 
+    if ($oldversion < 2026101902) {
+        // Report exports are no longer prepared in the background: delete the files that path stored
+        // and the exports still waiting for cron, whose task class is gone.
+        require_once(__DIR__ . '/upgradelib.php');
+        interactivevideo_delete_background_report_exports();
+
+        upgrade_mod_savepoint(true, 2026101902, 'interactivevideo');
+    }
+
     // Enforcement is otherwise silent: an unactivated content type simply stops appearing. Say so
     // while the administrator is looking at the upgrade output.
     interactivevideo_report_unactivated_contenttypes($OUTPUT);

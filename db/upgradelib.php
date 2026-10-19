@@ -1,0 +1,55 @@
+<?php
+// This file is part of Moodle - http://moodle.org/
+//
+// Moodle is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Moodle is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
+
+/**
+ * Helpers for the upgrade steps of mod_interactivevideo.
+ *
+ * @package    mod_interactivevideo
+ * @category   upgrade
+ * @copyright  2026 Anderson Blaine
+ * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ */
+
+/**
+ * Delete what the background report export left: its stored files and its waiting tasks.
+ *
+ * The files of the reportexport area each held every learner's row of a report, kept for a day for the
+ * teacher who asked; nothing serves or deletes them any more, so they go now rather than never. The
+ * names are literals on purpose: the class that defined them is gone.
+ *
+ * The scheduled cleanup task and the message provider need nothing here: core drops a scheduled task
+ * and a provider that db/tasks.php and db/messages.php no longer declare when it upgrades the plugin.
+ *
+ * @return int The number of contexts whose exports were deleted.
+ */
+function interactivevideo_delete_background_report_exports(): int {
+    global $DB;
+
+    $contextids = $DB->get_fieldset_sql(
+        "SELECT DISTINCT contextid
+           FROM {files}
+          WHERE component = :component AND filearea = :filearea",
+        ['component' => 'mod_interactivevideo', 'filearea' => 'reportexport']
+    );
+    $fs = get_file_storage();
+    foreach ($contextids as $contextid) {
+        $fs->delete_area_files((int) $contextid, 'mod_interactivevideo', 'reportexport');
+    }
+
+    $DB->delete_records('task_adhoc', ['classname' => '\\mod_interactivevideo\\task\\export_report']);
+
+    return count($contextids);
+}
