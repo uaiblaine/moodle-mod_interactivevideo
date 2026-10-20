@@ -30,6 +30,27 @@ import 'mod_interactivevideo/libraries/jquery-ui';
 import {get_string as getString} from 'core/str';
 import {patchReportViewXp, escapeHtml, sanitiseReportHtml} from 'mod_interactivevideo/report_view';
 
+/**
+ * Base class of every content type.
+ *
+ * Optional hook, `static prefetch(context)`: the learner player (viewannotation.js) requires the modules of
+ * the types an activity uses as soon as it knows the interactions, while the video player is still loading,
+ * and calls this on each type that defines it, right after its module loads. It is the place to start a
+ * request that init() would otherwise only send once the player is ready, and leave the promise where init()
+ * can pick it up. The contract:
+ *
+ * - optional and static: a type that does not define it is unaffected, and Base deliberately does not;
+ * - fire and forget: nothing waits for it, and what it returns is ignored (a rejection is absorbed);
+ * - it must not touch the player, which does not exist yet, nor the page, which is still being built;
+ * - it must not throw. A throw is caught and logged, but the type should decide for itself, from the context,
+ *   when to do nothing, and apply the same early returns its init() applies;
+ * - init() must work without it, since an older player never calls it and a fallback must always remain.
+ *
+ * `context` carries what the player knows before it is ready: `instanceid` (the interactivevideo instance id),
+ * `cmid` (the course module id), `courseid`, `userid` (1 in preview), `contextid` (the module context),
+ * `annotations` (a copy of the activity's interaction rows), `isEditMode`, `isPreviewMode` and `iseditor`.
+ * Whether the video is live is not known yet. The interaction editor does not call it.
+ */
 class Base {
     /**
      * Creates an instance of the base class for interactive video.
