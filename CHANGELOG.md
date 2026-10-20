@@ -4,6 +4,24 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Changed
+- **The interaction editor and the player load their data and content types alongside the video player**
+  (version `2026101904`). Both used to wait for the video player to report ready (about 3.5 s for a
+  YouTube video) before asking for the interactions, and the editor then required and initialised every
+  enabled content type, used or not. Now `interactions.php` prints the interactions and the content types
+  into the page, exactly what `get_items` and `get_all_contenttypes` return to the same user behind the
+  same `:view` check (`classes/local/editor_initial_data.php`), with the ajax actions as the fallback; the
+  editor reads them at init, requires only the modules of the types the activity uses, and lists the
+  interactions from the start and end the server stored while the player loads. Renderers are still
+  constructed with the player, start, end and duration it settles, once it is ready, which is also when
+  the timeline is drawn and the list becomes clickable; any other type's module is required on first use
+  (adding one, an import, a paste). The learner player starts its data (inline, or the three ajax
+  requests) at init and requires the modules of the types in use at once; the renderers are still
+  constructed and initialised after the player is ready.
+- **Content types can start work before the player is ready.** A type whose class defines
+  `static prefetch(context)` has it called by the learner player right after its module loads, with the
+  instance, course module, course, user and context ids, a copy of the interactions and the edit, preview
+  and editor flags. Optional, fire and forget, must not touch the player; the contract is in
+  `amd/src/type/base.js`. `local_ivanalytics` uses it to start its `get_last` request.
 - **The report table's search follows the learner search of local_ivanalytics** (version `2026101903`).
   It ignores case and accents in both modes: "joao" finds "João". In the browser the cell data and the
   typed term are folded with the same NFD normalisation; on the server the global search (first name,
