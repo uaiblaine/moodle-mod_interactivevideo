@@ -30,6 +30,12 @@ import ModalEvents from 'core/modal_events';
 import './libraries/jquery-ui';
 
 let ModalFactory;
+/**
+ * The content type renderers constructed so far, by content type name.
+ *
+ * Filled on first use through getRenderer() inside init(), never all at once: a type's module is
+ * required only when the activity uses it or the author reaches for it.
+ */
 let ctRenderer = {};
 let player;
 let totaltime;
@@ -72,6 +78,10 @@ const renderVideoNav = async function(annos, start, totaltime) {
     $("#video-timeline-wrapper .skipsegment").remove();
     annos.forEach(async(x) => {
         const render = ctRenderer[x.type];
+        // A type whose module failed to load has no renderer; its row is missing from the list too.
+        if (!render) {
+            return;
+        }
         await render.renderItemOnVideoNavigation(x);
     });
 
@@ -229,26 +239,115 @@ export default {
         let activeid = null; // Current active annotation id. Mainly used when editing to relaunch the interaction afte editing.
 
         /**
-         * Handle rendering of annotation items on the list
-         * @param {Array} annotations array of annotation objects
-         * @returns
+         * Log a failure the editor carries on without.
+         * @param {Error} error The failure.
          */
-        const renderAnnotationItems = (annotations) => {
-            $('#annotationwrapper .loader').remove();
-            $annotationlist.empty().removeClass("d-flex align-items-center justify-content-center");
-            if (player.live) {
-                $timelinewrapper.addClass('no-pointer-events');
-                $annotationlist.html(
-                    `${M.util.get_string('interactionsnotsupportedonlivevideo', 'mod_interactivevideo')}`)
-                    .addClass("d-flex align-items-center justify-content-center");
+        const logError = (error) => {
+            window.console.error(error);
+        };
+
+        // Resolved at the end of onReady, where the editor used to start loading its data. By then the player and
+        // the start, end and totaltime it settled are known, and every renderer is constructed with them.
+        let resolvePlayerReady;
+        const playerReadyPromise = new Promise((resolve) => {
+            resolvePlayerReady = resolve;
+        });
+
+        const ctModules = {}; // Module promises by content type name, so each module is required once.
+        const ctPending = {}; // Construction promises by content type name, so each type is constructed once.
+
+        /**
+         * Require a content type's module, once.
+         * @param {String} name Content type name.
+         * @returns {Promise} Resolves to the module's class.
+         */
+        const loadTypeModule = (name) => {
+            if (!ctModules[name]) {
+                const descriptor = (contentTypes || []).find(x => x.name === name);
+                ctModules[name] = new Promise((resolve, reject) => {
+                    if (!descriptor) {
+                        reject(new Error('Unknown content type: ' + name));
+                        return;
+                    }
+                    require(['' + descriptor.amdmodule], resolve, reject);
+                });
+            }
+            return ctModules[name];
+        };
+
+        /**
+         * The renderer of a content type, required and constructed on first use.
+         *
+         * Every ctRenderer access goes through here or through withRenderer(). The arguments are the ones the
+         * editor always constructed every type with, the player among them, so construction waits for the
+         * player however early the module arrived; init() runs once, right after.
+         *
+         * @param {String} name Content type name.
+         * @returns {Promise} Resolves to the renderer.
+         */
+        const getRenderer = async(name) => {
+            if (ctRenderer[name]) {
+                return ctRenderer[name];
+            }
+            if (!ctPending[name]) {
+                ctPending[name] = (async() => {
+                    const [Type] = await Promise.all([loadTypeModule(name), playerReadyPromise]);
+                    const x = contentTypes.find(y => y.name === name);
+                    ctRenderer[name] = new Type(player, annotations, interaction,
+                        course, 0, 0, 0, 0, type, 0, totaltime, start, end, x, coursemodule,
+                        null, displayoptions, null, extendedcompletion, {
+                            isEditMode: true,
+                        });
+                    ctRenderer[name].init();
+                    return ctRenderer[name];
+                })();
+            }
+            return ctPending[name];
+        };
+
+        /**
+         * Call into a content type's renderer: at once when it is constructed, so a handler keeps the timing it
+         * always had, else once getRenderer() has it.
+         * @param {String} name Content type name.
+         * @param {Function} action Receives the renderer.
+         * @returns {Promise} Resolves to what the action returned.
+         */
+        const withRenderer = (name, action) => {
+            if (ctRenderer[name]) {
+                return Promise.resolve(action(ctRenderer[name]));
+            }
+            return getRenderer(name).then(action);
+        };
+
+        /**
+         * Run a content type's init() again after an import; a type not constructed yet is constructed, which
+         * runs init() once, as the start-up load did.
+         * @param {String} name Content type name.
+         */
+        const reinitRenderer = (name) => {
+            if (ctRenderer[name]) {
+                ctRenderer[name].init();
                 return;
             }
-            renderVideoNav(annotations, start, totaltime);
-            if (annotations.length == 0) {
-                $annotationlist.html(`${M.util.get_string('clickaddtoaddinteraction', 'mod_interactivevideo')}`)
-                    .addClass("d-flex align-items-center justify-content-center");
-                return;
-            }
+            getRenderer(name).catch(logError);
+        };
+
+        /**
+         * Construct the renderers of the given types; a type whose module fails is logged and left out.
+         * @param {Array} names Content type names.
+         * @returns {Promise}
+         */
+        const ensureRenderers = (names) => Promise.all(names.map(name => getRenderer(name).catch(logError)));
+
+        /**
+         * Render the rows of the interaction list.
+         *
+         * Reads nothing from the player, so it also draws the list before the player is ready.
+         *
+         * @param {Array} annotations array of annotation objects
+         * @param {Object} renderers renderers by content type name
+         */
+        const renderListRows = (annotations, renderers) => {
             annotations.sort(function(a, b) {
                 // First sort by timestamp, then by type.
                 if (Number(a.timestamp) === Number(b.timestamp)) {
@@ -259,9 +358,14 @@ export default {
             });
 
             annotations.forEach(function(item) {
+                const renderer = renderers[item.type];
+                // A type whose module failed to load has no renderer, and the failure is already logged.
+                if (!renderer) {
+                    return;
+                }
                 let listItem = $('#annotation-template').clone();
                 try {
-                    ctRenderer[item.type].renderEditItem(annotations, listItem, item);
+                    renderer.renderEditItem(annotations, listItem, item);
                 } catch (e) {
                     window.console.error(e, item);
                 }
@@ -285,6 +389,30 @@ export default {
 
             let xp = annotations.filter(x => x.xp).map(x => Number(x.xp)).reduce((a, b) => a + b, 0);
             $("#xp span").text(xp);
+        };
+
+        /**
+         * Handle rendering of annotation items on the list, with the renderers already constructed.
+         * @param {Array} annotations array of annotation objects
+         */
+        const renderAnnotationItemsNow = (annotations) => {
+            $('#annotationwrapper .loader').remove();
+            $annotationlist.empty().removeClass("d-flex align-items-center justify-content-center");
+            if (player.live) {
+                $timelinewrapper.addClass('no-pointer-events');
+                $annotationlist.html(
+                    `${M.util.get_string('interactionsnotsupportedonlivevideo', 'mod_interactivevideo')}`)
+                    .addClass("d-flex align-items-center justify-content-center");
+                return;
+            }
+            renderVideoNav(annotations, start, totaltime);
+            if (annotations.length == 0) {
+                $annotationlist.html(`${M.util.get_string('clickaddtoaddinteraction', 'mod_interactivevideo')}`)
+                    .addClass("d-flex align-items-center justify-content-center");
+                return;
+            }
+
+            renderListRows(annotations, ctRenderer);
 
             if (activeid) {
                 const activeAnno = annotations.find(x => x.id == activeid);
@@ -295,10 +423,55 @@ export default {
         };
 
         /**
-         * Get annotations from the server and execute the rendering function
-         * @returns
+         * Handle rendering of annotation items on the list and the timeline.
+         *
+         * Constructs the renderers of the types the list holds first. When they all exist already, which is
+         * every call but the first and an import of a new type, it renders at once, as it always did: the
+         * callers mark rows active right after.
+         *
+         * @param {Array} annotations array of annotation objects
+         * @returns {Promise}
          */
-        const getAnnotations = () => {
+        const renderAnnotationItems = (annotations) => {
+            const missing = [...new Set(annotations.map(x => x.type))].filter(name => !ctRenderer[name]);
+            if (missing.length > 0) {
+                return ensureRenderers(missing).then(() => renderAnnotationItemsNow(annotations)).catch(logError);
+            }
+            renderAnnotationItemsNow(annotations);
+            return Promise.resolve();
+        };
+
+        /**
+         * Read a payload interactions.php embeds in the page.
+         *
+         * Absent when the page did not print it; the ajax actions then answer, as they always did.
+         *
+         * @param {String} id The element id holding the JSON.
+         * @returns {*} The parsed payload, or null when it is not there.
+         */
+        const inlinePayload = (id) => {
+            const holder = document.getElementById(id);
+            if (!holder || holder.textContent === '') {
+                return null;
+            }
+            try {
+                return JSON.parse(holder.textContent);
+            } catch (e) {
+                return null;
+            }
+        };
+
+        /**
+         * The interactions and the content types, from the page or else from ajax.php.
+         * @returns {Promise} Resolves to {items, types}.
+         */
+        const fetchInitialData = async() => {
+            const items = inlinePayload('iveditinititems');
+            const types = inlinePayload('iveditinitcontenttypes');
+            if (items !== null && types !== null) {
+                return {items, types};
+            }
+
             const getItems = $.ajax({
                 url: M.cfg.wwwroot + '/mod/interactivevideo/ajax.php',
                 method: "POST",
@@ -325,44 +498,94 @@ export default {
                 }
             });
 
-            $.when(getItems, getContentTypes).done(async function(items, contenttypes) {
-                annotations = JSON.parse(items[0]);
-                if (player.live) {
-                    annotations = [];
-                }
-                contentTypes = JSON.parse(contenttypes[0]);
-                // Remove all annotations that are not in the enabled content types.
-                annotations = annotations.filter(x => contentTypes.find(y => y.name === x.type));
-                const getRenderers = new Promise((resolve) => {
-                    let count = 0;
-                    contentTypes.forEach(x => {
-                        require(['' + x.amdmodule], function(Type) {
-                            ctRenderer[x.name] = new Type(player, annotations, interaction,
-                                course, 0, 0, 0, 0, type, 0, totaltime, start, end, x, coursemodule,
-                                null, displayoptions, null, extendedcompletion, {
-                                isEditMode: true,
-                            });
-                            count++;
-                            ctRenderer[x.name].init();
-                            if (count == contentTypes.length) {
-                                resolve(ctRenderer);
-                            }
-                        });
-                    });
-                });
-                annotations.map(x => {
-                    let prop = contentTypes.find(y => y.name === x.type);
-                    // Clean up the prop by removing author, authorlink, description;
-                    delete prop.author;
-                    delete prop.authorlink;
-                    delete prop.description;
-                    x.prop = JSON.stringify(prop);
-                    x.editMode = true;
-                    return x;
-                });
-                ctRenderer = await getRenderers;
-                renderAnnotationItems(annotations);
+            const [itemsText, typesText] = await Promise.all([getItems, getContentTypes]);
+            return {items: JSON.parse(itemsText), types: JSON.parse(typesText)};
+        };
+
+        /**
+         * Load the interactions, the content types and the modules of the types in use, without the player.
+         *
+         * Only the modules: the renderers are constructed with the player, in getRenderer(). Any other type's
+         * module is required when it is first needed, by an add, an import or a paste.
+         *
+         * @returns {Promise}
+         */
+        const loadAnnotations = async() => {
+            const {items, types} = await fetchInitialData();
+            contentTypes = types;
+            // Remove all annotations that are not in the enabled content types.
+            annotations = items.filter(x => contentTypes.find(y => y.name === x.type));
+            annotations.map(x => {
+                let prop = contentTypes.find(y => y.name === x.type);
+                // Clean up the prop by removing author, authorlink, description;
+                delete prop.author;
+                delete prop.authorlink;
+                delete prop.description;
+                x.prop = JSON.stringify(prop);
+                x.editMode = true;
+                return x;
             });
+            const used = [...new Set(annotations.map(x => x.type))];
+            await Promise.all(used.map(name => loadTypeModule(name).catch(logError)));
+        };
+
+        /**
+         * Draw the interaction list before the player is ready, from the start and end the server stored.
+         *
+         * Throwaway renderers, constructed without a player and never initialised, draw the rows: none of the
+         * renderEditItem() implementations reads the player. The rows do nothing until the player is ready
+         * (the row handlers check playerReady), and renderAnnotationItems() then draws the list again with the
+         * real renderers. Skipped while the server knows no end: the player settles it.
+         *
+         * @returns {Promise}
+         */
+        const renderListBeforePlayer = async() => {
+            if (playerReady || !end || end <= start || annotations.length == 0) {
+                return;
+            }
+            const renderers = {};
+            const names = [...new Set(annotations.map(x => x.type))];
+            await Promise.all(names.map(async(name) => {
+                try {
+                    const Type = await loadTypeModule(name);
+                    renderers[name] = new Type(null, annotations, interaction,
+                        course, 0, 0, 0, 0, type, 0, end - start, start, end,
+                        contentTypes.find(y => y.name === name), coursemodule,
+                        null, displayoptions, null, extendedcompletion, {
+                            isEditMode: true,
+                        });
+                } catch (e) {
+                    logError(e);
+                }
+            }));
+            // The real list is on its way.
+            if (playerReady) {
+                return;
+            }
+            $('#annotationwrapper .loader').remove();
+            $annotationlist.empty().removeClass("d-flex align-items-center justify-content-center");
+            renderListRows(annotations, renderers);
+        };
+
+        // Started at init, in parallel with the player, which takes seconds to become ready.
+        const earlyLoad = loadAnnotations();
+        earlyLoad.then(renderListBeforePlayer).catch(logError);
+
+        /**
+         * List the interactions and draw them on the timeline, once the player is ready.
+         * @returns {Promise}
+         */
+        const showAnnotations = async() => {
+            try {
+                await earlyLoad;
+            } catch (e) {
+                // Logged at init. The list keeps its loader, as it did when the ajax calls failed.
+                return;
+            }
+            if (player.live) {
+                annotations = [];
+            }
+            await renderAnnotationItems(annotations);
         };
 
         /**
@@ -483,8 +706,7 @@ export default {
             $('#message').not('[data-placement=bottom]').not('.sticky').remove();
             $('#end-screen').remove();
             player.pause();
-            const activityType = ctRenderer[annotation.type];
-            activityType.runInteraction(annotation);
+            withRenderer(annotation.type, activityType => activityType.runInteraction(annotation)).catch(logError);
         };
 
         /**
@@ -655,7 +877,10 @@ export default {
             $scrollbar.css('left', 0);
             $scrollhead.css('left', 0);
 
-            getAnnotations();
+            // The data and the modules have been loading since init; what waits for the player is constructing
+            // the renderers, which take it and the start, end and totaltime settled above, and the timeline.
+            resolvePlayerReady();
+            showAnnotations();
         };
 
         /**
@@ -1003,16 +1228,21 @@ export default {
                 return;
             }
             currentTime = null;
-            ctRenderer[ctype].addAnnotation(annotations, contenttype.hastimestamp ? timestamp : -1, coursemodule);
+            // A type the activity did not use yet has its module required and its renderer constructed here.
+            withRenderer(ctype, renderer => renderer.addAnnotation(annotations, contenttype.hastimestamp ? timestamp : -1,
+                coursemodule)).catch(logError);
         });
 
         // Implement edit annotation
         $(document).on('click', 'tr.annotation .edit', async function(e) {
             e.preventDefault();
+            if (!playerReady) {
+                return;
+            }
             const timestamp = $(this).closest('.annotation').data('timestamp');
             const id = $(this).closest('.annotation').data('id');
             const contenttype = $(this).closest('.annotation').data('type');
-            ctRenderer[contenttype].editAnnotation(annotations, id, coursemodule);
+            withRenderer(contenttype, renderer => renderer.editAnnotation(annotations, id, coursemodule)).catch(logError);
             const t = await player.getCurrentTime();
             if (timestamp && t != timestamp) {
                 await player.seek(timestamp, true);
@@ -1026,15 +1256,21 @@ export default {
         // Implement copy annotation
         $(document).on('click', 'tr.annotation .copy', async function(e) {
             e.preventDefault();
+            if (!playerReady) {
+                return;
+            }
             const id = $(this).closest('.annotation').data('id');
             const contenttype = $(this).closest('.annotation').data('type');
             const time = await player.getCurrentTime();
-            ctRenderer[contenttype].cloneAnnotation(id, time);
+            withRenderer(contenttype, renderer => renderer.cloneAnnotation(id, time)).catch(logError);
         });
 
         // Implement delete annotation.
         $(document).on('click', 'tr.annotation .delete', async function(e) {
             e.preventDefault();
+            if (!playerReady) {
+                return;
+            }
             const isPaused = await player.isPaused();
             if (!isPaused) {
                 player.pause();
@@ -1047,7 +1283,7 @@ export default {
                     M.util.get_string('deleteinteractionconfirm', 'mod_interactivevideo'),
                     M.util.get_string('delete', 'mod_interactivevideo'),
                 ).then(() => {
-                    return ctRenderer[annotation.type].deleteAnnotation(annotations, id);
+                    return withRenderer(annotation.type, renderer => renderer.deleteAnnotation(annotations, id));
                 }).catch(() => {
                     return;
                 });
@@ -1057,7 +1293,7 @@ export default {
                     M.util.get_string('deleteinteractionconfirm', 'mod_interactivevideo'),
                     M.util.get_string('delete', 'mod_interactivevideo'),
                     function() {
-                        return ctRenderer[annotation.type].deleteAnnotation(annotations, id);
+                        return withRenderer(annotation.type, renderer => renderer.deleteAnnotation(annotations, id));
                     }
                 );
             }
@@ -1066,6 +1302,9 @@ export default {
         // Implement view annotation.
         $(document).on('click', 'tr.annotation .title', async function(e) {
             e.preventDefault();
+            if (!playerReady) {
+                return;
+            }
             const timestamp = $(this).closest('.annotation').data('timestamp');
             // Update the progress bar.
             const percentage = (timestamp - start) / totaltime * 100;
@@ -1085,6 +1324,9 @@ export default {
         // Implement go to timestamp.
         $(document).on('click', 'tr.annotation .timestamp', async function(e) {
             e.preventDefault();
+            if (!playerReady) {
+                return;
+            }
             const timestamp = $(this).data('timestamp');
             await player.seek(timestamp);
             player.play();
@@ -1160,7 +1402,8 @@ export default {
         $(document).on('contextmenu', '[data-editable]', function(e) {
             e.preventDefault();
             e.stopImmediatePropagation();
-            if ($('[data-field].editing').length > 0) {
+            // The list can be drawn before the player is ready, and is drawn again when it is.
+            if (!playerReady || $('[data-field].editing').length > 0) {
                 return;
             }
             const fld = $(this).data('editable');
@@ -1176,6 +1419,9 @@ export default {
         $(document).on('contextmenu', '[data-field="timestamp"]', async function(e) {
             e.preventDefault();
             e.stopImmediatePropagation();
+            if (!playerReady) {
+                return;
+            }
             const time = await player.getCurrentTime();
             $(this).val(convertSecondsToHMS(time, false, false));
         });
@@ -2330,7 +2576,7 @@ export default {
                             // Get interaction that allowmultiple false and init each one.
                             interactions.forEach(int => {
                                 if (!int.allowmultiple) {
-                                    ctRenderer[int.type].init();
+                                    reinitRenderer(int.type);
                                 }
                             });
                         }
@@ -2438,6 +2684,9 @@ export default {
         // Event lister for bulk action.
         $(document).on('click', '#annotation-list-bulk-edit', async function(e) {
             e.preventDefault();
+            if (!playerReady) {
+                return;
+            }
             document.body.focus();
             if ($(this).hasClass('active')) {
                 // Remove all checkboxes.
@@ -2511,11 +2760,10 @@ export default {
                 return;
             }
             const promises = ids.map((id, index) => {
-                return new Promise((resolve) => {
-                    let type = types[index];
-                    ctRenderer[type].deleteAnnotation(annotations, id, true);
-                    resolve();
-                });
+                let type = types[index];
+                return withRenderer(type, renderer => {
+                    renderer.deleteAnnotation(annotations, id, true);
+                }).catch(logError);
             });
 
             await Promise.all(promises);
@@ -2744,7 +2992,7 @@ export default {
             // Get interaction that allowmultiple false and init each one.
             interactions.forEach(int => {
                 if (!int.allowmultiple) {
-                    ctRenderer[int.type].init();
+                    reinitRenderer(int.type);
                 }
             });
 

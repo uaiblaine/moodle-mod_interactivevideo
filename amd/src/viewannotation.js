@@ -390,37 +390,41 @@ define([
             };
 
             /**
-             * Function to get all annotations from the database and render them.
-             * @returns {Promise}
+             * Read one of the payloads view.php embeds in the page.
+             *
+             * Absent on the surfaces the player runs on without that page having rendered it —
+             * the mobile web view and the embedded iframes — where the ajax path below still
+             * answers.
+             *
+             * @param {string} id - The element id holding the JSON.
+             * @returns {*} The parsed payload, or null when it is not there.
              */
-            const getAnnotations = () => {
-                /**
-                 * Read one of the payloads view.php embeds in the page.
-                 *
-                 * Absent on the surfaces the player runs on without that page having rendered it —
-                 * the mobile web view and the embedded iframes — where the ajax path below still
-                 * answers.
-                 *
-                 * @param {string} id - The element id holding the JSON.
-                 * @returns {*} The parsed payload, or null when it is not there.
-                 */
-                const inlinePayload = (id) => {
-                    const holder = document.getElementById(id);
-                    if (!holder || holder.textContent === '') {
-                        return null;
-                    }
-                    try {
-                        return JSON.parse(holder.textContent);
-                    } catch (e) {
-                        return null;
-                    }
-                };
+            const inlinePayload = (id) => {
+                const holder = document.getElementById(id);
+                if (!holder || holder.textContent === '') {
+                    return null;
+                }
+                try {
+                    return JSON.parse(holder.textContent);
+                } catch (e) {
+                    return null;
+                }
+            };
 
+            /**
+             * The interactions, the user's progress and the content types, however they arrive.
+             *
+             * From the page when view.php printed them, else from ajax.php. Called at init, so on the ajax path
+             * the three requests leave while the player is still loading rather than once it is ready.
+             *
+             * @returns {Promise} Resolves to {items, progress, types, inline}.
+             */
+            const fetchInitialData = async() => {
                 const inlineitems = inlinePayload('ivinititems');
                 const inlineprogress = inlinePayload('ivinitprogress');
                 const inlinetypes = inlinePayload('ivinitcontenttypes');
                 if (inlineitems !== null && inlineprogress !== null && inlinetypes !== null) {
-                    return applyInitialData(inlineitems, inlineprogress, inlinetypes);
+                    return {items: inlineitems, progress: inlineprogress, types: inlinetypes, inline: true};
                 }
 
                 // Get all interaction items.
@@ -470,9 +474,91 @@ define([
                     }
                 });
 
-                return $.when(annnoitems, userprogress, getContentTypes).done(function(annos, progress, ct) {
-                    return applyInitialData(JSON.parse(annos[0]), JSON.parse(progress[0]), JSON.parse(ct[0]));
-                });
+                const [annos, progress, ct] = await Promise.all([annnoitems, userprogress, getContentTypes]);
+                return {items: JSON.parse(annos), progress: JSON.parse(progress), types: JSON.parse(ct), inline: false};
+            };
+
+            const initialData = fetchInitialData();
+            // Handled here so a failure is not reported before onReady reads it; getAnnotations() rethrows it.
+            initialData.catch(() => null);
+
+            /**
+             * Call a content type's optional static prefetch(), as type/base.js describes it.
+             *
+             * Fire and forget: whatever it throws or rejects with is absorbed, and nothing waits for it.
+             *
+             * @param {Function} Type - The content type's class.
+             * @param {Object} context - What the player knows before it is ready.
+             */
+            const callPrefetch = (Type, context) => {
+                if (!Type || typeof Type.prefetch !== 'function') {
+                    return;
+                }
+                try {
+                    const started = Type.prefetch(context);
+                    if (started && typeof started.catch === 'function') {
+                        started.catch(() => null);
+                    }
+                } catch (e) {
+                    window.console.error(e);
+                }
+            };
+
+            /**
+             * Require the modules of the content types the interactions use, as soon as the interactions are known.
+             *
+             * In parallel with the player: the renderers are still constructed and initialised once it is ready,
+             * in initializeContentTypeRenderers(), whose require() then finds each module already loaded. Each
+             * type's optional static prefetch() is called as its module arrives.
+             *
+             * @returns {Promise}
+             */
+            const preloadContentTypes = async() => {
+                const {items, types} = await initialData;
+                const used = new Set(items.map(x => x.type));
+                if (used.size == 0) {
+                    return;
+                }
+                // The player adds the chapter type whenever it has interactions to show.
+                used.add('chapter');
+                const context = {
+                    instanceid: interaction,
+                    cmid: cmid,
+                    courseid: course,
+                    userid: userid,
+                    contextid: M.cfg.contextid,
+                    // A copy: the player goes on to decorate the rows it was handed.
+                    annotations: items.map(x => Object.assign({}, x)),
+                    isEditMode: false,
+                    isPreviewMode: Boolean(isPreviewMode),
+                    iseditor: Boolean(iseditor),
+                };
+                await Promise.all(types.filter(x => used.has(x.name)).map(contentType => new Promise((resolve) => {
+                    require([contentType.amdmodule], function(Type) {
+                        callPrefetch(Type, context);
+                        resolve();
+                    }, function() {
+                        // The require after the player is ready meets the same failure, where it always did.
+                        resolve();
+                    });
+                })));
+            };
+            preloadContentTypes().catch(() => null);
+
+            /**
+             * Function to get all annotations from the database and render them.
+             * @returns {Promise}
+             */
+            const getAnnotations = async() => {
+                const data = await initialData;
+                const applied = applyInitialData(data.items, data.progress, data.types);
+                if (data.inline) {
+                    return applied;
+                }
+                // The ajax path never waited for the set-up: $.when().done() handed back the requests, not the
+                // callback's promise. Kept, so onReady goes on as it always did on the mobile web view.
+                applied.catch((e) => window.console.error(e));
+                return true;
 
                 /**
                  * Set the player up from the three payloads, however they arrived.
