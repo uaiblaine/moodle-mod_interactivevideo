@@ -438,6 +438,14 @@ function xmldb_interactivevideo_upgrade($oldversion) {
         upgrade_mod_savepoint(true, 2026101902, 'interactivevideo');
     }
 
+    if ($oldversion < 2026101903) {
+        // The report table's search is accent-insensitive on PostgreSQL once the unaccent extension exists.
+        // A database account that cannot create extensions keeps the search accent-sensitive.
+        \mod_interactivevideo\local\search_sql::ensure_unaccent();
+
+        upgrade_mod_savepoint(true, 2026101903, 'interactivevideo');
+    }
+
     // Enforcement is otherwise silent: an unactivated content type simply stops appearing. Say so
     // while the administrator is looking at the upgrade output.
     interactivevideo_report_unactivated_contenttypes($OUTPUT);

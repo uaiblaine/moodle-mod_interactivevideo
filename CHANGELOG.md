@@ -3,6 +3,17 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Changed
+- **The report table's search follows the learner search of local_ivanalytics** (version `2026101903`).
+  It ignores case and accents in both modes: "joao" finds "João". In the browser the cell data and the
+  typed term are folded with the same NFD normalisation; on the server the global search (first name,
+  last name, full name, email) and the text filters of the columns and profile fields use `unaccent()` on
+  PostgreSQL when the extension exists, and the collation of MariaDB and MySQL otherwise. The extension is
+  created by the install and upgrade steps (`classes/local/search_sql.php`, the technique of local_aise);
+  a database account that cannot create extensions keeps PostgreSQL accent-sensitive, still
+  case-insensitive. One character applies no search in either mode, the loading state shows on the key
+  in server mode, and the request waits 300 ms (was 400) after the last key.
+
 ### Added
 - **Very large reports page on the server instead of being refused** (version `2026101901`). Up to
   `reportmaxlearners` learners (default now 10,000, was 25,000) the report table loads every row in the
