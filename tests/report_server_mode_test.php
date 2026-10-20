@@ -106,7 +106,9 @@ final class report_server_mode_test extends \basic_testcase {
         $base = $this->read('amd/src/report_base.js');
         $this->assertStringContainsString('serverSide: true,', $base);
         $this->assertStringContainsString('processing: true,', $base, 'every request shows at once that it runs');
-        $this->assertStringContainsString('searchDelay: 400,', $base);
+        // The search waits as the analytics learner search does: 300 ms after the last key.
+        $this->assertStringContainsString('const SEARCH_DEBOUNCE = 300;', $base);
+        $this->assertStringContainsString('searchDelay: SEARCH_DEBOUNCE,', $base);
     }
 
     /**
