@@ -3,6 +3,17 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Security
+- **The report sends a learner's email address only to a viewer who may read it.** Every row used to
+  carry it, because core's picture fields include it, whatever the report's columns and the viewer's
+  capabilities. A row now keeps it only when email is one of the report fields or an identity field the
+  viewer may see (`showuseridentity`, read under `moodle/site:viewuseridentity`); otherwise the
+  client-side rows omit it and the server-side page sends `null`. The picture is still drawn on the
+  server from the address (a Gravatar URL carries only its hash, as core's own pictures do), and the
+  server-side search matches email under the same condition, so `recordsFiltered` cannot confirm a
+  hidden address. The rule is `report_rows::email_shown()`; mod_flexbook's client-side report applies
+  the same one.
+
 ### Changed
 - **The report's server-side classes serve mod_flexbook too** (version `2026102100`). `report_page`,
   `report_rows` and `report_export` take a module descriptor, `classes/local/report_module.php`, that

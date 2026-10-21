@@ -35,9 +35,15 @@ namespace mod_interactivevideo\local;
  * redeclares its report methods: a new public method there would be one more name to keep compatible.
  *
  * A shaped row carries the user picture and identity columns it was selected with, minus the picture
- * columns {@see report_picture} replaces, plus fullname, the picture fields, customfields (one entry per
- * custom profile field among the report fields that the learner has filled in) and, when the activity
- * has outcomes, outcomes.
+ * columns {@see report_picture} replaces and, unless the viewer may read it ({@see self::email_shown()}),
+ * email; plus fullname, the picture fields, customfields (one entry per custom profile field among the
+ * report fields that the learner has filled in) and, when the activity has outcomes, outcomes.
+ *
+ * Email is selected for every row because core's picture needs it: {@see \user_picture::get_url()} reads
+ * it to tell a deleted user and hashes it for Gravatar. Both happen here, on the server, before the row
+ * leaves: the picture URL carries only the hash core itself publishes wherever it draws that picture, and
+ * without Gravatar a learner with no picture of their own is drawn as initials. The browser never needs
+ * the address for the picture, so a row keeps it only for a viewer who may read it.
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine
@@ -53,6 +59,9 @@ class report_rows {
     /** @var array One profile field object per custom field id, reused for every learner. */
     protected $fieldobjects = [];
 
+    /** @var bool Whether the rows keep the learner's email address ({@see self::email_shown()}). */
+    protected $showsemail;
+
     /** @var report_picture Draws nothing: gives each row its picture fields. */
     protected $pictures;
 
@@ -65,8 +74,15 @@ class report_rows {
      * @param \moodle_page $page The page the pictures are drawn for, with its context set.
      * @param int $instanceid The activity's instance id, which keys its outcome grade items in both modules.
      * @param report_module|null $module The module whose report this is; mod_interactivevideo by default.
+     * @param \context|null $identitycontext The context the viewer's identity fields are decided in, which
+     *     {@see self::user_fields()} must be given too; the page's by default.
      */
-    public function __construct(\moodle_page $page, int $instanceid, ?report_module $module = null) {
+    public function __construct(
+        \moodle_page $page,
+        int $instanceid,
+        ?report_module $module = null,
+        ?\context $identitycontext = null
+    ) {
         global $CFG, $DB;
         require_once($CFG->dirroot . '/user/profile/lib.php');
 
@@ -112,6 +128,7 @@ class report_rows {
             ];
         }
 
+        $this->showsemail = self::email_shown($this->extrafields, $identitycontext ?? $page->context);
         $this->outcometotal = count(outcome_mapping::get_outcome_grade_items($module->modname(), $instanceid));
         $this->pictures = new report_picture($page);
     }
@@ -124,6 +141,33 @@ class report_rows {
      */
     public static function report_fields(?report_module $module = null): array {
         return ($module ?? report_module::interactivevideo())->report_fields();
+    }
+
+    /**
+     * Whether a report's viewer may read the learners' email addresses.
+     *
+     * Only when the address is one of the report's own columns, which an administrator chose in the
+     * report fields setting, or one of the identity fields core shows this viewer: listed in
+     * showuseridentity and read under moodle/site:viewuseridentity, as \core_user\fields::with_identity()
+     * decides it. mod_flexbook's client-side report decides the same way and must stay in step.
+     *
+     * @param array $reportfields The report fields, lower-cased, as {@see self::report_fields()} reads them.
+     * @param \context $context The context the viewer's identity fields are decided in.
+     * @return bool
+     */
+    public static function email_shown(array $reportfields, \context $context): bool {
+        return in_array('email', $reportfields, true)
+            || in_array('email', \core_user\fields::get_identity_fields($context, false), true);
+    }
+
+    /**
+     * Whether the rows this builder shapes keep the email address, which also decides whether the
+     * server-side search may match it.
+     *
+     * @return bool
+     */
+    public function shows_email(): bool {
+        return $this->showsemail;
     }
 
     /**
@@ -155,7 +199,7 @@ class report_rows {
 
     /**
      * The user columns a row is selected with: the picture fields, the viewer's identity fields and
-     * the report fields.
+     * the report fields. Email is among the picture fields; {@see self::shape()} drops it.
      *
      * @param \context $context The context the identity fields are decided in.
      * @return \core_user\fields
@@ -174,6 +218,10 @@ class report_rows {
     public function shape(\stdClass $record, array $userratings = []): \stdClass {
         $record->fullname = fullname($record);
         $this->pictures->add_to($record, $record->fullname);
+        // The picture has been drawn from the address; a viewer who may not read it does not receive it.
+        if (!$this->showsemail) {
+            unset($record->email);
+        }
 
         $record->customfields = [];
         foreach ($this->customfields as $field => $info) {
