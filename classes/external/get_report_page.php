@@ -43,9 +43,10 @@ use mod_interactivevideo\local\report_page;
  * and identity fields, whose names depend on the site's settings, come as a list of name and value under
  * fields, and an outcome row's levels come as a list rather than as an object keyed by outcome id.
  *
- * Names and email come as stored, as the client-side table has them: the page escapes them where it
- * renders them (report_picture.js), and the cleaning PARAM_TEXT applies to a return value would refuse
- * the whole response over one learner whose name holds a "<".
+ * Email is null unless the viewer may read it ({@see \mod_interactivevideo\local\report_rows::email_shown()}),
+ * as in the client-side table, whose rows omit it. Names and email come as stored, as that table has them:
+ * the page escapes them where it renders them (report_picture.js), and the cleaning PARAM_TEXT applies to a
+ * return value would refuse the whole response over one learner whose name holds a "<".
  *
  * Nothing in it writes: no event, no session, no table. So it is declared readonlysession, and a site
  * with read replicas can serve it from one.
@@ -103,7 +104,7 @@ class get_report_page extends external_api {
             'orderdir' => new external_value(PARAM_ALPHA, 'asc or desc', VALUE_DEFAULT, 'asc'),
             'search' => new external_value(
                 PARAM_RAW_TRIMMED,
-                'Searched in first name, last name, full name and email; bound, never interpolated',
+                'Searched in first name, last name, full name and, for a viewer who may read it, email; bound, never interpolated',
                 VALUE_DEFAULT,
                 ''
             ),
@@ -330,7 +331,7 @@ class get_report_page extends external_api {
             'middlename' => $text('The middle name'),
             'alternatename' => $text('The alternate name'),
             'imagealt' => $text('The picture description'),
-            'email' => $text('The email address'),
+            'email' => $text('The email address, null unless it is a report field or an identity field the viewer may see'),
             // Raw: the URL is the server's own, and PARAM_URL refuses some hosts a development site runs on.
             'pictureurl' => new external_value(PARAM_RAW, 'The picture image, when core draws one', VALUE_OPTIONAL),
             'picturedefault' => new external_value(PARAM_BOOL, 'Whether that image is the default one', VALUE_OPTIONAL),

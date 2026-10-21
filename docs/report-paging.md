@@ -20,7 +20,7 @@ timeout, possibly pgbouncer, and read replicas.
 |---|---|
 | P1 | **Hybrid mode.** A population at or below `reportmaxlearners` (default 25,000) keeps today's client-side table unchanged. A larger population gets a server-side table. The server makes the choice from one count query (18-44 ms at 200k). |
 | P2 | The paged rows come from a **new web service**, `mod_interactivevideo_get_report_page`, not from a new `ajax.php` action. It gets the `core/ajax` envelope and the fleet's web-service rules. `get_report_data_by_group` stays as it is, behind the guard (P8). |
-| P3 | Columns sort by an **allowlisted name**, never by a client column index mapped into SQL. Server-side sort: name, identity fields that are `user` columns, `timecreated`, `timecompleted`, `completionpercentage`, `xp`. Global search: first name, last name, full name, email. |
+| P3 | Columns sort by an **allowlisted name**, never by a client column index mapped into SQL. Server-side sort: name, identity fields that are `user` columns, `timecreated`, `timecompleted`, `completionpercentage`, `xp`. Global search: first name, last name, full name, and email only for a viewer who may read it (a report field, or an identity field under `moodle/site:viewuseridentity`). |
 | P4 | **Interaction columns neither sort nor search on the server in v1.** They render from the page's `completiondetails` exactly as today. A normalised per-item table is a later, optional step (section 3.3). |
 | P5 | The page query uses `get_records_sql($sql, $params, $start, $length)`: one statement and no cursor. `length` is capped at 100, and "All" (-1) is refused. A request past half the population runs in reverse order (section 4.3). |
 | P6 | **No new index.** The ones that were measured go unused, because of the LEFT JOIN that keeps learners who have not started (section 4.4). |
@@ -168,8 +168,9 @@ columns, `uctx.id AS contextid`, `LEFT JOIN` on completion and user context, and
 through `u.id IN (SELECT userid FROM {role_assignments} WHERE contextid = :coursecontextid AND
 roleid $in)`, plus `groups_members` for a group. Three things are added:
 
-- `AND <search>` uses `$DB->sql_like(..., false)` on `u.firstname`, `u.lastname`, `u.email` and
-  `$DB->sql_fullname()`, with each named placeholder used once.
+- `AND <search>` uses `$DB->sql_like(..., false)` on `u.firstname`, `u.lastname` and
+  `$DB->sql_fullname()`, plus `u.email` when the rows carry it (`report_rows::email_shown()`), with
+  each named placeholder used once.
 - `AND <filters>`.
 - `ORDER BY <allowlisted expression>, u.id`, then `get_records_sql(..., $start, $length)`.
 
