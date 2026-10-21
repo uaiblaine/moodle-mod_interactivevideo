@@ -46,7 +46,9 @@ namespace mod_interactivevideo\local;
  * order, so the last page costs what the first does (docs/report-paging.md, section 4.3).
  *
  * The caller has authorised the viewer and resolved the group through
- * {@see \interactivevideo_util::resolve_report_group()}; nothing here checks either.
+ * {@see \interactivevideo_util::resolve_report_group()}; nothing here checks either. The module whose
+ * report it is comes as a {@see report_module}, which decides the instance and completion tables and the
+ * id the completion rows are keyed by; mod_interactivevideo is the default.
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine
@@ -77,7 +79,7 @@ class report_page {
      */
     const USER_COLUMNS = ['username', 'idnumber', 'email', 'phone1', 'phone2', 'department', 'institution', 'city', 'country'];
 
-    /** @var array Completion columns: sort and range filter name => column of interactivevideo_completion. */
+    /** @var array Completion columns: sort and range filter name => column of the module's completion table. */
     const COMPLETION_COLUMNS = [
         'timecreated' => 'timecreated',
         'timecompleted' => 'timecompleted',
@@ -94,8 +96,11 @@ class report_page {
     /** @var int The group, 0 for all participants. */
     protected $groupid;
 
-    /** @var \stdClass The interactivevideo record. */
+    /** @var \stdClass The activity's instance record. */
     protected $instance;
+
+    /** @var report_module The module whose report this is. */
+    protected $module;
 
     /** @var report_rows Shapes each row as the client-side report does. */
     protected $rows;
@@ -133,6 +138,7 @@ class report_page {
      * @param string $search The global search; fewer than {@see self::MIN_SEARCH} characters means none.
      * @param array $filters Filters, each an array with name, values, exact, from and to.
      * @param \moodle_page|null $page The page the pictures are drawn for; the global one by default.
+     * @param report_module|null $module The module whose report this is; mod_interactivevideo by default.
      * @throws \invalid_parameter_exception When the search or a filter value is too long, or a filter
      *     carries too many values.
      */
@@ -142,15 +148,18 @@ class report_page {
         int $groupid,
         string $search = '',
         array $filters = [],
-        ?\moodle_page $page = null
+        ?\moodle_page $page = null,
+        ?report_module $module = null
     ) {
         global $DB, $PAGE;
 
         $this->cm = $cm;
         $this->groupid = $groupid;
+        $this->module = $module ?? report_module::interactivevideo();
+        $this->module->require_own_cm($cm);
         $this->coursecontext = $context->get_course_context();
-        $this->instance = $DB->get_record('interactivevideo', ['id' => $cm->instance], '*', MUST_EXIST);
-        $this->rows = new report_rows($page ?? $PAGE, (int) $this->instance->id);
+        $this->instance = $DB->get_record($this->module->instance_table(), ['id' => $cm->instance], '*', MUST_EXIST);
+        $this->rows = new report_rows($page ?? $PAGE, (int) $this->instance->id, $this->module);
 
         $this->build_population();
         $this->add_search($search);
@@ -486,7 +495,8 @@ class report_page {
      */
     protected function outcome_itemids(): array {
         $itemids = [];
-        foreach (outcome_mapping::get_outcome_grade_items('interactivevideo', (int) $this->instance->id) as $outcomeid => $item) {
+        $items = outcome_mapping::get_outcome_grade_items($this->module->modname(), (int) $this->instance->id);
+        foreach ($items as $outcomeid => $item) {
             $itemids[(int) $item->id] = (int) $outcomeid;
         }
         return $itemids;
@@ -567,9 +577,10 @@ class report_page {
      * @return string
      */
     protected function count_from(array &$params): string {
-        $cmid = $this->param((int) $this->instance->id, $params);
+        $cmid = $this->param($this->module->completion_cmid($this->cm), $params);
+        $table = $this->module->completion_table();
         return "{user} u
-                LEFT JOIN {interactivevideo_completion} ac ON ac.userid = u.id AND ac.cmid = $cmid";
+                LEFT JOIN {{$table}} ac ON ac.userid = u.id AND ac.cmid = $cmid";
     }
 
     /**
@@ -647,7 +658,9 @@ class report_page {
         $fieldsql = $this->rows->user_fields($this->coursecontext)->get_sql('u', true, '', '', false);
         [$where, $params] = $this->where();
         $params = array_merge($fieldsql->params, $params);
-        $cmid = $this->param((int) $this->instance->id, $params);
+        // Instance id or course module id, whichever keys this module's completion rows (report_module).
+        $cmid = $this->param($this->module->completion_cmid($this->cm), $params);
+        $table = $this->module->completion_table();
         $userlevel = $this->param(CONTEXT_USER, $params);
         $order = $this->order_sql($column, $direction, $reverse);
         // The first column keys the result: the user id, which for_userpic() selects first.
@@ -656,7 +669,7 @@ class report_page {
                        uctx.id AS contextid
                   FROM {user} u
                   {$fieldsql->joins}
-             LEFT JOIN {interactivevideo_completion} ac ON ac.userid = u.id AND ac.cmid = $cmid
+             LEFT JOIN {{$table}} ac ON ac.userid = u.id AND ac.cmid = $cmid
              LEFT JOIN {context} uctx ON uctx.instanceid = u.id AND uctx.contextlevel = $userlevel
                  WHERE $where
               ORDER BY $order";

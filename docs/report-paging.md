@@ -76,8 +76,8 @@ from paging. So:
   response (under 1 MB gzipped). In the browser it is about 25 MB of parsed rows.
 
 The cost is two client code paths in `report.js`. `report_base.js` gains an opt-in `serverSide`
-argument for `getDataTableOptions()`, so `mod_flexbook`'s own copy of `report.js`, which imports it,
-keeps the client mode with no change.
+argument for `getDataTableOptions()`. `mod_flexbook`'s own `report.js`, which imports it, adopted the
+same server mode in its version `2026102100` (section 12).
 
 ## 3. DataTables request and response
 
@@ -260,7 +260,7 @@ them ship only `amd/build` is out of date.
 | `local_ivanalytics` | `main.js:695` | `length`, `fullname`, `picture(only)`, `id` for the user dropdown | Only the dropdown: it would list the page's learners. The figures come from `local_ivanalytics_get_report` (cmid, groupid, userid, time range), whose population the server derives. | A user search for the dropdown. It can opt in to paged mode first. |
 | `local_ivpdfviewer`, `ivcourseactivity`, `ivhtmlviewer`, `ivreaction`, `ivvideotrack` | override, rows unused | — | Nothing. | Can opt in. |
 | `local_ivannotation`, `ivaudiotrack`, `ivdecision`, `ivh5pupload`, `ivinlineannotation`, `ivofficeviewer`, `ivplaylist`, `ivtranscript`, `ivxpreward` | none | — | Nothing. | Inherit the base. |
-| `mod_flexbook` | own `amd/src/report.js` (`:605`, `:693`, `:702`, no `groupid`) | — | Not affected: its rows come from `mod_flexbook\util::get_report_data_by_group` through `mod_flexbook_get_report_data`. | Only `report_base.js` is shared: new options are opt-in. |
+| `mod_flexbook` | own `amd/src/report.js`, with the same `serverReportRows()` rule as this plugin's | — | Same contract: within the limit its whole group through `mod_flexbook_get_report_data`, above it the page rows only for a type declaring `reportScope = 'server'`. | Shares the server-side classes (section 12). |
 
 The contract is kept by **never giving a type more than the threshold, and never fewer rows than its
 population**:
@@ -466,7 +466,63 @@ One report view of 200k learners:
 4. Is filtering by an interaction's result needed, which is the per-item table of 3.3?
 5. Export retention of 24 hours? (Settled: nothing is stored; the export is bound to the tab.)
 
-## 12. Not measured
+## 12. Shared with mod_flexbook
+
+Since version `2026102100` the server-side table and the export serve `mod_flexbook`'s report as well.
+The owner chose to share the classes rather than copy them into the sibling, whose `classes/util.php`
+shares nothing with its parent and where every port has to be re-checked by hand against its id
+convention.
+
+**The module descriptor.** `classes/local/report_module.php` carries every fact the two modules do not
+share, and the shared classes read nothing module-specific from anywhere else:
+
+| Fact | mod_interactivevideo | mod_flexbook |
+|---|---|---|
+| Instance table, outcome `itemmodule` | `interactivevideo` | `flexbook` |
+| Completion table | `interactivevideo_completion` | `flexbook_completion` |
+| Its `cmid` column holds (`completion_cmid()`) | the **instance** id | the **course module** id |
+| The id the report services take (`service_id()`) | the instance id (`cmid`, `instanceid`) | the course module id (`cmid`) |
+| Page service | `mod_interactivevideo_get_report_page` | `mod_flexbook_get_report_page` |
+| Export chunk service, id parameter | `mod_interactivevideo_get_report_export_chunk`, `instanceid` | `mod_flexbook_get_report_export_chunk`, `cmid` |
+| Streamed export page | `/mod/interactivevideo/report_export.php` | `/mod/flexbook/report_export.php` |
+| `reportfields` setting | `mod_interactivevideo` | `mod_flexbook` |
+| Column header strings | its own | its own where it has them, else this plugin's (`get_string()`) |
+| Interactions read through | `\interactivevideo_util` | `\mod_flexbook\util` |
+
+Outcome grade items are keyed by instance id in both, so the module name and `$cm->instance` are all
+`outcome_mapping` needs. `reportmaxlearners` and `reportexportsyncmax` stay this plugin's settings for
+both: one limit per site, not one per module. `report_population` needs no descriptor; it counts by
+course and group.
+
+`report_page`, `report_rows`, `report_export` and `report_export::template_context()` take the
+descriptor as their last, optional argument and default to `report_module::interactivevideo()`, so every
+existing caller here is unchanged. `tests/report_module_test.php` builds a course-module-keyed descriptor
+over this plugin's tables, on an activity whose course module id is not its instance id, and shows the
+page, the footer and the export each read the row the declared key selects and not the other.
+
+**The web services.** Each module has its own pair, because the access checks are the module's: its
+`resolve_*` helper, its `viewreport` capability, `resolve_report_group()` (which flexbook's util
+inherits). After those checks the flexbook services call `get_report_page::respond()` and
+`get_report_export_chunk::respond()` with their own descriptor, and reuse this plugin's parameters
+(`parameters()`, with their own id description), window checks (`require_window()`) and returns.
+Both flexbook services are `readonlysession` and close the session after the checks.
+
+**The JavaScript.** `report_base.js`, `report_picture.js` and `report_sort.js` needed nothing: the server
+mode is opt-in through `getDataTableOptions({serverSide})`, the pictures are drawn from the fields any
+row carries, and the interaction sort value already reads `completeditems` both as objects with an `id`
+(this plugin) and as plain ids (flexbook). `report_tab_export.js` reads the chunk service, the name of
+its id parameter and the id from the export form (`data-chunkservice`, `data-chunkidparam`,
+`data-chunkid`, from `template_context()`), with this plugin's service as the fallback. Flexbook's own
+`report.js` gets its page service from `report.php` and renders the `reportexport` template through its
+`reporttable`.
+
+**What differs between the two rows.** The shared shaper passes `completeditems` and `completiondetails`
+as stored, so a flexbook row keeps flexbook's plain-id `completeditems`. Flexbook's client mode still
+renders the picture markup on the server (`mod_flexbook\util::get_report_data_by_group()`); its server
+mode gets picture fields and draws them through `report_picture.js`, which gives every row the same
+`picture` and `pictureonly` strings either way, so the content types that read them see no difference.
+
+## 13. Not measured
 
 - MariaDB plans and timings.
 - DataTables in a real browser, in server mode or at 25k rows in client mode (no login in the

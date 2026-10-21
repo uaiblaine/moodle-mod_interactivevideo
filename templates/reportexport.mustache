@@ -20,13 +20,17 @@
     The report's export, and the notice shown when the table pages on the server.
 
     Up to reportexportsyncmax learners the buttons fetch the file report_export.php streams; above it the
-    page builds the file itself from mod_interactivevideo_get_report_export_chunk. Either way
+    page builds the file itself from the module's chunk service. Either way
     mod_interactivevideo/report_tab_export takes the click, and the progress region below shows at once.
+    mod_flexbook's report table renders this template too.
 
     Context variables required for this template:
     * actionurl - The export endpoint.
     * cmid - The course module id.
-    * instanceid - The interactivevideo instance id.
+    * instanceid - The activity's instance id.
+    * chunkservice - The web service the tab-bound export reads.
+    * chunkidparam - The name of that service's activity id parameter.
+    * chunkid - The activity id that service takes: the instance id here, the course module id in mod_flexbook.
     * groupid - The group the report shows, 0 for all participants.
     * tabexport - Whether the export is built in this tab, the population being above reportexportsyncmax.
     * sesskey - The session key.
@@ -40,6 +44,9 @@
         "actionurl": "https://example.com/mod/interactivevideo/report_export.php",
         "cmid": 12,
         "instanceid": 7,
+        "chunkservice": "mod_interactivevideo_get_report_export_chunk",
+        "chunkidparam": "instanceid",
+        "chunkid": 7,
         "groupid": 0,
         "tabexport": true,
         "sesskey": "abc123",
@@ -61,6 +68,7 @@
     {{#hasformats}}
     <form method="post" action="{{actionurl}}" class="d-flex flex-wrap align-items-center"
         data-region="reportexport-form" data-instanceid="{{instanceid}}" data-groupid="{{groupid}}"
+        data-chunkservice="{{chunkservice}}" data-chunkidparam="{{chunkidparam}}" data-chunkid="{{chunkid}}"
         data-tabexport="{{#tabexport}}1{{/tabexport}}{{^tabexport}}0{{/tabexport}}">
         <input type="hidden" name="id" value="{{cmid}}">
         <input type="hidden" name="group" value="{{groupid}}">
