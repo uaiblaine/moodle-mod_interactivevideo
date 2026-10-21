@@ -21,7 +21,8 @@
  * buttons could not show they are working nor come back afterwards. Above the limit the export is bound
  * to this tab: it reads the learners from mod_interactivevideo_get_report_export_chunk, 5,000 at a time,
  * writes the CSV or XLSX here and downloads it. Nothing is stored on the server, and a closed tab leaves
- * nothing behind.
+ * nothing behind. mod_flexbook's report uses this module too: its page names its own chunk service and
+ * the id that service takes on the form (report_export::template_context()).
  *
  * The header and data cells arrive escaped against formulas (report_export::chunk() and get_columns()),
  * and are written verbatim.
@@ -79,7 +80,7 @@ const MIME = {
 /** @type {Object} The extension of each format's file. */
 const EXTENSION = {csv: '.csv', excel: '.xlsx'};
 
-/** @type {string} The service the tab-bound export reads. */
+/** @type {string} The service the tab-bound export reads when the page names none. */
 const CHUNK_SERVICE = 'mod_interactivevideo_get_report_export_chunk';
 
 /** @type {string} The XML declaration every part of the XLSX package starts with. */
@@ -438,8 +439,10 @@ const serverExport = async(form, state, format) => {
  * @returns {Promise<void>}
  */
 const tabExport = async(form, ui, state, format) => {
+    // The module's own service and activity id: the two modules key their services by different ids.
+    const service = form.dataset.chunkservice || CHUNK_SERVICE;
     const args = {
-        instanceid: Number(form.dataset.instanceid),
+        [form.dataset.chunkidparam || 'instanceid']: Number(form.dataset.chunkid || form.dataset.instanceid),
         groupid: Number(form.dataset.groupid),
         cursor: 0,
         chunksize: CHUNK_SIZE,
@@ -450,7 +453,7 @@ const tabExport = async(form, ui, state, format) => {
     let written = 0;
     let done = false;
     while (!done) {
-        const chunk = await Ajax.call([{methodname: CHUNK_SERVICE, args}])[0];
+        const chunk = await Ajax.call([{methodname: service, args}])[0];
         // Cancel takes effect between chunks: the request in flight is let finish and its rows dropped.
         if (state.cancelled) {
             return;

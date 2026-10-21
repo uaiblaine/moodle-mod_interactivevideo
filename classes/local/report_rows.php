@@ -28,7 +28,8 @@ namespace mod_interactivevideo\local;
  * Shapes a report row from its user and completion columns.
  *
  * Shared by {@see \interactivevideo_util::get_report_data_by_group()}, which loads a whole population for
- * the client-side table, and {@see report_page}, which loads one page for the server-side table, so that
+ * the client-side table, and {@see report_page}, which loads one page for the server-side table of either
+ * module ({@see report_module}), so that
  * the report's cell renderers and every content type's displayReportView() see one row shape whichever
  * path served it. Kept out of interactivevideo_util because mod_flexbook extends that class and
  * redeclares its report methods: a new public method there would be one more name to keep compatible.
@@ -62,13 +63,15 @@ class report_rows {
      * Read once what every row needs.
      *
      * @param \moodle_page $page The page the pictures are drawn for, with its context set.
-     * @param int $instanceid The interactivevideo instance id.
+     * @param int $instanceid The activity's instance id, which keys its outcome grade items in both modules.
+     * @param report_module|null $module The module whose report this is; mod_interactivevideo by default.
      */
-    public function __construct(\moodle_page $page, int $instanceid) {
+    public function __construct(\moodle_page $page, int $instanceid, ?report_module $module = null) {
         global $CFG, $DB;
         require_once($CFG->dirroot . '/user/profile/lib.php');
 
-        $this->extrafields = self::report_fields();
+        $module = $module ?? report_module::interactivevideo();
+        $this->extrafields = self::report_fields($module);
 
         $shortnames = [];
         foreach ($this->extrafields as $field) {
@@ -109,21 +112,18 @@ class report_rows {
             ];
         }
 
-        $this->outcometotal = count(outcome_mapping::get_outcome_grade_items('interactivevideo', $instanceid));
+        $this->outcometotal = count(outcome_mapping::get_outcome_grade_items($module->modname(), $instanceid));
         $this->pictures = new report_picture($page);
     }
 
     /**
-     * The report fields setting, lower-cased.
+     * The report fields setting of a module, lower-cased.
      *
+     * @param report_module|null $module The module; mod_interactivevideo by default.
      * @return array Field names: user columns and profile_field_<shortname>.
      */
-    public static function report_fields(): array {
-        $setting = get_config('mod_interactivevideo', 'reportfields');
-        if (empty($setting)) {
-            return [];
-        }
-        return array_values(array_filter(array_map(fn($field) => strtolower(trim($field)), explode(',', $setting))));
+    public static function report_fields(?report_module $module = null): array {
+        return ($module ?? report_module::interactivevideo())->report_fields();
     }
 
     /**

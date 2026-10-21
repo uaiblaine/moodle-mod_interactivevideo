@@ -34,6 +34,9 @@ namespace mod_interactivevideo\local;
  * reportexportsyncmax rows the file streams in the request ({@see self::download()}); above it the tab
  * that asked builds the file itself from {@see self::chunk()}, one web service call per chunk
  * ({@see \mod_interactivevideo\external\get_report_export_chunk}), and nothing is stored on the server.
+ * It serves either module's report: the module comes as a {@see report_module}, mod_interactivevideo by
+ * default, and decides the tables, the completion key, the report fields, the column headers' strings and
+ * where the page posts.
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine
@@ -61,8 +64,11 @@ class report_export {
     /** @var int Rows per keyset chunk. */
     protected $chunksize;
 
-    /** @var \stdClass The interactivevideo record. */
+    /** @var \stdClass The activity's instance record. */
     protected $instance;
+
+    /** @var report_module The module whose report this is. */
+    protected $module;
 
     /** @var array Identity columns: field name => header. */
     protected $identity = [];
@@ -89,8 +95,15 @@ class report_export {
      * @param \context_module $context Its module context.
      * @param int $groupid The group to export, 0 for all participants.
      * @param int $chunksize Rows per keyset chunk.
+     * @param report_module|null $module The module whose report this is; mod_interactivevideo by default.
      */
-    public function __construct($cm, \context_module $context, int $groupid, int $chunksize = self::CHUNK_SIZE) {
+    public function __construct(
+        $cm,
+        \context_module $context,
+        int $groupid,
+        int $chunksize = self::CHUNK_SIZE,
+        ?report_module $module = null
+    ) {
         global $CFG, $DB;
         require_once($CFG->dirroot . '/user/profile/lib.php');
 
@@ -98,7 +111,8 @@ class report_export {
         $this->context = $context;
         $this->groupid = $groupid;
         $this->chunksize = max(1, $chunksize);
-        $this->instance = $DB->get_record('interactivevideo', ['id' => $cm->instance], '*', MUST_EXIST);
+        $this->module = $module ?? report_module::interactivevideo();
+        $this->instance = $DB->get_record($this->module->instance_table(), ['id' => $cm->instance], '*', MUST_EXIST);
 
         $this->load_identity();
         $this->load_items();
@@ -116,10 +130,7 @@ class report_export {
     protected function load_identity(): void {
         global $CFG, $DB;
 
-        $fields = array_filter(array_map(
-            fn($field) => strtolower(trim($field)),
-            explode(',', (string) get_config('mod_interactivevideo', 'reportfields'))
-        ));
+        $fields = $this->module->report_fields();
         $shortnames = [];
         foreach ($fields as $field) {
             $this->identity[$field] = strpos($field, 'profile_field_') === 0
@@ -152,9 +163,9 @@ class report_export {
      */
     protected function load_items(): void {
         $report = \mod_interactivevideo\report_helper::get_standard_report_items(
-            'mod_interactivevideo',
+            $this->module->component(),
             $this->instance,
-            '\\interactivevideo_util',
+            $this->module->util_class(),
             $this->context,
             $this->cm
         );
@@ -177,11 +188,12 @@ class report_export {
         if (empty($options['showoutcomesonreport'])) {
             return;
         }
-        $definitions = outcome_mapping::report_definitions('interactivevideo', (int) $this->instance->id, $this->context);
+        $modname = $this->module->modname();
+        $definitions = outcome_mapping::report_definitions($modname, (int) $this->instance->id, $this->context);
         if (!$definitions) {
             return;
         }
-        $this->outcometotal = count(outcome_mapping::get_outcome_grade_items('interactivevideo', (int) $this->instance->id));
+        $this->outcometotal = count(outcome_mapping::get_outcome_grade_items($modname, (int) $this->instance->id));
     }
 
     /**
@@ -195,7 +207,7 @@ class report_export {
      */
     protected function load_ratings(?array $userids): void {
         $this->outcomeratings = $this->outcometotal > 0
-            ? outcome_mapping::report_ratings('interactivevideo', (int) $this->instance->id, $userids)
+            ? outcome_mapping::report_ratings($this->module->modname(), (int) $this->instance->id, $userids)
             : [];
     }
 
@@ -251,20 +263,28 @@ class report_export {
     /**
      * The export controls on the report page.
      *
+     * The chunk service, the name of its id parameter and that id come from the module, so that
+     * report_tab_export.js asks the module's own service with the id that service takes.
+     *
      * @param \stdClass|\cm_info $cm The course module of the activity.
      * @param int $groupid The group the report shows.
      * @param bool $paged Whether the table pages on the server, its population being above reportmaxlearners.
+     * @param report_module|null $module The module whose report this is; mod_interactivevideo by default.
      * @return array The context of the reportexport template.
      */
-    public static function template_context($cm, int $groupid, bool $paged): array {
+    public static function template_context($cm, int $groupid, bool $paged, ?report_module $module = null): array {
+        $module = $module ?? report_module::interactivevideo();
         $formats = array_map(fn($format) => [
             'value' => $format,
             'label' => get_string('dataformat', 'dataformat_' . $format),
         ], self::available_formats());
         return [
-            'actionurl' => (new \moodle_url('/mod/interactivevideo/report_export.php'))->out(false),
+            'actionurl' => $module->export_url()->out(false),
             'cmid' => (int) $cm->id,
             'instanceid' => (int) $cm->instance,
+            'chunkservice' => $module->chunk_service(),
+            'chunkidparam' => $module->chunk_id_param(),
+            'chunkid' => $module->service_id($cm),
             'groupid' => $groupid,
             // Decided again by report_export.php, which refuses to stream a population above the limit.
             'tabexport' => !empty($formats) && self::is_tab_export((int) $cm->course, $groupid),
@@ -283,17 +303,17 @@ class report_export {
      */
     public function get_columns(): array {
         $columns = [
-            'id' => get_string('id', 'mod_interactivevideo'),
+            'id' => $this->module->get_string('id'),
             'firstname' => get_string('firstname'),
             'lastname' => get_string('lastname'),
         ];
         foreach ($this->identity as $field => $label) {
             $columns['identity_' . $field] = $label;
         }
-        $columns['timecreated'] = get_string('timestarted', 'mod_interactivevideo');
-        $columns['timecompleted'] = get_string('timecompleted', 'mod_interactivevideo');
-        $columns['completionpercentage'] = get_string('completionpercentage', 'mod_interactivevideo');
-        $columns['xp'] = get_string('xp', 'mod_interactivevideo');
+        $columns['timecreated'] = $this->module->get_string('timestarted');
+        $columns['timecompleted'] = $this->module->get_string('timecompleted');
+        $columns['completionpercentage'] = $this->module->get_string('completionpercentage');
+        $columns['xp'] = $this->module->get_string('xp');
         if ($this->outcometotal > 0) {
             $columns['outcomes'] = get_string('outcomes', 'grades');
         }
@@ -327,8 +347,9 @@ class report_export {
         [$rolesql, $roleparams] = $DB->get_in_or_equal(explode(',', $roles), SQL_PARAMS_NAMED, 'exr');
 
         $where = "u.id IN (SELECT userid FROM {role_assignments} WHERE contextid = :excoursectx AND roleid $rolesql)";
+        // Instance id or course module id, whichever keys this module's completion rows (report_module).
         $params = array_merge($fieldsql->params, $roleparams, [
-            'excmid' => (int) $this->instance->id,
+            'excmid' => $this->module->completion_cmid($this->cm),
             'excoursectx' => $coursecontext->id,
         ]);
         if ($this->groupid) {
@@ -337,11 +358,12 @@ class report_export {
         }
 
         // The first column keys the result, so it must be unique: the user id under its own alias.
+        $table = $this->module->completion_table();
         $select = "SELECT u.id AS exportkey, {$fieldsql->selects}, ac.timecompleted, ac.timecreated,
                           ac.completionpercentage, ac.xp, ac.completiondetails
                      FROM {user} u
                      {$fieldsql->joins}
-                LEFT JOIN {interactivevideo_completion} ac ON ac.userid = u.id AND ac.cmid = :excmid";
+                LEFT JOIN {{$table}} ac ON ac.userid = u.id AND ac.cmid = :excmid";
         return [$select, $where, $params];
     }
 
@@ -500,7 +522,7 @@ class report_export {
         if ($completed) {
             $cells['timecompleted'] = userdate($completed);
         } else {
-            $cells['timecompleted'] = $started ? get_string('inprogress', 'mod_interactivevideo') : '';
+            $cells['timecompleted'] = $started ? $this->module->get_string('inprogress') : '';
         }
         $cells['completionpercentage'] = !empty($record->completionpercentage) ? $record->completionpercentage . '%' : '';
         $cells['xp'] = !empty((float) ($record->xp ?? 0))
@@ -572,7 +594,7 @@ class report_export {
     public function filename(): string {
         $parts = [
             format_string($this->instance->name, true, ['context' => $this->context, 'escape' => false]),
-            get_string('report', 'mod_interactivevideo'),
+            $this->module->get_string('report'),
         ];
         if ($this->groupid) {
             $parts[] = format_string(groups_get_group_name($this->groupid), true, ['context' => $this->context, 'escape' => false]);
