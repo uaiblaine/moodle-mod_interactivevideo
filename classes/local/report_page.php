@@ -30,8 +30,8 @@ namespace mod_interactivevideo\local;
  * The population is the one {@see \interactivevideo_util::get_report_data_by_group()} loads and
  * {@see report_population::count()} counts: the users holding a gradebook role in the course context,
  * narrowed to a group's members when a group is named. Keep the three in step. On top of it come the
- * global search (first name, last name, full name, email) and the filters of the report's filter region
- * and column headers, each translated to SQL here.
+ * global search (first name, last name, full name, and email for a viewer who may read it) and the
+ * filters of the report's filter region and column headers, each translated to SQL here.
  *
  * Nothing the caller sends is interpolated into SQL. A sort is a name looked up in {@see self::sortable()}
  * and an unknown name falls back to the default order; a filter is a name looked up in the fixed
@@ -159,7 +159,7 @@ class report_page {
         $this->module->require_own_cm($cm);
         $this->coursecontext = $context->get_course_context();
         $this->instance = $DB->get_record($this->module->instance_table(), ['id' => $cm->instance], '*', MUST_EXIST);
-        $this->rows = new report_rows($page ?? $PAGE, (int) $this->instance->id, $this->module);
+        $this->rows = new report_rows($page ?? $PAGE, (int) $this->instance->id, $this->module, $this->coursecontext);
 
         $this->build_population();
         $this->add_search($search);
@@ -222,6 +222,9 @@ class report_page {
     /**
      * The global search: first name, last name, full name and email, case- and accent-insensitive, anywhere in them.
      *
+     * Email only when the rows carry it ({@see report_rows::email_shown()}): a match counted in recordsFiltered
+     * would confirm an address the viewer may not read, one guessed character at a time.
+     *
      * @param string $search The search.
      * @return void
      * @throws \invalid_parameter_exception When it is too long.
@@ -235,7 +238,10 @@ class report_page {
             return;
         }
         $like = '%' . $DB->sql_like_escape($search) . '%';
-        $fields = ['u.firstname', 'u.lastname', $DB->sql_fullname('u.firstname', 'u.lastname'), 'u.email'];
+        $fields = ['u.firstname', 'u.lastname', $DB->sql_fullname('u.firstname', 'u.lastname')];
+        if ($this->rows->shows_email()) {
+            $fields[] = 'u.email';
+        }
         $any = [];
         foreach ($fields as $field) {
             // One placeholder per field: a named placeholder appears once in a statement.
