@@ -30,6 +30,7 @@ use core_external\external_multiple_structure;
 use core_external\external_single_structure;
 use core_external\external_value;
 use mod_interactivevideo\local\report_export;
+use mod_interactivevideo\local\report_module;
 
 /**
  * One chunk of a report export that the browser tab builds itself.
@@ -45,6 +46,10 @@ use mod_interactivevideo\local\report_export;
  * effect on a site with $CFG->enable_read_only_sessions: a teacher waiting on a 200,000-learner export
  * keeps working in their other tabs either way.
  *
+ * mod_flexbook's export reads its own service, mod_flexbook_get_report_export_chunk, which authorises
+ * against its own activity and capability, closes the session the same way and answers through
+ * {@see self::respond()} with its own {@see report_module}.
+ *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
@@ -56,8 +61,19 @@ class get_report_export_chunk extends external_api {
      * @return external_function_parameters
      */
     public static function execute_parameters(): external_function_parameters {
+        return self::parameters('instanceid', 'The interactivevideo instance id, not the course module id');
+    }
+
+    /**
+     * The parameters of an export chunk service, whichever module's it is.
+     *
+     * @param string $idname The name of the activity id parameter, {@see report_module::chunk_id_param()}.
+     * @param string $iddescription What it holds: the two modules' ids differ.
+     * @return external_function_parameters
+     */
+    public static function parameters(string $idname, string $iddescription): external_function_parameters {
         return new external_function_parameters([
-            'instanceid' => new external_value(PARAM_INT, 'The interactivevideo instance id, not the course module id'),
+            $idname => new external_value(PARAM_INT, $iddescription),
             'groupid' => new external_value(PARAM_INT, 'The group, 0 for all participants', VALUE_DEFAULT, 0),
             'cursor' => new external_value(
                 PARAM_INT,
@@ -95,13 +111,7 @@ class get_report_export_chunk extends external_api {
             'cursor' => $cursor,
             'chunksize' => $chunksize,
         ]);
-        // A limit of 0 is no limit to get_records_sql(): the whole population in one response.
-        if ($params['chunksize'] < 1) {
-            throw new \invalid_parameter_exception('chunksize must be 1 or more');
-        }
-        if ($params['cursor'] < 0) {
-            throw new \invalid_parameter_exception('cursor must not be negative');
-        }
+        self::require_window($params);
 
         require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
 
@@ -116,8 +126,39 @@ class get_report_export_chunk extends external_api {
            this call must never be batched with a writer in one core/ajax request. */
         \core\session\manager::write_close();
 
-        $export = new report_export($cm, $context, $groupid);
-        return $export->chunk($params['cursor'], min($params['chunksize'], report_export::CHUNK_SIZE));
+        return self::respond($cm, $context, $groupid, $params, report_module::interactivevideo());
+    }
+
+    /**
+     * Refuse a chunk window this service never serves.
+     *
+     * @param array $params The validated parameters.
+     * @return void
+     * @throws \invalid_parameter_exception On a chunk size below 1 or a negative cursor.
+     */
+    public static function require_window(array $params): void {
+        // A limit of 0 is no limit to get_records_sql(): the whole population in one response.
+        if ($params['chunksize'] < 1) {
+            throw new \invalid_parameter_exception('chunksize must be 1 or more');
+        }
+        if ($params['cursor'] < 0) {
+            throw new \invalid_parameter_exception('cursor must not be negative');
+        }
+    }
+
+    /**
+     * Read one chunk for an activity whose viewer and group the caller has already authorised.
+     *
+     * @param \stdClass|\cm_info $cm The course module of the activity.
+     * @param \context_module $context Its module context, validated by the caller.
+     * @param int $groupid The group, resolved by the caller through resolve_report_group().
+     * @param array $params The validated parameters: cursor and chunksize.
+     * @param report_module $module The module whose report this is.
+     * @return array The chunk, as {@see self::execute_returns()} describes it.
+     */
+    public static function respond($cm, \context_module $context, int $groupid, array $params, report_module $module): array {
+        $export = new report_export($cm, $context, $groupid, report_export::CHUNK_SIZE, $module);
+        return $export->chunk((int) $params['cursor'], min((int) $params['chunksize'], report_export::CHUNK_SIZE));
     }
 
     /**

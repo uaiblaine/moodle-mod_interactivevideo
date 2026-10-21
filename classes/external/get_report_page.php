@@ -29,6 +29,7 @@ use core_external\external_function_parameters;
 use core_external\external_multiple_structure;
 use core_external\external_single_structure;
 use core_external\external_value;
+use mod_interactivevideo\local\report_module;
 use mod_interactivevideo\local\report_page;
 
 /**
@@ -49,6 +50,10 @@ use mod_interactivevideo\local\report_page;
  * Nothing in it writes: no event, no session, no table. So it is declared readonlysession, and a site
  * with read replicas can serve it from one.
  *
+ * mod_flexbook's report pages through its own service, mod_flexbook_get_report_page, which authorises
+ * against its own activity and capability and then answers through {@see self::respond()} with its own
+ * {@see report_module}; the parameters ({@see self::parameters()}) and the returns are this class's.
+ *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
@@ -68,8 +73,18 @@ class get_report_page extends external_api {
      * @return external_function_parameters
      */
     public static function execute_parameters(): external_function_parameters {
+        return self::parameters('The interactivevideo instance id, not the course module id');
+    }
+
+    /**
+     * The parameters of a report page service, whichever module's it is.
+     *
+     * @param string $iddescription What the module's cmid parameter holds: its ids differ (report_module).
+     * @return external_function_parameters
+     */
+    public static function parameters(string $iddescription): external_function_parameters {
         return new external_function_parameters([
-            'cmid' => new external_value(PARAM_INT, 'The interactivevideo instance id, not the course module id'),
+            'cmid' => new external_value(PARAM_INT, $iddescription),
             'groupid' => new external_value(PARAM_INT, 'The group, 0 for all participants', VALUE_DEFAULT, 0),
             'draw' => new external_value(PARAM_INT, 'The DataTables draw counter, sent back unchanged', VALUE_DEFAULT, 0),
             'start' => new external_value(PARAM_INT, 'The offset of the first row, 0 or more', VALUE_DEFAULT, 0),
@@ -166,13 +181,7 @@ class get_report_page extends external_api {
             'withaggregates' => $withaggregates,
             'withoptions' => $withoptions,
         ]);
-        // All (-1) would be the whole population in one response, which is what this service replaces.
-        if ($params['length'] < 1) {
-            throw new \invalid_parameter_exception('length must be between 1 and ' . report_page::MAX_LENGTH);
-        }
-        if ($params['start'] < 0) {
-            throw new \invalid_parameter_exception('start must not be negative');
-        }
+        self::require_window($params);
 
         require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
 
@@ -182,7 +191,39 @@ class get_report_page extends external_api {
         require_capability('mod/interactivevideo:viewreport', $context);
         $groupid = \interactivevideo_util::resolve_report_group($cm, $context, $params['groupid']);
 
-        $page = new report_page($cm, $context, $groupid, $params['search'], $params['filters']);
+        return self::respond($cm, $context, $groupid, $params, report_module::interactivevideo());
+    }
+
+    /**
+     * Refuse a page window this service never serves.
+     *
+     * @param array $params The validated parameters.
+     * @return void
+     * @throws \invalid_parameter_exception On a length below 1 or a negative start.
+     */
+    public static function require_window(array $params): void {
+        // All (-1) would be the whole population in one response, which is what this service replaces.
+        if ($params['length'] < 1) {
+            throw new \invalid_parameter_exception('length must be between 1 and ' . report_page::MAX_LENGTH);
+        }
+        if ($params['start'] < 0) {
+            throw new \invalid_parameter_exception('start must not be negative');
+        }
+    }
+
+    /**
+     * Answer one draw for an activity whose viewer and group the caller has already authorised.
+     *
+     * @param \stdClass|\cm_info $cm The course module of the activity.
+     * @param \context_module $context Its module context, validated by the caller.
+     * @param int $groupid The group, resolved by the caller through resolve_report_group().
+     * @param array $params The validated parameters, as {@see self::parameters()} describes them.
+     * @param report_module $module The module whose report this is.
+     * @return array The answer, as {@see self::execute_returns()} describes it.
+     * @throws \invalid_parameter_exception When the search or a filter value is too long.
+     */
+    public static function respond($cm, \context_module $context, int $groupid, array $params, report_module $module): array {
+        $page = new report_page($cm, $context, $groupid, $params['search'], $params['filters'], null, $module);
         $rows = $page->rows(
             $params['start'],
             min($params['length'], report_page::MAX_LENGTH),
