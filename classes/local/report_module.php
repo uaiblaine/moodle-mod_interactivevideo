@@ -153,6 +153,23 @@ final class report_module {
     }
 
     /**
+     * Refuse a course module of another activity type.
+     *
+     * The shared classes default to this plugin's descriptor, and the instance table, the completion key and
+     * the outcome items all follow the descriptor: a mod_flexbook course module read through this plugin's
+     * descriptor would address an unrelated interactivevideo instance and report on it without an error.
+     *
+     * @param \stdClass|\cm_info $cm The course module the report is built for.
+     * @return void
+     * @throws \coding_exception When the course module is not of this module.
+     */
+    public function require_own_cm($cm): void {
+        if (($cm->modname ?? null) !== $this->modname) {
+            throw new \coding_exception('A ' . ($cm->modname ?? 'unnamed') . ' course module read as ' . $this->modname);
+        }
+    }
+
+    /**
      * The frankenstyle component.
      *
      * @return string

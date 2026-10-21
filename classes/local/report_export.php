@@ -112,6 +112,7 @@ class report_export {
         $this->groupid = $groupid;
         $this->chunksize = max(1, $chunksize);
         $this->module = $module ?? report_module::interactivevideo();
+        $this->module->require_own_cm($cm);
         $this->instance = $DB->get_record($this->module->instance_table(), ['id' => $cm->instance], '*', MUST_EXIST);
 
         $this->load_identity();

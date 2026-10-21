@@ -156,6 +156,7 @@ class report_page {
         $this->cm = $cm;
         $this->groupid = $groupid;
         $this->module = $module ?? report_module::interactivevideo();
+        $this->module->require_own_cm($cm);
         $this->coursecontext = $context->get_course_context();
         $this->instance = $DB->get_record($this->module->instance_table(), ['id' => $cm->instance], '*', MUST_EXIST);
         $this->rows = new report_rows($page ?? $PAGE, (int) $this->instance->id, $this->module);
