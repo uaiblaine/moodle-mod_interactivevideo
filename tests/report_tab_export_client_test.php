@@ -119,6 +119,9 @@ final class report_tab_export_client_test extends \basic_testcase {
         foreach (
             [
                 "const CHUNK_SERVICE = 'mod_interactivevideo_get_report_export_chunk';",
+                // Each module's page names its own service and the id it takes (report_module).
+                'const service = form.dataset.chunkservice || CHUNK_SERVICE;',
+                "[form.dataset.chunkidparam || 'instanceid']: Number(form.dataset.chunkid || form.dataset.instanceid),",
                 'export const CHUNK_SIZE = 5000;',
                 'while (!done) {',
                 'args.cursor = chunk.nextcursor;',
@@ -130,7 +133,7 @@ final class report_tab_export_client_test extends \basic_testcase {
             $this->assertStringContainsString($line, $source);
         }
         $this->assertMatchesRegularExpression(
-            '/const chunk = await Ajax\.call\(\[\{methodname: CHUNK_SERVICE, args\}\]\)\[0\];\s*'
+            '/const chunk = await Ajax\.call\(\[\{methodname: service, args\}\]\)\[0\];\s*'
                 . '(\/\/[^\n]*\n\s*)*if \(state\.cancelled\) \{\s*return;\s*\}/',
             $source
         );
@@ -173,6 +176,7 @@ final class report_tab_export_client_test extends \basic_testcase {
             [
                 'data-region="reportexport-form"',
                 'data-instanceid="{{instanceid}}"',
+                'data-chunkservice="{{chunkservice}}" data-chunkidparam="{{chunkidparam}}" data-chunkid="{{chunkid}}"',
                 'data-tabexport="{{#tabexport}}1{{/tabexport}}{{^tabexport}}0{{/tabexport}}"',
                 'data-region="reportexport-progress"',
                 'data-action="reportexport-cancel"',

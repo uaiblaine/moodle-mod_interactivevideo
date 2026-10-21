@@ -4,6 +4,15 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Changed
+- **The report's server-side classes serve mod_flexbook too** (version `2026102100`). `report_page`,
+  `report_rows` and `report_export` take a module descriptor, `classes/local/report_module.php`, that
+  carries every fact the two modules do not share: the instance and completion tables, which id keys the
+  completion rows (the instance id here, the course module id in mod_flexbook), the id each module's report
+  services take, its report fields setting, its strings, its util class and its export page. Without one
+  they describe this module, so its report behaves as before. The two web services expose their access-free
+  halves (`respond()`, `parameters()`, `require_window()`) for mod_flexbook's own services, and the
+  tab-bound export reads the chunk service and the id it takes from the export form
+  (`data-chunkservice`, `data-chunkidparam`, `data-chunkid`) instead of naming this module's.
 - **The interaction editor and the player load their data and content types alongside the video player**
   (version `2026101904`). Both used to wait for the video player to report ready (about 3.5 s for a
   YouTube video) before asking for the interactions, and the editor then required and initialised every
