@@ -295,4 +295,39 @@ final class report_module_test extends \advanced_testcase {
         $this->assertSame((int) $this->cm->instance, $other['instanceid']);
         $this->assertTrue($other['paged']);
     }
+
+    /**
+     * A course module of another module is refused rather than read through this descriptor's tables.
+     *
+     * @return void
+     */
+    public function test_a_course_module_of_another_module_is_refused(): void {
+        $flexbook = new report_module(
+            'flexbook',
+            'flexbook_completion',
+            report_module::KEY_COURSEMODULE,
+            report_module::KEY_COURSEMODULE,
+            '\\mod_flexbook\\util',
+            'mod_flexbook_get_report_page',
+            'mod_flexbook_get_report_export_chunk',
+            'cmid',
+            '/mod/flexbook/report_export.php'
+        );
+        // Control: each class accepts the course module of its own descriptor's module.
+        $this->assertInstanceOf(report_page::class, new report_page($this->cm, $this->context, 0));
+        $this->assertInstanceOf(report_export::class, new report_export($this->cm, $this->context, 0));
+
+        $builds = [
+            'page' => fn() => new report_page($this->cm, $this->context, 0, '', [], null, $flexbook),
+            'export' => fn() => new report_export($this->cm, $this->context, 0, report_export::CHUNK_SIZE, $flexbook),
+        ];
+        foreach ($builds as $name => $build) {
+            try {
+                $build();
+                $this->fail("The {$name} read an interactivevideo course module as a flexbook one");
+            } catch (\coding_exception $e) {
+                $this->assertStringContainsString('interactivevideo course module read as flexbook', $e->getMessage());
+            }
+        }
+    }
 }
