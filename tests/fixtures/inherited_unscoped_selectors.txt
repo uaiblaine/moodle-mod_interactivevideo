@@ -1,0 +1,231 @@
+// Selectors of styles.css not scoped to the plugin, inherited from upstream (see
+// marketplace_readiness_test::inherited_unscoped_selectors()). One per line, whitespace
+// collapsed. Remove a line when its selector is scoped; never add one.
+:root
+[data-bs-theme="dark"]
+[dir="rtl"]
+.iv-scrollbar-0
+.iv-scrollbar-0 ::-webkit-scrollbar
+.iv-pl-0
+.iv-pl-1
+.iv-pl-2
+.iv-pl-3
+.iv-pl-4
+.iv-pl-5
+.iv-pl-6
+.iv-pr-0
+.iv-pr-md-0
+.iv-pr-1
+.iv-pr-2
+.iv-pr-3
+.iv-pr-4
+.iv-pr-5
+.iv-pr-6
+.iv-ml-0
+.iv-ml-1
+.iv-ml-2
+.iv-ml-3
+.iv-ml-4
+.iv-ml-5
+.iv-ml-6
+.iv-mr-0
+.iv-mr-1
+.iv-mr-2
+.iv-mr-3
+.iv-mr-4
+.iv-mr-5
+.iv-mr-6
+.iv-mr-auto
+.iv-ml-auto
+.iv-px-5
+.iv-mx-5
+.iv-mb-n1
+.iv-mb-n2
+.iv-mb-n3
+.iv-mt-n1
+.iv-mt-n2
+.iv-mt-n3
+.iv-font-weight-bold
+.iv-font-weight-normal
+.iv-font-weight-light
+.iv-rounded-0
+.iv-rounded-sm
+.iv-rounded-lg
+.iv-rounded
+.iv-rounded-circle
+.iv-rounded-pill
+.iv-border-left
+.iv-border-right
+.iv-form-group
+.iv-float-right
+.iv-float-left
+.iv-text-right
+.iv-text-left
+.iv-badge-secondary
+.iv-badge-primary
+.iv-badge-success
+.iv-badge-warning
+.iv-badge-info
+.iv-badge-danger
+.iv-badge-pill
+.iv-btn-block
+.form-switch *))
+#title
+#page-mod-flexbook-report .completion-detail--xp-overridden
+#page-mod-flexbook-report #annotation-modal .completion-detail-nav
+#page-mod-flexbook-report #annotation-modal .completion-detail-nav-position
+#page-mod-flexbook-report #annotation-modal .completion-detail-nav-xp
+#annotation-modal.has-completion-detail-nav
+#page-mod-flexbook-report #annotation-modal.has-completion-detail-nav .modal-dialog
+#page-mod-flexbook-report #annotation-modal.has-completion-detail-nav:not(.modal-fullscreen) .modal-content
+#page-mod-flexbook-report #annotation-modal .completion-detail-nav-profile-region
+#page-mod-flexbook-report #annotation-modal .completion-detail-nav-profile
+#page-mod-flexbook-report #annotation-modal .completion-detail-nav-profile-link
+#page-mod-flexbook-report #annotation-modal .completion-detail-nav-profile-link:hover
+#page-mod-flexbook-report #annotation-modal .completion-detail-nav-profile-link:focus
+#page-mod-flexbook-report #annotation-modal .completion-detail-nav-profile-link .userpicture
+#page-mod-flexbook-report #annotation-modal .completion-detail-nav-profile-link .userinitials
+#page-mod-flexbook-report #annotation-modal .completion-detail-nav-xp-input
+#page-mod-flexbook-report #annotation-modal .completion-detail-nav-xp-edit
+#page-mod-flexbook-report #annotation-modal .completion-detail-nav-xp-max
+#page-mod-flexbook-report #annotation-modal .completion-detail-nav-xp-save
+#page-mod-flexbook-report #annotation-modal .completion-detail-nav-xp-region .completion-detail-nav-xp.badge
+.page-interactions tr.annotation.chapter
+.page-interactions tr.annotation.chapter .type-icon
+.page-interactions tr.annotation.chapter .display-icon
+.page-interactions tr.annotation.chapter .timestamp
+#playermodal.modal-fullscreen > .modal-dialog
+.iv-modal.modal-fullscreen > .modal-dialog
+.iv-modal.modal-fullscreen > .modal-dialog .modal-content
+#playermodal.modal-fullscreen > .modal-dialog .modal-body
+.iv-modal.modal-fullscreen > .modal-dialog .modal-body
+#playermodal.modal-fullscreen > .modal-dialog:not(:has(.modal-content.show-control))
+.path-mod .activity-information .completion-info
+[role="switch"])
+[role="switch"]):disabled
+[role="switch"]):not(:where(.form-switch
+.form-switch *)):checked:before
+.form-switch *)):not(:checked):before
+[role="switch"]):checked:before
+[role="switch"]):not(:checked):before
+::-webkit-scrollbar-button
+video
+audio)
+#admin-enablecontenttypes .form-defaultinfo
+#admin-enablecontenttypes .form-textarea
+#admin-enablecontenttypes textarea
+#admin-enablecontenttypes .textarea
+.iv-enablecontenttypes-hidden
+#admin-enablecontenttypes .form-text
+#admin-enablecontenttypeshelper
+.iv-enablecontenttypes-modal .iv-enablecontenttypes-body
+.iv-enablecontenttypes-modal .iv-enablecontenttypes-footer
+.iv-addcontenttype-modal .iv-enablecontenttypes-footer
+.iv-enablecontenttypes-modal .iv-enablecontenttypes-shoplink
+.iv-addcontenttype-modal .iv-enablecontenttypes-shoplink
+.iv-enablecontenttypes-modal .iv-enablecontenttypes-shoplink:hover
+.iv-enablecontenttypes-modal .iv-enablecontenttypes-shoplink:focus
+.iv-addcontenttype-modal .iv-enablecontenttypes-shoplink:hover
+.iv-addcontenttype-modal .iv-enablecontenttypes-shoplink:focus
+.iv-enablecontenttypes-modal .iv-enablecontenttypes-footer-actions
+.iv-enablecontenttypes-modal .iv-enablecontenttypes-row
+.iv-enablecontenttypes-modal .iv-enablecontenttypes-row:last-child
+.iv-enablecontenttypes-modal .iv-enablecontenttypes-row:hover
+.iv-enablecontenttypes-modal .iv-enablecontenttypes-row:focus-within
+.iv-enablecontenttypes-modal .iv-enablecontenttypes-row:hover :is(.iv-enablecontenttypes-title
+.iv-enablecontenttypes-titlelink
+.iv-enablecontenttypes-icon
+.iv-enablecontenttypes-version
+.text-muted)
+.iv-enablecontenttypes-modal .iv-enablecontenttypes-row:focus-within :is(.iv-enablecontenttypes-title
+.iv-enablecontenttypes-modal .iv-enablecontenttypes-row:hover .iv-badge-secondary
+.iv-enablecontenttypes-modal .iv-enablecontenttypes-row:focus-within .iv-badge-secondary
+.iv-enablecontenttypes-modal .iv-enablecontenttypes-row:hover .iv-badge-success
+.iv-enablecontenttypes-modal .iv-enablecontenttypes-row:focus-within .iv-badge-success
+.iv-enablecontenttypes-modal .iv-enablecontenttypes-row:hover .iv-badge-warning
+.iv-enablecontenttypes-modal .iv-enablecontenttypes-row:focus-within .iv-badge-warning
+.iv-enablecontenttypes-modal .iv-enablecontenttypes-row:hover .iv-badge-info
+.iv-enablecontenttypes-modal .iv-enablecontenttypes-row:focus-within .iv-badge-info
+.iv-enablecontenttypes-modal .iv-enablecontenttypes-row:hover .badge
+.iv-enablecontenttypes-modal .iv-enablecontenttypes-row:focus-within .badge
+.iv-enablecontenttypes-modal .iv-enablecontenttypes-checkwrap
+.iv-enablecontenttypes-modal .iv-enablecontenttypes-checkwrap--spacer
+.iv-enablecontenttypes-modal .iv-enablecontenttypes-info
+.iv-enablecontenttypes-modal .iv-enablecontenttypes-head
+.iv-enablecontenttypes-modal .iv-enablecontenttypes-head-main
+.iv-enablecontenttypes-modal .iv-enablecontenttypes-head-actions
+.iv-enablecontenttypes-modal .iv-enablecontenttypes-head-main .iv-enablecontenttypes-title
+.iv-enablecontenttypes-modal .iv-enablecontenttypes-head-main .iv-enablecontenttypes-titlelink
+.iv-enablecontenttypes-modal .iv-enablecontenttypes-head-main .badge
+.iv-enablecontenttypes-modal .iv-enablecontenttypes-meta
+.iv-enablecontenttypes-modal .iv-enablecontenttypes-row--more
+.iv-enablecontenttypes-modal .iv-enablecontenttypes-titlelink
+.iv-enablecontenttypes-modal .iv-enablecontenttypes-row--more:hover .iv-enablecontenttypes-titlelink
+.iv-enablecontenttypes-modal .iv-enablecontenttypes-row--more:focus-within .iv-enablecontenttypes-titlelink
+.iv-enablecontenttypes-modal .iv-enablecontenttypes-icon
+.iv-enablecontenttypes-modal .iv-enablecontenttypes-row:hover .iv-enablecontenttypes-icon
+.iv-enablecontenttypes-modal .iv-enablecontenttypes-row:focus-within .iv-enablecontenttypes-icon
+.iv-enablecontenttypes-modal [type="checkbox"].iv-enablecontenttypes-check
+.iv-enablecontenttypes-modal [type="checkbox"].iv-enablecontenttypes-check::before
+.iv-enablecontenttypes-modal [type="checkbox"].iv-enablecontenttypes-check:not(:checked)::before
+.iv-enablecontenttypes-modal [type="checkbox"].iv-enablecontenttypes-check:checked::before
+#playermodal .modal-dialog
+#playermodal .modal-dialog img.icon
+#playermodal .modal-header .btn-outline-secondary
+#playermodal .modal-header .completion-info strong
+#playermodal .modal-header
+#playermodal .modal-header:hover
+#playermodal .modal-header.show
+#playermodal .modal-content
+#playermodal .modal-background
+#playermodal.modal-fullscreen > .modal-dialog .modal-content
+#playermodal.modal-fullscreen > .modal-dialog .modal-content .toggle-controls
+#playermodal.modal-fullscreen > .modal-dialog .modal-content .toggle-controls:hover
+#playermodal.modal-fullscreen > .modal-dialog .modal-content.show-control
+#playermodal.modal-fullscreen > .modal-dialog .modal-content.show-control .toggle-controls
+#playermodal:not(.modal-fullscreen) .toggle-controls
+#playermodal > .modal-dialog .automatic-completion-conditions .badge
+#playermodal
+#playermodal > .modal-dialog .modal-body
+#playermodal.locked .modal-header
+#playermodal.locked > .modal-dialog .modal-body
+#playermodal.locked .modal-background
+#playermodal.modal-resized > .modal-dialog .modal-body
+#playermodal.modal-resized > .modal-dialog .modal-body iframe
+#playermodal.modal-resized .modal-header
+#page-mod-flexbook-report #completiontable td.iv-report-cell
+#page-mod-flexbook-report #completiontable td.iv-report-cell .iv-report-cell-action
+#page-mod-flexbook-report #completiontable td.iv-report-cell:hover .iv-report-cell-action
+#page-mod-flexbook-report #completiontable tr:focus-within td.iv-report-cell .iv-report-cell-action
+#page-mod-flexbook-report #completiontable .data-cell .bi.bi-trash3.text-danger
+i
+span:not(.timestamp))
+#playermodal .modal-title
+.path-admin-setting .ivname
+.modal.jelly-anim .modal-dialog
+#playermodal .modal-action .fa-xl
+#playermodal .modal-header .btn:not([data-toggletype="manual:undo"])
+[data-groupname="aftercompletion"]
+[data-groupname="beforecompletionbehavior"]
+[data-groupname="aftercompletionbehavior"]
+[data-groupname="activitycardgroup"]
+[data-groupname="cardoptiongroup"]
+[data-groupname="behaviorgroup"]) .form-check-inline
+[data-groupname="aftercompletion"]) [data-fieldtype="group"] > *
+#courseindexdrawercontrolsmenu)
+.path-mod-flexbook #video-wrapper.fb-interaction div.video-player iframe
+.path-mod-flexbook #video-wrapper.fb-interaction
+.path-mod-flexbook #video-wrapper.fb-interaction .restart-screen-next
+.iv-type-inactive .title
+.iv-type-inactive .timestamp
+.iv-type-inactive .xp
+.iv-type-inactive .type-icon
+.spotlightr-id
+.iv-outcome-list .list-group-item
+.iv-outcome-list .iv-outcome-list-name
+.navbar .dropdown-menu:has([data-region="activity-information"]) .automatic-completion-title
+#playermodal) .activity-completion-list
+#playermodal .activity-completion-list
+#playermodal) .activity-completion-list li
+.active
+.show):not(:disabled)

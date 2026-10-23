@@ -3,6 +3,23 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Plugins directory guidelines (version `2026102300`)
+- **The privacy provider declares the two services outside the site that receive data.** VdoCipher, whose
+  OTP request carries the viewer's details the watermark statement names (full name, email, username,
+  user id, IP address), and the licence server of the paid content types, which receives the site
+  address, the content type and the purchase email.
+- **The package ships English strings only.** `lang/pt_br`, `lang/km` and the subplugins' `lang/km` are
+  export-ignored; the repository keeps them, and translations reach sites through AMOS.
+- **`LICENSE` is now the same text as `COPYING.txt`**, byte for byte, and `thirdpartylibs.xml` declares
+  the DataTables Bootstrap 4 integration (`amd/src/libraries/dataTables.bootstrap4.js`), which it missed.
+- **`amd/src/fbmain.js` carries the GPL boilerplate**, with its bundle's source map rebuilt.
+- **The README documents** every table, what it keeps and what removes it, the settings, the
+  capabilities, the paid content types and every external service, and how translations work for this
+  fork.
+- New tests: `marketplace_readiness_test` (the fleet's file checks, with the stylesheet's inherited
+  unscoped selectors held by a list that can only shrink), `package_files_test` and
+  `privacy_external_locations_test`.
+
 ### Security
 - **The report sends a learner's email address only to a viewer who may read it.** Every row used to
   carry it, because core's picture fields include it, whatever the report's columns and the viewer's
