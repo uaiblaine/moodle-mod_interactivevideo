@@ -31,6 +31,9 @@ Transform your video/audio content into an interactive learning adventure! Add d
 - Mux (public/signed playback***)
 - Gumlet (public/signed playback***)
 - VdoCipher (DRM, per-viewer dynamic watermark****)
+- DynTube, Vidyard, Bunny Stream, Viostream and Spotlightr (public)
+
+Each source is offered only when an administrator enables it under _Enabled video sources_.
 
 * Password-protected Dailymotion video must play with original player controls.
 ** You must use the embed link for the password protected video to work.
@@ -58,8 +61,40 @@ both Mux Player and Gumlet's player.js are loaded from.
 - Skip segment: Skip certain segments of the video/audio.
 - Rich text: Text content using the text editor.
 
-## Optional content types: ##
-https://buymeacoffee.com/tsmakara
+## Requirements ##
+
+Moodle 4.5 to 5.3. The plugin depends on no other plugin. The content types under `plugins/`
+(chapter, content bank item, external content, rich text, skip segment) ship inside it as
+`ivplugin` subplugins.
+
+## Optional content types, paid content types and external services ##
+
+More content types are installed as separate `local_iv*` plugins. Some are free; others are sold by
+the original author (https://tmakara.com/shop, https://buymeacoffee.com/tsmakara). This plugin itself
+is free and works fully without any of them.
+
+**Paid content types need activation.** A paid content type declares a purchase email setting. On a
+site reachable from the internet it must be activated with the email address it was bought with; until
+then it cannot be added to an activity, and its existing interactions are hidden from learners and
+locked for editing. They still count towards the activity's completion percentage and grade, so a
+learner cannot reach 100 % until the content type is activated or removed from _Enabled content types_.
+A development, staging or intranet site needs no activation (see below).
+
+**What leaves the site, and when:**
+
+| Service | Sent from | What is sent | Credentials | Without it |
+|---|---|---|---|---|
+| Licence server of the paid content types (`license.tmakara.com`) | The server, when an administrator saves a purchase email or empties it, and out of band for activated types: the scheduled licensing task and the ad hoc confirmation it, or a page showing the type, queues | The site address, the content type's component name, the purchase email | The purchase email | Paid content types stay inactive; nothing else changes |
+| Plugins catalog (`raw.githubusercontent.com`, the author's repository) | The server, from the scheduled licensing task, and from the content types list when no catalog is cached | Nothing but the request | None | The modal lists only what is installed; a failed fetch is retried after 15 minutes |
+| VdoCipher API | The server, on every load of a VdoCipher video | The video id, and, when the _VdoCipher watermark_ setting names them, the viewer's full name, email, username, user id and IP address | The VdoCipher API secret (_VdoCipher API token/key_) | VdoCipher videos do not play |
+| Video metadata (oEmbed and provider pages) | The server, when an editor adds a video link and when the player asks for a title or poster | The video URL | None | Title, poster and duration are not filled in |
+| Video providers (YouTube, Vimeo, and every other source above) | The viewer's browser, which loads the provider's player | What any embedded player receives: the viewer's IP address, browser details and the provider's own cookies | Signed URLs for Mux and Gumlet, pasted by the editor | That source cannot play |
+| Embedly (`cdn.embed.ly`), jsDelivr (`cdn.jsdelivr.net`) | The viewer's browser | Script requests | None | Bunny Stream and Viostream need Embedly; Mux and Gumlet need jsDelivr |
+
+Server-side metadata requests go only to the provider hosts the plugin knows, plus the extra hosts an
+administrator lists in _Allowed metadata hosts_, and through Moodle's HTTP client, so the site's
+proxy and blocked-hosts settings apply. VdoCipher and the licence server are declared as external
+locations in the privacy provider.
 
 ## Development, staging and intranet sites ##
 
@@ -70,6 +105,85 @@ private addresses, the `.localhost`, `.local`, `.test` and `.wip` domains, the i
 `.intranet`, `.internal`, `.private`, `.corp`, `.home` and `.lan`, a bare hostname, and the
 `dev.`, `staging.` and `test.` subdomain prefixes. The content types list marks such a site with a
 "Development site" badge. On a public site the activation is required as before.
+
+## Data stored ##
+
+Six tables. Only the two learner tables hold personal data.
+
+| Table | What it keeps | How long | What removes it |
+|---|---|---|---|
+| `interactivevideo` | One row per activity: video source and URL, start and end time, completion and display options | As long as the activity | Deleting the activity |
+| `interactivevideo_items` | The interactions of an activity: type, timestamp, title, content and settings. No user data | As long as the activity | Deleting the interaction or the activity |
+| `interactivevideo_completion` | One row per learner and activity: when they started, finished and completed, experience points, completed interactions, the completion detail of each and the last playback position | Until removed | Deleting the activity; a course reset with _Delete completion data_; a teacher deleting the learner's progress in the report; the learner deleting their own progress, when the activity allows it; a privacy deletion |
+| `interactivevideo_log` | One row per learner and interaction: the answer or data the interaction recorded (numbers, short and long texts, attachment references), with files in the `attachments`, `text1`, `text2` and `text3` areas (uploads, editor images, H5P recordings) | Until removed | The same as completion rows, and un-marking the interaction |
+| `interactivevideo_settings` | Course defaults for new activities. No user data | As long as the row | Replaced when the course defaults are saved or reset |
+| `interactivevideo_defaults` | Course defaults for new interactions, per content type. No user data | As long as the row | Replaced when the defaults of that content type are saved again |
+
+The two course-level tables are not cleaned when a course is deleted. Grades and outcome ratings go to
+the gradebook, activity completion to core's completion tables, an expected-completion date to the
+calendar, and logged events to the site's log stores; each of those belongs to its core subsystem.
+Viewing an activity, creating, changing or deleting an interaction, deleting progress and overriding
+experience points each emit an event.
+
+**Privacy API.** An export gives the learner their completion rows, their log rows with every file
+of the four learner areas, and the activity's own data. A deletion, for one learner or for the whole
+activity, removes the completion and log rows and those files. The provider declares both tables
+column by column, the gradebook link, and VdoCipher and the licence server as external locations.
+
+**Caches** (all application caches; see "Running this plugin on a cluster"): `userprogress` (a
+learner's progress, one hour), `iv_items_by_cmid` (an activity's interactions), `oembed_by_url` (video
+metadata, one hour), `interactivevideo_settings` (course defaults), `iv_activation` and
+`iv_plugins_catalog` (licensing state and the plugins catalog).
+
+**Tasks.** _Repair interactive video progress records_ (scheduled, nightly) merges duplicate
+completion rows and puts back a completed interaction whose completion detail survived; _Refresh Interactive Video
+content type licensing_ (scheduled, nightly) refreshes the plugins catalog and queues the
+re-confirmation of activations. Ad hoc tasks rate outcomes after an interaction's outcome mapping
+changes, bring the gradebook into step after an activity's grade setting changes, and re-confirm an
+activation with the licence server.
+
+**Report fields.** The report shows the user fields chosen in _Report fields_ (username, ID number,
+email, phones, department, institution, city, country and custom profile fields) to everyone who holds
+`mod/interactivevideo:viewreport`, whatever the site's _Show user identity_ setting says. Choose them
+with that in mind.
+
+## Settings ##
+
+Site administration > Plugins > Activity modules > Interactive video. Every setting is stored as
+`mod_interactivevideo/<name>`.
+
+- **General:** `enablecontenttypes` (the content types offered to editors), `videosources` (the video
+  sources offered), `defaultvideosource` (file or link), `allowedfetchhosts` (extra hosts video metadata
+  may be fetched from), `disablecustomtime` (hide start and end time on the activity form),
+  `videosharinginstructions` (text shown at the top of the activity form), `fontfamilies` (fonts offered
+  in the editor), `enablecoursesettings` (allow course-level defaults).
+- **Appearance:** `defaulttheme`, `allowcustomtheme`, `defaultappearance`, `cardsize`.
+- **Behaviour:** `defaultbehavior` (autoplay, pause on blur, letting learners delete their progress,
+  preventing skipping and seeking, interaction clicks).
+- **Report:** `reportfields` (user fields shown in the report), `reportmaxlearners` (the largest
+  population loaded in one request), `reportexportsyncmax` (the largest export built on the server).
+- **Provider APIs:** `enableembedly` (load the Embedly library), `auth_vdocipher` (the VdoCipher API
+  secret), `vdocipher_annotate` (the VdoCipher watermark statement).
+
+Each paid content type adds its own `purchaseemail` setting, stored under that content type's name.
+
+## Capabilities ##
+
+| Capability | Default roles | What it allows |
+|---|---|---|
+| `mod/interactivevideo:addinstance` | Manager, editing teacher | Add an interactive video to a course |
+| `mod/interactivevideo:view` | Guest, student, teacher, editing teacher, manager | Watch the activity and record progress |
+| `mod/interactivevideo:edit` | Manager, editing teacher | Add, change and delete interactions |
+| `mod/interactivevideo:viewreport` | Manager, editing teacher | See the report of learners' progress |
+| `mod/interactivevideo:editreport` | Manager, editing teacher | Delete learners' progress and override their experience points |
+| `mod/interactivevideo:manage` | Manager, editing teacher | Manage every interactive video of a course in bulk, and the course defaults |
+
+## Translations ##
+
+This repository is a fork. The plugins directory entry for `mod_interactivevideo` and its AMOS
+component belong to the original author, and translations reach sites through AMOS. The repository
+keeps Brazilian Portuguese (`lang/pt_br`) and Khmer (`lang/km`, and in the subplugins) for its own
+development, but the release package ships English strings only.
 
 ## Installing via uploaded ZIP file ##
 
@@ -153,7 +267,9 @@ special treatment: it routes each of its decisive reads to the primary and runs 
 
 ## License ##
 
-2024 Sokunthearith Makara <sokunthearithmakara@gmail.com>
+2024 Sokunthearith Makara <sokunthearithmakara@gmail.com>; fork changes 2026 Anderson Blaine.
+The full licence text is in `LICENSE` (the same text as `COPYING.txt`). Third-party libraries are
+listed with their licences in `thirdpartylibs.xml`.
 
 This program is free software: you can redistribute it and/or modify it under
 the terms of the GNU General Public License as published by the Free Software

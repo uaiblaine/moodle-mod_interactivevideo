@@ -85,6 +85,24 @@ class provider implements
         // Outcome ratings computed from interaction scores live in the gradebook.
         $collection->add_subsystem_link('core_grades', [], 'privacy:metadata:core_grades');
 
+        /* The OTP request for a VdoCipher video carries the watermark statement, filled in with the
+           viewer's details; the fields are the placeholders vdocipher_otp::render_annotate() knows,
+           and must stay in step with it. */
+        $collection->add_external_location_link('vdocipher', [
+            'fullname' => 'privacy:metadata:vdocipher:fullname',
+            'email' => 'privacy:metadata:vdocipher:email',
+            'username' => 'privacy:metadata:vdocipher:username',
+            'userid' => 'privacy:metadata:vdocipher:userid',
+            'ipaddress' => 'privacy:metadata:vdocipher:ipaddress',
+        ], 'privacy:metadata:vdocipher');
+
+        // Activating a paid content type registers the site with its vendor's licence server.
+        $collection->add_external_location_link('licenseserver', [
+            'sitename' => 'privacy:metadata:licenseserver:sitename',
+            'email' => 'privacy:metadata:licenseserver:email',
+            'component' => 'privacy:metadata:licenseserver:component',
+        ], 'privacy:metadata:licenseserver');
+
         return $collection;
     }
 
