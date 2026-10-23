@@ -38,7 +38,8 @@ jobs:
   #   measures on MOODLE_503_STABLE (the highest branch) and on 405 alike: the
   #   warnings inherited from upstream's amd/src. Raise it never; lower it as
   #   they are fixed.
-  # - codebase-check-languagepacks false: lang/km and lang/pt_br are shipped.
+  # - codebase-check-languagepacks false: the repository still carries lang/km and lang/pt_br
+  #   (export-ignored from the package).
   ci-503:
     name: Moodle 5.03
     uses: uaiblaine/moodle-workflows/.github/workflows/moodle-plugin-ci.yml@main
