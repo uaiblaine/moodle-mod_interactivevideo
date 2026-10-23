@@ -275,7 +275,7 @@ class Spotlightr {
             self.api('showLocks', [0]);
             self.api('showOverlays', [0]);
 
-            // spotlightrAPI postMessages are delayed 500ms; apply chrome after the player is live.
+            // The spotlightrAPI postMessages are delayed 500 ms; apply chrome after the player is live.
             self.applyControls(showControls);
             // Re-apply after the bridge delay so the hide/show message is not dropped.
             self.defer(() => {
