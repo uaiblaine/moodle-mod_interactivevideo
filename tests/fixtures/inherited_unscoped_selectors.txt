@@ -69,7 +69,6 @@
 .iv-badge-danger
 .iv-badge-pill
 .iv-btn-block
-.form-switch *))
 #title
 #page-mod-flexbook-report .completion-detail--xp-overridden
 #page-mod-flexbook-report #annotation-modal .completion-detail-nav
@@ -101,16 +100,7 @@
 .iv-modal.modal-fullscreen > .modal-dialog .modal-body
 #playermodal.modal-fullscreen > .modal-dialog:not(:has(.modal-content.show-control))
 .path-mod .activity-information .completion-info
-[role="switch"])
-[role="switch"]):disabled
-[role="switch"]):not(:where(.form-switch
-.form-switch *)):checked:before
-.form-switch *)):not(:checked):before
-[role="switch"]):checked:before
-[role="switch"]):not(:checked):before
 ::-webkit-scrollbar-button
-video
-audio)
 #admin-enablecontenttypes .form-defaultinfo
 #admin-enablecontenttypes .form-textarea
 #admin-enablecontenttypes textarea
@@ -132,12 +122,8 @@ audio)
 .iv-enablecontenttypes-modal .iv-enablecontenttypes-row:last-child
 .iv-enablecontenttypes-modal .iv-enablecontenttypes-row:hover
 .iv-enablecontenttypes-modal .iv-enablecontenttypes-row:focus-within
-.iv-enablecontenttypes-modal .iv-enablecontenttypes-row:hover :is(.iv-enablecontenttypes-title
-.iv-enablecontenttypes-titlelink
-.iv-enablecontenttypes-icon
-.iv-enablecontenttypes-version
-.text-muted)
-.iv-enablecontenttypes-modal .iv-enablecontenttypes-row:focus-within :is(.iv-enablecontenttypes-title
+.iv-enablecontenttypes-modal .iv-enablecontenttypes-row:hover :is(.iv-enablecontenttypes-title, .iv-enablecontenttypes-titlelink, .iv-enablecontenttypes-icon, .iv-enablecontenttypes-version, .text-muted)
+.iv-enablecontenttypes-modal .iv-enablecontenttypes-row:focus-within :is(.iv-enablecontenttypes-title, .iv-enablecontenttypes-titlelink, .iv-enablecontenttypes-icon, .iv-enablecontenttypes-version, .text-muted)
 .iv-enablecontenttypes-modal .iv-enablecontenttypes-row:hover .iv-badge-secondary
 .iv-enablecontenttypes-modal .iv-enablecontenttypes-row:focus-within .iv-badge-secondary
 .iv-enablecontenttypes-modal .iv-enablecontenttypes-row:hover .iv-badge-success
@@ -198,21 +184,11 @@ audio)
 #page-mod-flexbook-report #completiontable td.iv-report-cell:hover .iv-report-cell-action
 #page-mod-flexbook-report #completiontable tr:focus-within td.iv-report-cell .iv-report-cell-action
 #page-mod-flexbook-report #completiontable .data-cell .bi.bi-trash3.text-danger
-i
-span:not(.timestamp))
 #playermodal .modal-title
 .path-admin-setting .ivname
 .modal.jelly-anim .modal-dialog
 #playermodal .modal-action .fa-xl
 #playermodal .modal-header .btn:not([data-toggletype="manual:undo"])
-[data-groupname="aftercompletion"]
-[data-groupname="beforecompletionbehavior"]
-[data-groupname="aftercompletionbehavior"]
-[data-groupname="activitycardgroup"]
-[data-groupname="cardoptiongroup"]
-[data-groupname="behaviorgroup"]) .form-check-inline
-[data-groupname="aftercompletion"]) [data-fieldtype="group"] > *
-#courseindexdrawercontrolsmenu)
 .path-mod-flexbook #video-wrapper.fb-interaction div.video-player iframe
 .path-mod-flexbook #video-wrapper.fb-interaction
 .path-mod-flexbook #video-wrapper.fb-interaction .restart-screen-next
@@ -224,8 +200,4 @@ span:not(.timestamp))
 .iv-outcome-list .list-group-item
 .iv-outcome-list .iv-outcome-list-name
 .navbar .dropdown-menu:has([data-region="activity-information"]) .automatic-completion-title
-#playermodal) .activity-completion-list
 #playermodal .activity-completion-list
-#playermodal) .activity-completion-list li
-.active
-.show):not(:disabled)
