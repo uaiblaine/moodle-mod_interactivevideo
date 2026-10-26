@@ -1168,11 +1168,49 @@ deterministic for this toolchain.
 and `mdl phpunit-init`; until then the bump silences each stack's cron, and the eight `local_iv*` types
 cannot be upgraded past their own 2026100100 floor.
 
+## The 2.3 sync (2026-10-26)
+
+Upstream `fbee8a0` (release 2.3, version 2026102600) is two commits over `dcbfb36`, 31 files. Nothing in `db/`
+changed. What it brings:
+
+- **`preventdevtools`**, a behaviour option (default off): in the learner's view `viewannotation.js` blocks the
+  context menu and the devtools shortcuts, and once a second probes for open devtools three ways (window
+  chrome size, `console.table` against `console.log` timing, a `toString` trap), then destroys the player and
+  shows `devtoolsdetected`. It is a deterrent, not protection: anyone can fetch the media URL or disable
+  JavaScript. Two costs worth knowing before recommending it: the probe logs and clears the console every
+  second, and the size check reads `outerHeight - innerHeight > 260` in mixed units, so a learner who zooms
+  the page in a narrow window can, by that arithmetic (not measured), trip it with one axis over its threshold and lose the player. Kept as upstream
+  wrote it; no browser check was made.
+- **Rich Text gains an audio track**: one file in the item's `itext1` area and an autoplay flag in `intg1`,
+  played by a sticky bar (`plugins/richtext/amd/src/player.js`, `plugins/richtext/styles.css`), in this
+  activity and in `mod_flexbook` (`fbmain.js`). The fork's existing paths already cover the area: both
+  `pluginfile` allow lists, backup and restore, `copy()`, the item delete and the export. `intg1` reaches
+  `get_content()` because `render_interaction()` passes the whole projected row.
+- CSS for flexbook 1.6 (`#video-wrapper:not(.fb-interaction)`, the chapter title width, dark controller
+  buttons), dark-mode `--ivwhite`/`--ivlight` lifted off near-black, bold at 500.
+
+Merge on `sync/upstream-2.3`, done in the worktree `~/dev/moodle-mod_interactivevideo-sync`. Conflicts:
+`version.php` (ours: **2026102601 / `2.3+`**, `requires` 2024100700, `supported` `[405, 503]`),
+`CHANGELOG.md` (both, ours above), `styles.css` (both), the two `phpunit.xml` (kept deleted) and the
+`viewannotation` bundle (rebuilt). Fork changes on top of upstream's code:
+
+- The two new rules in `styles.css` and every selector of the new `plugins/richtext/styles.css` carry
+  `:where(.path-mod-interactivevideo *)` on their subject, which the readiness test requires and which adds
+  no specificity, so upstream's cascade is unchanged. Every page the bar renders on carries that body class
+  (the course-page modal is an iframe of `view.php`, and flexbook adds the class itself).
+- `probeFn` got a comment body: upstream's empty function was the 29th eslint warning, over the cap.
+- `devtoolsdetected` and `preventdevtools` in `lang/pt_br`.
+
+The bundles were built from the worktree with `node:22-bookworm`, the 5.2 core at `/app` and the worktree
+bound over `public/mod/interactivevideo`, the command `mdl grunt` runs (once more with
+`--root=public/mod/interactivevideo/plugins/richtext` for the subplugin). Tests and gates: see the pull request.
+
 ## Upstream and disclosure
 
-`upstream` points at the original repository and still works for fetching. As of 2026-10-03 the fork is
-merged up to upstream `dcbfb36` (release 2.2, version 2026100100: outcomes rated from interactions,
-per-viewer VdoCipher OTPs, H5P recordings, Moodle 5.3; see "The 2.2 sync" above), and is ahead of it by
+`upstream` points at the original repository and still works for fetching. As of 2026-10-26 the fork is
+merged up to upstream `fbee8a0` (release 2.3, version 2026102600: the devtools deterrent and the Rich
+Text audio track; see "The 2.3 sync" above, and "The 2.2 sync" for outcomes, VdoCipher OTPs, recordings
+and Moodle 5.3), and is ahead of it by
 the security, locking and replica work, the catalog backoff, the development-site bypass, the outcome
 regression tests, the leave fix that replaces upstream's single-fire latch, and the hardened recording
 upload. Our version number stays above
