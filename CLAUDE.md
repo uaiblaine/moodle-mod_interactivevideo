@@ -1198,7 +1198,9 @@ Merge on `sync/upstream-2.3`, done in the worktree `~/dev/moodle-mod_interactive
   `:where(.path-mod-interactivevideo *)` on their subject, which the readiness test requires and which adds
   no specificity, so upstream's cascade is unchanged. Every page the bar renders on carries that body class
   (the course-page modal is an iframe of `view.php`, and flexbook adds the class itself).
-- `probeFn` got a comment body: upstream's empty function was the 29th eslint warning, over the cap.
+- The devtools block lives in `guardAgainstDevtools()`, outside `init()`: inside it, it pushed `init`'s
+  complexity to 22, a new eslint warning over the cap of 27. `probeFn` got a comment body, since upstream's
+  empty function was another.
 - `devtoolsdetected` and `preventdevtools` in `lang/pt_br`.
 
 The bundles were built from the worktree with `node:22-bookworm`, the 5.2 core at `/app` and the worktree
