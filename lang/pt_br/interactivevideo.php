@@ -194,6 +194,7 @@ $string['deletethiscompletiondesc'] = 'Tem certeza de que deseja excluir os dado
 $string['deletevideo'] = 'Excluir vídeo';
 $string['deletevideobutton'] = '<i class="fa fa-trash fa-fw iv-mr-2"></i>Excluir vídeo';
 $string['deletevideoconfirm'] = 'Tem certeza de que deseja excluir este vídeo?';
+$string['devtoolsdetected'] = 'Ferramentas de desenvolvedor detectadas. O player de vídeo foi removido.';
 $string['disablechapternavigation'] = 'Desativar menu de capítulos';
 $string['disablecustomtime'] = 'Desativar tempo de vídeo personalizado';
 $string['disablecustomtime_desc'] = 'Se marcado, os usuários não poderão definir um tempo inicial e um tempo final para o vídeo no formulário de edição da atividade.';
@@ -395,6 +396,7 @@ $string['playvideo'] = 'Reproduzir vídeo';
 $string['pluginadministration'] = 'Administração do vídeo interativo';
 $string['pluginname'] = 'Vídeo Interativo';
 $string['posterimage'] = 'Imagem de capa';
+$string['preventdevtools'] = 'Desativar o clique direito e detectar as DevTools';
 $string['preventseeking'] = 'Impedir navegação no vídeo';
 $string['preventskipping'] = 'Impedir avanço';
 $string['preview'] = 'Pré-visualização';

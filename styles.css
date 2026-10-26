@@ -35,14 +35,14 @@
 }
 
 [data-bs-theme="dark"] {
-    --ivwhite: #121212;
+    --ivwhite: #343a40;
     --ivgray: #6a737b;
     --ivgray-dark: #343a40;
     --ivprimary: #0f6cbf;
     --ivsecondary: #535d66;
     --ivsuccess: #357a32;
     --ivinfo: #008196;
-    --ivlight: #121212;
+    --ivlight: #292e33;
     --ivdark: #15181a;
     --ivblack: #000;
     --ivdarker: #263238;
@@ -221,7 +221,7 @@
 }
 
 .iv-font-weight-bold {
-    font-weight: bold !important;
+    font-weight: 500 !important;
 }
 
 .iv-font-weight-normal {
@@ -1252,7 +1252,7 @@ body:has(.modtype_interactivevideo) .toast-wrapper {
     align-items: center;
     justify-content: space-between;
     height: 50px;
-    background-color: var(--bs-body-bg, #f8f9fa);
+    background-color: var(--bs-white, #fff);
     z-index: 1;
 }
 
@@ -2458,9 +2458,9 @@ body:has(.modtype_interactivevideo) .toast-wrapper {
     padding-top: 0 !important;
 }
 
-.path-mod-interactivevideo.iframe #video-wrapper,
+.path-mod-interactivevideo.iframe #video-wrapper:not(.fb-interaction),
 .path-mod-interactivevideo.iframe #player,
-.path-mod-interactivevideo.embed-mode #video-wrapper,
+.path-mod-interactivevideo.embed-mode #video-wrapper:not(.fb-interaction),
 .path-mod-interactivevideo.embed-mode #player {
     border-radius: 0 !important;
     border: 0 !important;
@@ -4758,4 +4758,13 @@ body.mod-interactivevideo-bs4 .visually-hidden {
     clip: rect(0, 0, 0, 0);
     white-space: nowrap;
     border: 0;
+}
+
+[data-bs-theme="dark"] .path-mod-flexbook:not(.darkmode) #wrapper:not(.fullscreen)
+#controller.fb .btn-dark:where(.path-mod-interactivevideo *) {
+    color: #fff !important;
+}
+
+.chapter-title[role="heading"]:where(.path-mod-interactivevideo *) {
+    max-width: calc(100% - 2rem);
 }
