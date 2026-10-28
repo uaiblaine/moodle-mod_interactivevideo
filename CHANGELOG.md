@@ -3,6 +3,13 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Security
+- **A public hostname is no longer a development site because it starts with `dev.`, `staging.` or `test.`.**
+  Anyone can register such a subdomain, so the prefixes let a public site skip the paid content types'
+  activation. The rule keeps `localhost`, loopback, private and link-local addresses, bare hostnames and
+  the reserved local and intranet top-level domains. No version bump: PHP-only, no schema, service or
+  cache change.
+
 ### Plugins directory guidelines (version `2026102300`)
 - **The privacy provider declares the two services outside the site that receive data.** VdoCipher, whose
   OTP request carries the viewer's details the watermark statement names (full name, email, username,
