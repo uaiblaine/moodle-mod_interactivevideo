@@ -102,8 +102,9 @@ Paid content types need no licence activation on a site that is not reachable fr
 so a copy of a site can be built and tested with them before the licence is used on the live one.
 The plugin decides from the site URL alone, with nothing to configure: `localhost`, loopback and
 private addresses, the `.localhost`, `.local`, `.test` and `.wip` domains, the intranet domains
-`.intranet`, `.internal`, `.private`, `.corp`, `.home` and `.lan`, a bare hostname, and the
-`dev.`, `staging.` and `test.` subdomain prefixes. The content types list marks such a site with a
+`.intranet`, `.internal`, `.private`, `.corp`, `.home` and `.lan`, and a bare hostname. A public
+hostname is never a development site because it starts with `dev.`, `staging.` or `test.`. The
+content types list marks such a site with a
 "Development site" badge. On a public site the activation is required as before.
 
 ## Data stored ##
