@@ -108,6 +108,10 @@ final class package_files_test extends \basic_testcase {
         $declared = $this->declared_locations();
         $vendored = [];
         foreach (glob($this->root() . '/amd/src/libraries/*.js') as $file) {
+            if (file_exists(substr($file, 0, -3) . '-lazy.js')) {
+                // The loader in front of a lazy library is this plugin's code, not vendored.
+                continue;
+            }
             $vendored[] = 'amd/src/libraries/' . basename($file);
         }
         foreach (glob($this->root() . '/libraries/*', GLOB_ONLYDIR) as $dir) {
@@ -121,6 +125,47 @@ final class package_files_test extends \basic_testcase {
             // A location is a file or a directory.
             $this->assertTrue(file_exists($this->root() . '/' . $location), "thirdpartylibs.xml declares a missing $location.");
         }
+    }
+
+    /**
+     * Every vendored AMD library over 50 KB built is a -lazy module behind a loader that keeps its old name.
+     *
+     * Core concatenates every module whose name lacks -lazy into the first.js that each page of the
+     * site downloads ({@see \core_requirejs::find_all_amd_modules()}), so a vendored library under
+     * its plain name costs every page, IV or not. The loader under the old name keeps
+     * mod_flexbook, the local_iv* types and format_mtube importing what they always imported. An
+     * upstream sync that edits a library under its old name lands on the loader, and this test is
+     * what reddens when the merge keeps the library there.
+     *
+     * @return void
+     */
+    public function test_heavy_vendored_libraries_stay_out_of_first_js(): void {
+        $lazy = [];
+        foreach ($this->declared_locations() as $location) {
+            if (!preg_match('~^amd/src/(.+)\.js$~', $location, $match)) {
+                continue;
+            }
+            $built = $this->root() . '/amd/build/' . $match[1] . '.min.js';
+            $this->assertFileExists($built, "$location has no build.");
+            if (!str_ends_with($match[1], '-lazy')) {
+                $this->assertLessThan(50 * 1024, filesize($built), "$location is bundled into first.js; rename it -lazy.");
+                continue;
+            }
+            $lazy[] = $match[1];
+            $module = 'mod_interactivevideo/' . substr($match[1], 0, -strlen('-lazy'));
+            $loader = 'amd/src/' . substr($match[1], 0, -strlen('-lazy')) . '.js';
+            $this->assertNotContains($loader, $this->declared_locations(), "$loader is the plugin's own loader.");
+            $this->assertStringContainsString(
+                "define(['{$module}-lazy'], function(library) {",
+                file_get_contents($this->root() . '/' . $loader),
+                "$loader does not load {$module}-lazy."
+            );
+            $build = file_get_contents($this->root() . '/amd/build/' . substr($loader, strlen('amd/src/'), -3) . '.min.js');
+            $this->assertStringContainsString("define(\"{$module}\",[\"{$module}-lazy\"]", $build, "$loader is not rebuilt.");
+        }
+        // Control: the two stream players, the biggest of them, are among the lazy ones.
+        $this->assertContains('player/dash-lazy', $lazy);
+        $this->assertContains('player/hls-lazy', $lazy);
     }
 
     /**
