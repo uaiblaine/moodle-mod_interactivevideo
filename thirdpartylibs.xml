@@ -36,28 +36,28 @@
         <licenseversion>?</licenseversion>
     </library>
     <library>
-        <location>amd/src/libraries/buttons.html5.js</location>
+        <location>amd/src/libraries/buttons.html5-lazy.js</location>
         <name>Datatables HTML5 Export Extension</name>
         <version>2.4.1</version>
         <license>MIT</license>
         <licenseversion></licenseversion>
     </library>
     <library>
-        <location>amd/src/libraries/dataTables.buttons.js</location>
+        <location>amd/src/libraries/dataTables.buttons-lazy.js</location>
         <name>Datatables Buttons Extension</name>
         <version>2.4.1</version>
         <license>MIT</license>
         <licenseversion></licenseversion>
     </library>
     <library>
-        <location>amd/src/libraries/jquery-ui.js</location>
+        <location>amd/src/libraries/jquery-ui-lazy.js</location>
         <name>JQuery UI Library</name>
         <version>1.13</version>
         <license>MIT</license>
         <licenseversion>?</licenseversion>
     </library>
     <library>
-        <location>amd/src/libraries/jquery.dataTables.js</location>
+        <location>amd/src/libraries/jquery.dataTables-lazy.js</location>
         <name>Datatables Library</name>
         <version>1.13.5</version>
         <license>MIT</license>
@@ -85,7 +85,7 @@
         <licenseversion>?</licenseversion>
     </library>
     <library>
-        <location>amd/src/libraries/dataTables.select.js</location>
+        <location>amd/src/libraries/dataTables.select-lazy.js</location>
         <name>Datatables Library</name>
         <version>1.13.5</version>
         <license>MIT</license>
@@ -99,14 +99,14 @@
         <licenseversion>?</licenseversion>
     </library>
     <library>
-        <location>amd/src/libraries/select2.js</location>
+        <location>amd/src/libraries/select2-lazy.js</location>
         <name>Select2 Library</name>
         <version>4.1.0-rc.0</version>
         <license>MIT</license>
         <licenseversion>?</licenseversion>
     </library>
     <library>
-        <location>amd/src/libraries/jszip.js</location>
+        <location>amd/src/libraries/jszip-lazy.js</location>
         <name>JSZip Library</name>
         <version>3.10.1</version>
         <license>MIT</license>
@@ -120,14 +120,14 @@
         <licenseversion>3+</licenseversion>
     </library>
     <library>
-        <location>amd/src/player/dash.js</location>
+        <location>amd/src/player/dash-lazy.js</location>
         <name>Dash.js player</name>
         <version>3.2.0</version>
         <license>Apache-2.0</license>
         <licenseversion>2.0</licenseversion>
     </library>
     <library>
-        <location>amd/src/player/hls.js</location>
+        <location>amd/src/player/hls-lazy.js</location>
         <name>Hls.js player</name>
         <version>1.5.20</version>
         <license>Apache-2.0</license>

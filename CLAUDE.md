@@ -1230,6 +1230,16 @@ keeps both files out of the install zip and out of a tag's source archive, and l
 and in the history exactly as before. The commit that added it says otherwise — it was written against
 this file's stale claim rather than against `gh`, and is left uncorrected because it is already pushed.
 
+**The big vendored libraries live under `-lazy` names, which upstream does not have** (since version
+2026102800): `player/dash-lazy.js`, `player/hls-lazy.js` and `libraries/{jquery-ui,jszip,jquery.dataTables,
+select2,dataTables.buttons,buttons.html5,dataTables.select}-lazy.js`. Core leaves a `-lazy` module out of
+`core/first.js`, the bundle every page of the site downloads. The file under the old name is a three-line
+loader that `define`s the `-lazy` module, so every importer, here and in flexbook, the `local_iv*` types and
+format_mtube, is unchanged. When upstream updates one of these libraries, git applies the edit to the loader
+(or reports a modify/modify conflict there): move the new library text into the `-lazy` file, put the loader
+back, and rebuild. `package_files_test::test_heavy_vendored_libraries_stay_out_of_first_js` fails while a
+vendored module over 50 KB built is still bundled.
+
 Syncing used to be a plain `git merge upstream/main` with conflicts only in the append-at-the-end
 files. **That stopped being true with upstream 2.0.0** — see "The 2.0.0 sync" above for what a sync
 now costs and how it was done. `CHANGELOG.md` is upstream's file, and fork entries live in one place
