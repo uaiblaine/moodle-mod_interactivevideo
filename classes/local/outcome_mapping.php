@@ -71,7 +71,9 @@ class outcome_mapping {
      * The outcome grade items attached to an activity, keyed by outcome id.
      *
      * Core creates one scale grade item per outcome ticked on the activity form, alongside
-     * the activity's own item number 0.
+     * the activity's own item number 0. They come in item-number order, the order core numbers
+     * them in (1000 up): every screen, report column and export reads this order, and the rows
+     * have none of their own.
      *
      * @param string $modname Module name, e.g. 'interactivevideo'.
      * @param int $instanceid The activity instance id.
@@ -95,6 +97,7 @@ class outcome_mapping {
             'iteminstance' => $instanceid,
         ]);
         if ($items) {
+            usort($items, fn(\grade_item $a, \grade_item $b): int => (int) $a->itemnumber <=> (int) $b->itemnumber);
             foreach ($items as $item) {
                 if (!empty($item->outcomeid)) {
                     $result[(int) $item->outcomeid] = $item;

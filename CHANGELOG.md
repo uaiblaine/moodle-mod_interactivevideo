@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Fixed
+- **An activity's outcomes always come in the order core numbers them** (item number 1000 up). They used to
+  come in whatever order the database returned their grade items, so the outcome screens, the report's
+  columns and its export could swap two outcomes between sites, or between two requests on the same site.
+  No version bump: PHP-only, no schema, service or cache change.
+
 ### Performance (version `2026102800`)
 - **The vendored libraries no longer ride in `core/first.js`, the bundle every page of the site downloads.**
   The dash.js and hls.js players, jQuery UI, JSZip, DataTables with its Buttons, HTML5 export and Select

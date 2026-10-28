@@ -34,6 +34,7 @@ require_once($CFG->libdir . '/gradelib.php');
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  * @covers     \mod_interactivevideo\local\outcome_mapping::screen_rows
  * @covers     \mod_interactivevideo\local\outcome_mapping::get_user_ratings
+ * @covers     \mod_interactivevideo\local\outcome_mapping::get_outcome_grade_items
  * @covers     \interactivevideo_display_options
  */
 final class outcome_screen_test extends \advanced_testcase {
@@ -320,6 +321,36 @@ final class outcome_screen_test extends \advanced_testcase {
 
         set_config('enableoutcomes', 0);
         $this->assertSame([], outcome_mapping::report_definitions('interactivevideo', (int) $this->instance->id));
+    }
+
+    /**
+     * The outcomes come in item-number order, whatever order the database returns their rows in.
+     *
+     * The outcome attached second takes the lower item number here, so row order and item-number
+     * order disagree and only a sort can put the second one first.
+     */
+    public function test_outcomes_follow_their_item_numbers(): void {
+        global $DB;
+        $late = $this->attach_outcome('late', 'No,Yes', 1001);
+        $early = $this->attach_outcome('early', 'No,Yes', 1000);
+        // Control: by id, the rows come the other way round.
+        $this->assertSame(
+            [(int) $late->outcomeid, (int) $early->outcomeid],
+            array_map('intval', $DB->get_fieldset_sql(
+                "SELECT outcomeid FROM {grade_items}
+                  WHERE itemmodule = ? AND iteminstance = ? AND outcomeid IS NOT NULL
+               ORDER BY id",
+                ['interactivevideo', $this->instance->id]
+            ))
+        );
+
+        $expected = [(int) $early->outcomeid, (int) $late->outcomeid];
+        $this->assertSame(
+            $expected,
+            array_keys(outcome_mapping::get_outcome_grade_items('interactivevideo', (int) $this->instance->id, false))
+        );
+        $definitions = outcome_mapping::report_definitions('interactivevideo', (int) $this->instance->id, $this->context);
+        $this->assertSame($expected, array_column($definitions, 'id'));
     }
 
     /**
