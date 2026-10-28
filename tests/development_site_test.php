@@ -52,9 +52,11 @@ final class development_site_test extends \advanced_testcase {
             '.localhost' => ['https://m502.localhost', true],
             'intranet tlds' => ['https://lms.corp', true],
             '.lan' => ['http://moodle.lan', true],
-            'dev. prefix' => ['https://dev.example.edu', true],
-            'staging. prefix' => ['https://staging.example.edu', true],
-            'test. prefix' => ['https://test.example.edu', true],
+            'dev. prefix on a public host' => ['https://dev.example.edu', false],
+            'staging. prefix on a public host' => ['https://staging.example.edu', false],
+            'test. prefix on a public host' => ['https://test.example.edu', false],
+            'dev. prefix under a local tld' => ['https://dev.example.test', true],
+            'private address, no prefix needed' => ['http://10.0.0.5', true],
             'bare hostname' => ['http://moodle', true],
             'prefix must lead' => ['https://example.dev.edu', false],
             'production' => ['https://moodle.example.edu', false],
@@ -87,7 +89,7 @@ final class development_site_test extends \advanced_testcase {
         $this->resetAfterTest();
         $CFG->wwwroot = 'https://moodle.example.edu';
         $this->assertFalse(development_site::is_development_site());
-        $CFG->wwwroot = 'https://staging.example.edu';
+        $CFG->wwwroot = 'https://moodle.test';
         $this->assertTrue(development_site::is_development_site());
     }
 
@@ -115,7 +117,7 @@ final class development_site_test extends \advanced_testcase {
         $this->assertFalse(contenttype_activation::is_usable($component), 'a public site still needs the activation');
         $this->assertFalse(contenttype_activation::is_active($component));
 
-        $CFG->wwwroot = 'https://dev.example.edu';
+        $CFG->wwwroot = 'https://moodle.test';
         $this->assertTrue(contenttype_activation::is_usable($component), 'a development site does not');
         $this->assertFalse(contenttype_activation::is_active($component), 'usable is not the same as activated');
     }
@@ -143,7 +145,7 @@ final class development_site_test extends \advanced_testcase {
         $CFG->wwwroot = 'https://moodle.example.edu';
         $this->assertNotNull(activation_notice::message(activation_notice::MODULE_INTERACTIVEVIDEO), 'the control');
 
-        $CFG->wwwroot = 'https://dev.example.edu';
+        $CFG->wwwroot = 'https://moodle.test';
         $this->assertNull(activation_notice::message(activation_notice::MODULE_INTERACTIVEVIDEO));
     }
 }

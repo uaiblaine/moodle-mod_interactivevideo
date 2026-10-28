@@ -26,8 +26,9 @@ namespace mod_interactivevideo\local;
  *
  * The rules follow the ones Bricks Builder publishes for its licence
  * (https://academy.bricksbuilder.io/builder/license/license-and-updates/#local): loopback and
- * private addresses, the local and testing top-level domains, intranet top-level domains, and
- * the dev., staging. and test. subdomain prefixes.
+ * private addresses, the local and testing top-level domains, and intranet top-level domains. The
+ * dev., staging. and test. subdomain prefixes Bricks also lists are not honoured: on a public
+ * hostname they are only a label anyone can register, so they would let a public site skip the check.
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine
@@ -44,9 +45,6 @@ class development_site {
      * names Bricks lists. None of them is delegated on the public internet.
      */
     private const TLDS = ['localhost', 'local', 'test', 'wip', 'intranet', 'internal', 'private', 'corp', 'home', 'lan'];
-
-    /** @var string[] Leading labels that mark a copy of a site rather than the site itself. */
-    private const PREFIXES = ['dev', 'staging', 'test'];
 
     /**
      * Whether the site at $wwwroot is a development, staging or intranet installation.
@@ -76,11 +74,7 @@ class development_site {
             return true;
         }
 
-        if (in_array(end($labels), self::TLDS, true)) {
-            return true;
-        }
-
-        return in_array($labels[0], self::PREFIXES, true);
+        return in_array(end($labels), self::TLDS, true);
     }
 
     /**
