@@ -3,6 +3,19 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Performance (version `2026102800`)
+- **The vendored libraries no longer ride in `core/first.js`, the bundle every page of the site downloads.**
+  The dash.js and hls.js players, jQuery UI, JSZip, DataTables with its Buttons, HTML5 export and Select
+  extensions, and Select2 moved to `*-lazy` modules, which core leaves out of the bundle and fetches on
+  their own the first time a page needs them. Each keeps a loader under its old name, so nothing that
+  imports `mod_interactivevideo/libraries/...` or `mod_interactivevideo/player/dash|hls` changes:
+  mod_flexbook, the `local_iv*` types and format_mtube load what they loaded before. On a Moodle 5.3 site
+  with the whole IV family the bundle drops from 10.78 MB to 8.84 MB, and from 2.43 MB to 1.87 MB gzipped.
+  The pages that use them pay one request each instead: jQuery UI on an interactive video page, the player
+  on an HLS or DASH video, the table libraries on the report and manage pages. Each is cached like the
+  bundle itself.
+  `package_files_test` keeps every vendored module over 50 KB lazy.
+
 ### Security
 - **A public hostname is no longer a development site because it starts with `dev.`, `staging.` or `test.`.**
   Anyone can register such a subdomain, so the prefixes let a public site skip the paid content types'
