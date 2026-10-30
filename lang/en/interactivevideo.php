@@ -241,6 +241,7 @@ $string['event_interaction_created'] = 'Interaction created';
 $string['event_interaction_deleted'] = 'Interaction deleted';
 $string['event_interaction_updated'] = 'Interaction updated';
 $string['event_progress_deleted'] = 'Progress deleted';
+$string['event_progress_updated'] = 'Progress updated';
 $string['event_xp_overridden'] = 'Experience points overridden';
 $string['expand'] = 'Expand';
 $string['expected'] = 'Expected';

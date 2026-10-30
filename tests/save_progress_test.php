@@ -50,6 +50,7 @@ require_once($CFG->libdir . '/gradelib.php');
  * @covers     \interactivevideo_util::validate_module_instance
  * @covers     \mod_interactivevideo\completion_reconciler
  * @covers     \mod_interactivevideo\task\reconcile_completion
+ * @covers     \mod_interactivevideo\event\progress_updated
  */
 final class save_progress_test extends \advanced_testcase {
     /**
@@ -2315,6 +2316,44 @@ final class save_progress_test extends \advanced_testcase {
 
         $this->assertEquals(10, $record->xp, 'XP must come from the completed interactions, not the request');
         $this->assertEqualsWithDelta(50.0, $this->gradebook_grade($instance, $student->id), 0.01);
+    }
+
+    /**
+     * A committed save announces itself once, naming the row, the learner, the interaction and the XP written;
+     * a refused save announces nothing.
+     */
+    public function test_a_committed_save_triggers_progress_updated(): void {
+        $this->resetAfterTest();
+        [$course, $instance, $cm, $context, $items] = $this->setup_activity([['xp' => 10], ['xp' => 10]]);
+        $student = $this->getDataGenerator()->create_and_enrol($course, 'student');
+        $this->setUser($student);
+
+        $sink = $this->redirectEvents();
+        $record = $this->save($instance, $student->id, [$items[0]->id], ['id' => $items[0]->id, 'hasDetails' => false, 'xp' => 10]);
+        $events = array_values(array_filter($sink->get_events(), function ($event) {
+            return $event instanceof \mod_interactivevideo\event\progress_updated;
+        }));
+        $sink->close();
+
+        $this->assertCount(1, $events);
+        $this->assertSame((int) $record->id, (int) $events[0]->objectid);
+        $this->assertSame((int) $context->id, (int) $events[0]->contextid);
+        $this->assertSame((int) $student->id, (int) $events[0]->relateduserid);
+        $this->assertSame((int) $items[0]->id, (int) $events[0]->other['itemid']);
+        $this->assertEquals(10, $events[0]->other['xp']);
+
+        // An interaction of no activity is refused before anything is written, so nothing is announced.
+        $sink = $this->redirectEvents();
+        try {
+            $this->save($instance, $student->id, [], ['id' => 999999, 'hasDetails' => false, 'xp' => 10]);
+            $this->fail('A save naming an unknown interaction was accepted.');
+        } catch (\invalid_parameter_exception $e) {
+            $this->assertCount(0, array_filter($sink->get_events(), function ($event) {
+                return $event instanceof \mod_interactivevideo\event\progress_updated;
+            }));
+        } finally {
+            $sink->close();
+        }
     }
 
     /**
