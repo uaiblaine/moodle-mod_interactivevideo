@@ -3,6 +3,13 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Added (version `2026102900`)
+- **`\mod_interactivevideo\event\progress_updated`**, triggered once per committed save of a learner's progress
+  on one interaction (save_progress and server-graded completions alike), after the row is written and its lock
+  released. It names the completion row, the learner, the interaction and the XP left on the row, so a plugin
+  that caches figures derived from progress (block_rajabsgames' leaderboards) can drop them when they change.
+  The reconciler's bulk repairs do not trigger it; `progress_deleted` and `xp_overridden` cover the rest.
+
 ### Fixed
 - **An activity's outcomes always come in the order core numbers them** (item number 1000 up). They used to
   come in whatever order the database returned their grade items, so the outcome screens, the report's

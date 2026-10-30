@@ -242,6 +242,7 @@ $string['event_interaction_created'] = 'Interação criada';
 $string['event_interaction_deleted'] = 'Interação excluída';
 $string['event_interaction_updated'] = 'Interação atualizada';
 $string['event_progress_deleted'] = 'Progresso excluído';
+$string['event_progress_updated'] = 'Progresso atualizado';
 $string['event_xp_overridden'] = 'Pontos de experiência substituídos';
 $string['expand'] = 'Expandir';
 $string['expected'] = 'Esperado';
