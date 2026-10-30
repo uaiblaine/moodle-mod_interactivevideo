@@ -2309,6 +2309,14 @@ class interactivevideo_util {
             }
         }
 
+        // Announced once the row is committed and the lock released, so an observer reads what was written.
+        \mod_interactivevideo\event\progress_updated::create([
+            'objectid' => (int) $record->id,
+            'context' => $modulecontext,
+            'relateduserid' => (int) $userid,
+            'other' => ['itemid' => (int) $completion->id, 'xp' => (float) $record->xp],
+        ])->trigger();
+
         // The gradebook and activity completion updates are deliberately outside the lock. Both derive
         // from committed state and are idempotent, while both can take seconds on a large course —
         // holding the lock across them would push concurrent savers into a lock timeout.
