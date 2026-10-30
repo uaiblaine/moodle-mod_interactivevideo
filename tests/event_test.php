@@ -37,6 +37,7 @@ require_once($CFG->dirroot . '/course/lib.php');
  * @covers     \mod_interactivevideo\event\interaction_deleted
  * @covers     \mod_interactivevideo\event\progress_deleted
  * @covers     \mod_interactivevideo\event\xp_overridden
+ * @covers     \mod_interactivevideo\event\progress_updated
  */
 final class event_test extends \advanced_testcase {
     /**
@@ -137,6 +138,12 @@ final class event_test extends \advanced_testcase {
                 'relateduserid' => (int) $learner->id,
                 'other' => ['itemid' => 42, 'oldxp' => 3.0, 'newxp' => 8.0],
             ],
+            \mod_interactivevideo\event\progress_updated::class => [
+                'objectid' => 55,
+                'context' => $context,
+                'relateduserid' => (int) $learner->id,
+                'other' => ['itemid' => 42, 'xp' => 8.0],
+            ],
         ];
 
         foreach ($cases as $class => $data) {
@@ -174,6 +181,7 @@ final class event_test extends \advanced_testcase {
             \mod_interactivevideo\event\interaction_updated::class,
             \mod_interactivevideo\event\interaction_deleted::class,
             \mod_interactivevideo\event\progress_deleted::class,
+            \mod_interactivevideo\event\progress_updated::class,
             \mod_interactivevideo\event\xp_overridden::class,
         ];
 
