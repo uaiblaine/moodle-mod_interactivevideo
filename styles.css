@@ -4768,3 +4768,25 @@ body.mod-interactivevideo-bs4 .visually-hidden {
 .chapter-title[role="heading"]:where(.path-mod-interactivevideo *) {
     max-width: calc(100% - 2rem);
 }
+
+/* Fullscreen simulated over the viewport where the browser refuses the real one (amd/src/fullscreen.js).
+   The browser's own stylesheet pins a real fullscreen element; this repeats it. The .fullscreen class
+   ties the distraction-free width rule on specificity, and the later rule wins.
+   Below Bootstrap's modals and the toasts, so both stay visible over it. */
+#page-mod-interactivevideo-view #wrapper.iv-pseudo-fullscreen.fullscreen {
+    position: fixed;
+    top: 0;
+    left: 0;
+    z-index: 1045;
+    width: 100%;
+    max-width: none;
+    height: var(--ivdvh);
+    margin: 0;
+    background-color: #000;
+    overscroll-behavior: none;
+}
+
+.path-mod-interactivevideo.iv-pseudo-fullscreen-lock,
+.path-mod-interactivevideo.iv-pseudo-fullscreen-lock #page {
+    overflow: hidden;
+}
