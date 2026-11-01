@@ -3,6 +3,18 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Fixed (version `2026103100`)
+- **Fullscreen works on the iPhone and wherever the browser refuses it.** The iPhone's WebKit grants
+  fullscreen to a video element only, never to the player wrapper, so the button answered "Fullscreen is not
+  supported on this device" and removed itself; in the Moodle App and the embed mode, where the player asks
+  for fullscreen on every play, that message came up on the first play. The same refusal reached Android in
+  an iframe without the fullscreen permission (an embed, a web view that does not implement it), silently,
+  with the button left out of step. The wrapper is now pinned over the viewport instead (`iv-pseudo-fullscreen`,
+  `amd/src/fullscreen.js`), with the same `fullscreen` class, so the interactions, the controller, the
+  chapters and the progress tracking behave as in real fullscreen; Esc and the button leave it, and turning
+  the phone keeps it. Real fullscreen also follows the iPadOS prefixed events now, and a landscape video
+  locks an Android phone to landscape while it lasts.
+
 ### Added (version `2026102900`)
 - **`\mod_interactivevideo\event\progress_updated`**, triggered once per committed save of a learner's progress
   on one interaction (save_progress and server-graded completions alike), after the row is written and its lock
