@@ -4790,3 +4790,10 @@ body.mod-interactivevideo-bs4 .visually-hidden {
 .path-mod-interactivevideo.iv-pseudo-fullscreen-lock #page {
     overflow: hidden;
 }
+
+/* While an on-screen keyboard is up, the controller sits under it, so the interaction takes its strip
+   (amd/src/fullscreen.js sets --ivdvh to the height the keyboard leaves). */
+.path-mod-interactivevideo #wrapper.fullscreen.iv-keyboard #video-wrapper:not(.fb),
+.path-mod-interactivevideo #wrapper.fullscreen.iv-keyboard .video-block {
+    height: var(--ivdvh);
+}

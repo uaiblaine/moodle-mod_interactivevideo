@@ -3,6 +3,15 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Fixed (version `2026110100`)
+- **A field in an interaction stays reachable when a phone keyboard opens in fullscreen.** The keyboard
+  shrinks only the visual viewport, so the fullscreen layout, sized from `100dvh`, kept its height and the
+  lower half of the interaction sat under the keyboard, where scrolling the interaction could not bring a
+  field into view (worst in landscape, where the keyboard covers more than half the screen). While the
+  keyboard is up, the wrapper now takes the height the keyboard leaves and follows the offset iOS pans to,
+  the interaction takes the controller's strip (the controller is under the keyboard), and the focused field
+  is scrolled into view. A pinch zoom is not mistaken for a keyboard.
+
 ### Fixed (version `2026103100`)
 - **Fullscreen works on the iPhone and wherever the browser refuses it.** The iPhone's WebKit grants
   fullscreen to a video element only, never to the player wrapper, so the button answered "Fullscreen is not
