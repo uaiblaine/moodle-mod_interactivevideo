@@ -24,8 +24,8 @@
 
 define([
     'jquery', 'core/str', 'core/event_dispatcher', 'core/toast', 'core/templates',
-    'mod_interactivevideo/quickform', 'mod_interactivevideo/libraries/jquery-ui'
-], function($, str, eventDispatcher, Toast, Templates, quickform) {
+    'mod_interactivevideo/quickform', 'mod_interactivevideo/fullscreen', 'mod_interactivevideo/libraries/jquery-ui'
+], function($, str, eventDispatcher, Toast, Templates, quickform, Fullscreen) {
     const getString = str.get_string;
     const {dispatchEvent} = eventDispatcher;
     const ctRenderer = {};
@@ -1947,51 +1947,32 @@ define([
                 runInteraction(annotation, true);
             });
 
-            // Handle video control events:: fullscreen toggle
-            $(document).on('click', '#fullscreen', async function(e) {
-                e.preventDefault();
-                if (!playerReady) {
-                    return;
+            /**
+             * The aspect ratio the player is laid out at.
+             *
+             * @returns {Number}
+             */
+            const playerRatio = () => {
+                if (!displayoptions.usefixedratio || displayoptions.usefixedratio == 0) {
+                    return player.aspectratio;
                 }
+                return 16 / 9;
+            };
 
-                // Put the wrapper in fullscreen mode
-                let elem = document.getElementById('wrapper');
-                $('#fullscreen').toggleClass('active');
-                if (!$wrapper.hasClass('fullscreen')) {
-                    if (elem.requestFullscreen) {
-                        elem.requestFullscreen();
-                    } else if (elem.mozRequestFullScreen) { /* Firefox */
-                        elem.mozRequestFullScreen();
-                    } else if (elem.webkitRequestFullscreen) { /* Chrome, Safari and Opera */
-                        elem.webkitRequestFullscreen();
-                    } else if (elem.msRequestFullscreen) { /* IE/Edge */
-                        elem.msRequestFullscreen();
-                    } else if (elem.webkitEnterFullscreen) { /* IOS Safari */
-                        elem.webkitEnterFullscreen();
-                    } else {
-                        Toast.add(await getString('fullscreenisnotsupported', 'mod_interactivevideo'), {
-                            type: 'danger'
-                        });
-                        // Remove the fullscreen button.
-                        $('#fullscreen').remove();
-                    }
-                } else {
-                    if (document.exitFullscreen) {
-                        document.exitFullscreen();
-                    } else if (document.mozCancelFullScreen) { /* Firefox */
-                        document.mozCancelFullScreen();
-                    } else if (document.webkitExitFullscreen) { /* Chrome, Safari and Opera */
-                        document.webkitExitFullscreen();
-                    } else if (document.msExitFullscreen) { /* IE/Edge */
-                        document.msExitFullscreen();
-                    }
-                }
-            });
-
-            $(document).on('fullscreenchange', async function() {
-                if (document.fullscreenElement) {
-                    $wrapper.addClass('fullscreen');
-                    $('#interactivevideo-container').addClass('fullscreen');
+            /**
+             * Lay the player out for the fullscreen state, whichever way it was entered.
+             *
+             * Absolute, never a toggle: the state can be reported by the browser's own exit as well
+             * as by the button.
+             *
+             * @param {Boolean} on Whether the wrapper is now fullscreen
+             */
+            const applyFullscreenState = (on) => {
+                $wrapper.toggleClass('fullscreen', on);
+                $('#interactivevideo-container').toggleClass('fullscreen', on);
+                $('#fullscreen').toggleClass('active', on);
+                $wrapper.find('#fullscreen i').toggleClass('bi-fullscreen', !on).toggleClass('bi-fullscreen-exit', on);
+                if (on) {
                     $videowrapper.css('padding-bottom', '0');
                     $wrapper.find(`[data${bsAffix}-toggle="tooltip"]`).tooltip({
                         container: '#wrapper',
@@ -1999,16 +1980,21 @@ define([
                     });
                     $controller.addClass('bg-black').removeClass('bg-dark');
                 } else {
-                    $wrapper.removeClass('fullscreen');
-                    $('#interactivevideo-container').removeClass('fullscreen');
-                    let ratio = 16 / 9;
-                    if (!displayoptions.usefixedratio || displayoptions.usefixedratio == 0) {
-                        ratio = player.aspectratio;
-                    }
-                    $videowrapper.css('padding-bottom', (1 / ratio) * 100 + '%');
+                    $videowrapper.css('padding-bottom', (1 / playerRatio()) * 100 + '%');
                     $controller.addClass('bg-dark').removeClass('bg-black');
                 }
-                $wrapper.find('#fullscreen i').toggleClass('bi-fullscreen bi-fullscreen-exit');
+            };
+
+            const fullscreen = Fullscreen.create(document.getElementById('wrapper'), applyFullscreenState);
+
+            // Handle video control events:: fullscreen toggle.
+            $(document).on('click', '#fullscreen', function(e) {
+                e.preventDefault();
+                if (!playerReady) {
+                    return;
+                }
+                // A landscape video may lock a phone to landscape (Android only, in real fullscreen).
+                fullscreen.toggle(playerRatio() > 1);
             });
 
             // Actions that can move the playback position from outside the page.
