@@ -31,6 +31,9 @@
 
 const SIMULATED = 'iv-pseudo-fullscreen';
 const SCROLL_LOCK = 'iv-pseudo-fullscreen-lock';
+// How much shorter than the layout viewport the visual one must be to count as an on-screen keyboard.
+const KEYBOARD_MIN = 120;
+const KEYBOARD = 'iv-keyboard';
 
 /**
  * The element the browser has in fullscreen, prefixed or not.
@@ -101,6 +104,39 @@ export const create = (wrapper, onChange) => {
     const isActive = () => simulated || !!nativeElement();
 
     // Safari fires both the prefixed and the unprefixed event for one change, so report changes only.
+    const viewport = window.visualViewport;
+
+    /**
+     * Fit the fullscreen layout to the part of the screen the on-screen keyboard leaves.
+     *
+     * A phone keyboard shrinks only the visual viewport. The layout viewport keeps its height, and so do
+     * 100dvh and every fullscreen height computed from it, so the lower half of an interaction stays under
+     * the keyboard, where scrolling the interaction's own box cannot bring a field into view. While the
+     * keyboard is up, the wrapper carries the visual viewport's height in --ivdvh, which those rules read,
+     * and the simulated wrapper also follows the visual viewport's offset (iOS pans it to the field).
+     * The controller stays at the bottom of the layout viewport, under the keyboard, so `iv-keyboard`
+     * gives its strip to the interaction.
+     * A pinch zoom also shrinks the visual viewport, so a scaled one is never read as a keyboard.
+     */
+    const fitToKeyboard = () => {
+        const keyboard = isActive() && !!viewport && Math.abs(viewport.scale - 1) < 0.01
+            && viewport.height < document.documentElement.clientHeight - KEYBOARD_MIN;
+        wrapper.classList.toggle(KEYBOARD, keyboard);
+        if (!keyboard) {
+            wrapper.style.removeProperty('--ivdvh');
+            wrapper.style.removeProperty('top');
+            return;
+        }
+        wrapper.style.setProperty('--ivdvh', `${viewport.height}px`);
+        if (simulated) {
+            wrapper.style.setProperty('top', `${viewport.offsetTop}px`);
+        }
+        const focused = document.activeElement;
+        if (focused && focused !== wrapper && wrapper.contains(focused)) {
+            focused.scrollIntoView({block: 'nearest'});
+        }
+    };
+
     const report = () => {
         const active = isActive();
         if (!active && locked) {
@@ -109,6 +145,7 @@ export const create = (wrapper, onChange) => {
         }
         if (active !== reported) {
             reported = active;
+            fitToKeyboard();
             onChange(active);
         }
     };
@@ -165,6 +202,10 @@ export const create = (wrapper, onChange) => {
         }
     };
 
+    if (viewport) {
+        viewport.addEventListener('resize', fitToKeyboard);
+        viewport.addEventListener('scroll', fitToKeyboard);
+    }
     document.addEventListener('fullscreenchange', report);
     document.addEventListener('webkitfullscreenchange', report);
     // Esc leaves real fullscreen in the browser itself; the simulated one has to listen for it.
