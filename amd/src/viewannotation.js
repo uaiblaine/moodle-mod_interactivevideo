@@ -2636,6 +2636,50 @@ define([
 
             addPlayerEvents();
 
+            /**
+             * Before the first play, seeks to the resume point and autoplays when the conditions hold.
+             * Kept out of the annotationitemsrendered handler, which it pushed over the complexity cap.
+             */
+            const resumeOnFirstRender = () => {
+                if (isPreviewMode || firstPlay) {
+                    return;
+                }
+                const urlParams = new URLSearchParams(window.location.search);
+                // The learner already pressed play on the start screen page.
+                const autostart = urlParams.get('autostart') == '1';
+                let autoplay = displayoptions.autoplay == 1 || autostart;
+                let time = start;
+                if ($('.intro-content').hasClass('hasintro') && !autostart) {
+                    autoplay = false;
+                }
+                if ((uprogress.lastviewed > start && uprogress.lastviewed < end - 5) || moment) {
+                    autoplay = true;
+                    time = moment ? Number(moment) : uprogress.lastviewed;
+                    time = time >= end || time < start ? start : time;
+                }
+                window.resumetime = time;
+                replaceProgressBars(((time - start) / totaltime) * 100);
+                if (player.live) {
+                    replaceProgressBars(100);
+                }
+                // Get noautoplay from the URL.
+                const noautoplay = urlParams.get('da');
+                if (autoplay && player.allowAutoplay && noautoplay != '1') {
+                    setTimeout(async() => {
+                        // Make sure to unmute.
+                        try {
+                            player.unMute();
+                        } catch (error) {
+                            // Do nothing.
+                        }
+                        if (!moment) {
+                            $('#play').trigger('click');
+                        }
+                    }, 1000);
+                }
+                shareMoment();
+            };
+
             $(document).on('annotationitemsrendered', function() {
                 try {
                     $wrapper.find(`[data${bsAffix}-toggle="tooltip"]`).tooltip({
@@ -2664,42 +2708,7 @@ define([
                 }
 
                 // Autoplay if enabled and in right conditions.
-                if (!isPreviewMode && !firstPlay) {
-                    const urlParams = new URLSearchParams(window.location.search);
-                    // The learner already pressed play on the start screen page.
-                    const autostart = urlParams.get('autostart') == '1';
-                    let autoplay = displayoptions.autoplay == 1 || autostart;
-                    let time = start;
-                    if ($('.intro-content').hasClass('hasintro') && !autostart) {
-                        autoplay = false;
-                    }
-                    if ((uprogress.lastviewed > start && uprogress.lastviewed < end - 5) || moment) {
-                        autoplay = true;
-                        time = moment ? Number(moment) : uprogress.lastviewed;
-                        time = time >= end || time < start ? start : time;
-                    }
-                    window.resumetime = time;
-                    replaceProgressBars(((time - start) / totaltime) * 100);
-                    if (player.live) {
-                        replaceProgressBars(100);
-                    }
-                    // Get noautoplay from the URL.
-                    const noautoplay = urlParams.get('da');
-                    if (autoplay && player.allowAutoplay && noautoplay != '1') {
-                        setTimeout(async() => {
-                            // Make sure to unmute.
-                            try {
-                                player.unMute();
-                            } catch (error) {
-                                // Do nothing.
-                            }
-                            if (!moment) {
-                                $('#play').trigger('click');
-                            }
-                        }, 1000);
-                    }
-                    shareMoment();
-                }
+                resumeOnFirstRender();
             });
 
             $(`[data${bsAffix}-toggle="tooltip"]`).on('click', function() {
