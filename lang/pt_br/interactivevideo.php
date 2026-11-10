@@ -553,6 +553,7 @@ $string['start'] = 'Tempo inicial';
 $string['startchapter'] = 'Início';
 $string['started'] = 'Iniciado';
 $string['startscreen'] = 'Tela inicial';
+$string['startscreenonly'] = 'Mostrar apenas a tela inicial e abrir o vídeo ao reproduzir';
 $string['starttime'] = 'Tempo inicial';
 $string['starttimelessthanendtime'] = 'O tempo inicial deve ser menor que o tempo final.';
 $string['starttimelesstotaltime'] = 'O tempo inicial deve ser menor que o tempo total do vídeo.';
