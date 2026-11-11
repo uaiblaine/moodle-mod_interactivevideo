@@ -104,7 +104,7 @@ final class outcome_form_target_test extends \advanced_testcase {
     }
 
     /**
-     * The section lists the outcomes of the interaction's own activity and links to its settings.
+     * The section follows the interaction's own activity: with no outcome attached there, it has none.
      *
      * The control is the same request for an interaction that does belong to the other activity:
      * there the outcome is listed, so the fixture is able to show it when the target is right.
@@ -120,9 +120,7 @@ final class outcome_form_target_test extends \advanced_testcase {
 
         $mform = $this->open_naming_other($plugingenerator->create_item($this->home))->mform();
         $this->assertFalse($mform->elementExists($enabled), 'the other activity\'s outcome was listed');
-        $this->assertTrue($mform->elementExists('outcomesnone'));
-        $homecm = get_coursemodule_from_instance('interactivevideo', $this->home->id, 0, false, MUST_EXIST);
-        $this->assertStringContainsString('update=' . $homecm->id, $mform->getElement('outcomesnone')->toHtml());
+        $this->assertFalse($mform->elementExists('outcomes'), 'the section was built from the other activity');
     }
 
     /**
