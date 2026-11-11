@@ -24,8 +24,9 @@
 
 define([
     'jquery', 'core/str', 'core/event_dispatcher', 'core/toast', 'core/templates',
-    'mod_interactivevideo/quickform', 'mod_interactivevideo/fullscreen', 'mod_interactivevideo/libraries/jquery-ui'
-], function($, str, eventDispatcher, Toast, Templates, quickform, Fullscreen) {
+    'mod_interactivevideo/quickform', 'mod_interactivevideo/fullscreen', 'mod_interactivevideo/sound',
+    'mod_interactivevideo/libraries/jquery-ui'
+], function($, str, eventDispatcher, Toast, Templates, quickform, Fullscreen, Sound) {
     const getString = str.get_string;
     const {dispatchEvent} = eventDispatcher;
     const ctRenderer = {};
@@ -450,13 +451,8 @@ define([
 
     window.fireConfetti = fireConfetti;
 
-    // Preload audio.
-    const pop = new Audio(M.cfg.wwwroot + '/mod/interactivevideo/sounds/pop.mp3');
-    const point = new Audio(M.cfg.wwwroot + '/mod/interactivevideo/sounds/point-awarded.mp3');
-    window.IVAudio = {
-        pop,
-        point
-    };
+    // Sound effects, for the interaction plugins too.
+    window.IVAudio = Sound.effects();
 
     return {
         /**
@@ -1871,6 +1867,21 @@ define([
             let $toast = $('.toast-wrapper').detach();
             $wrapper.append($toast);
 
+            // The side panels are fixed, but Popper still fits their dropdowns inside #page, which stops at the
+            // panel. A dropdown reads these settings only when created, which may have happened already.
+            const [boundaryAttr, boundaryValue] = isBS5 ? ['data-bs-popper-config', JSON.stringify({
+                modifiers: ['preventOverflow', 'flip'].map((name) => ({name, options: {boundary: 'viewport'}}))
+                    .concat({name: 'offset', options: {offset: [0, 2]}}),
+            })] : ['data-boundary', 'viewport'];
+            const useViewportBoundary = (e) => {
+                const $toggle = $(e.target).closest(`.iv-sidebar [data${bsAffix}-toggle="dropdown"]`);
+                if ($toggle.length && !$toggle.attr(boundaryAttr)) {
+                    $toggle.attr(boundaryAttr, boundaryValue).dropdown('dispose');
+                }
+            };
+            document.addEventListener('pointerdown', useViewportBoundary, true);
+            document.addEventListener('keydown', useViewportBoundary, true);
+
             $(document).on('click', '.completion-required', async function(e) {
                 e.preventDefault();
                 e.stopImmediatePropagation();
@@ -2625,6 +2636,50 @@ define([
 
             addPlayerEvents();
 
+            /**
+             * Before the first play, seeks to the resume point and autoplays when the conditions hold.
+             * Kept out of the annotationitemsrendered handler, which it pushed over the complexity cap.
+             */
+            const resumeOnFirstRender = () => {
+                if (isPreviewMode || firstPlay) {
+                    return;
+                }
+                const urlParams = new URLSearchParams(window.location.search);
+                // The learner already pressed play on the start screen page.
+                const autostart = urlParams.get('autostart') == '1';
+                let autoplay = displayoptions.autoplay == 1 || autostart;
+                let time = start;
+                if ($('.intro-content').hasClass('hasintro') && !autostart) {
+                    autoplay = false;
+                }
+                if ((uprogress.lastviewed > start && uprogress.lastviewed < end - 5) || moment) {
+                    autoplay = true;
+                    time = moment ? Number(moment) : uprogress.lastviewed;
+                    time = time >= end || time < start ? start : time;
+                }
+                window.resumetime = time;
+                replaceProgressBars(((time - start) / totaltime) * 100);
+                if (player.live) {
+                    replaceProgressBars(100);
+                }
+                // Get noautoplay from the URL.
+                const noautoplay = urlParams.get('da');
+                if (autoplay && player.allowAutoplay && noautoplay != '1') {
+                    setTimeout(async() => {
+                        // Make sure to unmute.
+                        try {
+                            player.unMute();
+                        } catch (error) {
+                            // Do nothing.
+                        }
+                        if (!moment) {
+                            $('#play').trigger('click');
+                        }
+                    }, 1000);
+                }
+                shareMoment();
+            };
+
             $(document).on('annotationitemsrendered', function() {
                 try {
                     $wrapper.find(`[data${bsAffix}-toggle="tooltip"]`).tooltip({
@@ -2653,40 +2708,7 @@ define([
                 }
 
                 // Autoplay if enabled and in right conditions.
-                if (!isPreviewMode && !firstPlay) {
-                    let autoplay = displayoptions.autoplay == 1;
-                    let time = start;
-                    if ($('.intro-content').hasClass('hasintro')) {
-                        autoplay = false;
-                    }
-                    if ((uprogress.lastviewed > start && uprogress.lastviewed < end - 5) || moment) {
-                        autoplay = true;
-                        time = moment ? Number(moment) : uprogress.lastviewed;
-                        time = time >= end || time < start ? start : time;
-                    }
-                    window.resumetime = time;
-                    replaceProgressBars(((time - start) / totaltime) * 100);
-                    if (player.live) {
-                        replaceProgressBars(100);
-                    }
-                    // Get noautoplay from the URL.
-                    const urlParams = new URLSearchParams(window.location.search);
-                    const noautoplay = urlParams.get('da');
-                    if (autoplay && player.allowAutoplay && noautoplay != '1') {
-                        setTimeout(async() => {
-                            // Make sure to unmute.
-                            try {
-                                player.unMute();
-                            } catch (error) {
-                                // Do nothing.
-                            }
-                            if (!moment) {
-                                $('#play').trigger('click');
-                            }
-                        }, 1000);
-                    }
-                    shareMoment();
-                }
+                resumeOnFirstRender();
             });
 
             $(`[data${bsAffix}-toggle="tooltip"]`).on('click', function() {
@@ -2935,7 +2957,7 @@ define([
                 // Add button to the toolbar.
                 const renderDeleteProgressButton = async() => {
                     $videowrapper.find('#toolbar')
-                        .append(`<button id="deleteprogress" class="rotatex-360 shadow-sm btn"
+                        .append(`<button id="deleteprogress" class="shadow-sm btn"
                          title="${await getString('resetprogress', 'mod_interactivevideo')}">
                          <i class="bi bi-arrow-repeat"></i></button>`);
                 };

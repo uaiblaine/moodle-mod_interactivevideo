@@ -94,7 +94,11 @@ final class page_guards_test extends \advanced_testcase {
         $decided = strpos($view, '$preview = interactivevideo_util::resolve_preview($previewrequested, $modulecontext);');
         $this->assertNotFalse($decided, 'view.php must take preview from resolve_preview()');
         $this->assertGreaterThan(strpos($view, 'require_login($course, true, $cm);'), $decided);
-        $this->assertLessThan(strpos($view, 'if (!$preview) {'), $decided, 'the view event is decided before preview is');
+        $this->assertLessThan(
+            strpos($view, '\\mod_interactivevideo\\event\\course_module_viewed::create('),
+            $decided,
+            'preview is decided before the view event'
+        );
         // Nothing else assigns the variable, so no use of it can reach the raw request.
         $this->assertSame(1, preg_match_all('/\$preview\s*=[^=]/', $view));
     }

@@ -1207,12 +1207,76 @@ The bundles were built from the worktree with `node:22-bookworm`, the 5.2 core a
 bound over `public/mod/interactivevideo`, the command `mdl grunt` runs (once more with
 `--root=public/mod/interactivevideo/plugins/richtext` for the subplugin). Tests and gates: see the pull request.
 
+## The 2.4 sync (2026-11-10)
+
+Upstream `4e0d95b` (release 2.4, version 2026111000) is two commits over `fbee8a0`, 58 files. Nothing in `db/`
+changed. What it brings:
+
+- **Generated sound effects.** `amd/src/sound.js` (2.6 KB built, so no `-lazy` treatment) plays short Web Audio
+  tones: `pop`, `point`, `undo`, `shortalarm`, `alarm`. `viewannotation.js` sets `window.IVAudio = Sound.effects()`,
+  objects with `play()` in the shape the content types call (`window.IVAudio?.pop.play()`), so every player page
+  pulls the module. `type/base.js` plays `undo` on mark-undone, and the content bank imports `play`. The four MP3s
+  in `sounds/` are deleted; `sounds/sample.mp4` stays (the autoplay probe). **Three dependants still name the
+  deleted files** and lose those sounds (a 404 per page, no error): `local_ivh5pupload` (`pop.mp3`),
+  `local_ivinlineannotation` (`short-alarm.mp3`, `alarm.mp3`) and `mod_flexbook` (`view.js`, `interactions.js`:
+  `pop.mp3`, `point-awarded.mp3`). Nothing in this repository names them any more.
+- **`startscreenonly`**, an appearance option (default off, hidden in the form under distraction-free mode): in
+  default mode `view.php` renders `player/startscreenpage` (the start screen in a 16:9 frame), skips the view
+  event, prints the footer and stops; `launch.js` opens `view.php?embed=1&autostart=1` in a full-viewport modal on
+  play, and that embedded load, being distraction-free, logs the view and sets view completion. `autostart` only
+  makes `viewannotation.js` autoplay past the intro; it reaches no server check. Off for preview, a moment link
+  (`t`), the mobile app and the iframe mode, because each of those forces distraction-free or is excluded.
+- The side-panel design system (`--iv-panel-*` tokens on `.iv-sidebar`, `iv-panel-*` components,
+  `templates/sidepanel_head.mustache`, `docs/design-system.md`), the stylesheet scoped to
+  `:where([role="main"], .modal)` so its form and badge rules leave the page chrome alone, the labelled toolbar
+  on large screens, no rotate-on-hover, the import dialogue's Cancel button, `manage.php`'s heading, km strings,
+  the `plugins.json` catalogue, and the general settings page's paid-content notice removed.
+
+Merge on `sync/upstream-2.4`, in the worktree `~/dev/moodle-mod_interactivevideo-sync`. Conflicts: `version.php`
+(ours: **2026111001 / `2.4+`**, `requires` 2024100700, `supported` `[405, 503]`; the content bank takes upstream's
+2026110300), `CHANGELOG.md` (both, ours above), `gha.yml` and the two `phpunit.xml` (kept deleted), `styles.css`
+(six hunks), `settings.php` and `lang/en` (the notice), `view.php` (the poster `<img>`), `launch.js` (both sides
+made the same null-card fix; our comment kept), the imports of `viewannotation.js` and the content bank's
+`util.js` (both sides), `lang/km`, and every bundle (rebuilt). Fork changes on top of upstream's code:
+
+- `styles.css`: upstream's new main-region scope and our `:not(:where(.form-switch, .form-switch *))` and
+  `.bg-primary:not(.navbar)` exclusions are combined, both at zero specificity, since a 5.x switch or a theme
+  bar can still sit inside the scoped region. The light `--iv-panel-bg`, `-fg` and `-border` read
+  `--bs-body-bg`, `--bs-body-color` and `--bs-border-color` first. The start frame's
+  `max(0px, min(...))` radius moved into a custom property read through `var()`, which the stylelint length rule
+  does not read. Every new selector is already scoped (`.path-mod-interactivevideo` or
+  `#page-mod-interactivevideo-view`), so the inherited-unscoped list is unchanged at 200.
+  **One new `!important` is kept**: `box-shadow: none !important` on the labelled toolbar buttons beats
+  Bootstrap's `.shadow-sm`, itself `!important`, which `local_ivplaylist`, `local_ivreaction` and
+  `local_ivtranscript` put on their toolbar buttons; two of those ship only `amd/build`.
+- The paid-content notice: upstream's removal taken, so our development-site sentence and the three strings
+  went with it (the class `admin_setting_infonotice` stays, as upstream keeps it). The per-type activation
+  notice (`classes/local/activation_notice.php`) is unaffected.
+- `view.php`: upstream computes the poster url earlier for the new page; the hidden `<img>` keeps `s()`. The new
+  page's poster derives from the `PARAM_URL`-cleaned value or core's generated image.
+- `viewannotation.js`: the autostart branch pushed the `annotationitemsrendered` handler to complexity 22, so the
+  resume-and-autoplay block is `resumeOnFirstRender()`; the eslint warnings are again the inherited 27, the same
+  by file and rule.
+- `startscreenonly` in `lang/pt_br`. Upstream itself added the option to every list that names display options:
+  `interactivevideo_display_options()`, the mod form section and its `moodleform_mod` list, `quicksettings_form`,
+  `settings_form`, `reset_form` and the `defaultappearance` choices. Backup and the course defaults
+  copy the `displayoptions` JSON whole, no web service or mobile output lists the options, and
+  `quick_edit_field` writes item columns, not display options.
+
+The bundles were built the 2.3 way (`node:22-bookworm`, the 5.2 core read-only at `/app` with scratch copies of
+`.eslintignore`, `.stylelintignore` and `phpcs.xml` bound over it, the worktree over
+`public/mod/interactivevideo`, `npx --no-install grunt amd --root=... --max-lint-warnings=-1`, once more with
+`--root=public/mod/interactivevideo/plugins/contentbank`). The same run over an export of `380a6c5` reproduced
+every committed bundle, and `sound.min.js` came out byte-identical to upstream's. Tests and gates: see the pull
+request.
+
 ## Upstream and disclosure
 
-`upstream` points at the original repository and still works for fetching. As of 2026-10-26 the fork is
-merged up to upstream `fbee8a0` (release 2.3, version 2026102600: the devtools deterrent and the Rich
-Text audio track; see "The 2.3 sync" above, and "The 2.2 sync" for outcomes, VdoCipher OTPs, recordings
-and Moodle 5.3), and is ahead of it by
+`upstream` points at the original repository and still works for fetching. As of 2026-11-10 the fork is
+merged up to upstream `4e0d95b` (release 2.4, version 2026111000: generated sound effects and the
+start-screen-only page; see "The 2.4 sync" above, "The 2.3 sync" for the devtools deterrent and the Rich
+Text audio track, and "The 2.2 sync" for outcomes, VdoCipher OTPs, recordings and Moodle 5.3), and is ahead
+of it by
 the security, locking and replica work, the catalog backoff, the development-site bypass, the outcome
 regression tests, the leave fix that replaces upstream's single-fire latch, and the hardened recording
 upload. Our version number stays above
