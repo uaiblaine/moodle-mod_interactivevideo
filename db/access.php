@@ -38,6 +38,15 @@ $capabilities = [
         ],
         'clonepermissionsfrom' => 'moodle/course:manageactivities',
     ],
+    // Go on with an uploaded video that fails a required video rule, after acknowledging it. Checked in the course
+    // context, because a new activity has no module context yet when its video is uploaded.
+    'mod/interactivevideo:bypassvideorules' => [
+        'captype' => 'write',
+        'contextlevel' => CONTEXT_COURSE,
+        'archetypes' => [
+            'manager' => CAP_ALLOW,
+        ],
+    ],
     'mod/interactivevideo:edit' => [
         'riskbitmask' => RISK_XSS,
         'captype' => 'write',

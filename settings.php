@@ -374,3 +374,58 @@ $providerapis->add(new admin_setting_configtextarea(
 ));
 
 $ADMIN->add('modivfolder', $providerapis);
+
+// Uploaded video: the size cap, the retention of incomplete uploads, ffprobe and the acknowledgement text.
+// The defaults must stay in step with \mod_interactivevideo\local\video\upload_settings, which applies them
+// to a site whose settings were never saved.
+$uploadsettings = new admin_settingpage(
+    'mod_interactivevideo_uploadedvideo',
+    get_string('uploadedvideosettings', 'mod_interactivevideo')
+);
+
+$uploadsettings->add(new admin_setting_configtext(
+    'mod_interactivevideo/videomaxbytes',
+    get_string('videomaxbytes', 'mod_interactivevideo'),
+    get_string('videomaxbytes_desc', 'mod_interactivevideo'),
+    \mod_interactivevideo\local\video\upload_settings::DEFAULT_MAX_BYTES,
+    '/^[1-9][0-9]{0,14}$/'
+));
+
+$uploadsettings->add(new admin_setting_configtext(
+    'mod_interactivevideo/uploadretentiondays',
+    get_string('uploadretentiondays', 'mod_interactivevideo'),
+    get_string('uploadretentiondays_desc', 'mod_interactivevideo'),
+    \mod_interactivevideo\local\video\upload_settings::DEFAULT_RETENTION_DAYS,
+    '/^[1-9][0-9]{0,2}$/'
+));
+
+$uploadsettings->add(new admin_setting_configexecutable(
+    'mod_interactivevideo/pathtoffprobe',
+    get_string('pathtoffprobe', 'mod_interactivevideo'),
+    get_string('pathtoffprobe_desc', 'mod_interactivevideo'),
+    \mod_interactivevideo\local\video\upload_settings::DEFAULT_FFPROBE_PATH
+));
+
+$uploadsettings->add(new admin_setting_configtextarea(
+    'mod_interactivevideo/videoackmessage',
+    get_string('videoackmessage', 'mod_interactivevideo'),
+    get_string('videoackmessage_desc', 'mod_interactivevideo'),
+    get_string('videoackmessage_default', 'mod_interactivevideo'),
+    PARAM_TEXT
+));
+
+$uploadsettings->add(new admin_setting_description(
+    'mod_interactivevideo/videorulesintro',
+    get_string('videorules', 'mod_interactivevideo'),
+    get_string('videorules_desc', 'mod_interactivevideo', (new moodle_url('/mod/interactivevideo/videorules.php'))->out())
+));
+
+$ADMIN->add('modivfolder', $uploadsettings);
+
+// The rules have rows, so they are edited on a page of their own rather than as settings.
+$ADMIN->add('modivfolder', new admin_externalpage(
+    'mod_interactivevideo_videorules',
+    get_string('videorules', 'mod_interactivevideo'),
+    new moodle_url('/mod/interactivevideo/videorules.php'),
+    'moodle/site:config'
+));

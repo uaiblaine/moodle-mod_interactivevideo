@@ -443,6 +443,9 @@ function interactivevideo_delete_instance($id) {
 
     $cm = get_coursemodule_from_instance('interactivevideo', $id);
 
+    // The acknowledgements recorded in this module's context: once the context is gone, no privacy request reaches them.
+    $DB->delete_records('interactivevideo_videoack', ['contextid' => context_module::instance($cm->id)->id]);
+
     // Handle external plugins.
     $subplugins = interactivevideo_get_subplugins('ivmform');
     foreach ($subplugins as $subplugin) {

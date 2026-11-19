@@ -148,4 +148,81 @@ final class privacy_export_test extends \core_privacy\tests\provider_testcase {
         $completion = $writer->get_data(['completion'])->completion[0]->data;
         $this->assertEquals(42, $completion['lastviewed']);
     }
+
+    /**
+     * Every column of the acknowledgements is declared, except the row id, each with a string.
+     *
+     * @return void
+     */
+    public function test_every_acknowledgement_column_is_declared(): void {
+        global $DB;
+
+        $declared = null;
+        foreach (provider::get_metadata(new collection('mod_interactivevideo'))->get_collection() as $item) {
+            if ($item instanceof database_table && $item->get_name() === 'interactivevideo_videoack') {
+                $declared = $item->get_privacy_fields();
+                $this->assertTrue(get_string_manager()->string_exists($item->get_summary(), 'mod_interactivevideo'));
+            }
+            if ($item instanceof database_table) {
+                $this->assertNotSame('interactivevideo_videoprobe', $item->get_name(), 'the measurements hold no user');
+            }
+        }
+        $this->assertNotNull($declared, 'interactivevideo_videoack is declared');
+        $columns = array_diff(array_keys($DB->get_columns('interactivevideo_videoack')), ['id']);
+        $this->assertEqualsCanonicalizing($columns, array_keys($declared));
+        foreach ($declared as $column => $stringid) {
+            $this->assertTrue(get_string_manager()->string_exists($stringid, 'mod_interactivevideo'), "{$column} has a string");
+        }
+    }
+
+    /**
+     * A user's acknowledgements are found in the course and module contexts they were made in, and
+     * exported there; another user's in the same course are not.
+     *
+     * @return void
+     */
+    public function test_acknowledgements_are_found_and_exported(): void {
+        global $DB;
+        $this->resetAfterTest();
+
+        $generator = $this->getDataGenerator();
+        $course = $generator->create_course();
+        $subject = $generator->create_user();
+        $other = $generator->create_user();
+        $video = $generator->create_module('interactivevideo', ['course' => $course->id]);
+        $coursecontext = \context_course::instance($course->id);
+        $modulecontext = \context_module::instance($video->cmid);
+        $insert = fn(\stdClass $user, \context $context, string $hash) => $DB->insert_record('interactivevideo_videoack', (object) [
+            'userid' => $user->id,
+            'contextid' => $context->id,
+            'contenthash' => $hash,
+            'violations' => json_encode([['rule' => 'bitrate', 'mode' => 'required']]),
+            'acktext' => 'Shown text for ' . $hash,
+            'timecreated' => 1763500000,
+        ]);
+        $insert($subject, $coursecontext, str_repeat('a', 40));
+        $insert($subject, $modulecontext, str_repeat('b', 40));
+        $insert($other, $coursecontext, str_repeat('c', 40));
+
+        $contexts = provider::get_contexts_for_userid((int) $subject->id)->get_contextids();
+        $this->assertEqualsCanonicalizing([$coursecontext->id, $modulecontext->id], array_map('intval', $contexts));
+
+        $userlist = new \core_privacy\local\request\userlist($coursecontext, 'mod_interactivevideo');
+        provider::get_users_in_context($userlist);
+        $this->assertEqualsCanonicalizing([$subject->id, $other->id], $userlist->get_userids());
+
+        provider::export_user_data(new approved_contextlist(
+            $subject,
+            'mod_interactivevideo',
+            [$coursecontext->id, $modulecontext->id]
+        ));
+        $subcontext = [get_string('privacy:videoacknowledgements', 'mod_interactivevideo')];
+        $incourse = writer::with_context($coursecontext)->get_data($subcontext)->acknowledgements;
+        $this->assertCount(1, $incourse);
+        $this->assertSame(str_repeat('a', 40), $incourse[0]->contenthash);
+        $this->assertSame([['rule' => 'bitrate', 'mode' => 'required']], $incourse[0]->violations);
+        $this->assertSame('Shown text for ' . str_repeat('a', 40), $incourse[0]->acktext);
+        $inmodule = writer::with_context($modulecontext)->get_data($subcontext)->acknowledgements;
+        $this->assertSame([str_repeat('b', 40)], array_column($inmodule, 'contenthash'));
+    }
 }

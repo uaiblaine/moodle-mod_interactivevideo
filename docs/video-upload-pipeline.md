@@ -1,6 +1,6 @@
 # Uploaded video: standard, rules and resumable upload
 
-Status: design only. No production code in this change.
+Status: design; phase P1 (server side, section 10) is implemented from version 2026111901.
 Written 2026-11-19 from a design conversation with the owner; the facts about the current code were read on
 `main` of this fork and on core 5.3 (`~/dev/moodle-503`), and the library facts on Mediabunny 1.61.3. The
 owner's answers to the open questions, given the same day, are in section 9 and folded into the sections
@@ -123,7 +123,9 @@ bitrate and size per hour.
 ### 3.1 Accepted formats
 
 An admin-editable list of rows. Each row: name; container; video codecs; audio codecs; maximum short side;
-maximum long side; maximum fps; maximum average bitrate; whether the index must come first. Seeded with the
+maximum long side; maximum fps; maximum average bitrate; whether the index must come first; allowed video profiles
+(seeded `baseline`, `main`, `high`); maximum bit depth (seeded 8); allowed chroma subsampling (seeded
+`420`). Seeded with the
 four classes of section 2; an admin adds rows such as "1440p screen recordings" or "HEVC 720p".
 
 A file is in the standard when it fits at least one row. When it fits none, the verdict compares it with
@@ -135,7 +137,11 @@ value with a revision number that changes on every save (section 3.5 uses it).
 ### 3.2 Modes
 
 Each rule (container, video codec, audio codec, resolution, frame rate, bitrate, index first, audio
-channels) has a mode: **off**, **informative** or **required**.
+channels, video format) has a mode: **off**, **informative** or **required**.
+
+The video format rule checks the profile, the bit depth and the chroma subsampling against the row: H.264
+Baseline, Main and High ("Constrained Baseline" counts as Baseline; "Main 10" does not count as Main),
+8-bit, 4:2:0 are what plays everywhere. A value the measurer could not read passes.
 
 | The file | The user |
 |---|---|
@@ -437,7 +443,7 @@ lessons have been encoded with the presets and measured (section 2).
 | Phase | Content |
 |---|---|
 | P0 | Moodle 5.3.1 and later only: `requires`, `supported`, `ci.yml`, README, the family's plugins |
-| P1 | Rules and settings (all off), the evaluator and its web service, Mediabunny measuring on the page, the measurements and acknowledgement tables and privacy |
-| P2 | Resumable upload: session table, chunk route, leases, finalisation task, the five-stage page, every video entry point moved to it |
+| P1 | Server side only: rules and settings (all off), the evaluator and its web service, the ffprobe runner and the MP4 box reader, the measurements and acknowledgement tables and privacy |
+| P2 | Mediabunny measuring in the browser and the upload page that uses it; resumable upload: session table, chunk route, leases, finalisation task, the five-stage page, every video entry point moved to it |
 | P3 | Admin report and re-evaluation on rule changes; replacement with the duration check |
 | P4 | Optional: in-browser conversion with Mediabunny |

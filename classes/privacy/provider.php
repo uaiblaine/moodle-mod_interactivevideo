@@ -82,6 +82,17 @@ class provider implements
             "char6" => "privacy:metadata:char6",
         ], "privacy:metadata:interactivevideo_log");
 
+        /* A user's acknowledgement of an uploaded video outside the video standard. The measurements of the
+           video (interactivevideo_videoprobe) hold no user and are not declared. */
+        $collection->add_database_table('interactivevideo_videoack', [
+            'userid' => 'privacy:metadata:userid',
+            'contextid' => 'privacy:metadata:videoack:contextid',
+            'contenthash' => 'privacy:metadata:videoack:contenthash',
+            'violations' => 'privacy:metadata:videoack:violations',
+            'acktext' => 'privacy:metadata:videoack:acktext',
+            'timecreated' => 'privacy:metadata:videoack:timecreated',
+        ], 'privacy:metadata:interactivevideo_videoack');
+
         // Outcome ratings computed from interaction scores live in the gradebook.
         $collection->add_subsystem_link('core_grades', [], 'privacy:metadata:core_grades');
 
@@ -142,6 +153,13 @@ class provider implements
                 WHERE ivc.userid = :userid";
         $contextlist->add_from_sql($sql, $params);
 
+        // Video acknowledgements, in the context they were recorded in: a course or a module context.
+        $sql = "SELECT ctx.id
+                  FROM {context} ctx
+                  JOIN {interactivevideo_videoack} a ON a.contextid = ctx.id
+                 WHERE a.userid = :userid";
+        $contextlist->add_from_sql($sql, ['userid' => $userid]);
+
         return $contextlist;
     }
 
@@ -152,6 +170,14 @@ class provider implements
      */
     public static function get_users_in_context(userlist $userlist) {
         $context = $userlist->get_context();
+
+        // Acknowledgements are matched on the context they recorded, whatever its level.
+        $userlist->add_from_sql(
+            'userid',
+            'SELECT userid FROM {interactivevideo_videoack} WHERE contextid = :contextid',
+            ['contextid' => $context->id]
+        );
+
         if (!is_a($context, \context_module::class)) {
             return;
         }
@@ -187,6 +213,8 @@ class provider implements
         global $CFG, $DB;
         // For the log file areas, named in the one constant every deletion path uses.
         require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
+
+        self::export_video_acknowledgements($contextlist);
 
         // Remove contexts different from CONTEXT_MODULE.
         $contexts = array_reduce($contextlist->get_contexts(), function ($carry, $context) {
@@ -351,6 +379,9 @@ class provider implements
         global $CFG, $DB;
         require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
 
+        // Acknowledgements are erased by the context they recorded, which needs no join to resolve.
+        $DB->delete_records('interactivevideo_videoack', ['contextid' => $context->id]);
+
         /* Core hands this method every context it is asked to erase, for every registered component
            and with no filtering by level: tool_dataprivacy's expired-contexts purge drives it with
            course contexts, with a user context, and with every child of one. The two statements below
@@ -430,6 +461,13 @@ class provider implements
         require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
 
         $context = $userlist->get_context();
+        $userids = $userlist->get_userids();
+        if ($userids) {
+            [$insql, $params] = $DB->get_in_or_equal($userids, SQL_PARAMS_NAMED);
+            $params['contextid'] = $context->id;
+            $DB->delete_records_select('interactivevideo_videoack', "contextid = :contextid AND userid $insql", $params);
+        }
+
         if (!is_a($context, \context_module::class)) {
             return;
         }
@@ -439,6 +477,47 @@ class provider implements
             foreach ($userlist->get_userids() as $userid) {
                 \interactivevideo_util::delete_user_data_for_instance($instanceid, $userid);
             }
+        }
+    }
+
+    /**
+     * Export the subject's video acknowledgements, each under the context it recorded.
+     *
+     * Not limited to module contexts like the rest of the export: a video for a new activity is
+     * acknowledged in the course context, since the activity has no module yet.
+     *
+     * @param approved_contextlist $contextlist The approved contextlist.
+     * @return void
+     */
+    protected static function export_video_acknowledgements(approved_contextlist $contextlist): void {
+        global $DB;
+
+        $contextids = $contextlist->get_contextids();
+        if (!$contextids) {
+            return;
+        }
+        [$insql, $params] = $DB->get_in_or_equal($contextids, SQL_PARAMS_NAMED);
+        $params['userid'] = $contextlist->get_user()->id;
+        $records = $DB->get_records_select(
+            'interactivevideo_videoack',
+            "userid = :userid AND contextid $insql",
+            $params,
+            'contextid, timecreated, id'
+        );
+        $bycontext = [];
+        foreach ($records as $record) {
+            $bycontext[$record->contextid][] = (object) [
+                'contenthash' => $record->contenthash,
+                'violations' => json_decode($record->violations, true),
+                'acktext' => $record->acktext,
+                'timecreated' => transform::datetime($record->timecreated),
+            ];
+        }
+        foreach ($bycontext as $contextid => $acknowledgements) {
+            writer::with_context(\context::instance_by_id($contextid))->export_data(
+                [get_string('privacy:videoacknowledgements', 'mod_interactivevideo')],
+                (object) ['acknowledgements' => $acknowledgements]
+            );
         }
     }
 
@@ -476,6 +555,13 @@ class provider implements
     public static function delete_data_for_user(approved_contextlist $contextlist) {
         global $CFG, $DB;
         require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
+
+        $allcontextids = $contextlist->get_contextids();
+        if ($allcontextids) {
+            [$insql, $params] = $DB->get_in_or_equal($allcontextids, SQL_PARAMS_NAMED);
+            $params['userid'] = $contextlist->get_user()->id;
+            $DB->delete_records_select('interactivevideo_videoack', "userid = :userid AND contextid $insql", $params);
+        }
 
         // Remove contexts different from COURSE_MODULE.
         $contextids = array_reduce($contextlist->get_contexts(), function ($carry, $context) {
