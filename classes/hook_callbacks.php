@@ -76,4 +76,43 @@ class hook_callbacks {
 
         $PAGE->requires->js_call_amd('mod_interactivevideo/launch', 'init');
     }
+
+    /**
+     * Delete a user's uploaded-video acknowledgements when the account is deleted.
+     *
+     * The owner's decision (docs/video-upload-pipeline.md, 3.4): the rows go, they are not anonymised, and
+     * the measurements, which hold no user, stay. Core's delete_user() calls no privacy provider, so without
+     * this the rows would outlive the account until a data request reached them.
+     *
+     * @param \core_user\hook\before_user_deleted $hook The hook carrying the user being deleted.
+     * @return void
+     */
+    public static function delete_video_acknowledgements(\core_user\hook\before_user_deleted $hook): void {
+        global $DB;
+        $DB->delete_records('interactivevideo_videoack', ['userid' => $hook->user->id]);
+    }
+
+    /**
+     * Delete the video acknowledgements recorded under a course that is about to be deleted.
+     *
+     * Those uploaded before an activity existed sit on the course context, and the privacy context lists
+     * join {context}, so once the course is gone no data request can reach them. Every context at or
+     * below the course's, by path, is covered; module contexts are also cleaned by the activity's own deletion.
+     *
+     * @param \core_course\hook\before_course_deleted $hook The hook carrying the course being deleted.
+     * @return void
+     */
+    public static function delete_course_video_acknowledgements(\core_course\hook\before_course_deleted $hook): void {
+        global $DB;
+        $context = \context_course::instance($hook->course->id, IGNORE_MISSING);
+        if (!$context) {
+            return;
+        }
+        $like = $DB->sql_like('path', ':path');
+        $DB->delete_records_select(
+            'interactivevideo_videoack',
+            "contextid IN (SELECT id FROM {context} WHERE id = :contextid OR $like)",
+            ['contextid' => $context->id, 'path' => $DB->sql_like_escape($context->path . '/') . '%']
+        );
+    }
 }
