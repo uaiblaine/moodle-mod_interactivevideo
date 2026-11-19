@@ -24,6 +24,7 @@ use core_privacy\local\request\helper;
 use core_privacy\local\request\transform;
 use core_privacy\local\request\userlist;
 use core_privacy\local\request\writer;
+use mod_interactivevideo\local\video\upload_session;
 use stdClass;
 
 /**
@@ -93,6 +94,32 @@ class provider implements
             'timecreated' => 'privacy:metadata:videoack:timecreated',
         ], 'privacy:metadata:interactivevideo_videoack');
 
+        /* A resumable upload: the session row, and while it is active the part file of the bytes received so
+           far, under the plugin's directory in the dataroot. A ready video goes to the user's draft area,
+           which is core_files'. */
+        $collection->add_database_table('interactivevideo_upload', [
+            'userid' => 'privacy:metadata:userid',
+            'courseid' => 'privacy:metadata:upload:courseid',
+            'contextid' => 'privacy:metadata:upload:contextid',
+            'fingerprint' => 'privacy:metadata:upload:fingerprint',
+            'filename' => 'privacy:metadata:upload:filename',
+            'filesize' => 'privacy:metadata:upload:filesize',
+            'receivedbytes' => 'privacy:metadata:upload:receivedbytes',
+            'state' => 'privacy:metadata:upload:state',
+            'leasetoken' => 'privacy:metadata:upload:leasetoken',
+            'leaseexpires' => 'privacy:metadata:upload:leaseexpires',
+            'contenthash' => 'privacy:metadata:upload:contenthash',
+            'verdict' => 'privacy:metadata:upload:verdict',
+            'draftitemid' => 'privacy:metadata:upload:draftitemid',
+            'needsack' => 'privacy:metadata:upload:needsack',
+            'errorcode' => 'privacy:metadata:upload:errorcode',
+            'timecreated' => 'privacy:metadata:upload:timecreated',
+            'timemodified' => 'privacy:metadata:upload:timemodified',
+        ], 'privacy:metadata:interactivevideo_upload');
+
+        // The uploader is told when a video is ready or refused.
+        $collection->add_subsystem_link('core_message', [], 'privacy:metadata:core_message');
+
         // Outcome ratings computed from interaction scores live in the gradebook.
         $collection->add_subsystem_link('core_grades', [], 'privacy:metadata:core_grades');
 
@@ -160,6 +187,13 @@ class provider implements
                  WHERE a.userid = :userid";
         $contextlist->add_from_sql($sql, ['userid' => $userid]);
 
+        // Video upload sessions, in the course context they were started in.
+        $sql = "SELECT ctx.id
+                  FROM {context} ctx
+                  JOIN {interactivevideo_upload} u ON u.contextid = ctx.id
+                 WHERE u.userid = :userid";
+        $contextlist->add_from_sql($sql, ['userid' => $userid]);
+
         return $contextlist;
     }
 
@@ -175,6 +209,11 @@ class provider implements
         $userlist->add_from_sql(
             'userid',
             'SELECT userid FROM {interactivevideo_videoack} WHERE contextid = :contextid',
+            ['contextid' => $context->id]
+        );
+        $userlist->add_from_sql(
+            'userid',
+            'SELECT userid FROM {interactivevideo_upload} WHERE contextid = :contextid',
             ['contextid' => $context->id]
         );
 
@@ -215,6 +254,7 @@ class provider implements
         require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
 
         self::export_video_acknowledgements($contextlist);
+        self::export_video_uploads($contextlist);
 
         // Remove contexts different from CONTEXT_MODULE.
         $contexts = array_reduce($contextlist->get_contexts(), function ($carry, $context) {
@@ -381,6 +421,7 @@ class provider implements
 
         // Acknowledgements are erased by the context they recorded, which needs no join to resolve.
         $DB->delete_records('interactivevideo_videoack', ['contextid' => $context->id]);
+        upload_session::delete_sessions('contextid = :contextid', ['contextid' => $context->id]);
 
         /* Core hands this method every context it is asked to erase, for every registered component
            and with no filtering by level: tool_dataprivacy's expired-contexts purge drives it with
@@ -466,6 +507,7 @@ class provider implements
             [$insql, $params] = $DB->get_in_or_equal($userids, SQL_PARAMS_NAMED);
             $params['contextid'] = $context->id;
             $DB->delete_records_select('interactivevideo_videoack', "contextid = :contextid AND userid $insql", $params);
+            upload_session::delete_sessions("contextid = :contextid AND userid $insql", $params);
         }
 
         if (!is_a($context, \context_module::class)) {
@@ -522,6 +564,57 @@ class provider implements
     }
 
     /**
+     * Export the subject's video upload sessions, each under the course context it was started in.
+     *
+     * The row, not the part file: an incomplete upload can be as large as the video size cap, and the
+     * bytes are the user's own file, which they still hold. The lease token is left out: it is a
+     * short-lived credential, not data about the user.
+     *
+     * @param approved_contextlist $contextlist The approved contextlist.
+     * @return void
+     */
+    protected static function export_video_uploads(approved_contextlist $contextlist): void {
+        global $DB;
+
+        $contextids = $contextlist->get_contextids();
+        if (!$contextids) {
+            return;
+        }
+        [$insql, $params] = $DB->get_in_or_equal($contextids, SQL_PARAMS_NAMED);
+        $params['userid'] = $contextlist->get_user()->id;
+        $records = $DB->get_records_select(
+            'interactivevideo_upload',
+            "userid = :userid AND contextid $insql",
+            $params,
+            'contextid, timecreated, id'
+        );
+        $bycontext = [];
+        foreach ($records as $record) {
+            $bycontext[$record->contextid][] = (object) [
+                'filename' => $record->filename,
+                'filesize' => (int) $record->filesize,
+                'receivedbytes' => (int) $record->receivedbytes,
+                'state' => $record->state,
+                'fingerprint' => $record->fingerprint,
+                'contenthash' => $record->contenthash,
+                'verdict' => $record->verdict === null ? null : json_decode($record->verdict, true),
+                'draftitemid' => (int) $record->draftitemid,
+                'needsack' => transform::yesno($record->needsack),
+                'errorcode' => $record->errorcode,
+                'leaseexpires' => $record->leaseexpires ? transform::datetime($record->leaseexpires) : '',
+                'timecreated' => transform::datetime($record->timecreated),
+                'timemodified' => transform::datetime($record->timemodified),
+            ];
+        }
+        foreach ($bycontext as $contextid => $uploads) {
+            writer::with_context(\context::instance_by_id($contextid))->export_data(
+                [get_string('privacy:videouploads', 'mod_interactivevideo')],
+                (object) ['uploads' => $uploads]
+            );
+        }
+    }
+
+    /**
      * The interactive video instance ids that live in the given module contexts.
      *
      * The erasure is driven per (instance, user) rather than by a join across both tables, so that a
@@ -561,6 +654,7 @@ class provider implements
             [$insql, $params] = $DB->get_in_or_equal($allcontextids, SQL_PARAMS_NAMED);
             $params['userid'] = $contextlist->get_user()->id;
             $DB->delete_records_select('interactivevideo_videoack', "userid = :userid AND contextid $insql", $params);
+            upload_session::delete_sessions("userid = :userid AND contextid $insql", $params);
         }
 
         // Remove contexts different from COURSE_MODULE.

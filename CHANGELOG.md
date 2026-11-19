@@ -3,6 +3,24 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Added (version `2026111902`)
+- **Resumable video upload, server side** (docs/video-upload-pipeline.md, phase P2a). A new table,
+  `interactivevideo_upload`, holds one session per video being sent in chunks, owned by its uploader and
+  authorised against its course; the chunks are assembled in a part file under the shared dataroot
+  (`mod_interactivevideo/uploads`). Six web services: `mod_interactivevideo_start_upload` (start, or resume
+  the same file by fingerprint and size; refused above `videomaxbytes`), `_upload_status`,
+  `_take_over_upload` (only once the current writer's lease has expired), `_discard_upload`,
+  `_list_incomplete_uploads` and `_acknowledge_upload` (records the acknowledgement from the server's
+  verdict). The chunks go to a route of the 5.3 router, `POST /mod_interactivevideo/upload/{id}/chunk`,
+  which writes each at its offset under a core lock per session after checking its SHA-256, and answers
+  with real HTTP statuses (400, 403, 404, 409, 413, 422, 503). The last chunk queues the new ad hoc task
+  `finalise_upload` (ffprobe, the video rules, the measurements row, then the uploader's draft area or a
+  refusal), which tells the uploader through the new `videoupload` message provider; the new scheduled
+  task `cleanup_uploads` expires idle uploads after `uploadretentiondays`. A user has at most three
+  unfinished uploads at a time. Covered by the privacy
+  provider and the account and course deletion hooks. Nothing user-visible changes yet: the upload page
+  and the activity form wiring come with P2b.
+
 ### Added (version `2026111901`)
 - **Rules for uploaded video, server side** (docs/video-upload-pipeline.md, phase P1). A new _Uploaded
   video_ settings page (`videomaxbytes`, 1 GB; `uploadretentiondays`, 3; `pathtoffprobe`; the

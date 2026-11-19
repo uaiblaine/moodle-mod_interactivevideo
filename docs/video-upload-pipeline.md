@@ -1,6 +1,7 @@
 # Uploaded video: standard, rules and resumable upload
 
-Status: design; phase P1 (server side, section 10) is implemented from version 2026111901.
+Status: design; phase P1 (server side, section 10) is implemented from version 2026111901, and phase P2a
+(the server side of the resumable upload, section 4) from version 2026111902.
 Written 2026-11-19 from a design conversation with the owner; the facts about the current code were read on
 `main` of this fork and on core 5.3 (`~/dev/moodle-503`), and the library facts on Mediabunny 1.61.3. The
 owner's answers to the open questions, given the same day, are in section 9 and folded into the sections
@@ -325,6 +326,59 @@ The page polls the session's state. `tool_objectfs` pushes the file to the bucke
 To be checked on the mini cluster (`mdl cluster`) before calling it done: chunks of one session across two
 nodes, a takeover, a finalisation in a new cron container.
 
+### 4.7 What P2a settled
+
+Written when P2a was built (version 2026111902), for P2b to build against.
+
+- **The lease token is handed out only when it is granted**: by `start_upload` for a new session or for a
+  resumed one whose lease has expired, and by `take_over_upload`. A second tab or browser resuming a
+  session with a live lease gets no token and `leaseheld`, polls `upload_status` (which reports
+  `leaserenewed`), and takes over once the lease has expired. A token that matches but has expired is
+  refused too (409 `leaseexpired`): the writer takes over like anyone, there is no silent renewal.
+- **409 has three codes**: `leaseheld` (another writer's lease is live; `leaserenewed` says since when),
+  `leaselost` (the token is not the current one and nobody holds a live lease: take over), `leaseexpired`,
+  plus `notwritable` with the state once the session is past its last chunk or discarded. 503 `busy` is
+  the session's lock held by another request: retry. A login lost mid-upload (concurrent-login limit) is a
+  redirect to the login page, not a JSON answer: the page must post with `redirect: 'manual'` and read an
+  opaque redirect as "the session was opened elsewhere".
+- **A rewrite truncates.** A chunk whose start is below the received bytes is written and the file cut at
+  its end, so received bytes go back to that end; the answer's `receivedbytes` is always where to go on
+  from. Resending the last chunk after its answer was lost is answered 200 with the session's state and
+  writes nothing, so it never queues a second finalisation.
+- **The chunk route's query**: `start`, `end` (exclusive), `sha256` (lower-case hex), `lease` and
+  `sesskey`, all declared, because the router drops undeclared query parameters before the controller
+  sees them, and all raw, because a typed parameter that fails its type answers 500 in the page group.
+  The body is never parsed (no request body is declared), so the session key cannot be in it.
+- **Each chunk's SHA-256 is checked, not stored** (section 4.1 listed it as a column): a rewrite is
+  checked against the hash the browser sends with it, and the whole file is identified by its SHA-1 at
+  finalisation.
+- **The body is read and hashed before the lock is taken**, and every check is repeated on the row read
+  under the lock; the lock is held for the disk write only.
+- **The chunk request closes the PHP session** after the login and session key checks, so a 16 MB chunk
+  never holds the lock the user's other tabs wait behind.
+- **The chunk route decides course access on the same fact as the services**, without calling
+  `require_login()` on the course: the route's own login requirement has checked the account, and
+  `can_access_course()` with active enrolments only (plus the real user in a login-as session) checks the
+  course, then the capability. A bare `has_capability()` let a suspended enrolment or a hidden course keep
+  writing. `require_login($course)` was tried and dropped: it sets the course on the process's `$PAGE`,
+  which throws once the page's theme is initialised, and a catch around it turned that into a 403.
+- **Another user's session answers as a missing one** (route: 404 `nosession`; services: `uploadnotfound`),
+  checked before anything about its course, so ids cannot be probed.
+- **At most three active sessions per user, site-wide** (`uploadtoomany`): each can hold up to
+  `videomaxbytes` of shared disk for the retention. Resuming one is never refused.
+- **The verdict is snapshotted on the session row** at finalisation; `upload_status` and
+  `acknowledge_upload` read it there. The `interactivevideo_videoprobe` row stays the shared measurement
+  record of the content hash, which another upload of the same bytes under other rules replaces.
+- **A part file of the wrong size is never final.** The finaliser opens the file and reads its size with
+  `fstat()` on the handle (a path stat may answer from a stale NFS attribute cache on a fresh cron
+  container); a size other than the announced one puts the session back to `uploading` with the bytes the
+  file holds, deleting nothing. A failure to record ready deletes the draft it had just registered.
+- **Finished sessions are deleted** by the cleanup task after the retention plus four days (core's draft
+  area lifetime), so a ready session outlives its draft file by at most the retention.
+- **Not measured yet**: two nodes of the mini cluster writing chunks of one session, a takeover across
+  them, a finalisation in a fresh cron container (section 4.6). That check belongs to P2b, once a page
+  can drive it.
+
 ## 5. Front-end packaging
 
 Read on core 5.3:
@@ -444,6 +498,7 @@ lessons have been encoded with the presets and measured (section 2).
 |---|---|
 | P0 | Moodle 5.3.1 and later only: `requires`, `supported`, `ci.yml`, README, the family's plugins |
 | P1 | Server side only: rules and settings (all off), the evaluator and its web service, the ffprobe runner and the MP4 box reader, the measurements and acknowledgement tables and privacy |
-| P2 | Mediabunny measuring in the browser and the upload page that uses it; resumable upload: session table, chunk route, leases, finalisation task, the five-stage page, every video entry point moved to it |
+| P2a | Server side of the resumable upload, nothing user-visible: the session table, the chunk route, leases, the six web services, the finalisation and cleanup tasks, the message provider, privacy. **Not** the `lib.php` save guard of section 3.4: with it the old upload modal would stop working before P2b replaces it, so it ships with P2b |
+| P2b | Mediabunny measuring in the browser and the ESM upload page that uses it (the five stages of 4.4), the mod_form and flexbook wiring (every video entry point moved to the new upload), and the `lib.php` save guard, all together |
 | P3 | Admin report and re-evaluation on rule changes; replacement with the duration check |
 | P4 | Optional: in-browser conversion with Mediabunny |
