@@ -26,18 +26,18 @@ concurrency:
 
 jobs:
   # One reusable-workflow call per supported Moodle branch (version.php
-  # $plugin->supported = [405, 503]) - update these jobs when the supported
-  # range changes, in the same commit as the version.php change. The highest
-  # branch runs the full PHP x DB matrix; the older one runs one DB only.
-  # PHPUnit and Behat run on every runtime leg. The mod has no sibling plugin
-  # dependencies; it calls the uaiblaine fork of MAH's workflow for its leftover
-  # check, which skips the third-party code declared in thirdpartylibs.xml.
+  # $plugin->supported = [503, 503], requires 5.3.1) - update these jobs when
+  # the supported range changes, in the same commit as the version.php change.
+  # The highest branch runs the full PHP x DB matrix; an older one would run
+  # one DB only. PHPUnit and Behat run on every runtime leg. The mod has no
+  # sibling plugin dependencies; it calls the uaiblaine fork of MAH's workflow
+  # for its leftover check, which skips the third-party code declared in
+  # thirdpartylibs.xml.
   #
-  # Inputs shared by both jobs, and why (inherited from the upstream fork):
+  # Inputs, and why (inherited from the upstream fork):
   # - grunt-max-lint-warnings: 27 is the exact eslint count `mdl ci --only grunt`
-  #   measures on MOODLE_503_STABLE (the highest branch) and on 405 alike: the
-  #   warnings inherited from upstream's amd/src. Raise it never; lower it as
-  #   they are fixed.
+  #   measures on MOODLE_503_STABLE: the warnings inherited from upstream's
+  #   amd/src. Raise it never; lower it as they are fixed.
   # - codebase-check-languagepacks false: the repository still carries lang/km and lang/pt_br
   #   (export-ignored from the package).
   ci-503:
@@ -46,15 +46,5 @@ jobs:
     with:
       runner: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || '' }}
       moodle-core-branch: MOODLE_503_STABLE
-      grunt-max-lint-warnings: 27
-      codebase-check-languagepacks: false
-
-  ci-405:
-    name: Moodle 4.05
-    uses: uaiblaine/moodle-workflows/.github/workflows/moodle-plugin-ci.yml@main
-    with:
-      runner: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || '' }}
-      moodle-core-branch: MOODLE_405_STABLE
-      one-db-only: true
       grunt-max-lint-warnings: 27
       codebase-check-languagepacks: false
