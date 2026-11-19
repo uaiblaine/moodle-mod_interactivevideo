@@ -30,26 +30,27 @@ require_once(__DIR__ . '/fixtures/completion_lock_probe.php');
 use mod_interactivevideo\tests\fixtures\completion_lock_probe;
 use mod_interactivevideo\tests\fixtures\throwing_lock_factory;
 use mod_interactivevideo\tests\fixtures\tracking_lock_factory;
+use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\CoversFunction;
+use PHPUnit\Framework\Attributes\CoversMethod;
 
 /**
  * The reconciler's merge of duplicate completion rows, and the readers of the logs it leaves.
  *
- * Metadata stays in docblocks while the plugin supports 4.5, whose moodle-cs leg cannot see attributes.
- *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \mod_interactivevideo\completion_reconciler
- * @covers     \mod_interactivevideo\task\reconcile_completion
- * @covers     ::xmldb_interactivevideo_upgrade
- * @covers     \interactivevideo_util::get_newest_log
- * @covers     \interactivevideo_util::is_progress_complete
- * @covers     \interactivevideo_util::update_grade_from_xp
- * @covers     \interactivevideo_util::save_log
- * @covers     \interactivevideo_util::get_log
- * @covers     \interactivevideo_util::get_recording_log_id
- * @covers     \interactivevideo_util::save_progress
  */
+#[CoversClass(\mod_interactivevideo\completion_reconciler::class)]
+#[CoversClass(\mod_interactivevideo\task\reconcile_completion::class)]
+#[CoversFunction('xmldb_interactivevideo_upgrade')]
+#[CoversMethod(\interactivevideo_util::class, 'get_newest_log')]
+#[CoversMethod(\interactivevideo_util::class, 'is_progress_complete')]
+#[CoversMethod(\interactivevideo_util::class, 'update_grade_from_xp')]
+#[CoversMethod(\interactivevideo_util::class, 'save_log')]
+#[CoversMethod(\interactivevideo_util::class, 'get_log')]
+#[CoversMethod(\interactivevideo_util::class, 'get_recording_log_id')]
+#[CoversMethod(\interactivevideo_util::class, 'save_progress')]
 final class completion_reconciler_test extends \advanced_testcase {
     /**
      * An activity from the module generator, so it has a grade item, with its interactions.

@@ -19,6 +19,7 @@ namespace mod_interactivevideo;
 use mod_interactivevideo\fixtures\outcome_form_scored_fixture;
 use mod_interactivevideo\fixtures\outcome_form_viewed_fixture;
 use mod_interactivevideo\local\outcome_mapping;
+use PHPUnit\Framework\Attributes\CoversClass;
 
 defined('MOODLE_INTERNAL') || die();
 
@@ -35,9 +36,9 @@ require_once(__DIR__ . '/fixtures/outcome_form_viewed_fixture.php');
  * @category   test
  * @copyright  2026 Sokunthearith Makara <sokunthearithmakara@gmail.com>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \mod_interactivevideo\form\base_form
- * @covers     \mod_interactivevideo\local\outcome_mapping
  */
+#[CoversClass(\mod_interactivevideo\form\base_form::class)]
+#[CoversClass(\mod_interactivevideo\local\outcome_mapping::class)]
 final class outcome_form_test extends \advanced_testcase {
     /** @var \stdClass */
     private $course;

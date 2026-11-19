@@ -29,6 +29,7 @@ use core_contentbank\content;
 use ivplugin_contentbank\form;
 use ivplugin_contentbank\helper;
 use ivplugin_contentbank\main;
+use PHPUnit\Framework\Attributes\CoversMethod;
 
 /**
  * A content bank interaction points only at content its course can reach, and the picker escapes.
@@ -40,13 +41,13 @@ use ivplugin_contentbank\main;
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \ivplugin_contentbank\main::content_in_course_scope
- * @covers     \ivplugin_contentbank\main::can_use_content
- * @covers     \ivplugin_contentbank\main::create_instance
- * @covers     \ivplugin_contentbank\form::validation
- * @covers     \ivplugin_contentbank\helper::picker_icon_style
- * @covers     \ivplugin_contentbank\helper::picker_name
  */
+#[CoversMethod(\ivplugin_contentbank\main::class, 'content_in_course_scope')]
+#[CoversMethod(\ivplugin_contentbank\main::class, 'can_use_content')]
+#[CoversMethod(\ivplugin_contentbank\main::class, 'create_instance')]
+#[CoversMethod(\ivplugin_contentbank\form::class, 'validation')]
+#[CoversMethod(\ivplugin_contentbank\helper::class, 'picker_icon_style')]
+#[CoversMethod(\ivplugin_contentbank\helper::class, 'picker_name')]
 final class contentbank_scope_test extends \advanced_testcase {
     /** @var \stdClass The category of the course. */
     private $category;

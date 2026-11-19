@@ -16,6 +16,9 @@
 
 namespace mod_interactivevideo;
 
+use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\CoversMethod;
+
 defined('MOODLE_INTERNAL') || die();
 
 global $CFG;
@@ -43,11 +46,11 @@ require_once($CFG->dirroot . '/contentbank/tests/fixtures/testable_content.php')
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \ivplugin_skipsegment\external\add_skip
- * @covers     \ivplugin_contentbank\external\getitem
- * @covers     \ivplugin_contentbank\main::get_item_context
- * @covers     \ivplugin_contentbank\main::require_view_access
  */
+#[CoversClass(\ivplugin_skipsegment\external\add_skip::class)]
+#[CoversClass(\ivplugin_contentbank\external\getitem::class)]
+#[CoversMethod(\ivplugin_contentbank\main::class, 'get_item_context')]
+#[CoversMethod(\ivplugin_contentbank\main::class, 'require_view_access')]
 final class subplugin_ws_context_test extends \advanced_testcase {
     /** @var \stdClass The course the actor may edit in. */
     private $owncourse;

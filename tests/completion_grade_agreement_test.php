@@ -16,6 +16,9 @@
 
 namespace mod_interactivevideo;
 
+use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\CoversMethod;
+
 defined('MOODLE_INTERNAL') || die();
 
 global $CFG;
@@ -34,9 +37,9 @@ require_once($CFG->libdir . '/completionlib.php');
  * @category   test
  * @copyright  2024 Sokunthearith Makara <sokunthearithmakara@gmail.com>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \interactivevideo_util::get_reachable_gradable_items
- * @covers     \mod_interactivevideo\completion\custom_completion
  */
+#[CoversMethod(\interactivevideo_util::class, 'get_reachable_gradable_items')]
+#[CoversClass(\mod_interactivevideo\completion\custom_completion::class)]
 final class completion_grade_agreement_test extends \advanced_testcase {
     /**
      * Build an activity whose items exercise every exclusion rule.

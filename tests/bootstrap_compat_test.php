@@ -18,6 +18,9 @@ namespace mod_interactivevideo;
 
 use core\hook\output\before_http_headers;
 use mod_interactivevideo\local\bootstrap;
+use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\CoversMethod;
+use PHPUnit\Framework\Attributes\DataProvider;
 
 /**
  * Guards the plugin's screen-reader-only class across Bootstrap 4 and Bootstrap 5.
@@ -27,15 +30,12 @@ use mod_interactivevideo\local\bootstrap;
  * so styles.css polyfills it behind a body class the before_http_headers callback adds there.
  * No other gate reads a class name out of a Mustache or JS file.
  *
- * Coverage metadata stays in docblock tags while the plugin supports 4.5: moodle-cs on that leg
- * cannot see PHP attributes.
- *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \mod_interactivevideo\local\bootstrap
- * @covers     \mod_interactivevideo\hook_callbacks::mark_bootstrap_version
  */
+#[CoversClass(\mod_interactivevideo\local\bootstrap::class)]
+#[CoversMethod(\mod_interactivevideo\hook_callbacks::class, 'mark_bootstrap_version')]
 final class bootstrap_compat_test extends \advanced_testcase {
     /**
      * Absolute path to the plugin root.
@@ -215,11 +215,11 @@ final class bootstrap_compat_test extends \advanced_testcase {
      *
      * Change that must make it fail: invert or remove the branch check in bootstrap::is_bs4().
      *
-     * @dataProvider branch_provider
      * @param string|null $branch Value given to $CFG->branch, null to unset it.
      * @param bool $expected Whether the page must carry the marker.
      * @return void
      */
+    #[DataProvider('branch_provider')]
     public function test_marker_follows_branch(?string $branch, bool $expected): void {
         global $CFG, $PAGE;
         $this->resetAfterTest();

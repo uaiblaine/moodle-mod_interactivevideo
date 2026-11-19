@@ -16,6 +16,8 @@
 
 namespace mod_interactivevideo;
 
+use PHPUnit\Framework\Attributes\CoversNothing;
+
 /**
  * The report's JavaScript in server mode keeps the promises docs/report-paging.md makes for it.
  *
@@ -26,14 +28,11 @@ namespace mod_interactivevideo;
  * the filters reach the server, not ext.search; a saved state stays within the server's limits; copy
  * exists in client mode only; and an interaction column sorts by a number, in the browser only.
  *
- * The metadata stays in the class docblock because the plugin still supports 4.5, whose moodle-cs
- * cannot see PHP attributes.
- *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @coversNothing
  */
+#[CoversNothing]
 final class report_server_mode_test extends \basic_testcase {
     /**
      * A plugin file's contents.

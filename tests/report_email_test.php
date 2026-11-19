@@ -18,6 +18,8 @@ namespace mod_interactivevideo;
 
 use mod_interactivevideo\local\report_page;
 use mod_interactivevideo\local\report_rows;
+use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\CoversMethod;
 
 defined('MOODLE_INTERNAL') || die();
 
@@ -28,20 +30,19 @@ require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
  * The report sends a learner's email address only to a viewer who may read it, and searches it only then.
  *
  * The viewer is an editing teacher. Three settings decide: whether email is a report field, whether it is
- * in showuseridentity, and whether the teacher holds moodle/site:viewuseridentity. Each case that hides the
- * address has a control that differs from it by one of the three and shows it, and every case reads both
- * ways the report loads its rows (the whole population for the client-side table, one page through the web
- * service) and the server-side search. The metadata stays in the class docblock because the plugin still
- * supports 4.5, whose moodle-cs cannot see PHP attributes.
+ * in showuseridentity, and whether the teacher holds moodle/site:viewuseridentity. Each case that hides
+ * the address has a control that differs from it by one of the three and shows it, and every case reads
+ * both ways the report loads its rows (the whole population for the client-side table, one page through
+ * the web service) and the server-side search.
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \mod_interactivevideo\local\report_rows
- * @covers     \mod_interactivevideo\local\report_page
- * @covers     \mod_interactivevideo\external\get_report_page
- * @covers     \interactivevideo_util::get_report_data_by_group
  */
+#[CoversClass(\mod_interactivevideo\local\report_rows::class)]
+#[CoversClass(\mod_interactivevideo\local\report_page::class)]
+#[CoversClass(\mod_interactivevideo\external\get_report_page::class)]
+#[CoversMethod(\interactivevideo_util::class, 'get_report_data_by_group')]
 final class report_email_test extends \advanced_testcase {
     /** @var \stdClass The course. */
     private $course;

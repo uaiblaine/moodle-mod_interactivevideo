@@ -16,6 +16,8 @@
 
 namespace mod_interactivevideo;
 
+use PHPUnit\Framework\Attributes\CoversMethod;
+
 defined('MOODLE_INTERNAL') || die();
 
 global $CFG;
@@ -28,9 +30,9 @@ require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
  * @category   test
  * @copyright  2024 Sokunthearith Makara <sokunthearithmakara@gmail.com>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \interactivevideo_util::save_log
- * @covers     \interactivevideo_util::resolve_target_userid
  */
+#[CoversMethod(\interactivevideo_util::class, 'save_log')]
+#[CoversMethod(\interactivevideo_util::class, 'resolve_target_userid')]
 final class save_log_test extends \advanced_testcase {
     /**
      * Build a course with an activity and one interaction.

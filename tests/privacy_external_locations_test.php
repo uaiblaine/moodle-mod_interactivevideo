@@ -22,18 +22,16 @@ use core_privacy\local\request\approved_contextlist;
 use core_privacy\local\request\writer;
 use mod_interactivevideo\local\vdocipher_otp;
 use mod_interactivevideo\privacy\provider;
+use PHPUnit\Framework\Attributes\CoversClass;
 
 /**
  * The services outside the site the provider declares, and whose data an export carries.
  *
- * Coverage is declared in this docblock rather than with attributes: the plugin still supports
- * Moodle 4.5, whose moodle-cs cannot read PHP attributes.
- *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \mod_interactivevideo\privacy\provider
  */
+#[CoversClass(\mod_interactivevideo\privacy\provider::class)]
 final class privacy_external_locations_test extends \core_privacy\tests\provider_testcase {
     /**
      * The external locations the provider declares, by name.

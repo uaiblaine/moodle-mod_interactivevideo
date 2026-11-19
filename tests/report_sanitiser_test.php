@@ -16,6 +16,8 @@
 
 namespace mod_interactivevideo;
 
+use PHPUnit\Framework\Attributes\CoversNothing;
+
 /**
  * The report passes every content type's cell markup through the sanitiser, source and bundle.
  *
@@ -29,8 +31,8 @@ namespace mod_interactivevideo;
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @coversNothing
  */
+#[CoversNothing]
 final class report_sanitiser_test extends \basic_testcase {
     /**
      * Read a file of this plugin.

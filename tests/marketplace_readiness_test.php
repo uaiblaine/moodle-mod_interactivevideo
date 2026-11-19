@@ -16,6 +16,8 @@
 
 namespace mod_interactivevideo;
 
+use PHPUnit\Framework\Attributes\CoversNothing;
+
 /**
  * Pins the Moodle plugins directory requirements no other gate checks.
  *
@@ -25,15 +27,11 @@ namespace mod_interactivevideo;
  * wherever the PHPUnit suite runs. The class is meant to be copied between
  * plugins: only COMPONENT and the core write map change.
  *
- * Here coverage is declared in this docblock rather than with a CoversNothing
- * attribute: the plugin still supports Moodle 4.5, whose moodle-cs cannot read
- * PHP attributes and would warn on every method.
- *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @coversNothing
  */
+#[CoversNothing]
 final class marketplace_readiness_test extends \basic_testcase {
     /** @var string The component under test. */
     private const COMPONENT = 'mod_interactivevideo';

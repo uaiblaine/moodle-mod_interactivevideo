@@ -17,6 +17,8 @@
 namespace mod_interactivevideo;
 
 use mod_interactivevideo\local\outcome_mapping;
+use PHPUnit\Framework\Attributes\CoversFunction;
+use PHPUnit\Framework\Attributes\CoversMethod;
 
 defined('MOODLE_INTERNAL') || die();
 
@@ -32,11 +34,11 @@ require_once($CFG->libdir . '/gradelib.php');
  * @category   test
  * @copyright  2026 Sokunthearith Makara <sokunthearithmakara@gmail.com>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \mod_interactivevideo\local\outcome_mapping::screen_rows
- * @covers     \mod_interactivevideo\local\outcome_mapping::get_user_ratings
- * @covers     \mod_interactivevideo\local\outcome_mapping::get_outcome_grade_items
- * @covers     \interactivevideo_display_options
  */
+#[CoversMethod(\mod_interactivevideo\local\outcome_mapping::class, 'screen_rows')]
+#[CoversMethod(\mod_interactivevideo\local\outcome_mapping::class, 'get_user_ratings')]
+#[CoversMethod(\mod_interactivevideo\local\outcome_mapping::class, 'get_outcome_grade_items')]
+#[CoversFunction('interactivevideo_display_options')]
 final class outcome_screen_test extends \advanced_testcase {
     /** @var \stdClass */
     private $course;

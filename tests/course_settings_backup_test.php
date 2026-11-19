@@ -16,6 +16,8 @@
 
 namespace mod_interactivevideo;
 
+use PHPUnit\Framework\Attributes\CoversClass;
+
 defined('MOODLE_INTERNAL') || die();
 
 global $CFG;
@@ -40,9 +42,9 @@ require_once($CFG->dirroot . '/course/lib.php');
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \backup_interactivevideo_activity_task
- * @covers     \restore_interactivevideo_activity_task
  */
+#[CoversClass(\backup_interactivevideo_activity_task::class)]
+#[CoversClass(\restore_interactivevideo_activity_task::class)]
 final class course_settings_backup_test extends \advanced_testcase {
     /**
      * Reset, act as admin, and silence the backup logger.

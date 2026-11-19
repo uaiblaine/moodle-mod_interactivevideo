@@ -16,6 +16,8 @@
 
 namespace mod_interactivevideo;
 
+use PHPUnit\Framework\Attributes\CoversNothing;
+
 /**
  * The export buttons keep the owner's promises: feedback at once, one export at a time, a file built in
  * the tab above the limit, and nothing left behind.
@@ -27,14 +29,11 @@ namespace mod_interactivevideo;
  * stops between chunks on Cancel, and warns before a file that needs a lot of memory; the CSV carries a
  * byte order mark; the object URL is revoked; the cells are written as the server escaped them.
  *
- * The metadata stays in the class docblock because the plugin still supports 4.5, whose moodle-cs cannot
- * see PHP attributes.
- *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @coversNothing
  */
+#[CoversNothing]
 final class report_tab_export_client_test extends \basic_testcase {
     /**
      * A plugin file's contents.

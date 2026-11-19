@@ -16,6 +16,8 @@
 
 namespace mod_interactivevideo;
 
+use PHPUnit\Framework\Attributes\CoversMethod;
+
 defined('MOODLE_INTERNAL') || die();
 
 global $CFG;
@@ -32,8 +34,8 @@ require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \interactivevideo_util::get_course_settings
  */
+#[CoversMethod(\interactivevideo_util::class, 'get_course_settings')]
 final class course_defaults_test extends \advanced_testcase {
     /**
      * Cold cache, settings row exists: the defaults come back, and the cache is filled.

@@ -17,6 +17,7 @@
 namespace mod_interactivevideo;
 
 use mod_interactivevideo\local\report_export;
+use PHPUnit\Framework\Attributes\CoversClass;
 
 defined('MOODLE_INTERNAL') || die();
 
@@ -27,14 +28,13 @@ require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
  * The server export reads the whole population in keyset chunks, and streams it up to reportexportsyncmax.
  *
  * Named apart from report_export_test, which pins the browser's spreadsheet buttons that mod_flexbook
- * still uses. The metadata stays in the class docblock because the plugin still supports 4.5, whose
- * moodle-cs cannot see PHP attributes.
+ * still uses.
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \mod_interactivevideo\local\report_export
  */
+#[CoversClass(\mod_interactivevideo\local\report_export::class)]
 final class report_server_export_test extends \advanced_testcase {
     /** @var \stdClass The course. */
     private $course;

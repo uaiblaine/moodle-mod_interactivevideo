@@ -18,6 +18,7 @@ namespace mod_interactivevideo\external;
 
 use core_external\external_api;
 use mod_interactivevideo\local\report_export;
+use PHPUnit\Framework\Attributes\CoversClass;
 
 defined('MOODLE_INTERNAL') || die();
 
@@ -29,16 +30,14 @@ require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
  *
  * Called through call_external_function(), so the parameter types, the session key and the returns
  * allowlist are core's own. Each refusal has a control that the same call succeeds for the right caller.
- * The metadata stays in the class docblock because the plugin still supports 4.5, whose moodle-cs cannot
- * see PHP attributes.
  *
  * @package    mod_interactivevideo
  * @category   test
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \mod_interactivevideo\external\get_report_export_chunk
- * @covers     \mod_interactivevideo\local\report_export
  */
+#[CoversClass(\mod_interactivevideo\external\get_report_export_chunk::class)]
+#[CoversClass(\mod_interactivevideo\local\report_export::class)]
 final class get_report_export_chunk_test extends \advanced_testcase {
     /** @var \stdClass The course, in separate groups mode. */
     private $course;
