@@ -16,6 +16,8 @@
 
 namespace mod_interactivevideo;
 
+use PHPUnit\Framework\Attributes\CoversMethod;
+
 defined('MOODLE_INTERNAL') || die();
 
 global $CFG;
@@ -29,8 +31,8 @@ require_once($CFG->libdir . '/gradelib.php');
  * @category   test
  * @copyright  2024 Sokunthearith Makara <sokunthearithmakara@gmail.com>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \interactivevideo_util::get_reachable_gradable_items
  */
+#[CoversMethod(\interactivevideo_util::class, 'get_reachable_gradable_items')]
 final class reachable_items_test extends \advanced_testcase {
     /**
      * An interaction hidden inside a skipsegment must not inflate the denominator.

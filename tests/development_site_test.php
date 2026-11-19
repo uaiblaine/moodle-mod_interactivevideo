@@ -19,6 +19,9 @@ namespace mod_interactivevideo;
 use mod_interactivevideo\local\activation_notice;
 use mod_interactivevideo\local\contenttype_activation;
 use mod_interactivevideo\local\development_site;
+use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\CoversMethod;
+use PHPUnit\Framework\Attributes\DataProvider;
 
 /**
  * Paid content types need no activation on a development, staging or intranet site.
@@ -26,9 +29,9 @@ use mod_interactivevideo\local\development_site;
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \mod_interactivevideo\local\development_site
- * @covers     \mod_interactivevideo\local\contenttype_activation::is_usable
  */
+#[CoversClass(\mod_interactivevideo\local\development_site::class)]
+#[CoversMethod(\mod_interactivevideo\local\contenttype_activation::class, 'is_usable')]
 final class development_site_test extends \advanced_testcase {
     /**
      * Site URLs and whether they are development sites.
@@ -69,11 +72,11 @@ final class development_site_test extends \advanced_testcase {
     /**
      * The rule as published, host by host.
      *
-     * @dataProvider wwwroot_provider
      * @param string $wwwroot The site URL.
      * @param bool $expected Whether it is a development site.
      * @return void
      */
+    #[DataProvider('wwwroot_provider')]
     public function test_the_host_decides(string $wwwroot, bool $expected): void {
         $this->assertSame($expected, development_site::is_development_site($wwwroot), $wwwroot);
     }

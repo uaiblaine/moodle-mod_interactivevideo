@@ -17,6 +17,7 @@
 namespace mod_interactivevideo;
 
 use mod_interactivevideo\local\report_population;
+use PHPUnit\Framework\Attributes\CoversClass;
 
 defined('MOODLE_INTERNAL') || die();
 
@@ -26,15 +27,14 @@ require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
 /**
  * The report refuses a population above reportmaxlearners before it builds a row.
  *
- * Each refusal has a control on the other side of the boundary, so a guard that refuses everything
- * fails as surely as one that refuses nothing. The metadata stays in the class docblock because the
- * plugin still supports 4.5, whose moodle-cs cannot see PHP attributes.
+ * Each refusal has a control on the other side of the boundary, so a guard that refuses everything fails
+ * as surely as one that refuses nothing.
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \mod_interactivevideo\local\report_population
  */
+#[CoversClass(\mod_interactivevideo\local\report_population::class)]
 final class report_population_test extends \advanced_testcase {
     /** @var \stdClass The course. */
     private $course;

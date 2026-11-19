@@ -16,6 +16,8 @@
 
 namespace mod_interactivevideo;
 
+use PHPUnit\Framework\Attributes\CoversFunction;
+
 defined('MOODLE_INTERNAL') || die();
 
 global $CFG;
@@ -34,8 +36,8 @@ require_once($CFG->dirroot . '/mod/interactivevideo/lib.php');
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     ::interactivevideo_user_complete
  */
+#[CoversFunction('interactivevideo_user_complete')]
 final class user_complete_test extends \advanced_testcase {
     /** @var int The instance id the completion rows are keyed by. */
     private $instanceid = 4242;

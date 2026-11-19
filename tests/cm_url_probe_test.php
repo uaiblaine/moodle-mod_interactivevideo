@@ -16,6 +16,8 @@
 
 namespace mod_interactivevideo;
 
+use PHPUnit\Framework\Attributes\CoversFunction;
+
 /**
  * An inline activity drops its link only on the pages that draw the card.
  *
@@ -28,9 +30,9 @@ namespace mod_interactivevideo;
  * @category   test
  * @copyright  2024 Sokunthearith Makara <sokunthearithmakara@gmail.com>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \interactivevideo_page_lists_activities
- * @covers     \interactivevideo_cm_info_dynamic
  */
+#[CoversFunction('interactivevideo_page_lists_activities')]
+#[CoversFunction('interactivevideo_cm_info_dynamic')]
 final class cm_url_probe_test extends \advanced_testcase {
     /**
      * Build a course with one inline-display activity and return its module URL.

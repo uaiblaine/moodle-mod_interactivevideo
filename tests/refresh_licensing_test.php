@@ -17,6 +17,7 @@
 namespace mod_interactivevideo;
 
 use mod_interactivevideo\local\contenttype_activation;
+use PHPUnit\Framework\Attributes\CoversClass;
 
 /**
  * The nightly licensing task keeps the paid registry honest.
@@ -29,8 +30,8 @@ use mod_interactivevideo\local\contenttype_activation;
  * @category   test
  * @copyright  2026 Sokunthearith Makara <sokunthearithmakara@gmail.com>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \mod_interactivevideo\task\refresh_licensing
  */
+#[CoversClass(\mod_interactivevideo\task\refresh_licensing::class)]
 final class refresh_licensing_test extends \advanced_testcase {
     /**
      * Seed the paid registry.

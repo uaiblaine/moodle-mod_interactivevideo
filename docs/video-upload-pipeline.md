@@ -1,0 +1,443 @@
+# Uploaded video: standard, rules and resumable upload
+
+Status: design only. No production code in this change.
+Written 2026-11-19 from a design conversation with the owner; the facts about the current code were read on
+`main` of this fork and on core 5.3 (`~/dev/moodle-503`), and the library facts on Mediabunny 1.61.3. The
+owner's answers to the open questions, given the same day, are in section 9 and folded into the sections
+they change. The fork was checked against upstream that day: `main` contains upstream's tip `6f416e7`
+(release 2.4, tag `v2.4`) and its `Dev` and `fix-outcome-grade-item-collision` branches, 0 commits behind.
+
+## Why
+
+Course videos are to be uploaded into Moodle itself, moved to a bucket by `tool_objectfs` and delivered
+through a CDN. Uploads are capped at 1 GB. Two problems follow:
+
+- **The upload breaks on slow or intermittent connections.** Today a video goes up in one POST through the
+  core file picker, so a long upload hits the gateway, nginx or PHP timeouts. Teachers lose power or
+  connection for minutes, and retry from other tabs and other browsers.
+- **Nothing controls what is uploaded.** A 4K phone recording at 17 Mbps costs storage once and traffic on
+  every view, and a single-rendition file (no HLS) also sets the minimum connection a student needs.
+
+The fork supports Moodle 5.3 only from this change on (owner, 2026-11-19), which opens ESM and the 5.3
+router to this work.
+
+## Decisions proposed
+
+| # | Decision |
+|---|---|
+| V1 | **A video standard defined by the file's properties, not by a tool.** Four classes by the short side and frame rate, H.264 + AAC in MP4 with the index first (section 2). Any tool that produces such a file passes. |
+| V2 | **Accepted formats are admin-editable rows**, seeded with the four classes. A file is in the standard when it fits at least one row (section 3.1). |
+| V3 | **Each rule has a mode: off, informative or required, and every rule ships off.** Informative failures warn and ask for an acknowledgement; required failures block, except for holders of `mod/interactivevideo:bypassvideorules` (manager archetype only), who acknowledge too. The size cap and "ffprobe can read it" are always required (section 3.2). |
+| V4 | **One evaluator, in PHP.** The browser measures and asks a web service for the verdict; after the upload the server measures again with `ffprobe` and records what it measured. The acknowledgement binds to the server's measurements (section 3.3). |
+| V5 | **The measurements and the acknowledgement are two records.** The measurements are keyed by content hash and hold no user; the acknowledgement holds the user and is deleted with them. An admin report lists the videos outside the current standard (sections 3.4, 3.5). |
+| V6 | **A resumable upload built into the fork**, not `local_chunkupload` as it is: idempotent writes at an offset, a server-side upload session that outlives the tab, the browser and the PHP session, one writer at a time. Chunks arrive on a 5.3 router route (section 4). |
+| V7 | **The upload replaces every video entry point of the fork**: the activity form's modal, the flexbook upload. None of them keeps the core file picker for video, or a 4 MB 4K clip would skip the rules (section 1). |
+| V8 | **Finalisation runs in an adhoc task**: `ffprobe`, registration in the file pool, verdict. The last chunk request only queues it, so no request carries the 2 GB of I/O a 1 GB file costs (section 4.5). |
+| V9 | **The video limit is the plugin's own setting** (`videomaxbytes`, default 1 GB). The course limit can then be small; PHP and nginx body limits become the hard line for every other path (section 6). |
+| V10 | **ESM and TypeScript in `js/esm/src`**, a read-only Mediabunny subset registered in the import map through `before_import_map_config`, loaded from the AMD `mod_form.js` through `core/esm!` (section 5). |
+| V11 | **Phase 1 reads only.** In-browser conversion with Mediabunny is a later, optional fallback; the recommended paths are configuring the recording tool and the HandBrake presets (section 7). |
+
+## 1. What the code does today
+
+**This fork.**
+
+- The activity form keeps the video as a draft item id in the hidden `video` field and the draft URL in
+  `videofile` (`mod_form.php:100`, `:161`). The "Upload video" button is a hidden form button wired in JS.
+- `amd/src/mod_form.js:642` handles the click with a handler delegated on `document`. It opens a
+  `core_form/modalform` on `mod_interactivevideo\form\video_upload_form`, and on `FORM_SUBMITTED` sets
+  `videofile`, the activity name when empty, `video`, the type `html5video`, swaps the upload and delete
+  buttons, and loads the preview player.
+- `classes/form/video_upload_form.php` is a plain `filemanager` with `maxbytes => $PAGE->course->maxbytes`
+  and `accepted_types => ['html_video', 'html_audio']`: one POST through the core upload repository.
+- `lib.php:216` moves the draft to the `video` file area with `file_save_draft_area_files()` and **no
+  options**, so no size limit applies there: a 1 GB draft is saved whole.
+- `classes/form/flexbook_upload.php` uploads video the same way, with `$COURSE->maxbytes`.
+  `classes/form/bulk_upload_form.php` takes `.ivz` annotation packages, also under the course limit.
+
+**`local_chunkupload`** (the Opencast-Moodle upstream at `~/dev/moodle-local_chunkupload`, v5.2-r1).
+
+- A moodleform element, not a file picker replacement: a plugin must use it and then move the file from
+  `$CFG->dataroot/chunkupload/` into the file pool itself.
+- Each chunk is appended to one file with `file_put_contents(..., FILE_APPEND)`
+  (`proceedupload_ajax.php:113`); there is no separate join step.
+- **No resume.** A network error calls `reset()` and the upload starts again from zero
+  (`amd/src/chunkupload.js:155`); a non-200 answer (a 502 or 504 from the gateway) has no branch, so the
+  progress bar stops and nothing tells the user.
+- **Not idempotent.** If a chunk is written and the request dies before `currentpos` is saved, a retry
+  appends the same bytes again and the file is silently corrupt.
+- `$plugin->supported = [500, 502]`.
+
+The fork takes the idea, not the plugin (V6).
+
+**Core 5.3.**
+
+- Every `filepicker` and `filemanager` takes the course limit:
+  `get_user_max_upload_file_size($PAGE->context, $CFG->maxbytes, $coursemaxbytes, $fpmaxbytes)`
+  (`lib/form/filepicker.php:86`). That includes the `.mbz` upload of a course restore and SCORM packages.
+- `webservice/upload.php` checks the site limit and the user's limit in the user context, not the course
+  limit (`:107`, `:130`). The Moodle App uploads through it.
+- The content bank caps uploads at `$CFG->userquota` unless the user holds `moodle/user:ignoreuserquota`
+  (`contentbank/classes/form/upload_files.php:114`). An H5P package can carry an MP4.
+- `moodle/course:ignorefilesizelimits` has no archetypes; site admins hold it, so only the PHP limit binds
+  them.
+
+## 2. The video standard
+
+The class is the **short side** of the displayed frame, so 1280×720 and 720×1280 (vertical, for phones)
+are the same class, and a phone's rotation flag does not change the verdict.
+
+| Class | fps | H.264 level | `vbv-maxrate` / `vbv-bufsize` (kbps) | Average ceiling, video + audio | 1 GB lasts |
+|---|---|---|---|---|---|
+| 720 | ≤ 30 | 3.1 | 2500 / 5000 | 2700 kbps | ~49 min |
+| 720 | ≤ 60 | 3.2 | 3500 / 7000 | 3700 kbps | ~36 min |
+| 1080 | ≤ 30 | 4.0 | 4500 / 9000 | 4700 kbps | ~28 min |
+| 1080 | ≤ 60 | 4.2 | 6000 / 12000 | 6200 kbps | ~21 min |
+
+Common to all four:
+
+- MP4 with the `moov` box before `mdat` (HandBrake's "Web optimized"): the player starts without first
+  fetching the end of the file, and works behind a proxy that refuses range requests.
+- H.264 High profile, 8-bit 4:2:0. High compresses about 10 % better than Main and every phone since about
+  2012 plays it.
+- AAC-LC, stereo, 96 kbps, 48 kHz.
+- A keyframe every 4 s (`keyint` 120 at 30 fps, 240 at 60 fps). x264's default is about 8 s, and the
+  player seeks constantly to interaction timestamps; the closer keyframes make a seek decode less.
+
+The ceiling is the VBV `maxrate` plus the audio and a margin, so a file made with the preset passes by
+construction. Rule of thumb for budgets: every 1000 kbps is about 450 MB per hour, of storage and of
+traffic per full view. 720p30 is the default; 1080 earns its place for screen recordings with small text,
+60 fps for demonstrations with fast motion.
+
+**HandBrake presets** (one per row): MP4, "Web optimized" and "Align A/V start" on; x264, encoder preset
+`slow`, profile High, level per row; constant quality RF 22; frame rate "Same as source" with a peak of 30
+or 60 (never convert 25 to 30); advanced options `vbv-maxrate=…:vbv-bufsize=…:keyint=…`; AAC (CoreAudio on
+a Mac) stereo 96 kbps. The x264 strings the owner used before set `8x8dct=0` (which drops to Main), level
+3.1 and 4.0 (which forbid 720p60 and 1080p60), and VBV caps of 14000 and 20000 kbps, the levels' maxima
+rather than targets.
+
+To be measured before the numbers are final: two or three real lessons encoded with each preset, average
+bitrate and size per hour.
+
+## 3. Rules
+
+### 3.1 Accepted formats
+
+An admin-editable list of rows. Each row: name; container; video codecs; audio codecs; maximum short side;
+maximum long side; maximum fps; maximum average bitrate; whether the index must come first. Seeded with the
+four classes of section 2; an admin adds rows such as "1440p screen recordings" or "HEVC 720p".
+
+A file is in the standard when it fits at least one row. When it fits none, the verdict compares it with
+the nearest row (same class by short side) and names what exceeds it.
+
+The rows and the modes live in the plugin's config (database, cached by MUC on every node) under one JSON
+value with a revision number that changes on every save (section 3.5 uses it).
+
+### 3.2 Modes
+
+Each rule (container, video codec, audio codec, resolution, frame rate, bitrate, index first, audio
+channels) has a mode: **off**, **informative** or **required**.
+
+| The file | The user |
+|---|---|
+| Passes every rule | Uploads normally |
+| Fails informative rules only | Sees a concrete warning and ticks an acknowledgement to go on |
+| Fails a required rule | Is blocked; a holder of `mod/interactivevideo:bypassvideorules` may go on with the acknowledgement |
+
+A concrete warning names the values and the consequence, for example "1080p at 9.8 Mbps; the standard is
+up to 4.7 Mbps" or "HEVC may not play in Firefox and on part of Windows".
+
+Not configurable: the size cap (`videomaxbytes`, the infrastructure's limit) and the file being a video
+`ffprobe` can read.
+
+**Every rule ships off** (owner, 2026-11-19). A fresh install accepts any readable video up to the size cap
+and still measures and records it, so the report (section 3.5) shows what is being uploaded before an
+admin decides which rules to switch on and how hard.
+
+Every warning also states the cost in the units that matter here, computed from the duration and the
+ceiling of the nearest row: "this video is 1.2 GB; in the standard it would be at most 410 MB, and each
+full view uses that much of a student's data plan".
+
+### 3.3 One evaluator
+
+The rules are applied in PHP only. The browser measures the file with Mediabunny and sends the measurements
+to a web service (`mod_interactivevideo_check_video`, read-only) that returns the verdict per rule; the page
+shows it before the first byte is uploaded. After the upload, the finalisation task (section 4.5) measures
+the assembled file with `ffprobe`, applies the same rules and records what it measured. There is no second
+evaluator in JavaScript to keep in step.
+
+What the browser reports is never trusted: a request can skip the page. The verdict that counts, and the
+one the acknowledgement binds to, is the server's.
+
+### 3.4 What is recorded
+
+Two tables, split on purpose by whether they hold a user:
+
+- **Measurements** (`interactivevideo_videoprobe` or similar), one row per content hash: the server's
+  measurements (JSON), the verdict per rule and the rules revision it was computed under, the time. No
+  user, so not personal data: it survives the uploader's deletion, and the report and the re-evaluation
+  (section 3.5) keep working.
+- **Acknowledgements** (`interactivevideo_videoack` or similar), one row per acknowledged upload: user,
+  context, content hash, time, the violated rules with the mode each had then, and the text shown.
+
+The acknowledgement table holds a `userid`, so the plugin's privacy provider gains its metadata, export
+and delete paths for it. **On user deletion the rows are deleted** (owner, 2026-11-19), not anonymised: the
+video stays in the course and its measurements stay, and only "who accepted the warning" goes. The README
+names both tables, what each keeps and for how long.
+
+**The acknowledgement text** is an admin setting with a lang-string default. The owner ruled out any line
+saying the video may be removed or replaced; the text is about responsible use of shared resources and
+the students' experience. Proposed default:
+
+- en: "This video is outside the platform's video standard. Video is the largest share of what the
+  platform spends on storage and delivery, and a heavier file is harder to play for students on slow or
+  mobile connections. I have read the points above and choose to upload it as it is."
+- pt_br: "Este vídeo está fora do padrão de vídeo da plataforma. O vídeo é a maior parte do que a
+  plataforma gasta com armazenamento e entrega, e um arquivo mais pesado é mais difícil de assistir para
+  alunos com conexão lenta ou móvel. Li os pontos acima e escolho enviá-lo como está."
+
+On activity save, `lib.php` accepts a draft video only when its content hash has a measurements row with a
+pass verdict, or an acknowledgement row from this user for this context. A draft assembled any other way is
+refused.
+
+### 3.5 Report and re-evaluation
+
+An admin report lists the videos outside the current standard: course, activity, uploader, violations,
+size, date, acknowledged or not. Because the measurements are stored, a change of rules re-evaluates the
+whole collection from the table without running `ffprobe` again; rows evaluated under an older revision are
+re-evaluated on read or by a task.
+
+**Replacing a video later** must keep its duration (within 1 s): the activity's interactions are bound to
+timestamps. A re-encode of the same source keeps them; a re-edited video breaks the annotations.
+
+## 4. Resumable upload
+
+### 4.1 The upload session lives on the server
+
+A session is keyed by user, context and a file fingerprint: name, size, `lastModified`, and a SHA-256 of
+the first and the last MB. A new table holds: the fingerprint, the file name and size, received bytes, the
+SHA-256 of every chunk, the state, the lease holder and its expiry, and times.
+
+States: `created` → `uploading` → `received` → `processing` → `ready` | `rejected`; and `discarded` or
+`expired` from any state before `ready`.
+
+The session belongs to the user, not to the PHP session, so it survives a closed browser, a new login and
+the concurrent-login limit ending the older session.
+
+### 4.2 Writing a chunk
+
+- The chunk endpoint takes a binary body (`application/octet-stream`) with `start`, `end` and the chunk's
+  SHA-256. It cannot be a `core/ajax` web service, whose body is JSON. **It is a route on the 5.3 router**
+  (owner, 2026-11-19), a `#[route]` method on a class in `classes/route/controller/`, in the page group
+  (not `/api/rest/v2`). Read on core 5.3, what that buys over a plain script:
+  - typed path parameters checked before the controller runs (`path_parameter(type: INT)` answers 404 to
+    `abc`), and the route's own `requirelogin` (`core\router\require_login`), so the boilerplate a script
+    repeats is declared once;
+  - the body as a PSR-7 stream (`$request->getBody()`), copied to the chunk file without holding the chunk
+    in a PHP string, where `local_chunkupload` reads it whole with `file_get_contents('php://input')`;
+  - errors through the router's error middleware, with real HTTP status codes, which the retry logic needs
+    (`ajax.php` answers errors with HTTP 200, see `CLAUDE.md`).
+
+  What it does not do for us, and the route must: **`requirelogin` must be declared**, or an anonymous
+  request reaches the controller even under `forcelogin`; **the sesskey is checked explicitly** with
+  `core\router\util::confirm_sesskey($request)`; `POST` must be listed in `method`. The URL is
+  `/mod_interactivevideo/...` (a plugin route always carries its frankenstyle prefix), or
+  `/r.php/mod_interactivevideo/...` on a site without `$CFG->routerconfigured`, and the JS must take it
+  from the server (`get_path_for_callable`) rather than build it. The route table is cached in MUC and in
+  `cachedir`; on a stack, `mdl cron` before `mdl purge` after adding the class. `mdl ci --behat` serves
+  with `php -S`, so only the `/r.php/` spelling works there.
+- The session's owner checked against `$USER`, the lease checked.
+- Under a core lock per upload session (`\core\lock\lock_config`, never `flock()` on NFS): open the file,
+  `fseek` to `start`, write, `ftruncate` at `end`, close, then save `receivedbytes`. A `start` below
+  `receivedbytes` rewrites the same range, so a retry after a lost answer is harmless.
+- The chunk's hash is checked before it is written.
+- The chunk size adapts to the measured throughput, from 1 to 16 MB, so each request stays far below the
+  timeouts, and always below `post_max_size`.
+
+### 4.3 One writer: tabs, browsers, devices
+
+- **Tabs of one browser:** the Web Locks API (`navigator.locks`) lets one tab upload a session; the others
+  follow its progress through a `BroadcastChannel` and say "uploading in another tab".
+- **Other browsers and devices:** the lease expires about 60 s after the last chunk, and every chunk renews
+  it. Another browser sees "in progress in another browser, last activity 12 s ago" and, once the lease has
+  expired, offers "continue here". Taking over ends the old lease; the old tab gets a 409 on its next chunk
+  and says "the upload continued in another window".
+- **The concurrent-login limit** ends the older PHP session: the old tab's next chunk fails the login
+  check, and the page says the session was opened in another browser and the upload can go on there,
+  instead of a generic error.
+
+### 4.4 What the user sees
+
+The components (progress bar, status label, panel, empty and loading states) come from the fleet Design
+System.
+
+1. **Checking the video** (seconds): one line per rule with a pass or fail mark and the value read
+   ("1280×720 · 30 fps · H.264 High · 1.8 Mbps"). A failing rule says how to fix it and links the preset.
+2. **Uploading:** "412 of 980 MB · 3.1 Mbps · about 25 min left", and "you can use other tabs; do not
+   close this one". A Screen Wake Lock is held while uploading, and `beforeunload` warns.
+3. **No connection:** amber status, the bar stays where it was, "trying again in 12 s" with "try now";
+   after a few minutes, "nothing is lost: 412 MB are already on the server". Retries back off with jitter,
+   resume on the `online` event, and never give up while the page is open.
+4. **Processing on the server:** "checking and storing the video (up to a minute)". The user may leave; a
+   Moodle notification says when it is ready.
+5. **Ready:** the preview in the activity's player. Until then the form's save button is disabled, with
+   the reason shown.
+
+**Coming back after a power cut or a closed browser.** The browser has lost the file handle. The form
+shows "incomplete upload: lesson3.mp4, 412 of 980 MB, stopped 2 h ago; select the same file to continue",
+and when it will be discarded. A file whose fingerprint matches resumes at `receivedbytes`; another file is
+refused with the reason; "discard" ends the session.
+
+### 4.5 Finalisation
+
+The request that completes the last chunk sets `received` and queues an adhoc task. The task, under the
+session's lock:
+
+1. runs `ffprobe` on the assembled file (headers and index only, milliseconds);
+2. applies the rules (section 3.3) and records the row of section 3.4;
+3. registers the file in the user's draft area with `create_file_from_pathname()`. This reads 1 GB for the
+   SHA-1 and copies 1 GB into `filedir` (core copies, it does not move): about 2 GB of I/O, which on NFS at
+   100-200 MB/s is 10-20 s or more, and the reason it is not done in a request;
+4. deletes the chunk file and sets `ready` or `rejected`.
+
+The page polls the session's state. `tool_objectfs` pushes the file to the bucket later, in its own task.
+
+### 4.6 Cluster
+
+- **Shared:** the session and lease rows (database), the chunk file (the plugin's directory under
+  `$CFG->dataroot`, on NFS), the file pool, the rules (config through MUC). Nothing is node-local.
+- **A cold web node** serves any chunk of any session: it reads the row, takes the lock and writes at the
+  offset. Successive chunks of one session may land on different nodes; each request closes the file
+  before the next opens it, which NFS close-to-open consistency supports.
+- **A fresh cron container** runs the finalisation: idempotent (a session already `ready` is skipped),
+  under the session's lock. `ffprobe` must be in the cron image; the web nodes do not need it.
+- **Cleanup:** a scheduled task discards sessions idle for longer than the retention (3 days, owner
+  2026-11-19, as a setting) and deletes their chunk files; a query when there is nothing to do.
+- **Disk:** during finalisation one upload holds about 2 GB on the shared volume (chunk file plus pool
+  copy), then 1 GB until objectfs has pushed it and released the local copy. Size the volume by concurrent
+  uploads.
+
+To be checked on the mini cluster (`mdl cluster`) before calling it done: chunks of one session across two
+nodes, a takeover, a finalisation in a new cron container.
+
+## 5. Front-end packaging
+
+Read on core 5.3:
+
+- `js/esm/src` is compiled by esbuild with `bundle: false` (`.esbuild/plugin/plugincomponents.mjs:279`):
+  file by file, nothing bundled. Bare specifiers resolve in the browser through the import map.
+- A plugin adds a specifier through `core\hook\output\before_import_map_config::add_import()`; core serves
+  the file through its `/esm/{revision}/...` route (`lib/classes/route/controller/esm_controller.php`),
+  cached by revision.
+- AMD code imports an ES module through the RequireJS plugin `core/esm!`
+  (`lib/amd/src/esm.js`), as `lib/amd/src/ajax.js:31` does.
+
+So the new code (measuring, evaluation call, upload, the page) is TypeScript in `js/esm/src`, under the
+`tsc --noEmit` gate, and `amd/src/mod_form.js` keeps its role and loads it with
+`import Uploader from 'core/esm!@moodle/lms/mod_interactivevideo/video_upload'`.
+
+**Mediabunny** (MPL-2.0, no dependencies; vendored and declared in `thirdpartylibs.xml`, pinned):
+
+- The full `dist/bundles/mediabunny.min.mjs` of 1.61.3 is 691,220 bytes, 176,869 gzipped. With core not
+  bundling, tree-shaking is lost. **A read-only subset is built** (owner, 2026-11-19): one entry file that
+  re-exports only the reading calls below and the MP4/MOV demuxer, bundled and minified by esbuild from
+  the pinned npm package, by a script kept in the repository so an update is a re-run with a new version.
+  Its size is measured and recorded when it is first built. It is still loaded only when a file is
+  selected.
+- The `.d.ts` files are vendored with it for `tsc`.
+- Calls used: `Input` with `BlobSource` and `ALL_FORMATS`, `computeDuration()`, `getPrimaryVideoTrack()`,
+  `getCodec()`, `getCodecParameterString()` (`avc1.64001F` gives profile and level), `getDisplayWidth()`,
+  `getRotation()`, `computePacketStats()` (average packet rate and bitrate per track), `canDecode()`.
+- It reads the container without decoding, so an HEVC file in Firefox gets "HEVC is not accepted" instead
+  of a media error.
+- It does not report whether `moov` comes before `mdat`; a short scan of the first box headers through
+  `File.slice()` does.
+
+## 6. Size limits on every other path
+
+With the video on its own path (V9), the course limit no longer has to carry videos:
+
+| Path | Limit that applies | Action |
+|---|---|---|
+| Any file picker or file manager in a course | the course's | the new, smaller course limit |
+| `webservice/upload.php` (Moodle App, integrations) | the site's and the user's, not the course's | lower the site limit too |
+| Content bank (H5P can carry an MP4) | `userquota` | lower it, or limit who creates content |
+| Site admins | none but PHP's | PHP and nginx limits |
+| Import or duplicate an activity with a video | none | costs no storage: same content hash |
+
+The hard line for every path, admins included, is the request body: PHP `upload_max_filesize` and
+`post_max_size`, nginx `client_max_body_size`. Chunks are smaller, so only the video path can assemble
+large files, and the gateway timeouts are protected too.
+
+**The course limit is 50 MB** (owner, 2026-11-19); a 5 MB limit would also have bound the `.mbz` upload of
+a restore, SCORM packages, slide decks and students' assignment files. The body limits then sit just
+above it, **64 MB** (derived, not decided: they must exceed the course limit plus the multipart overhead),
+with the site limit (`$CFG->maxbytes`) at 50 MB too, since a course cannot exceed it. The default in
+"Course default settings" applies to new courses only; existing courses need a bulk update.
+
+The rules cover this plugin only: a 50 MB MP4 can still go into a File resource or a Page. At the
+standard's ceilings that is 1.5 to 2.5 minutes of video, small enough to leave alone.
+
+## 7. Encoding: recording tool, HandBrake, or the browser
+
+| | HandBrake (x264, software) | Mediabunny (WebCodecs, hardware) |
+|---|---|---|
+| Quality per bit | Better: x264 `slow` beats hardware encoders | Worse: needs clearly more bitrate for the same quality |
+| Rate control | Constant quality with a VBV cap: adapts to the content, which is where the storage saving comes from | Mostly a bitrate target; the quantizer mode exists only on some browsers and codecs |
+| Speed | Slower | Fast |
+| Install | Yes, and a learning curve | None |
+| Power cut | The encoded file stays on disk; the upload resumes | The encode starts over; hardware output is not byte-identical, so the fingerprint no longer matches (resuming needs the output kept in OPFS first) |
+| Availability | Any desktop | Depends on browser and OS, AAC encoding above all; probe with `isConfigSupported()` |
+
+Order of benefit:
+
+1. **Configure the recording tool**, so no re-encode is needed: on an iPhone, Formats → "Most compatible"
+   and 720p30; the output settings of OBS or Zoom. Most out-of-standard files come from phones and meeting
+   recordings.
+2. **HandBrake with the presets** for files already recorded out of standard: the best storage and traffic.
+3. **"Convert here" with Mediabunny, later and optional**, when the check fails and the person will not
+   install anything. The output goes through the same rules, with a target in the lower part of the class
+   ceiling. Worse per bit, but a 4 GB phone video becomes about 500 MB before it goes up.
+
+Server-side transcoding (`ffmpeg` in a task) would make every file uniform at the best efficiency, but puts
+the CPU cost on the cluster and does not shrink the upload, which is the constraint here.
+
+## 8. Consequences
+
+- `$plugin->supported = [503, 503]` and `requires` at **5.3.1** (`2026100501`), not 5.3.0: the router's
+  scope middleware is added app-wide (`lib/classes/router.php:191`), and 5.3.0 fatals in router scopes
+  when `vendor/league/oauth2-server` is absent, which MDL-90494 fixed in 5.3.1; moodle.org packages carry
+  no `vendor/`. Whether a page-group route on 5.3.0 actually hits it was not measured; the floor removes
+  the question. A tier-3 change (full matrix), the `ci.yml` job list and the README follow, the stacks 405/501/502 stop mounting the plugin, and the content types and
+  companions that extend it (`ivplugin_*`, `local_iv*`, flexbook) must follow.
+- New tables (upload session, measurements, acknowledgements), a capability, settings, a web service, a route, an adhoc and a
+  scheduled task: version bump, `db/services.php`, lang strings in `en` and `pt_br`, privacy provider, and
+  README entries for each, plus `ffprobe` as an external dependency of the cron image and a post-install
+  note.
+- The upstream sync cost grows: `mod_form.js`, `video_upload_form`, `flexbook_upload` and `lib.php` all
+  change on paths upstream also edits.
+
+## 9. Owner decisions (2026-11-19)
+
+| # | Question | Decision | Where |
+|---|---|---|---|
+| 1 | User deletion and the acknowledgement rows | Delete them; the measurements, which hold no user, stay | 3.4 |
+| 2 | Chunk endpoint | A 5.3 router route | 4.2 |
+| 3 | Mediabunny packaging | A read-only subset built in the repository | 5 |
+| 4 | Retention of incomplete upload sessions | 3 days, as a setting | 4.6 |
+| 5 | Course limit | 50 MB (body limits 64 MB, derived) | 6 |
+| 6 | Archetypes of `mod/interactivevideo:bypassvideorules` | Manager only | 3.2 |
+| 7 | Acknowledgement text | About responsible use and the students' experience, no removal or replacement line; default proposed | 3.4 |
+| 8 | Default mode of each rule | Off | 3.2 |
+
+Still open: the final wording of the acknowledgement text, and the bitrate ceilings, until two or three real
+lessons have been encoded with the presets and measured (section 2).
+
+## 10. Phases
+
+| Phase | Content |
+|---|---|
+| P0 | Moodle 5.3.1 and later only: `requires`, `supported`, `ci.yml`, README, the family's plugins |
+| P1 | Rules and settings (all off), the evaluator and its web service, Mediabunny measuring on the page, the measurements and acknowledgement tables and privacy |
+| P2 | Resumable upload: session table, chunk route, leases, finalisation task, the five-stage page, every video entry point moved to it |
+| P3 | Admin report and re-evaluation on rule changes; replacement with the duration check |
+| P4 | Optional: in-browser conversion with Mediabunny |

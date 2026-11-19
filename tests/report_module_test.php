@@ -19,6 +19,7 @@ namespace mod_interactivevideo;
 use mod_interactivevideo\local\report_export;
 use mod_interactivevideo\local\report_module;
 use mod_interactivevideo\local\report_page;
+use PHPUnit\Framework\Attributes\CoversClass;
 
 defined('MOODLE_INTERNAL') || die();
 
@@ -28,19 +29,18 @@ require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
 /**
  * The report's module descriptor, in both shapes the shared report classes serve.
  *
- * This plugin's CI installs no mod_flexbook, so its shape (completion rows and services keyed by the course
- * module id) is built here over this plugin's own tables. The activity is created after three other
+ * This plugin's CI installs no mod_flexbook, so its shape (completion rows and services keyed by the
+ * course module id) is built here over this plugin's own tables. The activity is created after three other
  * modules, so its course module id and instance id differ and a query keyed by the wrong one finds the
- * other row instead of passing by coincidence. The metadata stays in the class docblock because the plugin
- * still supports 4.5, whose moodle-cs cannot see PHP attributes.
+ * other row instead of passing by coincidence.
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \mod_interactivevideo\local\report_module
- * @covers     \mod_interactivevideo\local\report_page
- * @covers     \mod_interactivevideo\local\report_export
  */
+#[CoversClass(\mod_interactivevideo\local\report_module::class)]
+#[CoversClass(\mod_interactivevideo\local\report_page::class)]
+#[CoversClass(\mod_interactivevideo\local\report_export::class)]
 final class report_module_test extends \advanced_testcase {
     /** @var \stdClass The course. */
     private $course;

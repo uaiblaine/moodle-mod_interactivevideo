@@ -16,6 +16,8 @@
 
 namespace mod_interactivevideo;
 
+use PHPUnit\Framework\Attributes\CoversClass;
+
 defined('MOODLE_INTERNAL') || die();
 
 global $CFG;
@@ -32,13 +34,13 @@ require_once($CFG->dirroot . '/course/lib.php');
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \mod_interactivevideo\event\interaction_created
- * @covers     \mod_interactivevideo\event\interaction_updated
- * @covers     \mod_interactivevideo\event\interaction_deleted
- * @covers     \mod_interactivevideo\event\progress_deleted
- * @covers     \mod_interactivevideo\event\xp_overridden
- * @covers     \mod_interactivevideo\event\progress_updated
  */
+#[CoversClass(\mod_interactivevideo\event\interaction_created::class)]
+#[CoversClass(\mod_interactivevideo\event\interaction_updated::class)]
+#[CoversClass(\mod_interactivevideo\event\interaction_deleted::class)]
+#[CoversClass(\mod_interactivevideo\event\progress_deleted::class)]
+#[CoversClass(\mod_interactivevideo\event\xp_overridden::class)]
+#[CoversClass(\mod_interactivevideo\event\progress_updated::class)]
 final class event_test extends \advanced_testcase {
     /**
      * Create a real interactivevideo activity with its course module.

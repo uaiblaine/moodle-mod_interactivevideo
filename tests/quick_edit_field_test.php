@@ -16,6 +16,8 @@
 
 namespace mod_interactivevideo;
 
+use PHPUnit\Framework\Attributes\CoversMethod;
+
 defined('MOODLE_INTERNAL') || die();
 
 global $CFG;
@@ -33,8 +35,8 @@ require_once($CFG->dirroot . '/course/lib.php');
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \interactivevideo_util::quick_edit_field
  */
+#[CoversMethod(\interactivevideo_util::class, 'quick_edit_field')]
 final class quick_edit_field_test extends \advanced_testcase {
     /**
      * Create a real interactivevideo activity with its course module.

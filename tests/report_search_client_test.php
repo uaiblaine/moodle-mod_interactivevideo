@@ -16,6 +16,8 @@
 
 namespace mod_interactivevideo;
 
+use PHPUnit\Framework\Attributes\CoversNothing;
+
 /**
  * The report table's search folds case and accents in the browser, as the learner search of
  * local_ivanalytics does.
@@ -27,14 +29,11 @@ namespace mod_interactivevideo;
  * server mode; the column text filters folded too. The behaviour itself (typing "joao" finds "Joao" with
  * a tilde) was not run in a browser by this change.
  *
- * The metadata stays in the class docblock because the plugin still supports 4.5, whose moodle-cs cannot
- * see PHP attributes.
- *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @coversNothing
  */
+#[CoversNothing]
 final class report_search_client_test extends \basic_testcase {
     /**
      * The module's source.

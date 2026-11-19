@@ -26,6 +26,7 @@ use core_privacy\local\metadata\types\database_table;
 use core_privacy\local\request\approved_contextlist;
 use core_privacy\local\request\writer;
 use mod_interactivevideo\privacy\provider;
+use PHPUnit\Framework\Attributes\CoversClass;
 
 /**
  * What the privacy provider declares and exports.
@@ -38,8 +39,8 @@ use mod_interactivevideo\privacy\provider;
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \mod_interactivevideo\privacy\provider
  */
+#[CoversClass(\mod_interactivevideo\privacy\provider::class)]
 final class privacy_export_test extends \core_privacy\tests\provider_testcase {
     /**
      * The plugin counts as compliant with core's privacy API.

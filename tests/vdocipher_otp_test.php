@@ -17,6 +17,7 @@
 namespace mod_interactivevideo;
 
 use mod_interactivevideo\local\vdocipher_otp;
+use PHPUnit\Framework\Attributes\CoversClass;
 
 /**
  * The VdoCipher OTP request carries the viewer's watermark.
@@ -31,8 +32,8 @@ use mod_interactivevideo\local\vdocipher_otp;
  * @category   test
  * @copyright  2026 Sokunthearith Makara <sokunthearithmakara@gmail.com>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \mod_interactivevideo\local\vdocipher_otp
  */
+#[CoversClass(\mod_interactivevideo\local\vdocipher_otp::class)]
 final class vdocipher_otp_test extends \advanced_testcase {
     /**
      * A viewer with every field the placeholders read.

@@ -3,6 +3,13 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Changed (version `2026111900`)
+- **Moodle 5.3.1 or later only.** `requires` is 5.3.1 (`2026100501`) and `supported` is `[503, 503]`;
+  Moodle 4.5 to 5.2 are no longer supported, and `2026111100` (2.4+) is the last version for them. The
+  floor is 5.3.1 rather than 5.3.0 because the uploaded-video work ahead uses the 5.3 router, and 5.3.0
+  fails in the router's scopes on a site without Composer's `vendor/` (MDL-90494). CI runs the 5.3 job
+  only, and the tests carry their PHPUnit metadata as attributes.
+
 ### Fixed (version `2026110100`)
 - **A field in an interaction stays reachable when a phone keyboard opens in fullscreen.** The keyboard
   shrinks only the visual viewport, so the fullscreen layout, sized from `100dvh`, kept its height and the
