@@ -209,12 +209,20 @@ php -d max_input_vars=5000 vendor/bin/phpunit --no-configuration \
   public/mod/interactivevideo/tests/save_progress_test.php
 ```
 
-**Test portability.** CI covers Moodle 4.05 through 5.02, which spans PHPUnit 9.6 to 11 and PHP 8.1 to
-8.3. Assertions added in PHPUnit 10.1 (`assertObjectHasProperty` and friends) fail on 4.5, which
-vendors PHPUnit 9.6 — use `property_exists()` with `assertTrue`/`assertFalse`. For the same reason
-test metadata stays in `@covers` **docblocks**: moodle-cs on the 4.05 leg cannot see PHP attributes,
-and reports `moodle.PHPUnit.TestCaseCovers.Missing` for every method in a file that carries only
-`#[CoversClass]`. Move to attributes in the commit that drops 405, not before.
+**Supported range: Moodle 5.3.1 and later, the 5.3 branch only** (since version 2026111900, owner's
+decision of 2026-11-19; the uploaded-video design in `docs/video-upload-pipeline.md` needs the 5.3 router,
+and 5.3.0 fails in router scopes without Composer's `vendor/`). CI runs the one 5.3 job. Version 2026111100
+is the last for 4.5 to 5.2.
+
+**Test metadata is in attributes** (`#[CoversClass]`, `#[CoversMethod]`, `#[CoversFunction]`,
+`#[DataProvider]`), PHPUnit 11.5 on 5.3. Covers attributes are class-level only in PHPUnit 11, so a
+method-level `@covers` became a class attribute. The docblocks stayed only while the 4.05 leg ran, whose
+moodle-cs could not see attributes.
+
+**The `$CFG->branch` checks for 4.x and 5.0-5.2 are dead code now, and most are upstream's** (44 outside
+`tests/`, `amd/build` excluded, counted 2026-11-19). They are left in place on purpose: removing them in
+upstream's files adds a conflict to every sync for no behaviour change. The fork's own compatibility code
+(`classes/local/bootstrap.php`, `classes/local/external_compat.php`) can go in a change of its own.
 
 **Never import a `core\…` class name that the oldest supported branch lacks.** The rule outlived the
 case that produced it, so keep both. `use core\exception\moodle_exception;` sat at the top of
@@ -224,10 +232,8 @@ not exist yet — it arrives in 4.5, which is why the 4.05+ legs were green whil
 red. That particular import is safe now that the floor is 4.5, but the **global** name is still the
 right habit: it is a `class_alias` on every supported branch and costs nothing.
 
-What is still live is the 5.0 half of the same move. `core\url`, `core\output\*` and the rest arrive
-after 4.5, so importing one of those breaks the 4.05 legs exactly as the old case broke the 4.01 ones.
-`classes/courseformat/overview.php` imports `core\url` legitimately, because core only autoloads that
-file through the 5.0+ overview API.
+With the floor at 5.3.1, `core\url`, `core\output\*` and the other 5.0 names are safe to import; the
+habit is about the next floor, not this one.
 
 The failure mode is nasty because **only a test that exercises the throw catches it**; every other
 gate is happy, and the seven call sites include the drag-and-drop upload handler and the quick-edit
@@ -237,8 +243,8 @@ column guard, which had no coverage at all.
 rules phpcs does not cover; a clean `phpcs --standard=moodle` says nothing about it. Changing a function
 signature without updating its `@param` list will pass phpcs and fail CI.
 
-**CI is the fleet workflow through `uaiblaine/moodle-workflows`** (`.github/workflows/ci.yml`, jobs for
-5.03 and 4.05; it replaced upstream's `gha.yml`): MAH's reusable workflow, whose leftover gate in the
+**CI is the fleet workflow through `uaiblaine/moodle-workflows`** (`.github/workflows/ci.yml`, one job
+for 5.03 since 2026111900, a 4.05 job before; it replaced upstream's `gha.yml`): MAH's reusable workflow, whose leftover gate in the
 fork skips the third-party code declared in `thirdpartylibs.xml`; the placeholder docblocks it used to
 find are filled in. It caps grunt at the 27 eslint warnings inherited from upstream
 (`grunt-max-lint-warnings: 27`; the 28th, a `space-before-function-paren` in `fbmain.js`, is fixed), and
