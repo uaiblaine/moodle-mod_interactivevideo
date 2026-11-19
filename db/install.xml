@@ -222,5 +222,37 @@
         <INDEX NAME="contenthash" UNIQUE="false" FIELDS="contenthash"/>
       </INDEXES>
     </TABLE>
+    <TABLE NAME="interactivevideo_upload" COMMENT="A resumable upload of a video: the server side of one file being sent in chunks, owned by a user.">
+      <FIELDS>
+        <FIELD NAME="id" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="true"/>
+        <FIELD NAME="userid" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false" COMMENT="The user who uploads, and the only one who may write or read the session."/>
+        <FIELD NAME="courseid" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false" COMMENT="The course the video is uploaded in; every call is authorised against it."/>
+        <FIELD NAME="contextid" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false" COMMENT="The course context."/>
+        <FIELD NAME="fingerprint" TYPE="char" LENGTH="128" NOTNULL="true" SEQUENCE="false" COMMENT="A digest the browser computes from the file, used only to match a resumed file to its session."/>
+        <FIELD NAME="filename" TYPE="char" LENGTH="255" NOTNULL="true" SEQUENCE="false" COMMENT="The file name, cleaned."/>
+        <FIELD NAME="filesize" TYPE="int" LENGTH="20" NOTNULL="true" SEQUENCE="false" COMMENT="The size announced at the start, in bytes; no chunk may end beyond it."/>
+        <FIELD NAME="receivedbytes" TYPE="int" LENGTH="20" NOTNULL="true" DEFAULT="0" SEQUENCE="false" COMMENT="How many bytes from the start of the file are on the server."/>
+        <FIELD NAME="state" TYPE="char" LENGTH="20" NOTNULL="true" DEFAULT="created" SEQUENCE="false" COMMENT="created, uploading, received, processing, ready, rejected, discarded or expired."/>
+        <FIELD NAME="leasetoken" TYPE="char" LENGTH="32" NOTNULL="false" SEQUENCE="false" COMMENT="The token of the one writer allowed to send chunks; empty when nobody holds the lease."/>
+        <FIELD NAME="leaseexpires" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false" COMMENT="When the lease expires; every chunk renews it."/>
+        <FIELD NAME="contenthash" TYPE="char" LENGTH="40" NOTNULL="false" SEQUENCE="false" COMMENT="SHA-1 of the assembled file, once finalised."/>
+        <FIELD NAME="verdict" TYPE="text" NOTNULL="false" SEQUENCE="false" COMMENT="The verdict this session's file was judged with at finalisation, as JSON; what its acknowledgement binds to."/>
+        <FIELD NAME="draftitemid" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false" COMMENT="The draft area item the file was registered in, once ready."/>
+        <FIELD NAME="needsack" TYPE="int" LENGTH="1" NOTNULL="true" DEFAULT="0" SEQUENCE="false" COMMENT="Whether the video is ready only after the user acknowledges the verdict."/>
+        <FIELD NAME="errorcode" TYPE="char" LENGTH="30" NOTNULL="false" SEQUENCE="false" COMMENT="Why the upload was rejected: toolarge, unreadable or blocked."/>
+        <FIELD NAME="timecreated" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
+        <FIELD NAME="timemodified" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false" COMMENT="The last change, a chunk included; idle time is measured from it."/>
+      </FIELDS>
+      <KEYS>
+        <KEY NAME="primary" TYPE="primary" FIELDS="id"/>
+        <KEY NAME="userid" TYPE="foreign" FIELDS="userid" REFTABLE="user" REFFIELDS="id"/>
+        <KEY NAME="courseid" TYPE="foreign" FIELDS="courseid" REFTABLE="course" REFFIELDS="id"/>
+        <KEY NAME="contextid" TYPE="foreign" FIELDS="contextid" REFTABLE="context" REFFIELDS="id"/>
+      </KEYS>
+      <INDEXES>
+        <INDEX NAME="usercoursefingerprint" UNIQUE="false" FIELDS="userid, courseid, fingerprint"/>
+        <INDEX NAME="statetimemodified" UNIQUE="false" FIELDS="state, timemodified"/>
+      </INDEXES>
+    </TABLE>
   </TABLES>
 </XMLDB>

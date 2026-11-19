@@ -47,4 +47,14 @@ $tasks = [
         'dayofweek' => '*',
         'month' => '*',
     ],
+    [
+        'classname' => 'mod_interactivevideo\task\cleanup_uploads',
+        'blocking' => 0,
+        // Once a day: an upload idles for days before it expires, so an hour either way changes nothing.
+        'minute' => 'R',
+        'hour' => '4',
+        'day' => '*',
+        'dayofweek' => '*',
+        'month' => '*',
+    ],
 ];
