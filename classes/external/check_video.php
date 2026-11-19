@@ -26,7 +26,6 @@ namespace mod_interactivevideo\external;
 
 use core_external\external_api;
 use core_external\external_function_parameters;
-use core_external\external_multiple_structure;
 use core_external\external_single_structure;
 use core_external\external_value;
 use mod_interactivevideo\local\video\evaluator;
@@ -180,26 +179,7 @@ class check_video extends external_api {
         $canbypass = has_capability('mod/interactivevideo:bypassvideorules', $context);
         $acktext = $verdict->needs_acknowledgement($canbypass) ? upload_settings::ack_message() : '';
 
-        return [
-            'outcome' => $verdict->outcome,
-            'reason' => $verdict->reason,
-            'rules' => array_map(fn(array $result): array => [
-                'rule' => $result['rule'],
-                'name' => rule_set::rule_label($result['rule']),
-                'mode' => $result['mode'],
-                'passed' => $result['passed'],
-                'actual' => $result['actual'],
-                'expected' => $result['expected'],
-            ], $verdict->rules),
-            'rowindex' => $verdict->rowindex,
-            'rowname' => format_string($verdict->rowname, true, ['context' => $context, 'escape' => false]),
-            'estimatedbytes' => $verdict->estimatedbytes,
-            'size' => $verdict->size,
-            'maxbytes' => $verdict->maxbytes,
-            'rulesrevision' => $verdict->rulesrevision,
-            'canbypass' => $canbypass,
-            'acktext' => format_string($acktext, true, ['context' => $context, 'escape' => false]),
-        ];
+        return video_upload_structures::verdict_values($verdict, $context, $canbypass, $acktext);
     }
 
     /**
@@ -228,28 +208,6 @@ class check_video extends external_api {
      * @return external_single_structure
      */
     public static function execute_returns(): external_single_structure {
-        return new external_single_structure([
-            'outcome' => new external_value(PARAM_ALPHA, 'pass, warn, block or reject'),
-            'reason' => new external_value(PARAM_ALPHA, 'For a reject: toolarge or unreadable; empty otherwise'),
-            'rules' => new external_multiple_structure(new external_single_structure([
-                'rule' => new external_value(PARAM_ALPHA, 'The rule'),
-                'name' => new external_value(PARAM_TEXT, 'Its name, in the user\'s language'),
-                'mode' => new external_value(PARAM_ALPHA, 'off, informative or required'),
-                'passed' => new external_value(PARAM_BOOL, 'Whether the video passes it'),
-                'actual' => new external_value(PARAM_TEXT, 'The value read from the video'),
-                'expected' => new external_value(PARAM_TEXT, 'The limit or the accepted values of the compared format'),
-            ]), 'One result per rule, every rule listed, off ones included'),
-            'rowindex' => new external_value(PARAM_INT, 'The accepted format compared with, -1 for none'),
-            'rowname' => new external_value(PARAM_TEXT, 'Its name'),
-            'estimatedbytes' => new external_value(PARAM_INT, 'The size at that format\'s bitrate ceiling, in bytes'),
-            'size' => new external_value(PARAM_INT, 'The size of the video, in bytes'),
-            'maxbytes' => new external_value(PARAM_INT, 'The size cap, in bytes'),
-            'rulesrevision' => new external_value(PARAM_INT, 'The revision of the rules the verdict was computed under'),
-            'canbypass' => new external_value(PARAM_BOOL, 'Whether the caller may go on past a block, with the acknowledgement'),
-            'acktext' => new external_value(
-                PARAM_TEXT,
-                'The acknowledgement text when the caller may go on only after acknowledging; empty otherwise'
-            ),
-        ]);
+        return new external_single_structure(video_upload_structures::verdict_fields());
     }
 }
