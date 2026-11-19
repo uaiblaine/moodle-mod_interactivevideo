@@ -16,6 +16,8 @@
 
 namespace mod_interactivevideo;
 
+use PHPUnit\Framework\Attributes\CoversMethod;
+
 defined('MOODLE_INTERNAL') || die();
 
 global $CFG;
@@ -28,9 +30,9 @@ require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
  * @category   test
  * @copyright  2024 Sokunthearith Makara <sokunthearithmakara@gmail.com>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \interactivevideo_util::resolve_target_userid
- * @covers     \interactivevideo_util::get_logs_by_userids
  */
+#[CoversMethod(\interactivevideo_util::class, 'resolve_target_userid')]
+#[CoversMethod(\interactivevideo_util::class, 'get_logs_by_userids')]
 final class read_access_test extends \advanced_testcase {
     /** @var string Capability that permits reading another learner's data. */
     private const READCAP = 'mod/interactivevideo:viewreport';

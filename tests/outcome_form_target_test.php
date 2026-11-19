@@ -18,6 +18,7 @@ namespace mod_interactivevideo;
 
 use mod_interactivevideo\fixtures\outcome_form_scored_fixture;
 use mod_interactivevideo\local\outcome_mapping;
+use PHPUnit\Framework\Attributes\CoversClass;
 
 defined('MOODLE_INTERNAL') || die();
 
@@ -38,8 +39,8 @@ require_once(__DIR__ . '/fixtures/outcome_form_scored_fixture.php');
  * @category   test
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \mod_interactivevideo\form\base_form
  */
+#[CoversClass(\mod_interactivevideo\form\base_form::class)]
 final class outcome_form_target_test extends \advanced_testcase {
     /** @var \stdClass The activity the edited interaction belongs to, with no outcome attached. */
     private $home;

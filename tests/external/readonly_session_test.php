@@ -18,6 +18,7 @@ namespace mod_interactivevideo\external;
 
 use core_external\external_api;
 use mod_interactivevideo\local\plugins_catalog;
+use PHPUnit\Framework\Attributes\CoversClass;
 
 /**
  * A service declared 'readonlysession' runs without the session lock, so nothing it writes to
@@ -34,18 +35,15 @@ use mod_interactivevideo\local\plugins_catalog;
  * source, because PHPUnit has no session for write_close() to act on; this test calls both reads
  * through the read-only branch of external_api::call_external_function() instead.
  *
- * The metadata stays in docblocks rather than attributes because the plugin still supports
- * Moodle 4.5, whose moodle-cs cannot see attributes.
- *
  * @package    mod_interactivevideo
  * @category   test
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \mod_interactivevideo\external\get_interaction_content
- * @covers     \mod_interactivevideo\external\get_plugins_catalog
- * @covers     \mod_interactivevideo\external\get_report_page
- * @covers     \mod_interactivevideo\external\get_report_export_chunk
  */
+#[CoversClass(\mod_interactivevideo\external\get_interaction_content::class)]
+#[CoversClass(\mod_interactivevideo\external\get_plugins_catalog::class)]
+#[CoversClass(\mod_interactivevideo\external\get_report_page::class)]
+#[CoversClass(\mod_interactivevideo\external\get_report_export_chunk::class)]
 final class readonly_session_test extends \advanced_testcase {
     /**
      * resetAfterTest() does not restore superglobals: drop the sesskey the calls plant in $_POST.

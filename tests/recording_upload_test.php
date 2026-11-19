@@ -16,6 +16,8 @@
 
 namespace mod_interactivevideo;
 
+use PHPUnit\Framework\Attributes\CoversMethod;
+
 defined('MOODLE_INTERNAL') || die();
 
 global $CFG;
@@ -33,9 +35,9 @@ require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
  * @category   test
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \interactivevideo_util::get_recording_log_id
- * @covers     \interactivevideo_util::save_progress
  */
+#[CoversMethod(\interactivevideo_util::class, 'get_recording_log_id')]
+#[CoversMethod(\interactivevideo_util::class, 'save_progress')]
 final class recording_upload_test extends \advanced_testcase {
     /**
      * A course, an activity with one gradable interaction, and an enrolled learner.

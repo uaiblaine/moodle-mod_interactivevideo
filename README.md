@@ -63,7 +63,8 @@ both Mux Player and Gumlet's player.js are loaded from.
 
 ## Requirements ##
 
-Moodle 4.5 to 5.3. The plugin depends on no other plugin. The content types under `plugins/`
+Moodle 5.3.1 or later, on the 5.3 branch only. Moodle 4.5 to 5.2 are no longer supported: the
+last version for them is `2026111100` (2.4+). The plugin depends on no other plugin. The content types under `plugins/`
 (chapter, content bank item, external content, rich text, skip segment) ship inside it as
 `ivplugin` subplugins.
 
@@ -240,9 +241,8 @@ sessions to Redis and then changed the pooler for unrelated reasons.
 excluding its tables is a last resort, not a requirement.**
 
 Every read whose answer decides a write, whose result is published into a shared cache, or that
-feeds a completion re-derivation is directed at the primary — on Moodle 5.2 through
-`mark_tables_for_primary()`, on 4.5/5.1 by wrapping the read in a transaction, and only on sites
-that actually have a replica configured. That includes the custom completion rules themselves, so
+feeds a completion re-derivation is directed at the primary — through
+`mark_tables_for_primary()`, and only on sites that actually have a replica configured. That includes the custom completion rules themselves, so
 core re-deriving activity completion — on save, on view, on grade change, on a bulk recalculation —
 computes from the primary on every supported branch. The lock is safe too: the PostgreSQL driver
 forces every `pg_*lock` statement to the primary, and core has a regression test for it.

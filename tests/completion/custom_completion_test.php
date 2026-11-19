@@ -16,6 +16,8 @@
 
 namespace mod_interactivevideo\completion;
 
+use PHPUnit\Framework\Attributes\CoversClass;
+
 defined('MOODLE_INTERNAL') || die();
 
 global $CFG;
@@ -36,8 +38,8 @@ require_once($CFG->libdir . '/completionlib.php');
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \mod_interactivevideo\completion\custom_completion
  */
+#[CoversClass(\mod_interactivevideo\completion\custom_completion::class)]
 final class custom_completion_test extends \advanced_testcase {
     /**
      * Create an interactivevideo activity with automatic completion tracking.

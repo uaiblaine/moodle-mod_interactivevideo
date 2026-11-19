@@ -16,6 +16,8 @@
 
 namespace mod_interactivevideo;
 
+use PHPUnit\Framework\Attributes\CoversNothing;
+
 /**
  * Every CSV and Excel export neutralises formula cells, in source and in the bundles served.
  *
@@ -26,8 +28,8 @@ namespace mod_interactivevideo;
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @coversNothing
  */
+#[CoversNothing]
 final class report_export_test extends \basic_testcase {
     /**
      * Read a file of this plugin.

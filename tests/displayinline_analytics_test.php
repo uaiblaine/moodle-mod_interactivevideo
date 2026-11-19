@@ -16,6 +16,8 @@
 
 namespace mod_interactivevideo;
 
+use PHPUnit\Framework\Attributes\CoversFunction;
+
 defined('MOODLE_INTERNAL') || die();
 
 global $CFG;
@@ -32,8 +34,8 @@ require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
  * @category   test
  * @copyright  2024 Sokunthearith Makara <sokunthearithmakara@gmail.com>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \interactivevideo_displayinline
  */
+#[CoversFunction('interactivevideo_displayinline')]
 final class displayinline_analytics_test extends \advanced_testcase {
     /**
      * Render the inline card for a course whose only interaction is the given one.

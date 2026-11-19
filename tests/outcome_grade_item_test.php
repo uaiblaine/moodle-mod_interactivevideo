@@ -24,6 +24,7 @@ require_once($CFG->dirroot . '/mod/interactivevideo/lib.php');
 require_once($CFG->libdir . '/gradelib.php');
 
 use mod_interactivevideo\local\grade_sync;
+use PHPUnit\Framework\Attributes\CoversClass;
 
 /**
  * The gradebook writes still find the activity's own grade item once an outcome is attached.
@@ -42,9 +43,9 @@ use mod_interactivevideo\local\grade_sync;
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \interactivevideo_util
- * @covers     \mod_interactivevideo\local\grade_sync
  */
+#[CoversClass(\interactivevideo_util::class)]
+#[CoversClass(\mod_interactivevideo\local\grade_sync::class)]
 final class outcome_grade_item_test extends \advanced_testcase {
     /**
      * Build a graded activity with one interaction and one enrolled learner.

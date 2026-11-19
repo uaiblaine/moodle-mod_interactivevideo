@@ -17,6 +17,7 @@
 namespace mod_interactivevideo;
 
 use mod_interactivevideo\local\editor_initial_data;
+use PHPUnit\Framework\Attributes\CoversClass;
 
 /**
  * The payloads interactions.php embeds are what the ajax actions return, to the same user, escaped.
@@ -25,14 +26,11 @@ use mod_interactivevideo\local\editor_initial_data;
  * what those actions answer to the same user and nothing more: the same functions, the same capability
  * check, and an encoding that no interaction can break out of.
  *
- * The metadata stays in the class docblock because the plugin still supports 4.5, whose moodle-cs cannot
- * see PHP attributes.
- *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \mod_interactivevideo\local\editor_initial_data
  */
+#[CoversClass(\mod_interactivevideo\local\editor_initial_data::class)]
 final class editor_initial_data_test extends \advanced_testcase {
     /**
      * A plugin file's contents.

@@ -18,6 +18,7 @@ namespace mod_interactivevideo;
 
 use mod_interactivevideo\local\report_page;
 use mod_interactivevideo\local\search_sql;
+use PHPUnit\Framework\Attributes\CoversClass;
 
 defined('MOODLE_INTERNAL') || die();
 
@@ -28,17 +29,16 @@ require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
  * The server-side report table: counts, pages, order, search, filters, footer and filter options.
  *
  * Seven learners, three of them with progress, a teacher who is never a row, and a group of three. Every
- * narrowing has a control on its other side, so a filter that drops everything fails as surely as one
- * that drops nothing. The metadata stays in the class docblock because the plugin still supports 4.5,
- * whose moodle-cs cannot see PHP attributes.
+ * narrowing has a control on its other side, so a filter that drops everything fails as surely as one that
+ * drops nothing.
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \mod_interactivevideo\local\report_page
- * @covers     \mod_interactivevideo\local\report_rows
- * @covers     \mod_interactivevideo\local\search_sql
  */
+#[CoversClass(\mod_interactivevideo\local\report_page::class)]
+#[CoversClass(\mod_interactivevideo\local\report_rows::class)]
+#[CoversClass(\mod_interactivevideo\local\search_sql::class)]
 final class report_page_test extends \advanced_testcase {
     /** @var \stdClass The course. */
     private $course;

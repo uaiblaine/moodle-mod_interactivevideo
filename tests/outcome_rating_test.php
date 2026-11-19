@@ -17,6 +17,8 @@
 namespace mod_interactivevideo;
 
 use mod_interactivevideo\local\outcome_mapping;
+use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\CoversMethod;
 
 defined('MOODLE_INTERNAL') || die();
 
@@ -31,12 +33,12 @@ require_once($CFG->libdir . '/gradelib.php');
  * @category   test
  * @copyright  2026 Sokunthearith Makara <sokunthearithmakara@gmail.com>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \mod_interactivevideo\local\outcome_mapping
- * @covers     \interactivevideo_util::save_progress
- * @covers     \interactivevideo_util::override_completion_xp
- * @covers     \interactivevideo_util::delete_completion_data
- * @covers     \interactivevideo_util::delete_progress_by_id
  */
+#[CoversClass(\mod_interactivevideo\local\outcome_mapping::class)]
+#[CoversMethod(\interactivevideo_util::class, 'save_progress')]
+#[CoversMethod(\interactivevideo_util::class, 'override_completion_xp')]
+#[CoversMethod(\interactivevideo_util::class, 'delete_completion_data')]
+#[CoversMethod(\interactivevideo_util::class, 'delete_progress_by_id')]
 final class outcome_rating_test extends \advanced_testcase {
     /** @var array A three level threshold mapping. */
     private const SCORE = ['mode' => 'score', 'thresholds' => [0, 51, 86]];

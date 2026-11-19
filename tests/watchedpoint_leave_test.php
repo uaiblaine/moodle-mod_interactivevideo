@@ -16,6 +16,8 @@
 
 namespace mod_interactivevideo;
 
+use PHPUnit\Framework\Attributes\CoversClass;
+
 /**
  * The player records the resume position on every leave that moved it.
  *
@@ -32,8 +34,8 @@ namespace mod_interactivevideo;
  * @category   test
  * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \mod_interactivevideo\output\mobile
  */
+#[CoversClass(\mod_interactivevideo\output\mobile::class)]
 final class watchedpoint_leave_test extends \basic_testcase {
     /**
      * Read the player module's source.

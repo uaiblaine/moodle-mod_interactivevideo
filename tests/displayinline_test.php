@@ -16,6 +16,8 @@
 
 namespace mod_interactivevideo;
 
+use PHPUnit\Framework\Attributes\CoversFunction;
+
 defined('MOODLE_INTERNAL') || die();
 
 global $CFG;
@@ -30,8 +32,8 @@ require_once($CFG->dirroot . '/mod/interactivevideo/lib.php');
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     ::interactivevideo_card_progress
  */
+#[CoversFunction('interactivevideo_card_progress')]
 final class displayinline_test extends \advanced_testcase {
     /**
      * Insert a completion row directly.

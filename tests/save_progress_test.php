@@ -16,6 +16,9 @@
 
 namespace mod_interactivevideo;
 
+use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\CoversMethod;
+
 defined('MOODLE_INTERNAL') || die();
 
 global $CFG;
@@ -33,25 +36,25 @@ require_once($CFG->libdir . '/gradelib.php');
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \interactivevideo_util::save_progress
- * @covers     \interactivevideo_util::get_progress
- * @covers     \interactivevideo_util::get_completion_lock
- * @covers     \interactivevideo_util::read_from_primary
- * @covers     \interactivevideo_util::get_or_create_completion
- * @covers     \interactivevideo_util::get_completion_items
- * @covers     \interactivevideo_util::calculate_completion_percentage
- * @covers     \interactivevideo_util::set_userprogress_cache
- * @covers     \interactivevideo_util::invalidate_userprogress_cache
- * @covers     \interactivevideo_util::write_owned_completion_fields
- * @covers     \interactivevideo_util::save_log
- * @covers     \interactivevideo_util::delete_user_data_for_instance
- * @covers     \interactivevideo_util::reconcile_completion_from_log
- * @covers     \interactivevideo_util::resolve_target_userid
- * @covers     \interactivevideo_util::validate_module_instance
- * @covers     \mod_interactivevideo\completion_reconciler
- * @covers     \mod_interactivevideo\task\reconcile_completion
- * @covers     \mod_interactivevideo\event\progress_updated
  */
+#[CoversMethod(\interactivevideo_util::class, 'save_progress')]
+#[CoversMethod(\interactivevideo_util::class, 'get_progress')]
+#[CoversMethod(\interactivevideo_util::class, 'get_completion_lock')]
+#[CoversMethod(\interactivevideo_util::class, 'read_from_primary')]
+#[CoversMethod(\interactivevideo_util::class, 'get_or_create_completion')]
+#[CoversMethod(\interactivevideo_util::class, 'get_completion_items')]
+#[CoversMethod(\interactivevideo_util::class, 'calculate_completion_percentage')]
+#[CoversMethod(\interactivevideo_util::class, 'set_userprogress_cache')]
+#[CoversMethod(\interactivevideo_util::class, 'invalidate_userprogress_cache')]
+#[CoversMethod(\interactivevideo_util::class, 'write_owned_completion_fields')]
+#[CoversMethod(\interactivevideo_util::class, 'save_log')]
+#[CoversMethod(\interactivevideo_util::class, 'delete_user_data_for_instance')]
+#[CoversMethod(\interactivevideo_util::class, 'reconcile_completion_from_log')]
+#[CoversMethod(\interactivevideo_util::class, 'resolve_target_userid')]
+#[CoversMethod(\interactivevideo_util::class, 'validate_module_instance')]
+#[CoversClass(\mod_interactivevideo\completion_reconciler::class)]
+#[CoversClass(\mod_interactivevideo\task\reconcile_completion::class)]
+#[CoversClass(\mod_interactivevideo\event\progress_updated::class)]
 final class save_progress_test extends \advanced_testcase {
     /**
      * Create a real interactivevideo activity with its course module.

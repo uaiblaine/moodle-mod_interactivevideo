@@ -16,14 +16,16 @@
 
 namespace mod_interactivevideo;
 
+use PHPUnit\Framework\Attributes\CoversFunction;
+
 /**
  * Tests for the start screen only display option.
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Sokunthearith Makara <sokunthearithmakara@gmail.com>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     ::interactivevideo_display_options
  */
+#[CoversFunction('interactivevideo_display_options')]
 final class startscreenonly_test extends \advanced_testcase {
     #[\Override]
     protected function setUp(): void {

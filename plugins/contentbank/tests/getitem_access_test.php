@@ -16,6 +16,8 @@
 
 namespace ivplugin_contentbank;
 
+use PHPUnit\Framework\Attributes\CoversClass;
+
 /**
  * A content bank item must be authorised against the context it actually lives in.
  *
@@ -28,13 +30,13 @@ namespace ivplugin_contentbank;
  * @category   test
  * @copyright  2024 Sokunthearith Makara <sokunthearithmakara@gmail.com>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \ivplugin_contentbank\external\getitem
  *
  * Kept isolated as it arrived: the endpoint drags core's content bank machinery and its H5P
  * content type into the process, and nothing here needs to share it with another test.
  *
  * @runTestsInSeparateProcesses
  */
+#[CoversClass(\ivplugin_contentbank\external\getitem::class)]
 final class getitem_access_test extends \advanced_testcase {
     /**
      * Create a content bank item in a course.
