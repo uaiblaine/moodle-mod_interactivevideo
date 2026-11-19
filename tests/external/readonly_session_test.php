@@ -40,6 +40,7 @@ use PHPUnit\Framework\Attributes\CoversClass;
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
+#[CoversClass(\mod_interactivevideo\external\check_video::class)]
 #[CoversClass(\mod_interactivevideo\external\get_interaction_content::class)]
 #[CoversClass(\mod_interactivevideo\external\get_plugins_catalog::class)]
 #[CoversClass(\mod_interactivevideo\external\get_report_page::class)]
@@ -134,6 +135,7 @@ final class readonly_session_test extends \advanced_testcase {
 
         $this->assertSame(
             [
+                'mod_interactivevideo_check_video',
                 'mod_interactivevideo_get_interaction_content',
                 'mod_interactivevideo_get_plugins_catalog',
                 'mod_interactivevideo_get_report_export_chunk',
@@ -289,5 +291,41 @@ final class readonly_session_test extends \advanced_testcase {
         $this->assertArrayHasKey('installed', $catalog['subplugins'][0]);
         $this->assertDebuggingNotCalled('the call itself must not go to the network');
         $this->assertSame([], self::changed_keys($before, $after), 'get_plugins_catalog changed $SESSION');
+    }
+
+    /**
+     * A teacher checking a video leaves $SESSION as it found it.
+     *
+     * The control is the verdict in the answer: the whole check ran, rules and capability included.
+     *
+     * @return void
+     */
+    public function test_checking_a_video_leaves_the_session_untouched(): void {
+        global $CFG;
+
+        $this->resetAfterTest();
+        $course = $this->getDataGenerator()->create_course();
+        $teacher = $this->getDataGenerator()->create_and_enrol($course, 'editingteacher');
+        $CFG->enable_read_only_sessions = true;
+
+        $this->begin_request($teacher);
+        $before = self::session_snapshot();
+        $result = external_api::call_external_function('mod_interactivevideo_check_video', [
+            'courseid' => (int) $course->id,
+            'container' => 'mp4',
+            'videocodec' => 'h264',
+            'codedwidth' => 1280,
+            'codedheight' => 720,
+            'displaywidth' => 1280,
+            'displayheight' => 720,
+            'fps' => 30,
+            'duration' => 60,
+            'size' => 15000000,
+        ], true);
+        $after = self::session_snapshot();
+
+        $this->assertFalse($result['error'], json_encode($result['exception'] ?? null));
+        $this->assertSame('pass', $result['data']['outcome']);
+        $this->assertSame([], self::changed_keys($before, $after), 'check_video changed $SESSION');
     }
 }

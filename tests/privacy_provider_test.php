@@ -22,6 +22,7 @@ global $CFG;
 require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
 require_once($CFG->dirroot . '/course/lib.php');
 
+use core_privacy\local\request\approved_contextlist;
 use core_privacy\local\request\approved_userlist;
 use mod_interactivevideo\privacy\provider;
 use PHPUnit\Framework\Attributes\CoversMethod;
@@ -53,6 +54,9 @@ use PHPUnit\Framework\Attributes\CoversMethod;
 #[CoversMethod(\interactivevideo_util::class, 'delete_user_data_for_instance')]
 #[CoversMethod(\interactivevideo_util::class, 'delete_log_files')]
 #[CoversMethod(\interactivevideo_util::class, 'delete_log_files_in_context')]
+#[CoversMethod(\mod_interactivevideo\privacy\provider::class, 'delete_data_for_user')]
+#[CoversMethod(\mod_interactivevideo\privacy\provider::class, 'delete_data_for_users')]
+#[CoversMethod(\mod_interactivevideo\hook_callbacks::class, 'delete_video_acknowledgements')]
 final class privacy_provider_test extends \advanced_testcase {
     /**
      * The learner-owned file areas, named here rather than read from the code under test.
@@ -496,5 +500,110 @@ final class privacy_provider_test extends \advanced_testcase {
 
         $this->assertFalse($this->has_submission_files((int) $context->id, $erasedlog));
         $this->assertTrue($this->has_submission_files((int) $context->id, $keptlog));
+    }
+
+    /**
+     * Store a video acknowledgement.
+     *
+     * @param int $userid The user who acknowledged.
+     * @param \context $context Where.
+     * @return int The row id.
+     */
+    private function acknowledge(int $userid, \context $context): int {
+        global $DB;
+        return (int) $DB->insert_record('interactivevideo_videoack', (object) [
+            'userid' => $userid,
+            'contextid' => $context->id,
+            'contenthash' => sha1('video' . $userid . '/' . $context->id),
+            'violations' => json_encode([['rule' => 'bitrate', 'mode' => 'informative']]),
+            'acktext' => 'I have read the points above.',
+            'timecreated' => time(),
+        ]);
+    }
+
+    /**
+     * Two users' acknowledgements in two course contexts.
+     *
+     * @return array [user a, user b, course context 1, course context 2, row ids keyed "a1", "b1", "a2"].
+     */
+    private function seed_acknowledgements(): array {
+        $generator = $this->getDataGenerator();
+        $a = $generator->create_user();
+        $b = $generator->create_user();
+        $one = \context_course::instance($generator->create_course()->id);
+        $two = \context_course::instance($generator->create_course()->id);
+        $rows = [
+            'a1' => $this->acknowledge((int) $a->id, $one),
+            'b1' => $this->acknowledge((int) $b->id, $one),
+            'a2' => $this->acknowledge((int) $a->id, $two),
+        ];
+        return [$a, $b, $one, $two, $rows];
+    }
+
+    /**
+     * The ids of the acknowledgements left, keyed as seeded.
+     *
+     * @param array $rows Key => row id.
+     * @return array The keys whose rows still exist.
+     */
+    private function surviving(array $rows): array {
+        global $DB;
+        return array_keys(array_filter($rows, fn($id) => $DB->record_exists('interactivevideo_videoack', ['id' => $id])));
+    }
+
+    /**
+     * Erasing a context removes every acknowledgement recorded there, a course context included, and no other.
+     *
+     * @return void
+     */
+    public function test_erasing_a_context_deletes_its_acknowledgements(): void {
+        $this->resetAfterTest();
+        [, , $one, , $rows] = $this->seed_acknowledgements();
+
+        provider::delete_data_for_all_users_in_context($one);
+
+        $this->assertSame(['a2'], $this->surviving($rows));
+    }
+
+    /**
+     * Erasing a user in approved contexts removes their acknowledgements there only.
+     *
+     * @return void
+     */
+    public function test_erasing_a_user_deletes_their_acknowledgements(): void {
+        $this->resetAfterTest();
+        [$a, , $one, , $rows] = $this->seed_acknowledgements();
+
+        provider::delete_data_for_user(new approved_contextlist($a, 'mod_interactivevideo', [$one->id]));
+
+        $this->assertSame(['b1', 'a2'], $this->surviving($rows));
+    }
+
+    /**
+     * The approved-userlist path removes the named users' acknowledgements in that context only.
+     *
+     * @return void
+     */
+    public function test_the_userlist_path_deletes_acknowledgements(): void {
+        $this->resetAfterTest();
+        [$a, , $one, , $rows] = $this->seed_acknowledgements();
+
+        provider::delete_data_for_users(new approved_userlist($one, 'mod_interactivevideo', [$a->id]));
+
+        $this->assertSame(['b1', 'a2'], $this->surviving($rows));
+    }
+
+    /**
+     * Deleting the account deletes the user's acknowledgements everywhere (owner's decision), and nobody else's.
+     *
+     * @return void
+     */
+    public function test_deleting_the_account_deletes_acknowledgements(): void {
+        $this->resetAfterTest();
+        [$a, , , , $rows] = $this->seed_acknowledgements();
+
+        delete_user($a);
+
+        $this->assertSame(['b1'], $this->surviving($rows));
     }
 }

@@ -1,0 +1,273 @@
+<?php
+// This file is part of Moodle - http://moodle.org/
+//
+// Moodle is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Moodle is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
+
+namespace mod_interactivevideo\external;
+
+use core_external\external_api;
+use mod_interactivevideo\local\video\rule_set;
+use PHPUnit\Framework\Attributes\CoversClass;
+
+/**
+ * mod_interactivevideo_check_video answers the rules' verdict on what the browser measured.
+ *
+ * Called through call_external_function(), so the parameter types, the session key and the returns
+ * allowlist are core's own. Each refusal has a control: the same call succeeds for the right caller.
+ *
+ * @package    mod_interactivevideo
+ * @category   test
+ * @copyright  2026 Anderson Blaine
+ * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ */
+#[CoversClass(check_video::class)]
+final class check_video_test extends \advanced_testcase {
+    /** @var \stdClass The course. */
+    private $course;
+
+    /** @var \stdClass An editing teacher, who holds addinstance but not bypassvideorules. */
+    private $teacher;
+
+    /** @var \stdClass A manager in the course, who holds both. */
+    private $manager;
+
+    /** @var \stdClass A student, who holds neither. */
+    private $student;
+
+    /**
+     * A course with a teacher, a manager and a student.
+     *
+     * @return void
+     */
+    protected function setUp(): void {
+        parent::setUp();
+        $this->resetAfterTest();
+        $generator = $this->getDataGenerator();
+        $this->course = $generator->create_course();
+        $this->teacher = $generator->create_and_enrol($this->course, 'editingteacher');
+        $this->manager = $generator->create_and_enrol($this->course, 'manager');
+        $this->student = $generator->create_and_enrol($this->course, 'student');
+    }
+
+    /**
+     * resetAfterTest() does not restore superglobals: drop the sesskey the calls plant in $_POST.
+     *
+     * @return void
+     */
+    protected function tearDown(): void {
+        unset($_POST['sesskey']);
+        parent::tearDown();
+    }
+
+    /**
+     * A 10-minute 720p30 H.264 + AAC-LC MP4 with the index first, at the given bitrate.
+     *
+     * @param int $kbps The average bitrate.
+     * @return array The service's arguments.
+     */
+    private function args(int $kbps): array {
+        return [
+            'courseid' => (int) $this->course->id,
+            'container' => 'mp4',
+            'videocodec' => 'h264',
+            'profile' => 'High',
+            'level' => 3.1,
+            'bitdepth' => 8,
+            'chroma' => '4:2:0',
+            'codedwidth' => 1280,
+            'codedheight' => 720,
+            'displaywidth' => 1280,
+            'displayheight' => 720,
+            'rotation' => 0,
+            'fps' => 30,
+            'duration' => 600,
+            'size' => $kbps * 125 * 600,
+            'audiocodec' => 'aac-lc',
+            'audiochannels' => 2,
+            'audiobitrate' => 96000,
+            'indexfirst' => 1,
+        ];
+    }
+
+    /**
+     * Call the service as a user, as the browser would.
+     *
+     * @param \stdClass $user The caller.
+     * @param array $args The arguments.
+     * @return array call_external_function()'s answer.
+     */
+    private function call(\stdClass $user, array $args): array {
+        $this->setUser($user);
+        $_POST['sesskey'] = sesskey();
+        return external_api::call_external_function('mod_interactivevideo_check_video', $args, true);
+    }
+
+    /**
+     * Require the bitrate rule.
+     *
+     * @return void
+     */
+    private function require_bitrate(): void {
+        $values = rule_set::defaults()->to_array();
+        $values['modes']['bitrate'] = rule_set::MODE_REQUIRED;
+        rule_set::from_array($values)->save();
+    }
+
+    /**
+     * A file in the standard passes, with every rule listed and no acknowledgement asked.
+     *
+     * @return void
+     */
+    public function test_a_pass(): void {
+        $this->require_bitrate();
+        $result = $this->call($this->teacher, $this->args(2000));
+
+        $this->assertFalse($result['error'], json_encode($result['exception'] ?? null));
+        $data = $result['data'];
+        $this->assertSame('pass', $data['outcome']);
+        $this->assertSame('', $data['reason']);
+        $this->assertSame(rule_set::RULES, array_column($data['rules'], 'rule'));
+        $this->assertSame('720p30', $data['rowname']);
+        $this->assertSame(2700 * 125 * 600, $data['estimatedbytes']);
+        $this->assertSame(1, $data['rulesrevision']);
+        $this->assertFalse($data['canbypass']);
+        $this->assertSame('', $data['acktext']);
+    }
+
+    /**
+     * Over a required bitrate the teacher is blocked with no way on; a manager may go on with the text.
+     *
+     * @return void
+     */
+    public function test_a_block(): void {
+        $this->require_bitrate();
+
+        $teacher = $this->call($this->teacher, $this->args(9800));
+        $this->assertFalse($teacher['error'], json_encode($teacher['exception'] ?? null));
+        $this->assertSame('block', $teacher['data']['outcome']);
+        $bitrate = array_values(array_filter($teacher['data']['rules'], fn($rule) => $rule['rule'] === 'bitrate'))[0];
+        $this->assertFalse($bitrate['passed']);
+        $this->assertSame('required', $bitrate['mode']);
+        $this->assertSame('9800', $bitrate['actual']);
+        $this->assertSame('2700', $bitrate['expected']);
+        $this->assertFalse($teacher['data']['canbypass']);
+        $this->assertSame('', $teacher['data']['acktext']);
+
+        $manager = $this->call($this->manager, $this->args(9800));
+        $this->assertSame('block', $manager['data']['outcome']);
+        $this->assertTrue($manager['data']['canbypass']);
+        $this->assertStringContainsString('video standard', $manager['data']['acktext']);
+    }
+
+    /**
+     * An informative failure asks anyone allowed to add the activity for the acknowledgement.
+     *
+     * @return void
+     */
+    public function test_a_warning_carries_the_acknowledgement_text(): void {
+        $values = rule_set::defaults()->to_array();
+        $values['modes']['bitrate'] = rule_set::MODE_INFORMATIVE;
+        rule_set::from_array($values)->save();
+        set_config('videoackmessage', 'I accept the cost.', 'mod_interactivevideo');
+
+        $result = $this->call($this->teacher, $this->args(9800));
+        $this->assertSame('warn', $result['data']['outcome']);
+        $this->assertSame('I accept the cost.', $result['data']['acktext']);
+    }
+
+    /**
+     * A file over the size cap is rejected whatever the modes.
+     *
+     * @return void
+     */
+    public function test_a_reject(): void {
+        set_config('videomaxbytes', 1000, 'mod_interactivevideo');
+
+        $result = $this->call($this->manager, $this->args(2000));
+        $this->assertSame('reject', $result['data']['outcome']);
+        $this->assertSame('toolarge', $result['data']['reason']);
+        $this->assertSame(1000, $result['data']['maxbytes']);
+        $this->assertSame('', $result['data']['acktext']);
+    }
+
+    /**
+     * A student, who may not add the activity, is refused; the teacher in the same course is the control.
+     *
+     * @return void
+     */
+    public function test_the_capability_is_required(): void {
+        $student = $this->call($this->student, $this->args(2000));
+        $this->assertTrue($student['error']);
+        $this->assertSame('nopermissions', $student['exception']->errorcode);
+
+        $teacher = $this->call($this->teacher, $this->args(2000));
+        $this->assertFalse($teacher['error']);
+    }
+
+    /**
+     * Holding addinstance outside the course is not access to it: the course context is validated.
+     *
+     * The user holds the capability through a site-level role, so require_capability() alone would let
+     * them through; the control is the same user once enrolled.
+     *
+     * @return void
+     */
+    public function test_the_course_must_be_reachable(): void {
+        $generator = $this->getDataGenerator();
+        $outsider = $generator->create_user();
+        $roleid = $generator->create_role(['shortname' => 'videochecker']);
+        assign_capability('mod/interactivevideo:addinstance', CAP_ALLOW, $roleid, \context_system::instance());
+        role_assign($roleid, $outsider->id, \context_system::instance());
+        $coursecontext = \context_course::instance($this->course->id);
+        $this->assertTrue(has_capability('mod/interactivevideo:addinstance', $coursecontext, $outsider));
+
+        $refused = $this->call($outsider, $this->args(2000));
+        $this->assertTrue($refused['error']);
+        $this->assertSame('requireloginerror', $refused['exception']->errorcode);
+
+        $generator->enrol_user($outsider->id, $this->course->id, 'student');
+        $this->assertFalse($this->call($outsider, $this->args(2000))['error']);
+    }
+
+    /**
+     * The guest account is refused first, by its own check.
+     *
+     * Core never lets the guest hold a write capability, so require_capability() would refuse it too; the
+     * error code is what tells the guest check apart, and it reddens when that check goes.
+     *
+     * @return void
+     */
+    public function test_the_guest_is_refused(): void {
+        $result = $this->call(guest_user(), $this->args(2000));
+        $this->assertTrue($result['error']);
+        $this->assertSame('guestsarenotallowed', $result['exception']->errorcode);
+    }
+
+    /**
+     * A negative or impossible number is refused rather than judged.
+     *
+     * @return void
+     */
+    public function test_impossible_numbers_are_refused(): void {
+        $args = $this->args(2000);
+        $args['displaywidth'] = 70000;
+        $result = $this->call($this->teacher, $args);
+        $this->assertTrue($result['error']);
+        $this->assertSame('invalidparameter', $result['exception']->errorcode);
+
+        $args = $this->args(2000);
+        $args['size'] = -1;
+        $this->assertSame('invalidparameter', $this->call($this->teacher, $args)['exception']->errorcode);
+    }
+}
