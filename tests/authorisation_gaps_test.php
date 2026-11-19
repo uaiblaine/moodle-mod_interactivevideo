@@ -16,6 +16,8 @@
 
 namespace mod_interactivevideo;
 
+use PHPUnit\Framework\Attributes\CoversMethod;
+
 defined('MOODLE_INTERNAL') || die();
 
 global $CFG;
@@ -30,9 +32,9 @@ require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \interactivevideo_util::save_defaults_for_course
- * @covers     \interactivevideo_util::extract_vdocipher_videoid
  */
+#[CoversMethod(\interactivevideo_util::class, 'save_defaults_for_course')]
+#[CoversMethod(\interactivevideo_util::class, 'extract_vdocipher_videoid')]
 final class authorisation_gaps_test extends \advanced_testcase {
     /**
      * A default is written to the authorised course, whatever the payload says.

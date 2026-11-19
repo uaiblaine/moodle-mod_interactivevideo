@@ -17,6 +17,8 @@
 namespace mod_interactivevideo;
 
 use mod_interactivevideo\local\report_picture;
+use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\CoversMethod;
 
 defined('MOODLE_INTERNAL') || die();
 
@@ -35,9 +37,9 @@ require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
  * @category   test
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \mod_interactivevideo\local\report_picture
- * @covers     \interactivevideo_util::get_report_data_by_group
  */
+#[CoversClass(\mod_interactivevideo\local\report_picture::class)]
+#[CoversMethod(\interactivevideo_util::class, 'get_report_data_by_group')]
 final class report_picture_test extends \advanced_testcase {
     /** @var \stdClass The course. */
     private $course;

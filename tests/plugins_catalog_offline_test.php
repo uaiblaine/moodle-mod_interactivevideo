@@ -17,6 +17,7 @@
 namespace mod_interactivevideo;
 
 use mod_interactivevideo\local\plugins_catalog;
+use PHPUnit\Framework\Attributes\CoversClass;
 
 /**
  * The plugins catalog on a server that cannot reach GitHub.
@@ -30,8 +31,8 @@ use mod_interactivevideo\local\plugins_catalog;
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \mod_interactivevideo\local\plugins_catalog
  */
+#[CoversClass(\mod_interactivevideo\local\plugins_catalog::class)]
 final class plugins_catalog_offline_test extends \advanced_testcase {
     /**
      * Refuse every outbound URL at the security helper and start from a cold catalog cache.

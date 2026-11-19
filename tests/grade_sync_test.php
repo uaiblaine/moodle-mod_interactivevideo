@@ -24,6 +24,8 @@ require_once($CFG->dirroot . '/mod/interactivevideo/lib.php');
 require_once($CFG->libdir . '/gradelib.php');
 
 use mod_interactivevideo\local\grade_sync;
+use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\CoversFunction;
 
 /**
  * Tests how grades respond to grade-setting and interaction changes.
@@ -32,9 +34,9 @@ use mod_interactivevideo\local\grade_sync;
  * @category   test
  * @copyright  2024 Sokunthearith Makara <sokunthearithmakara@gmail.com>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \mod_interactivevideo\local\grade_sync
- * @covers     \interactivevideo_get_user_grades
  */
+#[CoversClass(\mod_interactivevideo\local\grade_sync::class)]
+#[CoversFunction('interactivevideo_get_user_grades')]
 final class grade_sync_test extends \advanced_testcase {
     /**
      * Read a learner's gradebook grade.

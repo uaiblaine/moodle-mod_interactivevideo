@@ -16,6 +16,9 @@
 
 namespace mod_interactivevideo;
 
+use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\CoversMethod;
+
 defined('MOODLE_INTERNAL') || die();
 
 global $CFG;
@@ -33,13 +36,13 @@ require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \mod_interactivevideo\form\base_form
- * @covers     \mod_interactivevideo\form\quicksettings_form
- * @covers     \mod_interactivevideo\form\reset_form
- * @covers     \mod_interactivevideo\form\bulk_upload_form
- * @covers     \mod_interactivevideo\form\settings_form
- * @covers     \interactivevideo_util::resolve_cm_context
  */
+#[CoversClass(\mod_interactivevideo\form\base_form::class)]
+#[CoversClass(\mod_interactivevideo\form\quicksettings_form::class)]
+#[CoversClass(\mod_interactivevideo\form\reset_form::class)]
+#[CoversClass(\mod_interactivevideo\form\bulk_upload_form::class)]
+#[CoversClass(\mod_interactivevideo\form\settings_form::class)]
+#[CoversMethod(\interactivevideo_util::class, 'resolve_cm_context')]
 final class dynamic_form_context_test extends \advanced_testcase {
     /** @var \stdClass The course the actor may edit in. */
     private $owncourse;

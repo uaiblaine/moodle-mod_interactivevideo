@@ -22,6 +22,7 @@ global $CFG;
 require_once($CFG->dirroot . '/course/lib.php');
 
 use mod_interactivevideo\output\mobile;
+use PHPUnit\Framework\Attributes\CoversMethod;
 
 /**
  * Tests for the key the Moodle app trades for a session on the embedded player.
@@ -39,12 +40,12 @@ use mod_interactivevideo\output\mobile;
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \mod_interactivevideo\output\mobile::create_embed_key
- * @covers     \mod_interactivevideo\output\mobile::login_with_embed_key
- * @covers     \mod_interactivevideo\output\mobile::discard_embed_key
- * @covers     \mod_interactivevideo\output\mobile::handle_embed_request
- * @covers     \mod_interactivevideo\output\mobile::mobile_module_view
  */
+#[CoversMethod(\mod_interactivevideo\output\mobile::class, 'create_embed_key')]
+#[CoversMethod(\mod_interactivevideo\output\mobile::class, 'login_with_embed_key')]
+#[CoversMethod(\mod_interactivevideo\output\mobile::class, 'discard_embed_key')]
+#[CoversMethod(\mod_interactivevideo\output\mobile::class, 'handle_embed_request')]
+#[CoversMethod(\mod_interactivevideo\output\mobile::class, 'mobile_module_view')]
 final class embed_key_test extends \advanced_testcase {
     /**
      * Put the site in the state the embed path requires, so a rejection means what it says.

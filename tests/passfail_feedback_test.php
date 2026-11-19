@@ -16,6 +16,8 @@
 
 namespace mod_interactivevideo;
 
+use PHPUnit\Framework\Attributes\CoversMethod;
+
 defined('MOODLE_INTERNAL') || die();
 
 global $CFG;
@@ -33,8 +35,8 @@ require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \interactivevideo_util::format_passfail_feedback
  */
+#[CoversMethod(\interactivevideo_util::class, 'format_passfail_feedback')]
 final class passfail_feedback_test extends \advanced_testcase {
     /**
      * A context to format against.

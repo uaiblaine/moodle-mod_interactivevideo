@@ -16,6 +16,8 @@
 
 namespace mod_interactivevideo;
 
+use PHPUnit\Framework\Attributes\CoversFunction;
+
 defined('MOODLE_INTERNAL') || die();
 
 global $CFG;
@@ -36,8 +38,8 @@ require_once($CFG->dirroot . '/mod/interactivevideo/tests/fixtures/servergraded_
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \interactivevideo_output_fragment_getcontent
  */
+#[CoversFunction('interactivevideo_output_fragment_getcontent')]
 final class fragment_getcontent_test extends \advanced_testcase {
     /**
      * Create a real interactivevideo activity with its course module.

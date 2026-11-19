@@ -16,6 +16,8 @@
 
 namespace mod_interactivevideo;
 
+use PHPUnit\Framework\Attributes\CoversMethod;
+
 defined('MOODLE_INTERNAL') || die();
 
 global $CFG;
@@ -29,12 +31,12 @@ require_once(__DIR__ . '/fixtures/servergraded_contenttype.php');
  * @category   test
  * @copyright  2024 Sokunthearith Makara <sokunthearithmakara@gmail.com>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \interactivevideo_util::delete_progress_by_id
- * @covers     \interactivevideo_util::delete_progress_by_ids
- * @covers     \interactivevideo_util::delete_completion_data
- * @covers     \interactivevideo_util::get_owned_completion_record
- * @covers     \interactivevideo_util::require_own_clearable_item
  */
+#[CoversMethod(\interactivevideo_util::class, 'delete_progress_by_id')]
+#[CoversMethod(\interactivevideo_util::class, 'delete_progress_by_ids')]
+#[CoversMethod(\interactivevideo_util::class, 'delete_completion_data')]
+#[CoversMethod(\interactivevideo_util::class, 'get_owned_completion_record')]
+#[CoversMethod(\interactivevideo_util::class, 'require_own_clearable_item')]
 final class delete_progress_test extends \advanced_testcase {
     /**
      * Build a course with an interactivevideo instance and one interaction.

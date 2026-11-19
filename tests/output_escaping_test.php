@@ -16,6 +16,8 @@
 
 namespace mod_interactivevideo;
 
+use PHPUnit\Framework\Attributes\CoversNothing;
+
 /**
  * Tests the two output-encoding rules nothing else in the pipeline enforces.
  *
@@ -28,8 +30,8 @@ namespace mod_interactivevideo;
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @coversNothing
  */
+#[CoversNothing]
 final class output_escaping_test extends \advanced_testcase {
     /**
      * The report cell renderers, and the build file each one is served from.

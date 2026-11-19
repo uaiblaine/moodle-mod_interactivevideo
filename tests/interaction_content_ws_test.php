@@ -16,6 +16,9 @@
 
 namespace mod_interactivevideo;
 
+use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\CoversMethod;
+
 defined('MOODLE_INTERNAL') || die();
 
 global $CFG;
@@ -41,10 +44,10 @@ require_once($CFG->dirroot . '/mod/interactivevideo/tests/fixtures/servergraded_
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \mod_interactivevideo\external\get_interaction_content
- * @covers     \interactivevideo_util::render_interaction
- * @covers     \interactivevideo_util::resolve_interaction_for_render
  */
+#[CoversClass(\mod_interactivevideo\external\get_interaction_content::class)]
+#[CoversMethod(\interactivevideo_util::class, 'render_interaction')]
+#[CoversMethod(\interactivevideo_util::class, 'resolve_interaction_for_render')]
 final class interaction_content_ws_test extends \advanced_testcase {
     /**
      * Create a real interactive video activity with its course module.

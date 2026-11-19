@@ -16,6 +16,8 @@
 
 namespace mod_interactivevideo;
 
+use PHPUnit\Framework\Attributes\CoversFunction;
+
 defined('MOODLE_INTERNAL') || die();
 
 global $CFG;
@@ -24,16 +26,15 @@ require_once($CFG->dirroot . '/mod/interactivevideo/db/upgradelib.php');
 /**
  * The upgrade to the tab-bound export deletes what the background export left behind.
  *
- * The background path stored each export in the reportexport area and queued it as an export_report
- * ad hoc task; neither is read any more. The metadata stays in the class docblock because the plugin
- * still supports 4.5, whose moodle-cs cannot see PHP attributes.
+ * The background path stored each export in the reportexport area and queued it as an export_report ad hoc
+ * task; neither is read any more.
  *
  * @package    mod_interactivevideo
  * @category   test
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     ::interactivevideo_delete_background_report_exports
  */
+#[CoversFunction('interactivevideo_delete_background_report_exports')]
 final class upgrade_report_exports_test extends \advanced_testcase {
     /**
      * Store a file in an area of an activity's context.

@@ -16,6 +16,9 @@
 
 namespace mod_interactivevideo;
 
+use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\CoversMethod;
+
 defined('MOODLE_INTERNAL') || die();
 
 global $CFG;
@@ -36,9 +39,9 @@ require_once($CFG->dirroot . '/contentbank/tests/fixtures/testable_content.php')
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \restore_interactivevideo_activity_structure_step
- * @covers     \ivplugin_contentbank\main::content_in_course_scope
  */
+#[CoversClass(\restore_interactivevideo_activity_structure_step::class)]
+#[CoversMethod(\ivplugin_contentbank\main::class, 'content_in_course_scope')]
 final class restore_robustness_test extends \advanced_testcase {
     /**
      * Reset, act as admin, and silence the backup logger.

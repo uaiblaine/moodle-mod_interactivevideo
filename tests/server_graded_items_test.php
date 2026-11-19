@@ -16,6 +16,8 @@
 
 namespace mod_interactivevideo;
 
+use PHPUnit\Framework\Attributes\CoversMethod;
+
 defined('MOODLE_INTERNAL') || die();
 
 global $CFG;
@@ -31,22 +33,20 @@ require_once(__DIR__ . '/fixtures/servergraded_bare_contenttype.php');
  * The fixture type ivtestfixture_graded keeps its answer key in text2 and strips it in learner_item();
  * richtext, which strips nothing and is not server-graded, is the control throughout.
  *
- * Metadata stays in docblocks while the plugin supports 4.5, whose moodle-cs cannot see attributes.
- *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \interactivevideo_util::project_items_for_viewer
- * @covers     \interactivevideo_util::project_item_for_viewer
- * @covers     \interactivevideo_util::get_items_for_viewer
- * @covers     \interactivevideo_util::get_contenttype_handler
- * @covers     \interactivevideo_util::is_server_graded_type
- * @covers     \interactivevideo_util::render_interaction
- * @covers     \interactivevideo_util::save_progress
- * @covers     \interactivevideo_util::record_graded_completion
- * @covers     \interactivevideo_util::require_client_writable_type
- * @covers     \interactivevideo_util::require_import_source_access
  */
+#[CoversMethod(\interactivevideo_util::class, 'project_items_for_viewer')]
+#[CoversMethod(\interactivevideo_util::class, 'project_item_for_viewer')]
+#[CoversMethod(\interactivevideo_util::class, 'get_items_for_viewer')]
+#[CoversMethod(\interactivevideo_util::class, 'get_contenttype_handler')]
+#[CoversMethod(\interactivevideo_util::class, 'is_server_graded_type')]
+#[CoversMethod(\interactivevideo_util::class, 'render_interaction')]
+#[CoversMethod(\interactivevideo_util::class, 'save_progress')]
+#[CoversMethod(\interactivevideo_util::class, 'record_graded_completion')]
+#[CoversMethod(\interactivevideo_util::class, 'require_client_writable_type')]
+#[CoversMethod(\interactivevideo_util::class, 'require_import_source_access')]
 final class server_graded_items_test extends \advanced_testcase {
     /** @var string The answer key the fixture type keeps in text2. */
     private const KEY = 'the correct answer is B';

@@ -17,6 +17,7 @@
 namespace mod_interactivevideo\external;
 
 use core_external\external_api;
+use PHPUnit\Framework\Attributes\CoversClass;
 
 defined('MOODLE_INTERNAL') || die();
 
@@ -27,16 +28,15 @@ require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
  * mod_interactivevideo_get_report_page decides who may read which group, and keeps a page a page.
  *
  * Called through call_external_function(), so the parameter types, the session key and the returns
- * allowlist are core's own. Each refusal has a control that the same call succeeds for the right
- * caller. The query itself is report_page_test's. The metadata stays in the class docblock because
- * the plugin still supports 4.5, whose moodle-cs cannot see PHP attributes.
+ * allowlist are core's own. Each refusal has a control that the same call succeeds for the right caller.
+ * The query itself is report_page_test's.
  *
  * @package    mod_interactivevideo
  * @category   test
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \mod_interactivevideo\external\get_report_page
  */
+#[CoversClass(\mod_interactivevideo\external\get_report_page::class)]
 final class get_report_page_test extends \advanced_testcase {
     /** @var \stdClass The course, in separate groups mode. */
     private $course;

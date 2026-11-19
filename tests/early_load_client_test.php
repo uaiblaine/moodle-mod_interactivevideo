@@ -16,6 +16,8 @@
 
 namespace mod_interactivevideo;
 
+use PHPUnit\Framework\Attributes\CoversNothing;
+
 /**
  * The editor and the player load their data and content types alongside the video player, not after it.
  *
@@ -26,14 +28,11 @@ namespace mod_interactivevideo;
  * data at init, requires the used types as soon as they are known, and calls a type's static prefetch()
  * when it has one, while the renderers are still constructed after the player is ready.
  *
- * The metadata stays in the class docblock because the plugin still supports 4.5, whose moodle-cs cannot
- * see PHP attributes.
- *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @coversNothing
  */
+#[CoversNothing]
 final class early_load_client_test extends \basic_testcase {
     /**
      * A plugin file's contents.

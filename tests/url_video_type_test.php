@@ -16,6 +16,9 @@
 
 namespace mod_interactivevideo;
 
+use PHPUnit\Framework\Attributes\CoversFunction;
+use PHPUnit\Framework\Attributes\DataProvider;
+
 defined('MOODLE_INTERNAL') || die();
 
 global $CFG;
@@ -33,8 +36,8 @@ require_once($CFG->dirroot . '/mod/interactivevideo/lib.php');
  * @category   test
  * @copyright  2024 Sokunthearith Makara <sokunthearithmakara@gmail.com>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \interactivevideo_get_type_from_url
  */
+#[CoversFunction('interactivevideo_get_type_from_url')]
 final class url_video_type_test extends \basic_testcase {
     /**
      * URLs that must resolve to the direct-media player.
@@ -56,9 +59,9 @@ final class url_video_type_test extends \basic_testcase {
     /**
      * A direct media link is html5video whatever trails the extension.
      *
-     * @dataProvider html5video_url_provider
      * @param string $url The URL under test.
      */
+    #[DataProvider('html5video_url_provider')]
     public function test_direct_media_urls_resolve_to_html5video(string $url): void {
         $this->assertSame('html5video', interactivevideo_get_type_from_url($url));
     }
@@ -81,9 +84,9 @@ final class url_video_type_test extends \basic_testcase {
     /**
      * Anything that is not a recognised provider or media file returns ''.
      *
-     * @dataProvider unknown_url_provider
      * @param string $url The URL under test.
      */
+    #[DataProvider('unknown_url_provider')]
     public function test_unrecognised_urls_resolve_to_nothing(string $url): void {
         $this->assertSame('', interactivevideo_get_type_from_url($url));
     }

@@ -24,6 +24,7 @@ require_once($CFG->dirroot . '/course/lib.php');
 
 use core_privacy\local\request\approved_userlist;
 use mod_interactivevideo\privacy\provider;
+use PHPUnit\Framework\Attributes\CoversMethod;
 
 /**
  * Tests for the privacy provider's deletion paths.
@@ -47,11 +48,11 @@ use mod_interactivevideo\privacy\provider;
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \mod_interactivevideo\privacy\provider::delete_data_for_all_users_in_context
- * @covers     \interactivevideo_util::delete_user_data_for_instance
- * @covers     \interactivevideo_util::delete_log_files
- * @covers     \interactivevideo_util::delete_log_files_in_context
  */
+#[CoversMethod(\mod_interactivevideo\privacy\provider::class, 'delete_data_for_all_users_in_context')]
+#[CoversMethod(\interactivevideo_util::class, 'delete_user_data_for_instance')]
+#[CoversMethod(\interactivevideo_util::class, 'delete_log_files')]
+#[CoversMethod(\interactivevideo_util::class, 'delete_log_files_in_context')]
 final class privacy_provider_test extends \advanced_testcase {
     /**
      * The learner-owned file areas, named here rather than read from the code under test.

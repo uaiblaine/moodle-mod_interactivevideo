@@ -16,18 +16,17 @@
 
 namespace mod_interactivevideo;
 
+use PHPUnit\Framework\Attributes\CoversNothing;
+
 /**
  * What the release package carries beyond what marketplace_readiness_test reads: the licence
  * files kept identical, every vendored library declared, and the subplugins' strings English only.
  *
- * Coverage is declared in this docblock rather than with a CoversNothing attribute: the plugin
- * still supports Moodle 4.5, whose moodle-cs cannot read PHP attributes.
- *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @coversNothing
  */
+#[CoversNothing]
 final class package_files_test extends \basic_testcase {
     /**
      * The plugin root.

@@ -17,6 +17,8 @@
 namespace mod_interactivevideo;
 
 use mod_interactivevideo\local\outcome_mapping;
+use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\CoversMethod;
 
 defined('MOODLE_INTERNAL') || die();
 
@@ -31,11 +33,11 @@ require_once($CFG->libdir . '/gradelib.php');
  * @category   test
  * @copyright  2026 Sokunthearith Makara <sokunthearithmakara@gmail.com>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \mod_interactivevideo\task\rate_outcomes
- * @covers     \mod_interactivevideo\local\outcome_mapping::rate_all
- * @covers     \mod_interactivevideo\local\outcome_mapping::queue_backfill_if_changed
- * @covers     \mod_interactivevideo\local\outcome_source
  */
+#[CoversClass(\mod_interactivevideo\task\rate_outcomes::class)]
+#[CoversMethod(\mod_interactivevideo\local\outcome_mapping::class, 'rate_all')]
+#[CoversMethod(\mod_interactivevideo\local\outcome_mapping::class, 'queue_backfill_if_changed')]
+#[CoversClass(\mod_interactivevideo\local\outcome_source::class)]
 final class rate_outcomes_task_test extends \advanced_testcase {
     /** @var string */
     private const TASK = '\mod_interactivevideo\task\rate_outcomes';

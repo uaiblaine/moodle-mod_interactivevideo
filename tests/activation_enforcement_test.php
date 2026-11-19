@@ -18,6 +18,7 @@ namespace mod_interactivevideo;
 
 use mod_interactivevideo\local\contenttype_activation;
 use mod_interactivevideo\local\registration_client;
+use PHPUnit\Framework\Attributes\CoversClass;
 
 defined('MOODLE_INTERNAL') || die();
 
@@ -31,8 +32,8 @@ require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
  * @category   test
  * @copyright  2026 Sokunthearith Makara <sokunthearithmakara@gmail.com>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \mod_interactivevideo\local\contenttype_activation
  */
+#[CoversClass(\mod_interactivevideo\local\contenttype_activation::class)]
 final class activation_enforcement_test extends \advanced_testcase {
     /** @var string A component name that no installed plugin uses. */
     private const FAKE = 'local_ivtestpaid';

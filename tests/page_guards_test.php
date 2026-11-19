@@ -16,6 +16,8 @@
 
 namespace mod_interactivevideo;
 
+use PHPUnit\Framework\Attributes\CoversMethod;
+
 defined('MOODLE_INTERNAL') || die();
 
 global $CFG;
@@ -30,9 +32,9 @@ require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \interactivevideo_util::resolve_preview
- * @covers     \interactivevideo_util::manage_list_items
  */
+#[CoversMethod(\interactivevideo_util::class, 'resolve_preview')]
+#[CoversMethod(\interactivevideo_util::class, 'manage_list_items')]
 final class page_guards_test extends \advanced_testcase {
     /**
      * Read a page script of this plugin.

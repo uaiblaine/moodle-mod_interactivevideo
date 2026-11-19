@@ -16,6 +16,9 @@
 
 namespace mod_interactivevideo;
 
+use PHPUnit\Framework\Attributes\CoversMethod;
+use PHPUnit\Framework\Attributes\DataProvider;
+
 defined('MOODLE_INTERNAL') || die();
 
 global $CFG;
@@ -31,8 +34,8 @@ require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
  * @category   test
  * @copyright  2024 Sokunthearith Makara <sokunthearithmakara@gmail.com>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \interactivevideo_util::videotime_change_is_widening
  */
+#[CoversMethod(\interactivevideo_util::class, 'videotime_change_is_widening')]
 final class videotime_test extends \advanced_testcase {
     /**
      * The widening rule, which is what decides whether a learner's write is accepted.
@@ -54,13 +57,13 @@ final class videotime_test extends \advanced_testcase {
     /**
      * Only a widening change is acceptable from a learner.
      *
-     * @dataProvider widening_provider
      * @param float $currentstart Stored start.
      * @param float $currentend Stored end.
      * @param float $newstart Proposed start.
      * @param float $newend Proposed end.
      * @param bool $expected Whether the change should be allowed.
      */
+    #[DataProvider('widening_provider')]
     public function test_widening_rule($currentstart, $currentend, $newstart, $newend, $expected): void {
         $this->assertSame(
             $expected,

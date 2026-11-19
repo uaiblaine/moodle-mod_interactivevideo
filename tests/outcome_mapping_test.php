@@ -17,6 +17,7 @@
 namespace mod_interactivevideo;
 
 use mod_interactivevideo\local\outcome_mapping;
+use PHPUnit\Framework\Attributes\CoversClass;
 
 /**
  * The pure parts of outcome rating: parsing, normalising, scoring and averaging.
@@ -25,8 +26,8 @@ use mod_interactivevideo\local\outcome_mapping;
  * @category   test
  * @copyright  2026 Sokunthearith Makara <sokunthearithmakara@gmail.com>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \mod_interactivevideo\local\outcome_mapping
  */
+#[CoversClass(\mod_interactivevideo\local\outcome_mapping::class)]
 final class outcome_mapping_test extends \advanced_testcase {
     /**
      * An interaction record carrying a mapping.
