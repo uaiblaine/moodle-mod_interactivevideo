@@ -74,6 +74,14 @@ cluster, the cron image); the web servers do not need it. Its path is the _Path 
 `/usr/bin/ffprobe` by default (`apt install ffmpeg` on Debian and Ubuntu). Without it, a video cannot
 be measured on the server.
 
+**After installing or upgrading**, check that ffprobe runs where cron runs, not only on the web servers:
+an uploaded video is measured by an ad hoc task (_Finalise an uploaded video_), and without the binary
+that task fails and is retried, so the video stays "processing" and is never handed to its uploader.
+The chunks of an upload are posted to a route of the Moodle 5.3 router
+(`/mod_interactivevideo/upload/{id}/chunk`, or `/r.php/mod_interactivevideo/...` when
+`$CFG->routerconfigured` is off); each chunk stays below PHP's `post_max_size` and `upload_max_filesize`
+and is at most 16 MB, so the web server's body limit (nginx `client_max_body_size`) must allow that.
+
 ## Optional content types, paid content types and external services ##
 
 More content types are installed as separate `local_iv*` plugins. Some are free; others are sold by
@@ -116,7 +124,8 @@ content types list marks such a site with a
 
 ## Data stored ##
 
-Eight tables. The two learner tables and the video acknowledgements hold personal data.
+Nine tables. The two learner tables, the video acknowledgements and the video upload sessions hold
+personal data.
 
 | Table | What it keeps | How long | What removes it |
 |---|---|---|---|
@@ -128,20 +137,27 @@ Eight tables. The two learner tables and the video acknowledgements hold persona
 | `interactivevideo_defaults` | Course defaults for new interactions, per content type. No user data | As long as the row | Replaced when the defaults of that content type are saved again |
 | `interactivevideo_videoprobe` | One row per uploaded video file, keyed by its content hash: what the server measured (container, codecs, size, frame rate, bitrate, duration and the rest, as JSON), the verdict of the video rules on it and the rules revision it was computed under. No user data | As long as the row; it outlives the uploader and the activity, so the report of videos outside the standard keeps working | Nothing yet |
 | `interactivevideo_videoack` | One row per acknowledged upload of a video outside the standard: the user, the context (the course for a new activity, else the activity), the video's content hash, the rules it failed with the mode each had, the acknowledgement text shown, the time | Until removed | Deleting the user account; a privacy deletion |
+| `interactivevideo_upload` | One row per video being uploaded in chunks: the user, the course, a fingerprint of the file computed by the browser, the file name and size, the bytes received, the state, the lease that lets one browser window write it, the content hash, the verdict of the video rules and the draft item once checked, whether an acknowledgement is pending, why it was refused, the times. While the upload is not finished, the bytes received so far are kept in a part file under `$CFG->dataroot/mod_interactivevideo/uploads/`. A user has at most three unfinished uploads at a time | An unfinished upload, until it has been idle for _Keep incomplete uploads for_ (3 days by default): it is then expired and its part file deleted. A finished one (ready, refused, discarded, expired) for that long plus four days, core's lifetime of an unused draft area | The cleanup task; the user discarding it; deleting the user account or the course; a privacy deletion |
 
 The two course-level tables are not cleaned when a course is deleted. Grades and outcome ratings go to
 the gradebook, activity completion to core's completion tables, an expected-completion date to the
 calendar, and logged events to the site's log stores; each of those belongs to its core subsystem.
 Viewing an activity, creating, changing or deleting an interaction, deleting progress and overriding
-experience points each emit an event.
+experience points each emit an event, and so do starting, continuing, receiving, discarding and
+checking a video upload and acknowledging a video outside the standard.
+
+A ready video is copied into the uploader's draft area (core's `user`/`draft` file area), from which the
+activity form saves it; core deletes a draft area left unused for four days.
 
 **Privacy API.** An export gives the learner their completion rows, their log rows with every file
 of the four learner areas, and the activity's own data, and gives any user their video
-acknowledgements, under the course or activity they were made in. A deletion, for one learner or for
-the whole activity, removes the completion and log rows and those files; a deletion for a user or a
-context removes the acknowledgements there. The provider declares the three tables column by column,
-the gradebook link, and VdoCipher and the licence server as external locations. The video
-measurements hold no user and are not declared.
+acknowledgements and video upload sessions, under the course or activity they were made in (the
+session rows, not the part file of an unfinished upload, which is the user's own file). A deletion, for
+one learner or for the whole activity, removes the completion and log rows and those files; a deletion
+for a user or a context removes the acknowledgements and the upload sessions there, with their part
+files. The provider declares the four tables column by column, the gradebook and messaging links, and
+VdoCipher and the licence server as external locations. The video measurements hold no user and are
+not declared.
 
 **Caches** (all application caches; see "Running this plugin on a cluster"): `userprogress` (a
 learner's progress, one hour), `iv_items_by_cmid` (an activity's interactions), `oembed_by_url` (video
@@ -151,9 +167,17 @@ metadata, one hour), `interactivevideo_settings` (course defaults), `iv_activati
 **Tasks.** _Repair interactive video progress records_ (scheduled, nightly) merges duplicate
 completion rows and puts back a completed interaction whose completion detail survived; _Refresh Interactive Video
 content type licensing_ (scheduled, nightly) refreshes the plugins catalog and queues the
-re-confirmation of activations. Ad hoc tasks rate outcomes after an interaction's outcome mapping
-changes, bring the gradebook into step after an activity's grade setting changes, and re-confirm an
-activation with the licence server.
+re-confirmation of activations; _Clean up incomplete video uploads_ (scheduled, daily) expires uploads
+idle for longer than the retention, deletes their part files and the finished sessions past their
+lifetime, and sweeps part files no session owns. Ad hoc tasks rate outcomes after an interaction's
+outcome mapping changes, bring the gradebook into step after an activity's grade setting changes,
+re-confirm an activation with the licence server, and finalise an uploaded video (`finalise_upload`:
+ffprobe, the video rules, the measurements row, the draft area), queued once by the request that
+writes the video's last chunk.
+
+**Notifications.** The message provider _Uploaded video checked_ (`videoupload`; web notification on
+by default, email permitted) tells the uploader that a video is ready, ready but waiting for an
+acknowledgement, or refused and why.
 
 **Report fields.** The report shows the user fields chosen in _Report fields_ (username, ID number,
 email, phones, department, institution, city, country and custom profile fields) to everyone who holds
@@ -235,6 +259,11 @@ to complete the installation from the command line.
 
 Everything below is about the environment, not the plugin's settings. Each item fails **silently** if
 it is wrong — the activity keeps working, and what breaks is a learner's stored progress.
+
+**0. The dataroot must be shared between nodes, as Moodle requires.** A video upload assembles its
+chunks in `$CFG->dataroot/mod_interactivevideo/uploads/`: any web node writes any chunk, under a core
+lock per upload, and the finalisation task reads the file from whichever cron container runs it.
+Nothing of an upload is kept in `$CFG->localcachedir` or `$CFG->tempdir`.
 
 **1. The MUC stores for this plugin's application caches must be shared between nodes**
 (Redis, or anything not per-node). All of its definitions are `MODE_APPLICATION`. The ones that

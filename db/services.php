@@ -71,6 +71,53 @@ $functions = [
            only caller. */
         'readonlysession' => true,
     ],
+    'mod_interactivevideo_start_upload' => [
+        'classname' => mod_interactivevideo\external\start_upload::class,
+        'description' => 'Start a resumable video upload, or resume the caller\'s active one for the same file',
+        'type' => 'write',
+        'ajax' => true,
+        'capabilities' => 'mod/interactivevideo:addinstance',
+    ],
+    'mod_interactivevideo_upload_status' => [
+        'classname' => mod_interactivevideo\external\upload_status::class,
+        'description' => 'The state of one of the caller\'s video uploads, and the server\'s verdict once there is one',
+        'type' => 'read',
+        'ajax' => true,
+        'capabilities' => 'mod/interactivevideo:addinstance',
+        /* Polled while the finalisation runs; it writes nothing, session included, so the polling never holds
+           the lock the user's other tabs wait behind. */
+        'readonlysession' => true,
+    ],
+    'mod_interactivevideo_take_over_upload' => [
+        'classname' => mod_interactivevideo\external\take_over_upload::class,
+        'description' => 'Take over one of the caller\'s video uploads once the current writer\'s lease has expired',
+        'type' => 'write',
+        'ajax' => true,
+        'capabilities' => 'mod/interactivevideo:addinstance',
+    ],
+    'mod_interactivevideo_discard_upload' => [
+        'classname' => mod_interactivevideo\external\discard_upload::class,
+        'description' => 'Discard one of the caller\'s video uploads before it is ready',
+        'type' => 'write',
+        'ajax' => true,
+        'capabilities' => 'mod/interactivevideo:addinstance',
+    ],
+    'mod_interactivevideo_list_incomplete_uploads' => [
+        'classname' => mod_interactivevideo\external\list_incomplete_uploads::class,
+        'description' => 'The caller\'s video uploads in a course that are not ready yet',
+        'type' => 'read',
+        'ajax' => true,
+        'capabilities' => 'mod/interactivevideo:addinstance',
+        // It writes nothing, session included.
+        'readonlysession' => true,
+    ],
+    'mod_interactivevideo_acknowledge_upload' => [
+        'classname' => mod_interactivevideo\external\acknowledge_upload::class,
+        'description' => 'Record the caller\'s acknowledgement of a ready video upload outside the video standard',
+        'type' => 'write',
+        'ajax' => true,
+        'capabilities' => 'mod/interactivevideo:addinstance',
+    ],
     'mod_interactivevideo_get_plugins_catalog' => [
         'classname' => mod_interactivevideo\external\get_plugins_catalog::class,
         'description' => 'Fetch available content type plugins catalog',

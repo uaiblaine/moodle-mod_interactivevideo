@@ -1,0 +1,96 @@
+<?php
+// This file is part of Moodle - http://moodle.org/
+//
+// Moodle is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Moodle is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
+
+namespace mod_interactivevideo\tests\fixtures;
+
+use mod_interactivevideo\local\video\ffprobe;
+use mod_interactivevideo\local\video\measurement;
+
+/**
+ * A measurer that answers a fixed measurement, or fails the way the real binary does, without running anything.
+ *
+ * It replaces ffprobe through the finaliser's constructor and the finalise_upload task's probe() method, so
+ * the production code reads no test switch. It records the paths it was asked to measure.
+ *
+ * @package    mod_interactivevideo
+ * @copyright  2026 Anderson Blaine
+ * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ */
+class fake_ffprobe extends ffprobe {
+    /** @var measurement|null What probe() answers; null when it fails. */
+    protected ?measurement $answer;
+
+    /** @var string The error code probe() fails with when there is no answer. */
+    protected string $errorcode;
+
+    /** @var array The paths probe() was called with. */
+    public array $paths = [];
+
+    /**
+     * A fake.
+     *
+     * @param measurement|null $answer What to answer; null to fail.
+     * @param string $errorcode The mod_interactivevideo error code to fail with: ffprobefailed, ffprobemissing...
+     */
+    public function __construct(?measurement $answer, string $errorcode = 'ffprobefailed') {
+        parent::__construct('/nonexistent/ffprobe');
+        $this->answer = $answer;
+        $this->errorcode = $errorcode;
+    }
+
+    /**
+     * Answer the fixed measurement, or fail.
+     *
+     * @param string $path The file.
+     * @return measurement
+     * @throws \moodle_exception With the configured code when there is no answer.
+     */
+    public function probe(string $path): measurement {
+        $this->paths[] = $path;
+        if ($this->answer === null) {
+            throw new \moodle_exception($this->errorcode, 'mod_interactivevideo', '', '/nonexistent/ffprobe');
+        }
+        return $this->answer;
+    }
+
+    /**
+     * A 10-minute 720p30 H.264 High + AAC-LC stereo MP4 with the index first, in the standard's first class.
+     *
+     * @param array $overrides Fields to change.
+     * @return measurement
+     */
+    public static function measurement(array $overrides = []): measurement {
+        return measurement::from_array(array_merge([
+            'container' => 'mp4',
+            'videocodec' => 'h264',
+            'profile' => 'high',
+            'level' => 3.1,
+            'bitdepth' => 8,
+            'chroma' => '4:2:0',
+            'codedwidth' => 1280,
+            'codedheight' => 720,
+            'displaywidth' => 1280,
+            'displayheight' => 720,
+            'fps' => 30,
+            'duration' => 600,
+            'size' => 1,
+            'audiocodec' => 'aac-lc',
+            'audiochannels' => 2,
+            'audiobitrate' => 96000,
+            'indexfirst' => true,
+        ], $overrides));
+    }
+}

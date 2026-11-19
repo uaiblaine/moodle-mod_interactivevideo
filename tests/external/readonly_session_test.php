@@ -140,6 +140,8 @@ final class readonly_session_test extends \advanced_testcase {
                 'mod_interactivevideo_get_plugins_catalog',
                 'mod_interactivevideo_get_report_export_chunk',
                 'mod_interactivevideo_get_report_page',
+                'mod_interactivevideo_list_incomplete_uploads',
+                'mod_interactivevideo_upload_status',
             ],
             $declared
         );

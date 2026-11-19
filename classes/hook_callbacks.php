@@ -115,4 +115,31 @@ class hook_callbacks {
             ['contextid' => $context->id, 'path' => $DB->sql_like_escape($context->path . '/') . '%']
         );
     }
+
+    /**
+     * Delete a user's video upload sessions and their part files when the account is deleted.
+     *
+     * The same reason as the acknowledgements: core's delete_user() calls no privacy provider. The draft file
+     * of a ready upload is in the user's own context, which core deletes with the account.
+     *
+     * @param \core_user\hook\before_user_deleted $hook The hook carrying the user being deleted.
+     * @return void
+     */
+    public static function delete_video_uploads(\core_user\hook\before_user_deleted $hook): void {
+        local\video\upload_session::delete_sessions('userid = :userid', ['userid' => $hook->user->id]);
+    }
+
+    /**
+     * Delete the video upload sessions started in a course that is about to be deleted, with their part files.
+     *
+     * Sessions are recorded on the course context, which the privacy context lists join, so once the course is
+     * gone no data request could reach them, and the part files would stay on the shared disk until the cleanup
+     * task swept them.
+     *
+     * @param \core_course\hook\before_course_deleted $hook The hook carrying the course being deleted.
+     * @return void
+     */
+    public static function delete_course_video_uploads(\core_course\hook\before_course_deleted $hook): void {
+        local\video\upload_session::delete_sessions('courseid = :courseid', ['courseid' => $hook->course->id]);
+    }
 }
