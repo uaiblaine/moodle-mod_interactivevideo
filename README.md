@@ -68,6 +68,12 @@ last version for them is `2026111100` (2.4+). The plugin depends on no other plu
 (chapter, content bank item, external content, rich text, skip segment) ship inside it as
 `ivplugin` subplugins.
 
+**ffprobe** (part of FFmpeg) is an external dependency of the uploaded-video rules: it measures each
+uploaded video on the server. It must be installed where the scheduled and ad hoc tasks run (in a
+cluster, the cron image); the web servers do not need it. Its path is the _Path to ffprobe_ setting,
+`/usr/bin/ffprobe` by default (`apt install ffmpeg` on Debian and Ubuntu). Without it, a video cannot
+be measured on the server.
+
 ## Optional content types, paid content types and external services ##
 
 More content types are installed as separate `local_iv*` plugins. Some are free; others are sold by
@@ -110,7 +116,7 @@ content types list marks such a site with a
 
 ## Data stored ##
 
-Six tables. Only the two learner tables hold personal data.
+Eight tables. The two learner tables and the video acknowledgements hold personal data.
 
 | Table | What it keeps | How long | What removes it |
 |---|---|---|---|
@@ -120,6 +126,8 @@ Six tables. Only the two learner tables hold personal data.
 | `interactivevideo_log` | One row per learner and interaction: the answer or data the interaction recorded (numbers, short and long texts, attachment references), with files in the `attachments`, `text1`, `text2` and `text3` areas (uploads, editor images, H5P recordings) | Until removed | The same as completion rows, and un-marking the interaction |
 | `interactivevideo_settings` | Course defaults for new activities. No user data | As long as the row | Replaced when the course defaults are saved or reset |
 | `interactivevideo_defaults` | Course defaults for new interactions, per content type. No user data | As long as the row | Replaced when the defaults of that content type are saved again |
+| `interactivevideo_videoprobe` | One row per uploaded video file, keyed by its content hash: what the server measured (container, codecs, size, frame rate, bitrate, duration and the rest, as JSON), the verdict of the video rules on it and the rules revision it was computed under. No user data | As long as the row; it outlives the uploader and the activity, so the report of videos outside the standard keeps working | Nothing yet |
+| `interactivevideo_videoack` | One row per acknowledged upload of a video outside the standard: the user, the context (the course for a new activity, else the activity), the video's content hash, the rules it failed with the mode each had, the acknowledgement text shown, the time | Until removed | Deleting the user account; a privacy deletion |
 
 The two course-level tables are not cleaned when a course is deleted. Grades and outcome ratings go to
 the gradebook, activity completion to core's completion tables, an expected-completion date to the
@@ -128,9 +136,12 @@ Viewing an activity, creating, changing or deleting an interaction, deleting pro
 experience points each emit an event.
 
 **Privacy API.** An export gives the learner their completion rows, their log rows with every file
-of the four learner areas, and the activity's own data. A deletion, for one learner or for the whole
-activity, removes the completion and log rows and those files. The provider declares both tables
-column by column, the gradebook link, and VdoCipher and the licence server as external locations.
+of the four learner areas, and the activity's own data, and gives any user their video
+acknowledgements, under the course or activity they were made in. A deletion, for one learner or for
+the whole activity, removes the completion and log rows and those files; a deletion for a user or a
+context removes the acknowledgements there. The provider declares the three tables column by column,
+the gradebook link, and VdoCipher and the licence server as external locations. The video
+measurements hold no user and are not declared.
 
 **Caches** (all application caches; see "Running this plugin on a cluster"): `userprogress` (a
 learner's progress, one hour), `iv_items_by_cmid` (an activity's interactions), `oembed_by_url` (video
@@ -166,6 +177,15 @@ Site administration > Plugins > Activity modules > Interactive video. Every sett
   population loaded in one request), `reportexportsyncmax` (the largest export built on the server).
 - **Provider APIs:** `enableembedly` (load the Embedly library), `auth_vdocipher` (the VdoCipher API
   secret), `vdocipher_annotate` (the VdoCipher watermark statement).
+- **Uploaded video:** `videomaxbytes` (the largest video an upload may assemble, 1 GB by default; no
+  rule mode lifts it), `uploadretentiondays` (days an incomplete upload is kept, 3 by default),
+  `pathtoffprobe` (the ffprobe binary, `/usr/bin/ffprobe` by default), `videoackmessage` (the text a
+  user ticks to go on with a video outside the standard).
+- **Video rules** (its own page, linked from _Uploaded video_): `videorules`, one JSON value holding
+  the accepted formats (seeded with 720p and 1080p at 30 and 60 fps, H.264 and AAC-LC in MP4 with the
+  index first, average bitrate up to 2700, 3700, 4700 and 6200 kbps), one mode per rule (container,
+  video codec, audio codec, resolution, frame rate, bitrate, index first, audio channels: off,
+  informative or required, all off by default) and a revision that changes on every save.
 
 Each paid content type adds its own `purchaseemail` setting, stored under that content type's name.
 
@@ -179,6 +199,7 @@ Each paid content type adds its own `purchaseemail` setting, stored under that c
 | `mod/interactivevideo:viewreport` | Manager, editing teacher | See the report of learners' progress |
 | `mod/interactivevideo:editreport` | Manager, editing teacher | Delete learners' progress and override their experience points |
 | `mod/interactivevideo:manage` | Manager, editing teacher | Manage every interactive video of a course in bulk, and the course defaults |
+| `mod/interactivevideo:bypassvideorules` | Manager | Go on with an uploaded video that fails a required video rule, after acknowledging it |
 
 ## Translations ##
 

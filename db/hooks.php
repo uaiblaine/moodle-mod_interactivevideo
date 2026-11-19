@@ -40,4 +40,14 @@ $callbacks = [
         'callback' => \mod_interactivevideo\hook_callbacks::class . '::launch_player_modal',
         'priority' => 0,
     ],
+    [
+        'hook' => \core_user\hook\before_user_deleted::class,
+        'callback' => \mod_interactivevideo\hook_callbacks::class . '::delete_video_acknowledgements',
+        'priority' => 0,
+    ],
+    [
+        'hook' => \core_course\hook\before_course_deleted::class,
+        'callback' => \mod_interactivevideo\hook_callbacks::class . '::delete_course_video_acknowledgements',
+        'priority' => 0,
+    ],
 ];

@@ -3,6 +3,21 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Added (version `2026111901`)
+- **Rules for uploaded video, server side** (docs/video-upload-pipeline.md, phase P1). A new _Uploaded
+  video_ settings page (`videomaxbytes`, 1 GB; `uploadretentiondays`, 3; `pathtoffprobe`; the
+  acknowledgement text `videoackmessage`) and a _Video rules_ page that edits the accepted formats and
+  one mode per rule (off, informative, required), stored as one JSON value with a revision. Every rule
+  ships off, and the formats are seeded with the four classes of the video standard. One evaluator in
+  PHP gives a verdict per rule and overall (pass, warn, block or reject), with the nearest format and
+  the size the video would have there; the web service `mod_interactivevideo_check_video` answers it
+  for what a browser measured, and an ffprobe runner and an MP4 box reader measure a file on the server.
+  Two tables: `interactivevideo_videoprobe` (measurements per content hash, no user data) and
+  `interactivevideo_videoack` (who acknowledged a video outside the standard, covered by the privacy
+  provider and deleted with the user account). New capability `mod/interactivevideo:bypassvideorules`,
+  manager only. ffprobe is a new external dependency of the cron image. Nothing calls the rules yet:
+  measuring in the browser and the upload page come with P2.
+
 ### Changed (version `2026111900`)
 - **Moodle 5.3.1 or later only.** `requires` is 5.3.1 (`2026100501`) and `supported` is `[503, 503]`;
   Moodle 4.5 to 5.2 are no longer supported, and `2026111100` (2.4+) is the last version for them. The

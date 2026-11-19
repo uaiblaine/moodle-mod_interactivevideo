@@ -60,6 +60,17 @@ $functions = [
            read-only sessions. Not offered to any service: the report page is the only caller. */
         'readonlysession' => true,
     ],
+    'mod_interactivevideo_check_video' => [
+        'classname' => mod_interactivevideo\external\check_video::class,
+        'description' => 'The verdict of the uploaded-video rules on a video the browser measured, before it is uploaded',
+        'type' => 'read',
+        'ajax' => true,
+        'capabilities' => 'mod/interactivevideo:addinstance',
+        /* It writes nothing: the verdict it returns is advisory, and the one that counts is computed again on
+           the server's own measurements after the upload. Not offered to any service: the upload page is the
+           only caller. */
+        'readonlysession' => true,
+    ],
     'mod_interactivevideo_get_plugins_catalog' => [
         'classname' => mod_interactivevideo\external\get_plugins_catalog::class,
         'description' => 'Fetch available content type plugins catalog',
