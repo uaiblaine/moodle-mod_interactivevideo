@@ -43,7 +43,10 @@ define([
             let endassistinput = $('input[name=endassist]');
             let totaltimeinput = $('input[name=totaltime]');
             let videourlinput = $('input[name=videourl]');
-            let sourceinput = $('input[name=source]');
+            // The source is a select when more than one source is enabled and a hidden input otherwise;
+            // reading only the input made every check below see no value, which held the upload button
+            // behind its five-second delay.
+            let sourceinput = $('[name="source"]');
             let videoinput = $('input[name=video]');
             let uploadfield = $("#fitem_id_upload");
             let deletefield = $("#fitem_id_delete");
@@ -704,6 +707,10 @@ define([
                     applySaveWait(blockreason);
                 }
                 if ($(this).val() == 'file') {
+                    // The rows load hidden (d-none) until the page has settled; a source picked by hand
+                    // needs no more settling, so lift it now rather than when the load timer fires.
+                    uploadfield.removeClass('d-none');
+                    deletefield.removeClass('d-none');
                     uploadfield.css('display', 'flex');
                     deletefield.css('display', 'flex');
                     if (videoinput.val() == '' || videoinput.val() == '0') {

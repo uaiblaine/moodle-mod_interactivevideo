@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Fixed (version `2026111905`)
+- **The "Upload video/audio" button shows at once on a file-source activity.** The upload and delete rows load
+  hidden until the form has settled, five seconds for a URL source and none for a file source, but the check read
+  only the hidden `source` input. With more than one source enabled the source is a select, so every activity waited
+  the URL delay. It now reads either element, and picking "File upload" by hand lifts the hiding at once.
+
 ### Added (version `2026111904`)
 - **Report of the videos outside the standard** (docs/video-upload-pipeline.md, phase P3): _Site administration >
   Plugins > Activity modules > Interactive video > Videos outside the standard_, behind the new capability
