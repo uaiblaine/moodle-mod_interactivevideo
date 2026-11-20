@@ -189,8 +189,9 @@ print `define("mod_interactivevideo/`.
 **`--max-lint-warnings=-1` is not optional there.** Plain `npx grunt amd` runs eslint in **quiet
 mode** and exits 0 having printed nothing — `.grunt/tasks/eslint.js` sets `quiet` whenever neither
 `--show-lint-warnings` nor `--max-lint-warnings` is given. Measured: the bare command printed zero
-eslint output while the identical task under `mdl ci` printed the 27 inherited warnings. So its
-silence is evidence of nothing; `-1` displays them without failing the build.
+eslint output while the identical task under `mdl ci` printed the warnings (27 then, 15 "File ignored"
+notices since 2026111906). So its silence is evidence of nothing; `-1` displays them without failing the
+build.
 
 **`js/esm` (since 2026111903) cannot be built against a read-only core.** `grunt esm` ignores `--root`:
 it deletes and rebuilds every component's `js/esm/build` in the tree, so it fails with `EROFS` on the
@@ -257,23 +258,28 @@ signature without updating its `@param` list will pass phpcs and fail CI.
 **CI is the fleet workflow through `uaiblaine/moodle-workflows`** (`.github/workflows/ci.yml`, one job
 for 5.03 since 2026111900, a 4.05 job before; it replaced upstream's `gha.yml`): MAH's reusable workflow, whose leftover gate in the
 fork skips the third-party code declared in `thirdpartylibs.xml`; the placeholder docblocks it used to
-find are filled in. It caps grunt at the 27 eslint warnings inherited from upstream
-(`grunt-max-lint-warnings: 27`; the 28th, a `space-before-function-paren` in `fbmain.js`, is fixed), and
-`mdl ci` reads that cap from `ci.yml`, so the two agree on grunt. The paragraphs below that name
-`gha.yml` or a bare `--max-lint-warnings 0` describe the old setup and are kept for the history of the
-inherited baseline.
+find are filled in. `mdl ci` reads the grunt cap from `ci.yml`, so the two agree on grunt.
 
-The practical consequence: **`mdl ci` always reports `grunt: FAILED` on this repo, and that is not
-your change.** The eslint leg carries 27 warnings inherited from upstream — `camelcase` in
-`amd/src/player/vimeo.js`, `promise/no-return-wrap` in `amd/src/report.js`, and a cluster of
-`consistent-return` / `array-callback-return` plus a complexity-39 function in `amd/src/report_base.js`
-— none of which GitHub fails on. Before assuming you broke the build, check whether your file is named
-in the eslint output; if it is not, the failure is the pre-existing baseline. Clearing it would mean
-refactoring upstream JS this fork has no other reason to touch, so it has been left alone. The
-stylelint leg *is* clean and must stay that way.
+**The eslint baseline is zero code warnings (since 2026111906), and the cap is 15**
+(`grunt-max-lint-warnings: 15`). All fifteen are `File ignored because of a matching ignore pattern`
+notices, one per `amd/src` file `thirdpartylibs.xml` declares: core's grunt passes every `amd/src` file
+to eslint by name, and eslint 8 warns on a named file that its generated ignore list covers. They cannot
+be cleared from the plugin without un-declaring vendored code or renaming modules the `local_iv*`
+dependants load. Declaring another `amd/src` library adds one notice and is the only reason to raise the
+cap; any other warning in the grunt output is a real one and fails CI.
 
-**But "grunt is inherited-red, ignore it" hides a gate that is real, and it is the one that catches a
-stale bundle.** Read `/opt/mci/src/Command/GruntCommand.php` in the runner image: the command deletes
+The 27 warnings inherited from upstream until 2026111905 were the fifteen notices plus twelve in code:
+`camelcase` in `amd/src/player/vimeo.js` (Vimeo's embed option names, now suppressed line by line),
+`promise/no-return-wrap` in `amd/src/report.js`, and `consistent-return` / `array-callback-return` plus a
+complexity-39 `handleCompletionDetailXpSave` in `amd/src/report_base.js` (now split into private
+module-level helpers). **Upstream edits these three files, so an upstream sync must re-run
+`mdl ci <repo> --only grunt` and re-apply those fixes where its merge brought the old code back.**
+The paragraphs below that name `gha.yml`, a bare `--max-lint-warnings 0` or an inherited-red grunt
+describe the old setup and are kept for its history. The stylelint leg is clean and must stay that way.
+
+**When grunt was inherited-red, ignoring it hid a gate that is real, the one that catches a stale
+bundle.** With the cap at the measured count, `mdl ci`'s grunt exits 0 and this comparison runs locally
+too. Read `/opt/mci/src/Command/GruntCommand.php` in the runner image: the command deletes
 `amd/build`, re-runs `npx grunt`, and **only when that exits 0** calls `validatePluginFiles()`, which
 sha1-compares every rebuilt file against a backup and fails with `File is stale and needs to be
 rebuilt: <path>`. `gha.yml` runs a bare `moodle-plugin-ci grunt`, so eslint runs quiet, exits 0, and

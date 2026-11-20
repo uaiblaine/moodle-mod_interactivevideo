@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Fixed (version `2026111906`)
+- **The JavaScript lints clean.** The twelve eslint warnings inherited from upstream in `amd/src/player/vimeo.js`,
+  `amd/src/report.js` and `amd/src/report_base.js` are fixed without a change in behaviour; the completion detail
+  XP save is split into private helpers. CI's grunt cap falls from 27 to 15, the "File ignored" notices for the
+  vendored libraries `thirdpartylibs.xml` declares.
+
 ### Fixed (version `2026111905`)
 - **The "Upload video/audio" button shows at once on a file-source activity.** The upload and delete rows load
   hidden until the form has settled, five seconds for a URL source and none for a file source, but the check read
