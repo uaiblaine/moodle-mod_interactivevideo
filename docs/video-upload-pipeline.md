@@ -528,8 +528,10 @@ Written when P4 was built (version 2026112000). It is offered beside HandBrake, 
   plus the verdict's closest row, on which it starts ("the video's own").
 - **The target** mirrors `handbrake_preset.php` where it applies: H.264 with a keyframe every 4 s; scaled down only,
   into the row's long and short sides, `fit: 'contain'`, both sides even; the frame rate divided by the smallest whole
-  k that brings it within the row (50 becomes 25, 60 becomes 30; k of 1 keeps the source's timing, so a variable-rate
-  phone video is not resampled); AAC at 48 kHz, stereo at 96 kbps or mono at 64; video at 0.75 of the row's ceiling
+  k that brings it within the row (50 becomes 25, 60 becomes 30), and named even when k is 1: the track's frame rate is
+  the only rate the WebCodecs encoder is told, and without it Chromium's rate control assumed 30, so a 60 fps copy came
+  out at twice its target (measured on m503: 9,114 kbps for a 4,550 target, 4,567 with the rate named). A
+  variable-rate phone video is therefore paced to its average rate; AAC at 48 kHz, stereo at 96 kbps or mono at 64; video at 0.75 of the row's ceiling
   less the audio, never below 300 kbps. The estimate is the two bitrates over the duration. A copy whose server
   verdict still fails the bitrate rule while on, or is still over the limit, is converted once more at 0.60; a copy
   that fails again is shown with a notice pointing to HandBrake.

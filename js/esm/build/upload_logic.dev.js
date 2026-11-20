@@ -411,7 +411,7 @@ const conversionPlan = /* @__PURE__ */ __name((measurement, row, share) => {
     row,
     width: size.width,
     height: size.height,
-    frameRate: k > 1 ? measurement.fps / k : null,
+    frameRate: measurement.fps > 0 ? measurement.fps / k : null,
     outputFps: measurement.fps > 0 ? measurement.fps / k : row.maxfps,
     videoKbps: video,
     audio,

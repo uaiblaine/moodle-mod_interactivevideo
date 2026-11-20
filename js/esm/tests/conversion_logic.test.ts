@@ -219,8 +219,14 @@ describe('bitrate targets', () => {
         expect(plan.audio).toEqual({channels: 2, kbps: 96, sampleRate: 48000});
     });
 
-    it('keeps the source\'s timing when the row holds its rate', () => {
+    it('names the source\'s rate when the row holds it, for the encoder\'s rate control', () => {
         const plan = conversionPlan(measurement(), ROWS[3], FIRST_TRY_SHARE);
+        expect(plan.frameRate).toBe(60);
+        expect(plan.outputFps).toBe(60);
+    });
+
+    it('names no rate when the file\'s is unknown', () => {
+        const plan = conversionPlan(measurement({fps: 0}), ROWS[3], FIRST_TRY_SHARE);
         expect(plan.frameRate).toBeNull();
         expect(plan.outputFps).toBe(60);
     });
