@@ -235,7 +235,7 @@ final class report_email_test extends \advanced_testcase {
     }
 
     /**
-     * The decision itself, for the module context mod_flexbook's client-side report asks it in.
+     * The decision itself, asked in the module context.
      *
      * @return void
      */

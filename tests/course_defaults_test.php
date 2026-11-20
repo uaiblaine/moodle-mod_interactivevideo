@@ -26,10 +26,8 @@ require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
 /**
  * Tests for the course default settings lookup behind drag-and-drop upload.
  *
- * The inline version this helper replaced carried two stacked bugs, each hiding the other: the
- * cache answer was cast to an object before being tested, so a miss never reached the database
- * fallback — and the fallback queried a column the table does not have, so it would have thrown
- * had it ever run. On a cold cache the course defaults were silently not applied to uploads.
+ * On a cold cache the lookup must reach the settings row, by its courseid column, or uploads
+ * silently miss the course defaults.
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
@@ -40,9 +38,8 @@ final class course_defaults_test extends \advanced_testcase {
     /**
      * Cold cache, settings row exists: the defaults come back, and the cache is filled.
      *
-     * This is the first bug made visible: before the fix a cold cache returned an object with no
-     * usable properties, and the row below was never read. It also proves the fallback queries the
-     * column that exists — the second bug would surface here as a dml exception.
+     * Changes that must make it fail: casting the cache answer to an object before testing it for a
+     * miss (the row is never read), or querying a column the settings table lacks (a dml exception).
      *
      * @return void
      */
@@ -75,10 +72,9 @@ final class course_defaults_test extends \advanced_testcase {
     /**
      * Cold cache, no settings row: an empty answer, no fatal — and the empty answer is cached.
      *
-     * The empty is cached as an empty array, so it stays distinguishable from a miss (which get()
-     * reports as false) and a course without settings does not re-query on every upload. The
-     * second call with zero database reads is the control for that: under a falsy-check regression
-     * the cached empty array would read as a miss and the query would run again.
+     * The empty answer is cached as an empty array, not left as a miss
+     * ({@see \interactivevideo_util::get_course_settings()}). The second call reading nothing from
+     * the database proves it: a falsy check on the cached value would read it as a miss and query again.
      *
      * @return void
      */
@@ -106,10 +102,9 @@ final class course_defaults_test extends \advanced_testcase {
     /**
      * The drag-and-drop handler resolves its defaults through the helper, and only through it.
      *
-     * Structural, because running the whole dnd pipeline exercises mostly upstream CSV plumbing:
-     * what the fix guarantees is that the handler's defaults come from the one tested resolution
-     * path. The negative half is the regression guard — the handler must not grow back a direct
-     * query of the settings table, which is where the broken column name lived.
+     * Structural, because running the whole drag-and-drop pipeline exercises mostly unrelated CSV
+     * plumbing. The negative half keeps the handler from querying the settings table directly again,
+     * around the tested helper.
      *
      * @return void
      */

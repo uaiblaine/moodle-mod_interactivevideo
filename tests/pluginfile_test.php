@@ -27,16 +27,16 @@ require_once($CFG->dirroot . '/course/lib.php');
 /**
  * Tests for who may read each of the activity's file areas.
  *
- * The areas fall into two kinds and the serving function used not to tell them apart: the activity's
- * own content, which anyone who may view the activity may read, and the files a learner attached to
- * an answer, which used to be served on exactly the same terms — so a classmate holding a log id and
- * a filename could download another learner's upload.
+ * The areas fall into two kinds: the activity's own content, which anyone who may view the activity
+ * may read, and the files a learner attached to an answer, keyed by log id, which only that learner
+ * and report readers may read.
  *
- * The success path cannot be asserted directly here, because it ends in send_stored_file(), which
- * writes to the output stream and ends the request. What these tests distinguish instead is *which*
- * exception comes back: required_capability_exception means authorisation refused the request, while
- * filenotfound means it passed authorisation and got as far as looking for the file. That is enough
- * to tell "refused" from "allowed", which is what the finding was about.
+ * The success path cannot be asserted directly, because send_stored_file() writes to the output stream
+ * and ends the request, so the tests read which exception comes back. For the content areas a refusal
+ * is require_login()'s exception, so filenotfound means the request passed authorisation. For the log
+ * areas it does not: a refused log file is reported through send_file_not_found(), the same filenotfound
+ * a missing file raises, and no fixture stores a file, so these tests cannot tell a refused log request
+ * from an allowed one.
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
@@ -51,9 +51,8 @@ final class pluginfile_test extends \advanced_testcase {
      */
     private function create_video(): \stdClass {
         global $DB;
-        /* A fresh site's enablecontenttypes holds no bundled type, and since 2.0 the reachability
-           rule drops interactions whose type is not enabled, so enable them the way upstream's own
-           generator does or every richtext fixture is unreachable. */
+        /* A fresh site's enablecontenttypes holds no bundled type, and the reachability rule drops
+           interactions whose type is not enabled, so enable them as the plugin's generator does. */
         $this->getDataGenerator()->get_plugin_generator('mod_interactivevideo')->enable_bundled_contenttypes();
 
         $course = $this->getDataGenerator()->create_course();
@@ -149,8 +148,8 @@ final class pluginfile_test extends \advanced_testcase {
     /**
      * A learner reaches their own attachment.
      *
-     * The control: it gets past authorisation and fails only on the file not being there, which is
-     * what tells the refusals below apart from a function that refuses everything.
+     * Meant as the control for the refusals below, but a refused log file also ends in filenotfound, so
+     * it passes whether or not the owner is authorised until the fixture stores the file.
      *
      * @return void
      */
@@ -267,8 +266,8 @@ final class pluginfile_test extends \advanced_testcase {
     /**
      * The activity's own content is still readable by anyone who may view it.
      *
-     * The point of separating the areas was to tighten the learner ones without tightening these,
-     * so this pins that the content areas did not become collateral damage.
+     * Restricting the learner areas must not restrict these; a refusal here would surface as a login
+     * exception rather than filenotfound.
      *
      * @return void
      */

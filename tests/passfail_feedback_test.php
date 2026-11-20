@@ -24,13 +24,10 @@ global $CFG;
 require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
 
 /**
- * Tests for the pass/fail feedback the interaction fragment now carries.
+ * Tests for the pass/fail feedback the content bank interaction carries in its rendered content.
  *
- * The player used to fetch this string in a request of its own the moment a learner answered. It is
- * an author's text, stored on the interaction and the same for every attempt, so it is formatted
- * once when the interaction renders instead — which means this helper reads a column that most
- * content types use for something else entirely, and has to treat anything unexpected as "nothing
- * configured" rather than as an error.
+ * The feedback is an author's text, stored on the interaction and the same for every attempt, so it
+ * is formatted once when the interaction renders rather than requested when the learner answers.
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine
@@ -113,9 +110,9 @@ final class passfail_feedback_test extends \advanced_testcase {
     /**
      * A column holding something else is not an error, it is an interaction with no feedback.
      *
-     * text1 is a general-purpose column: most content types store something entirely different in
-     * it, and some store nothing. This runs on the render path of every content-bank interaction, so
-     * anything it cannot read has to come back empty rather than throw.
+     * text1 is a general-purpose interaction column that may be empty or hold another shape. This runs
+     * on the render path of every content bank interaction, so anything it cannot read has to come back
+     * empty rather than throw.
      *
      * @return void
      */

@@ -33,7 +33,7 @@ class completion_reconciler {
     /** @var int How old the last full sweep may get before the scheduled run makes a full one. */
     public const FULL_SWEEP_INTERVAL = WEEKSECS;
 
-    /** @var int Rows of the swept table per window; 1000 to 2000 measured cheapest per row on block_feedback_tracker. */
+    /** @var int Rows of the swept table read per window. */
     public const WINDOW_SIZE = 1000;
 
     /** @var int Windows the scheduled run reads at most, whatever the clock says. */
@@ -59,8 +59,8 @@ class completion_reconciler {
      * A log row on its own is not that evidence. interactivevideo_log is also where content types
      * keep per-user state: the H5P resume snapshot, the last PDF page, the analytics watch log are
      * all written while the interaction is unfinished, and nothing in the row distinguishes them
-     * from an answer. Promoting them granted the interaction's full configured XP for having opened
-     * it, so $promotefromlogs asks for that behaviour explicitly rather than assuming it.
+     * from an answer. Promoting them would grant the interaction's full configured XP for having
+     * opened it, so only $promotefromlogs turns that on.
      *
      * A full run over every pair; {@see self::reconcile()} takes the incremental and bounded forms.
      *
@@ -977,8 +977,8 @@ class completion_reconciler {
     /**
      * What a completion record and a learner's logged interactions say should be completed.
      *
-     * Shared by the chunk's decision and the locked repair, so the two cannot disagree about whether
-     * a pair needs a write.
+     * Shared by the window probe in sweep_logs() and the locked repair in reconcile_pair(), so the two
+     * cannot disagree about whether a pair needs a write.
      *
      * @param stdClass|null $record The completion row, or null when the learner has none.
      * @param array $loggedids Interaction ids the learner has a log row for.
@@ -999,13 +999,10 @@ class completion_reconciler {
             $decoded = json_decode($entry);
             if (isset($decoded->id)) {
                 $detailids[(string) $decoded->id] = true;
-                /* delete_completion_data() does not remove the detail when a teacher clears
-                   one interaction for a learner: it replaces it with {id, deleted: true} and
-                   takes the id out of completeditems. That tombstone is a record of the
-                   deletion, not of a completion, so it must not read as evidence — the
-                   learner reopening the interaction writes a resume-state log row, and the
-                   id would go straight back into completeditems with the percentage behind
-                   it, undoing the deletion the tombstone exists to remember. */
+                /* When a teacher clears one interaction, delete_completion_data() replaces its
+                   detail with {id, deleted: true} and takes the id out of completeditems. That
+                   tombstone is not evidence: otherwise the resume-state log row written when the
+                   learner reopens the interaction would put the id back and undo the deletion. */
                 if (empty($decoded->deleted)) {
                     $liveddetailids[(string) $decoded->id] = true;
                 }
@@ -1016,13 +1013,10 @@ class completion_reconciler {
         $missing = [];
         foreach ($loggedids as $logid) {
             $logid = (string) $logid;
-            /* interactivevideo_log is not only a completion journal. Content types store
-               per-user state in it for interactions that grade nothing — local_ivreaction
-               keeps one row per comment on an interaction whose hascompletion is 0 — and a
-               row there says nothing about completion. Promoting one put a phantom item into
-               completeditems for every learner who had ever commented. Nothing outside the
-               activity's own gradable interactions can be completed, so nothing else is
-               evidence of a completion. */
+            /* Content types also store per-user state in interactivevideo_log for interactions
+               that grade nothing (local_ivreaction keeps one row per comment, with hascompletion
+               0). Only the activity's own gradable interactions can be completed, so a row for
+               anything else is never evidence. */
             if (!isset($completionitems[$logid])) {
                 continue;
             }
@@ -1097,7 +1091,7 @@ class completion_reconciler {
 
         // Hold the same lock save_progress uses. This is a read-modify-write of rows a learner may
         // be updating right now, and a merge that raced a live save would write back a pre-save
-        // snapshot — the exact drift this tool exists to repair.
+        // snapshot, the drift this class repairs.
         $lock = $dryrun ? false : \interactivevideo_util::get_completion_lock($interactivevideo, $userid);
         if (!$dryrun && !$lock) {
             if ($report) {
@@ -1369,9 +1363,8 @@ class completion_reconciler {
             }
             $loggedids = array_keys($logrows);
 
-            /* The completion read is the one that matters most: a replica reporting no row
-               makes $createrecord true, and the insert that follows is the duplicate this pass
-               was written to clean up. */
+            /* From the primary: a replica reporting no row makes $createrecord true, and the
+               insert that follows would be a duplicate completion row. */
             $record = \interactivevideo_util::read_from_primary(
                 function () use ($DB, $cmid, $userid) {
                     return $DB->get_record('interactivevideo_completion', ['cmid' => $cmid, 'userid' => $userid]);
@@ -1415,11 +1408,9 @@ class completion_reconciler {
                 }
             }
 
-            /* Nothing to record. The create path is included deliberately: once the rows above
-               have been filtered down to the activity's own gradable interactions, a learner can
-               reach here with log rows and no completion of any kind — someone who only ever
-               commented — and inserting an empty completion row for them records nothing that
-               get_or_create_completion would not make on demand. */
+            /* Nothing to record, on the create path too: a learner with log rows but no qualifying
+               interaction (someone who only commented) needs no empty completion row, which
+               get_or_create_completion() makes on demand. */
             if (empty($missing)) {
                 return false;
             }

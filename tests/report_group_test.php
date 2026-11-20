@@ -26,10 +26,10 @@ require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
 /**
  * The report reads only the groups its viewer may see in the activity.
  *
- * report.php took the group from the request and ajax.php filtered on membership alone, so a teacher
- * confined to their own groups read another group's learners by naming its id, and every learner in
- * the course by sending none. Each refusal below has a control: the same request from a viewer who
- * holds moodle/site:accessallgroups, which is answered.
+ * A teacher confined to their own groups must not read another group's learners by naming its id, nor
+ * every learner by sending none ({@see \interactivevideo_util::resolve_report_group()}). Each refusal
+ * below has a control: the same request from a viewer who holds moodle/site:accessallgroups, which is
+ * answered.
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>

@@ -33,7 +33,7 @@ use mod_interactivevideo\tests\fixtures\measure_videos_with_probe;
 use PHPUnit\Framework\Attributes\CoversClass;
 
 /**
- * The measuring of activity videos that have no measurement (docs/video-upload-pipeline.md, 3.5).
+ * The measuring of activity videos that have no measurement, such as those a restore brings in.
  *
  * The deterministic cases replace ffprobe through the measurer's constructor or the task's probe(); one case runs
  * the real binary on the video the plugin ships, and is skipped where it is not installed.

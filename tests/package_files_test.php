@@ -99,7 +99,7 @@ final class package_files_test extends \basic_testcase {
 
     /**
      * Every vendored library is declared in thirdpartylibs.xml, and every declaration names a
-     * path that exists: the leftover gate and the boilerplate check skip exactly these paths.
+     * path that exists: the boilerplate and leftover checks skip exactly these paths.
      *
      * @return void
      */

@@ -176,8 +176,8 @@ class mod_interactivevideo_mod_form extends moodleform_mod {
             ]);
             $mform->hideIf('delete', 'source', 'eq', 'url');
 
-            // The resumable upload (docs/video-upload-pipeline.md, 4.4), opened by the upload button. It is the only
-            // way a video file enters the activity: validation() and lib.php refuse a draft it did not produce.
+            // The resumable upload panel, opened by the upload button. It is the only way a video file enters the
+            // activity: validation() and lib.php refuse a draft it did not produce.
             $mform->addElement(
                 'html',
                 \mod_interactivevideo\local\video\upload_page::render((int) $this->get_course()->id, true)
@@ -556,9 +556,9 @@ class mod_interactivevideo_mod_form extends moodleform_mod {
             $errors['videourl'] = get_string('novideourl', 'mod_interactivevideo');
         }
 
-        // A new draft becomes the video only through the resumable upload, and replaces a video under interactions only
-        // with its duration: the decision lib.php takes again on save, on the same predicates (anything but a URL source,
-        // a draft item other than the one the activity names).
+        // A new draft becomes the video only through the resumable upload and, replacing the video of an activity
+        // with interactions, only if it keeps the duration. lib.php decides again on save, on the same predicates
+        // (any source but a URL, a draft item other than the one the activity names).
         $newdraft = !$this->_cm || ($this->current->video ?? '') != $data['video'];
         if (($data['source'] ?? null) != 'url' && !empty($data['video']) && $newdraft) {
             $held = [];

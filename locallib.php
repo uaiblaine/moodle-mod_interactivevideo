@@ -51,12 +51,10 @@ class interactivevideo_util {
     /**
      * Seconds a learner's save waits for the completion lock.
      *
-     * The number matters less than the ordering: it has to sit well below the time the browser is
-     * willing to wait, which is why the client's budget moved to thirty seconds in the same change.
-     * With both at ten the browser gave up at the very moment the server was most likely to be
-     * committing, so the learner was shown a failure for a save that had happened, answered again,
-     * and produced a second write. Now the server always answers first, and a save that genuinely
-     * cannot have the lock comes back as locktimeout, which the player renders and rolls back.
+     * It has to stay well below the player's request timeout (thirty seconds in amd/src/type/base.js),
+     * so the server always answers first: a save that cannot have the lock comes back as locktimeout,
+     * which the player renders and rolls back. A browser that gave up first would show a failure for
+     * a save that happened, and the learner's retry would write it twice.
      *
      * Three rather than two because the holder of this lock runs a transaction, core's activity
      * completion and a gradebook update inside it, so a two-second waiter would give up on a holder
@@ -128,16 +126,13 @@ class interactivevideo_util {
      * The only columns of interactivevideo_items that quick_edit_field may write.
      *
      * An allowlist rather than a list of forbidden columns, so that a column added by a later
-     * upgrade is unwritable until someone decides otherwise. The reverse shape would make every new
-     * column editable from this endpoint the day it is created, and nothing about adding a column
-     * would prompt anyone to revisit this.
+     * upgrade is unwritable until someone decides otherwise.
      *
-     * timestamp, title and xp are what the editor edits inline; they are the only values any caller
-     * in the tree sends. content is here because quick_edit_field has a branch that saves its draft
-     * area files, so the column is designed for even though no current caller reaches it.
+     * timestamp, title and xp are what the editor edits inline. content is what local_ivannotation,
+     * local_ivform and local_ivinlineannotation save through it, with its draft area files.
      *
-     * Adding an inline-editable field means adding it here too. That is deliberate: the failure is
-     * an exception naming the field, not a silently ignored edit.
+     * Adding an inline-editable field means adding it here too; otherwise the edit is refused with an
+     * exception naming the field.
      */
     public const QUICK_EDIT_ALLOWED_COLUMNS = [
         'timestamp',
@@ -149,17 +144,15 @@ class interactivevideo_util {
     /**
      * The file areas keyed by an interactivevideo_log id.
      *
-     * @var array
-     *
      * These hold what the learner submitted — uploads and editor images that content types such as
-     * local_ivform write against the log row's id — so every path that deletes a log row owes them a
-     * delete_area_files too, and once the row is gone nothing in the plugin enumerates that itemid
-     * again. The list was spelled out at each site and missed at two of them: the privacy provider,
-     * where an approved erasure left the learner's documents on disk, and save_progress(), which is
-     * worse per hour because a learner reaches it every time they un-mark an interaction.
+     * local_ivform write against the log row's id — so every path that deletes a log row must delete
+     * these areas too, through delete_log_files() or delete_log_files_in_context(): once the row is
+     * gone nothing in the plugin enumerates that itemid again, and the files stay on disk for good.
      *
      * Deleting the whole activity is the one deletion that owes nothing here: core's context::delete()
      * calls delete_content(), which removes every file in the module context.
+     *
+     * @var array
      */
     public const LOG_FILE_AREAS = [
         'attachments',
@@ -266,17 +259,9 @@ class interactivevideo_util {
         global $PAGE;
         $context = context::instance_by_id($contextid);
         $PAGE->set_context($context);
-        /* format_text has no 'trusttext' option on any branch this supports — its spelling is
-           'trusted' — and it answers an unknown key by unsetting it and raising a developer
-           debugging message. So the key that used to sit here asked for nothing and produced a
-           warning for it on every call, invisible only because nothing exercised the path in a test.
-
-           It is a real option elsewhere, which is how it got here: the editor APIs in filelib.php do
-           honour 'trusttext', and this file passes it to file_save_draft_area_files legitimately.
-           Only format_text's vocabulary differs.
-
-           Not replaced with 'trusted' either. 'noclean' already carries the intent, and promoting an
-           option that has never once run into one that does is a behaviour change, not a fix. */
+        /* No 'trusttext' here: that is the option of the filelib.php editor APIs, not of
+           format_text(), which unsets an unknown key and raises a developer debugging message.
+           'noclean' already carries the intent; 'trusted' would add nothing alongside it. */
         return format_text($content, $format, [
             'noclean' => true,
             'overflowdiv' => false,
@@ -291,9 +276,8 @@ class interactivevideo_util {
      * it can be formatted once when the interaction is rendered rather than in a request of its own
      * the moment the learner answers.
      *
-     * FORMAT_HTML rather than a stored format on purpose: the client that used to ask for this posted
-     * only the text and the server hard-coded the same 1, so honouring an editor format here would
-     * silently re-render every interaction whose author saved in another one.
+     * Always FORMAT_HTML, never a stored editor format: this feedback has always been rendered as HTML,
+     * so honouring the editor format would re-render every interaction whose author saved in another.
      *
      * @param string $text1 The interaction's text1 column, which the content type stores its settings in.
      * @param int $contextid The context the interaction belongs to.
@@ -306,12 +290,9 @@ class interactivevideo_util {
         }
 
         /* The column holds whatever the content type put there, and for most types that is not this
-           shape at all. Anything unexpected means "no feedback configured", never an error.
-
-           What actually guarantees that is the null-safe isset() chain below, which answers false for
-           a string, a list or a null without raising anything — this early return is insurance for
-           the day someone reaches for the property directly, and a mutation test will report it as
-           removable because on its own it changes no outcome. */
+           shape at all. Anything unexpected means "no feedback configured", never an error. The
+           isset() chains below already answer false for a string, a list or a null; this early
+           return only guards a future direct property read, so removing it changes no outcome. */
         $condition = json_decode($text1);
         if (!is_object($condition)) {
             return $feedback;
@@ -333,15 +314,12 @@ class interactivevideo_util {
     /**
      * Drop the cached interaction list of one activity.
      *
-     * Every server-side write to interactivevideo_items has to call this. Freshness used to depend
-     * on the editor's JavaScript firing a second, fire-and-forget request after each save: no retry,
-     * no error handling, and a cache with no expiry behind it, so a lost call — a closed tab, a
-     * network blip, the very overload this work is about — left the stale list serving learners and
-     * deciding activity completion indefinitely.
+     * Every server-side write to interactivevideo_items has to call this, in the same request as the
+     * write: the cache definition has no TTL, so a missed invalidation leaves the stale list serving
+     * learners and deciding activity completion indefinitely.
      *
-     * The content types are the reason this is public. Several of them write the items table from
-     * their own forms and web services without passing through base_form, so they cannot be covered
-     * from inside this plugin and have to be able to call it.
+     * Public because several content types write the items table from their own forms and web
+     * services without passing through base_form, and must call it themselves.
      *
      * @param int $interactivevideo The interactive video instance id (items.annotationid).
      * @return void
@@ -353,10 +331,9 @@ class interactivevideo_util {
     /**
      * The interactions of one activity, from cache when it is warm.
      *
-     * The miss is tested with an identity check rather than for emptiness. An activity whose
-     * interactions have all been deleted caches an empty array, and treating that as a miss meant
-     * querying and re-writing the cache on every request for it — on the player, on every course
-     * page that shows the activity inline, and on every completion recompute.
+     * The miss is tested with an identity check rather than for emptiness: an activity with no
+     * interactions caches an empty array, which must still count as a hit, or every player load,
+     * inline course page and completion recompute for it would query and re-write the cache.
      *
      * This is also the read every caller that must not disturb the page uses. get_items() sets
      * $PAGE->context so that format_string() can run over each title, which is wrong for callers
@@ -374,11 +351,9 @@ class interactivevideo_util {
         $cache = \cache::make('mod_interactivevideo', 'iv_items_by_cmid');
         $items = $cache->get($interactivevideo);
         if ($items === false) {
-            /* From the primary, because what this reads is about to become the shared cache entry
-               and that definition has no TTL: a list read from a replica that had not yet caught up
-               would be served to every node until something invalidated it, which for an activity
-               nobody is editing is indefinitely. The same rule as set_userprogress_cache — never
-               publish into a shared cache from a read that was not pinned. */
+            /* From the primary, because what this reads becomes a shared cache entry with no TTL: a
+               list read from a lagging replica would be served to every node until the next
+               invalidation. Never publish into a shared cache from a read that was not pinned. */
             $items = self::read_from_primary(
                 function () use ($DB, $interactivevideo) {
                     return $DB->get_records('interactivevideo_items', ['annotationid' => $interactivevideo]);
@@ -393,14 +368,13 @@ class interactivevideo_util {
     /**
      * Fetch a provider's metadata for a video URL, through one shared cache.
      *
-     * Roughly nine providers resolve their oEmbed metadata server-side from inside the player's
-     * load(), so this runs once per learner per page view. Uncached, a lecture opened by a cohort
-     * becomes that many identical outbound requests to the provider within minutes — which they
-     * rate-limit, and rightly. The answer is public metadata about the video and identical for every
-     * viewer, so one entry serves all of them.
+     * Several providers resolve their oEmbed metadata server-side from inside the player's load(),
+     * so this runs once per learner per page view; uncached, a cohort opening one lecture becomes as
+     * many identical requests to a provider that rate-limits them. The answer is public metadata,
+     * identical for every viewer, so one entry serves all of them.
      *
-     * The response is only stored when the fetch succeeded: a provider having a bad minute must not
-     * be remembered for an hour.
+     * Only a successful fetch is stored: a provider having a bad minute must not be remembered for
+     * the hour the entry lives.
      *
      * @param string $url The provider URL to fetch, already validated as PARAM_URL by the caller.
      * @return string The response body.
@@ -415,18 +389,15 @@ class interactivevideo_util {
             return $cached;
         }
 
-        /* Through the plugin's one outbound helper, which applies Moodle's SSRF guard, the site's
-           host allow list and, unlike a bare curl, a total timeout as well as a connect one — a
-           provider that accepts the connection and then stalls would otherwise hold this worker
-           until the web server gives up, since a blocked read does not count towards
-           max_execution_time. A host the site does not allow raises its own exception there, which
-           is deliberately left to propagate rather than being reported as a bad URL. */
+        /* Through the plugin's outbound helper: Moodle's curl security checks, the site's host allow
+           list, and a total timeout as well as a connect one, since a blocked read does not count
+           towards max_execution_time. A host the site does not allow raises its own exception,
+           left to propagate rather than reported as a bad URL. */
         $response = \mod_interactivevideo\local\remote_fetcher::fetch(
             $url,
             \mod_interactivevideo\local\remote_fetcher::get_provider_hosts()
         );
-        // An empty body means the request failed, so it is a failure here and is never remembered:
-        // a provider having a bad minute must not be cached for an hour.
+        // An empty body means the request failed, so it is never cached.
         if ($response === '') {
             throw new \moodle_exception('invalidurl', 'error');
         }
@@ -639,9 +610,8 @@ class interactivevideo_util {
         }
 
         /* Rebuild the arguments from the row rather than trusting the ones posted. The content types
-           read id, content, char1, contentid and contextid out of this array, and contentid is the one
-           that mattered: taking it from the request let any learner render any content bank item on
-           the site by naming its id alongside an interaction they could legitimately see. */
+           read id, content, char1, contentid and contextid out of this array; a posted contentid would
+           let a learner render any content bank item on the site beside an interaction they may see. */
         $arg = (array) $item;
         $arg['plugin'] = 'interactivevideo';
 
@@ -652,9 +622,8 @@ class interactivevideo_util {
            it would otherwise decide a server-side file path for themselves. */
         $arg['editmode'] = $wantseditmode && has_capability('mod/interactivevideo:edit', $context);
 
-        /* The handler comes from the row's own type. The class name used to be read out of the posted
-           prop blob, which is a client-side decoration rather than a stored column, so a crafted
-           payload could name any autoloadable class. */
+        /* The handler comes from the row's own type, never from the client-side 'prop' blob,
+           which is not a stored column and would let a crafted payload name any autoloadable class. */
         $classmap = self::get_contenttype_class_map();
         $class = $classmap[$type] ?? '';
         if ($class === '' || !class_exists($class)) {
@@ -935,13 +904,12 @@ class interactivevideo_util {
     /**
      * The group a report request may read, decided by the activity's group mode.
      *
-     * The report used to take the group id it was sent and filter on group membership alone, so a
-     * teacher restricted to their own groups could read any other group's learners by naming its id,
-     * or every learner in the course by sending none. This is the rule core applies to the group
-     * menu ({@see groups_get_activity_group()}): "all participants" is open only in visible groups
-     * mode or with moodle/site:accessallgroups, and a named group must be one the caller may see in
-     * this activity's grouping. Without group mode any group of the course may filter the list,
-     * since every learner is visible anyway; a group of another course never may.
+     * The requested group id is never trusted: a teacher restricted to their own groups must not read
+     * another group's learners by naming its id, nor every learner by sending none. This is the rule
+     * core applies to the group menu ({@see groups_get_activity_group()}): "all participants" is open
+     * only in visible groups mode or with moodle/site:accessallgroups, and a named group must be one
+     * the caller may see in this activity's grouping. Without group mode any group of the course may
+     * filter the list, since every learner is visible anyway; a group of another course never may.
      *
      * @param \stdClass|\cm_info $cm The course module of the activity.
      * @param \context_module $context Its module context.
@@ -1031,15 +999,13 @@ class interactivevideo_util {
      * progress reaches a shared cache with an hour of TTL. Every read whose answer decides a write
      * has to come from the primary.
      *
-     * Moodle's own way to say this is mark_tables_for_primary(), which arrived in 5.2. This plugin
-     * supports 4.5, so the method is detected rather than the version — it lives on the database
-     * driver rather than on core, so it is present only when the read-replica trait is in play, and
-     * detecting it survives a backport that a version test would not.
+     * Moodle's own way to say this is mark_tables_for_primary(), declared on moodle_database from 5.2
+     * (a no-op there; moodle_read_replica_trait implements it) and returning at once when no replica
+     * is configured. The method is detected rather than the version.
      *
-     * Where it is missing, a transaction does the same job, because a read inside one is never
-     * routed to a replica. That costs a real BEGIN/COMMIT, so it is only paid on the sites that have
-     * a replica at all; the 5.2 call needs no such guard, since it already returns immediately when
-     * no replica is configured.
+     * Where it is missing (before 5.2), a transaction does the same job, because a read inside one is
+     * never routed to a replica. That costs a real BEGIN/COMMIT, so it is only paid on sites that have
+     * a replica at all.
      *
      * @param callable $read Performs the read and returns its result.
      * @param string ...$tables Unprefixed names of the tables being read.
@@ -1078,10 +1044,10 @@ class interactivevideo_util {
      * before core is called, so its reads land inside the replica-latency window and go to the
      * primary.
      *
-     * Only Moodle 5.2 can express this. Before it there is no way to say "prefer the primary" without
-     * owning the statement, and a transaction is not an option around core's completion work — it
-     * raises events, and observers in other plugins would end up inside it. So this reports whether
-     * it managed anything, and the callers that cannot proceed safely without it decide what to do.
+     * Needs mark_tables_for_primary() (Moodle 5.2 and later). Before it there is no way to say "prefer
+     * the primary" without owning the statement, and a transaction is not an option around core's
+     * completion work: it raises events, and observers in other plugins would end up inside it. So
+     * this reports whether it managed anything, and callers decide what to do without it.
      *
      * @param string ...$tables Unprefixed table names.
      * @return bool True when the reads are now pinned, false when this branch cannot pin them.
@@ -1158,10 +1124,9 @@ class interactivevideo_util {
      * Everything the completion calculation is a function of, from one read of the activity.
      *
      * save_progress needs the gradable interactions, how each of them is tracked and the percentage
-     * that counts as complete; the window and the threshold come from the same row, so asking for
-     * the threshold separately read a column of a record that had just been fetched. Kept separate
-     * from get_completion_items() so that method's meaning and signature stay what every caller,
-     * here and in the plugins that extend this class, expects.
+     * that counts as complete; the trim window and the threshold come from the same instance row.
+     * Kept separate from get_completion_items() so that method's meaning and signature stay what
+     * every caller, here and in the plugins that extend this class, expects.
      *
      * @param int $interactivevideo The interactive video instance id.
      * @return array ['items' => map of item id to configured xp, 'tracking' => map of item id to
@@ -1750,16 +1715,10 @@ class interactivevideo_util {
                 }
             } else {
                 /* Contended, which means a writer is mid-flight. Serve what is stored and create
-                   nothing: this is a read, and the two ways it could insist on a row are both worse
-                   than not having one. Inserting without the lock mints the duplicate rows the lock
-                   exists to prevent, precisely when a second request is likely to be inserting too;
-                   asking for the lock again inside get_or_create_completion queues for the key that
-                   just refused us, so a contended first read blocks for twice the timeout with a
-                   worker pinned throughout.
-
-                   A learner whose row does not exist yet gets a record with no id, which the player
-                   already copes with — update_watchedpoint returns early without one, and the first
-                   save_progress creates the row under the lock, properly. */
+                   nothing: inserting without the lock mints the duplicate rows the lock exists to
+                   prevent, and calling get_or_create_completion() would queue again for the key that
+                   just refused us. A learner with no row yet gets one with no id; see
+                   transient_completion(). */
                 $record = $DB->get_record(
                     'interactivevideo_completion',
                     ['cmid' => $interactivevideo, 'userid' => $userid]
@@ -1810,16 +1769,13 @@ class interactivevideo_util {
         if ($lockheld) {
             return self::create_completion($interactivevideo, $userid);
         }
-        // Serialise concurrent first-time creation per (cmid, userid) to avoid duplicate rows. The
-        // holder only does a single insert, so contention is sub-second; the timeout is a safety cap.
-        // If the lock can't be acquired ($lock === false), we degrade to a best-effort create — a rare
-        // duplicate is then resolved by reconcile_completion_from_log().
+        // Serialise concurrent first-time creation per (cmid, userid) to avoid duplicate rows. If the
+        // lock can't be acquired ($lock === false), we degrade to a best-effort create; a rare
+        // duplicate is then merged by the reconciler.
         //
-        // This branch keeps the full completion budget while the learner's own paths were shortened,
-        // and deliberately so. Giving up here does not refuse anything: it creates the row anyway,
-        // unserialised, which is how duplicates are made. Nothing in this plugin reaches it — every
-        // caller here already holds the lock and says so — so the wait costs nothing, and it should
-        // stay long until the dedupe pass runs on a schedule rather than only from the CLI.
+        // The full completion budget rather than a learner's shorter one: giving up here does not
+        // refuse anything, it creates the row unserialised, which is how duplicates are made. Every
+        // caller in this plugin already holds the lock and passes $lockheld, so the wait is rarely paid.
         $lock = self::get_completion_lock($interactivevideo, $userid);
         try {
             // Re-check inside the lock: another request may have created it meanwhile. From the
@@ -1861,8 +1817,7 @@ class interactivevideo_util {
      * What a reader hands back when it found no row and may not create one — the contended branch of
      * get_progress. It carries no id, which is how the player is told there is nothing to attach to:
      * update_watchedpoint returns early without one, and the first save_progress creates the row
-     * under the lock. The id is zero rather than absent, so that a caller reading it gets a false
-     * value and not an undefined-property notice.
+     * under the lock.
      *
      * @param int $interactivevideo The interactive video instance id.
      * @param int $userid The user id.
@@ -2026,11 +1981,8 @@ class interactivevideo_util {
            comes from the stored row; the posted annotationtype only labels the log row. */
         self::require_client_writable_type((string) $completioninputs['rows'][$toggledid]->type);
 
-        /* Never trust what the client attached to the interaction. An interaction tracked as manual
-           or view is not scored, so completing it is worth exactly its configured XP whatever the
-           request said; a scored one is clamped to that maximum, its percentage recomputed and the
-           report view text patched to match. The two maps are keyed on the detail's own id, because
-           that is the spelling constrain_completion_detail() looks its entry up with. */
+        /* Never trust the XP the client attached; see constrain_completion_detail(). The two maps are
+           keyed on the detail's own id, because that is the spelling it looks its entry up with. */
         $completion = self::constrain_completion_detail(
             $completion,
             [(string) $completion->id => $completionitems[$toggledid]],
@@ -2064,11 +2016,10 @@ class interactivevideo_util {
     private static function require_gradable_item($interactivevideo, string $itemid): array {
         $completioninputs = self::get_completion_inputs($interactivevideo);
         if (!isset($completioninputs['items'][$itemid])) {
-            /* Before refusing, ask the database. This list is now served from a cache that content
-               types in other plugins can leave behind — several create interactions from their own
-               forms and web services without invalidating — and refusing on a stale copy would tell
-               a learner their answer to a newly added interaction is not a real one. The cost falls
-               on the rejection, which is the rare case, not on the save. */
+            /* Before refusing, ask the database. The list comes from a cache that content types in
+               other plugins can leave stale (several create interactions without invalidating), and
+               refusing on it would reject a learner's answer to a newly added interaction. The cost
+               falls on the rejection, the rare case, not on the save. */
             self::invalidate_items_cache($interactivevideo);
             $completioninputs = self::get_completion_inputs($interactivevideo);
             if (!isset($completioninputs['items'][$itemid])) {
@@ -2230,10 +2181,7 @@ class interactivevideo_util {
             if ($completion->hasDetails) { // We don't want to query the database if there is no details.
                 if (!$markdone) {
                     /* Un-marking an interaction drops the learner's log row for it, and the files that
-                       row owns go with it. This is the one deletion site a learner reaches on their
-                       own, several times a session, so an omission here accumulates orphans far
-                       faster than the privacy paths do — and once the row is gone nothing enumerates
-                       the itemid again. */
+                       row owns go with it (see LOG_FILE_AREAS). */
                     $params = [
                         'annotationid' => $completion->id,
                         'userid' => $userid,
@@ -2359,14 +2307,11 @@ class interactivevideo_util {
                without it get_data fetches the course itself on every save. */
             $completioninfo = new completion_info(get_course($courseid));
 
-            /* Core is about to re-derive completion from the row committed above. The plugin's
-               custom rules defend their own reads on every branch — custom_completion::get_state()
-               routes its whole derivation through read_from_primary() — so what this restamp is for
-               is core's read of course_modules_completion, the stored state update_state compares
-               against, which the plugin cannot own and which only 5.2 can pin from outside the
-               statement. Restamping the completion row as well is free and keeps every read of this
-               re-derivation inside one window; grade_update() above regularly outlasts the ~1 s
-               write-stamp on a large course, which is why this is re-armed here at all. */
+            /* Core is about to re-derive completion from the row committed above. The plugin's own
+               rules route their reads through read_from_primary() in custom_completion::get_state();
+               this restamp is for core's read of course_modules_completion, the stored state
+               update_state() compares against. Re-armed here because grade_update() above can outlast
+               the replica-latency window (1 s by default) on a large course. */
             if (self::uses_read_replica()) {
                 self::pin_tables_to_primary('interactivevideo_completion', 'course_modules_completion');
             }
@@ -2948,10 +2893,9 @@ class interactivevideo_util {
            and one per viewing session in local_ivanalytics, so uniqueness cannot be asserted in the
            schema.
 
-           The wait is short and failing to get the lock is not an error. This is the learner's hot
-           path — the H5P resume snapshot goes through it on every interaction close — and the only
-           caller resolves whatever comes back without inspecting it, so throwing here would be a
-           draft silently lost after pinning a worker for the full timeout. */
+           The wait is short and failing to get the lock is not an error: this is the learner's hot
+           path (the H5P resume snapshot goes through it on every interaction close), and the caller
+           does not inspect the answer, so throwing would lose the draft after pinning a worker. */
         $lock = self::get_completion_lock($cmid, $userid, self::LOG_LOCK_TIMEOUT);
         try {
             /* Which attempt the row belongs to is decided here rather than accepted. The client
@@ -3041,7 +2985,7 @@ class interactivevideo_util {
     /**
      * The caller's log row for an interaction, created under the completion lock when there is none.
      *
-     * The fork's counterpart of {@see \mod_interactivevideo\local\recording_store::get_log_id()},
+     * The locked counterpart of {@see \mod_interactivevideo\local\recording_store::get_log_id()},
      * which reads and inserts without the lock: a recording uploaded while save_progress writes the
      * same (user, interaction) pair would otherwise mint a second log row, which is the duplicate the
      * lock exists to prevent. The row is tied to the learner's completion record at creation, so the
@@ -3373,11 +3317,9 @@ class interactivevideo_util {
             );
             $annotation->id = $DB->insert_record('interactivevideo_items', $annotation);
             $idmap[(int) $annotation->oldid] = (int) $annotation->id;
-            /* Resolve the handling class from the row's own type. Reading it from a 'prop' blob would
-               depend on a client-side decoration that is not stored, and would let a crafted payload
-               name any autoloadable class. The map is built from get_all_activitytypes(true), so a
-               deactivated content type is already absent from it and the activation rule applies here
-               without the payload entering the decision. */
+            /* Resolve the handling class from the row's own type, never from a 'prop' blob (see
+               render_interaction()). The map is built from get_all_activitytypes(true), so a
+               deactivated content type is already absent from it. */
             $class = $classmap[$annotation->type] ?? '';
             if ($class !== '' && class_exists($class)) {
                 $contenttype = new $class($annotation);
@@ -3535,8 +3477,7 @@ class interactivevideo_util {
      * "no data can appear after it".
      *
      * The learner's uploaded files go with the rows. They are keyed by the log id, so the ids have to
-     * be read before the delete; nothing else in the plugin ever enumerates an orphaned itemid, so a
-     * row deleted without them leaves the files on disk for good.
+     * be read before the delete ({@see self::LOG_FILE_AREAS}).
      *
      * @param int $interactivevideo The interactive video instance id (completion.cmid).
      * @param int $userid The user whose data is being erased.
@@ -3554,8 +3495,7 @@ class interactivevideo_util {
             // After the delete, so a concurrent read cannot re-cache a row that is about to go.
             self::invalidate_userprogress_cache($interactivevideo, $userid);
             /* From the primary: this list drives the file deletion, and an id a lagging replica has
-               not seen yet means the learner's upload survives an approved erasure, permanently —
-               nothing else ever enumerates an orphaned itemid. */
+               not seen yet means the learner's upload survives an approved erasure for good. */
             $logids = self::read_from_primary(
                 function () use ($DB, $interactivevideo, $userid) {
                     return $DB->get_fieldset_select(
@@ -4048,18 +3988,18 @@ class interactivevideo_util {
         // The logs removed below are keyed on the record's owner, not on a request value.
         $userid = $completion->userid;
 
-        // This is a read-modify-write of a whole completion row, so it has to serialise against
-        // save_progress; otherwise the write-back silently erases whatever the learner completed
-        // between our read and our update.
+        // This is a read-modify-write of completeditems and completiondetails, so it has to serialise
+        // against save_progress; otherwise the write-back silently erases whatever the learner
+        // completed between our read and our update.
         $lock = self::get_completion_lock($completion->cmid, $completion->userid);
         if (!$lock) {
             throw new \moodle_exception('locktimeout', 'mod_interactivevideo');
         }
         try {
-            /* From the primary: this is the base of a read-modify-write that is written back whole
-               and published into the shared userprogress cache — the lock serialises the writers
-               but cannot freshen the read, and a stale base silently erases progress the learner
-               committed within the replica-latency window, then serves it cache-wide for an hour. */
+            /* From the primary: this is the base of a read-modify-write that is written back and
+               published into the shared userprogress cache. The lock serialises the writers but
+               cannot freshen the read, and a stale base would erase progress the learner committed
+               within the replica-latency window. */
             $completion = self::read_from_primary(
                 function () use ($DB, $id) {
                     return $DB->get_record('interactivevideo_completion', ['id' => $id]);
@@ -4160,14 +4100,14 @@ class interactivevideo_util {
         $contextid = $context->id;
         $courseid = $ownercm->course;
 
-        // Serialise against save_progress: this rewrites the whole row from a value read moments ago.
+        // Serialise against save_progress: this rewrites completiondetails and xp from a copy read moments ago.
         $lock = self::get_completion_lock($cmid, $userid);
         if (!$lock) {
             throw new \moodle_exception('locktimeout', 'mod_interactivevideo');
         }
         try {
-            /* From the primary: same read-modify-write shape as delete_completion_data — the row is
-               rewritten from this copy, published to the userprogress cache and pushed into the
+            /* From the primary: same read-modify-write shape as delete_completion_data. The details
+               are rewritten from this copy, published to the userprogress cache and pushed into the
                gradebook, so a stale base regresses every other detail entry and mis-grades. */
             $record = self::read_from_primary(
                 function () use ($DB, $id) {

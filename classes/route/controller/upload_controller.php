@@ -27,7 +27,7 @@ use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 
 /**
- * The chunk endpoint of the resumable video upload (docs/video-upload-pipeline.md, 4.2).
+ * The chunk endpoint of the resumable video upload.
  *
  * A route of the 5.3 router, in the page group: /mod_interactivevideo/upload/{uploadid}/chunk, or with /r.php
  * in front on a site without $CFG->routerconfigured; the browser takes the URL from start_upload, which

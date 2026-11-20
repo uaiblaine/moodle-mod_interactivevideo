@@ -14,19 +14,20 @@
 // along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 
 /**
- * The video upload panel: the five stages of docs/video-upload-pipeline.md, section 4.4, and the banners of
- * unfinished uploads.
+ * The video upload panel and the banners of unfinished uploads.
+ *
+ * The upload goes through five stages: (1) the check, measured in the browser and judged by the server; (2) the
+ * transfer of the chunks; (3) no connection, retried; (4) the server's processing; (5) the ready video, handed to the
+ * caller. A video outside the standard that a conversion can fix is offered one beside HandBrake: the convert and
+ * converted stages drive video_convert, and the copy then goes through the same check and upload as a chosen file.
  *
  * The panel is templates/video_upload_panel.mustache, rendered by the server with every word as a lang
  * string; this module shows one stage at a time and writes the values with textContent. The verdict is drawn as one
  * chip per rule that is on; a chip, an in-standard rule's icon and "How the upload works" share one popover, a
- * bottom sheet on a narrow screen. The strings it
- * formats with values are sent with the page by \mod_interactivevideo\local\video\upload_page::STRINGS, so
- * {@link str} reads them from M.str without a request. A video outside the standard that a conversion can fix is
- * offered one beside HandBrake (P4): the convert and converted stages drive video_convert, and the copy then goes through
- * the same check and upload as a chosen file. Callers are amd/src/mod_form.js and amd/src/fbmain.js,
- * through core/esm!; they receive the ready video through onReady and keep their save buttons in step
- * with onBlocking.
+ * bottom sheet on a narrow screen. The strings it formats with values are sent with the page by
+ * \mod_interactivevideo\local\video\upload_page::STRINGS, so {@link str} reads them from M.str without a request.
+ * Callers are amd/src/mod_form.js and amd/src/fbmain.js, through core/esm!; they receive the ready video through
+ * onReady and keep their save buttons in step with onBlocking.
  *
  * @module     mod_interactivevideo/video_upload
  * @copyright  2026 Anderson Blaine
@@ -467,7 +468,7 @@ export class Panel {
                 return;
             }
         }
-        // With the conversion allowed a file over the limit is still checked: its copy may fit (P4).
+        // With the conversion allowed a file over the limit is still checked: its copy may fit.
         if (file.size > this.maxbytes && !this.browserconvert) {
             this.message(str('uploadpanel_toolarge', {
                 size: formatBytes(file.size, this.lang),
@@ -870,8 +871,8 @@ export class Panel {
     }
 
     /**
-     * The icon of a chip state, from core's pix the template rendered. Core's icon map paints two of them with a
-     * Bootstrap text utility, which no plugin rule outweighs; the chip's own ink replaces it.
+     * The icon of a chip state, from core's pix the template rendered. Core's icon map paints i/warning with a
+     * Bootstrap text utility (text-warning), which no plugin rule outweighs; the chip's own ink replaces it.
      *
      * @param state The state.
      * @returns The icon.
@@ -1240,7 +1241,7 @@ export class Panel {
 
     /**
      * Convert the checked file to the row chosen, check the copy as a chosen file is checked, and try once more with a
-     * lower target when the copy still fails the bitrate rule.
+     * lower target when the copy still fails the bitrate rule or is still over the size limit.
      *
      * @param attempt 1, or 2 for the lower try.
      */
@@ -1643,7 +1644,7 @@ export class Panel {
     }
 
     /**
-     * The run stopped: say why, in the words of section 4.3.
+     * The run stopped: say why.
      *
      * @param action Why.
      * @param body The server's answer.

@@ -108,7 +108,7 @@ final class get_report_page_test extends \advanced_testcase {
     }
 
     /**
-     * resetAfterTest() does not restore superglobals: drop the sesskey the calls plant in $_POST.
+     * Drops the sesskey the calls plant in $_POST; the core reset after each test clears it as well.
      *
      * @return void
      */

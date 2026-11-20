@@ -33,15 +33,14 @@ require_once($CFG->dirroot . '/contentbank/tests/fixtures/testable_content.php')
 /**
  * Tests that the two subplugin web services authorise against the object they act on.
  *
- * Both repeated the shape the dynamic forms had: a capability checked against a contextid the
- * caller sent, and then an id — also the caller's — used to choose what was written or read. A web
- * service is worse than a form, because it is reachable site-wide from lib/ajax/service.php and by
- * mobile token, with no page in front of it.
+ * Both endpoints still receive a caller-chosen contextid beside the id of the object they act on;
+ * the capability must be checked against the context derived from that object, never against the
+ * parameter. A web service is reachable site-wide from lib/ajax/service.php and by mobile token,
+ * with no page in front of it.
  *
- * Each negative test carries a positive one as its control. The negative alone would pass against an
- * endpoint that refused everything, so the control points contextid at an activity the actor holds
- * nothing in and still expects success — which is only possible once that parameter has stopped
- * being read.
+ * Each negative test carries a positive one as its control: an endpoint that refused everything
+ * would pass the negative alone, so the control points contextid at an activity the actor holds
+ * nothing in and still expects success.
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
@@ -104,9 +103,8 @@ final class subplugin_ws_context_test extends \advanced_testcase {
      */
     private function create_video(int $courseid): \stdClass {
         global $DB;
-        /* A fresh site's enablecontenttypes holds no bundled type, and since 2.0 the reachability
-           rule drops interactions whose type is not enabled, so enable them the way upstream's own
-           generator does or every richtext fixture is unreachable. */
+        /* A fresh site's enablecontenttypes holds no bundled type, and the reachability rule drops
+           interactions whose type is not enabled, so every richtext fixture would be unreachable. */
         $this->getDataGenerator()->get_plugin_generator('mod_interactivevideo')->enable_bundled_contenttypes();
 
         $moduleid = $DB->get_field('modules', 'id', ['name' => 'interactivevideo'], MUST_EXIST);
@@ -254,10 +252,8 @@ final class subplugin_ws_context_test extends \advanced_testcase {
 
         $result = $this->call_add_skip($this->skipdata($this->ownvideo, [
             /* Everything an attacker would want to choose, named against the activity they may edit.
-               Plain ASCII throughout: skipdata is declared PARAM_TEXT, and core rejects a parameter
-               whose value changes under cleaning rather than cleaning it silently, so markup never
-               reaches this endpoint at all. Nothing here needs markup — planting a row of another
-               content type, with its own completion tracking and xp, is the integrity half. */
+               Plain ASCII throughout: skipdata is PARAM_TEXT, and validate_parameters() rejects a value
+               that changes under cleaning, so markup never reaches this endpoint. */
             'type' => 'richtext',
             'content' => 'planted content',
             'hascompletion' => 1,
@@ -299,8 +295,8 @@ final class subplugin_ws_context_test extends \advanced_testcase {
     /**
      * The course defaults are read for the resolved course, not for the one in the payload.
      *
-     * A small cross-course read on its own, and the marker below is what makes it visible: without
-     * the fix the row carries the other course's advanced settings.
+     * The marker in the other course's defaults row is what a read keyed on the payload's courseid
+     * would copy into the new row.
      *
      * @return void
      */
@@ -506,8 +502,8 @@ final class subplugin_ws_context_test extends \advanced_testcase {
     /**
      * getitem honours is_view_allowed, which is what hides an unlisted item from everyone but its owner.
      *
-     * Core's search_contents() applies this, which is why the sibling getitems endpoint was never
-     * vulnerable; get_content_from_id() does not, which is why this one has to.
+     * Core's search_contents() applies it, so the sibling getitems endpoint needs no check of its own;
+     * get_content_from_id() does not, so this endpoint has to.
      *
      * @return void
      */

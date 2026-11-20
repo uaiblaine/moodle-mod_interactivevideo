@@ -26,12 +26,12 @@ require_once($CFG->dirroot . '/mod/interactivevideo/lib.php');
 /**
  * Tests for the per-user completion report callback.
  *
- * Core invokes this from the individual Complete/Outline activity reports, which only staff open, and
- * every value it renders comes out of a JSON blob the learner's own browser composed. That pairing —
- * learner writes, teacher reads — is why the escaping here is worth a test rather than a reading.
+ * Core calls it from the Complete user report (report/outline/user.php?mode=complete), which a teacher
+ * opens for a learner, and most values it renders come out of a JSON blob the learner's own browser
+ * composed: learner writes, teacher reads.
  *
- * The function takes $course and $mod and reads neither, so both are scenery here; what it does read
- * is the completion row keyed by (instance id, userid) and the fields of the activity record.
+ * The function reads neither $course nor $mod; it reads the completion row keyed by (instance id,
+ * userid) and the fields of the activity record.
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine
@@ -101,9 +101,9 @@ final class user_complete_test extends \advanced_testcase {
     /**
      * A learner cannot plant markup in their own percentage and have it run in a teacher's session.
      *
-     * save_progress() validates the interaction id and clamps the xp and stores the rest of the
-     * detail object verbatim — with no xp in the payload the client's JSON is not even re-encoded —
-     * so this field arrives here exactly as the learner sent it.
+     * save_progress() checks the interaction id and constrains xp (and the percent and reportView derived
+     * from it), and stores the remaining keys, percentage included, as the browser sent them, so this
+     * field arrives here as the learner wrote it.
      *
      * @return void
      */
@@ -122,9 +122,9 @@ final class user_complete_test extends \advanced_testcase {
             'percentage' => 62,
         ]));
 
-        /* The control. This cell is only rendered when a detail carries a percentage at all, so
-           without a learner whose value does render, the assertion below would keep passing against
-           a function that had stopped rendering the column — or against one that never reached it. */
+        /* The control: the cell renders only when a detail carries a percentage, so without a value
+           that does render, the assertions below would also pass against a function that dropped the
+           column. */
         $legitimate = $this->render($victim->id);
         $this->assertStringContainsString('62%', $legitimate, 'a real percentage stopped rendering');
 
@@ -140,8 +140,8 @@ final class user_complete_test extends \advanced_testcase {
      * A percentage that is a number keeps its value, including a fractional one.
      *
      * The constraint is numeric rather than integral on purpose: the shape of completiondetails is
-     * set by nineteen separate content types, five of which cannot be rebuilt from this repository,
-     * so narrowing further than the defect requires is how a legitimate value gets lost.
+     * set by each content type, third-party ones included, so a narrower rule could drop a
+     * legitimate value.
      *
      * @return void
      */
@@ -161,8 +161,8 @@ final class user_complete_test extends \advanced_testcase {
      * A row whose details do not decode renders the report instead of a fatal.
      *
      * The column is nullable with no default and one creation path writes an empty string, so this
-     * is an ordinary row rather than a corrupted one. array_map() over the resulting null was a
-     * TypeError, which took out the whole page for the teacher who opened it.
+     * is an ordinary row rather than a corrupted one; a TypeError here would fail the whole report
+     * page.
      *
      * @return void
      */
@@ -204,9 +204,8 @@ final class user_complete_test extends \advanced_testcase {
      * Details stored as objects rather than as strings render instead of fatalling.
      *
      * save_progress() pushes each detail in already encoded, so the column normally holds an array
-     * of JSON strings. A row encoded once — an older row, a restore from elsewhere, a hand edit —
-     * reached json_decode() with an array, which is a TypeError in PHP 8 and the same dead page as
-     * an undecodable column.
+     * of JSON strings. A row encoded once (an older row, a restore from elsewhere, a hand edit) hands
+     * json_decode() an array, which is a TypeError in PHP 8.
      *
      * @return void
      */
@@ -239,9 +238,9 @@ final class user_complete_test extends \advanced_testcase {
     /**
      * The required percentage in the column heading is constrained too.
      *
-     * Author-supplied rather than learner-supplied, so this is the quieter half of the same defect:
-     * extendedcompletion is a JSON blob a content type's own form assembles and this plugin stores
-     * whole, and the heading only renders at all when the learner's details carry a percentage.
+     * Author-supplied rather than learner-supplied: extendedcompletion is a JSON blob a content type's
+     * own form assembles and this plugin stores whole. The heading renders only when the learner's
+     * details carry a percentage.
      *
      * @return void
      */

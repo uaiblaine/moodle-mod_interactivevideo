@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Changed (version `2026112001`)
+- **Comments audited across the plugin and its tests** (fork mode: only the comments this fork added since upstream
+  6f416e7). Comments that contradicted their code were corrected, history and references to the development
+  environment were removed, and long rationale was cut to what the code does not say. Code is unchanged; the AMD
+  and ESM builds were regenerated because they carry the source comments.
+
 ### Added (version `2026112000`)
 - **Convert a video to the standard in the browser, beside HandBrake** (docs/video-upload-pipeline.md, P4). When the
   check finds a video outside the standard and every rule it fails is one a conversion fixes (bitrate, index first,

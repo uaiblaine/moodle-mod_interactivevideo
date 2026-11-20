@@ -17,12 +17,11 @@
 /**
  * Reconcile interactivevideo_completion against interactivevideo_log.
  *
- * Historically, overlapping/stale save_progress requests could overwrite the completion's
- * completeditems/completiondetails with a stale client snapshot, dropping items whose
- * interactivevideo_log row had already been written. This leaves log entries with no matching
- * entry in the completion. This script rebuilds completeditems/completiondetails from the log
- * (a surviving log row means the item is currently "done", because mark-undone deletes the log
- * row) and recomputes completionpercentage. It is idempotent.
+ * Puts back into completeditems every interaction the record still holds a completion detail for,
+ * recomputes completionpercentage and merges duplicate completion rows of one (instance, user); it is
+ * idempotent. The scheduled task {@see \mod_interactivevideo\task\reconcile_completion} runs the same
+ * repair unattended; this script adds the operator options (--promote-from-logs, --backdate-completion),
+ * which --help describes.
  *
  * Usage:
  *   php cli/reconcile_completion.php --dry-run

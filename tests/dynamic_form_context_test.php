@@ -25,13 +25,13 @@ global $CFG;
 require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
 
 /**
- * Tests that the four dynamic forms authorise against the object they write to.
+ * Tests that the dynamic forms authorise against the object they write to.
  *
- * All four repeated one shape: the capability was checked against a contextid the caller sent, and
- * the write then targeted a different id the caller also sent. Each pair of tests below sends the
- * two apart on purpose. The negative one alone would pass against a form that refused everything,
- * so the positive one is its control: it points the contextid at a course the actor holds nothing
- * in and still expects success, which is only possible if that parameter has stopped being read.
+ * The capability must be checked on the context derived from the written object, never on the
+ * posted contextid. Each pair of tests below sends the two apart. The negative one alone would pass
+ * against a form that refused everything, so the positive one is its control: it points the
+ * contextid at a context the actor may not edit and still expects success, which is only possible
+ * if that parameter is not read.
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
@@ -92,9 +92,8 @@ final class dynamic_form_context_test extends \advanced_testcase {
      */
     private function create_video(int $courseid): \stdClass {
         global $DB;
-        /* A fresh site's enablecontenttypes holds no bundled type, and since 2.0 the reachability
-           rule drops interactions whose type is not enabled, so enable them the way upstream's own
-           generator does or every richtext fixture is unreachable. */
+        /* A fresh site's enablecontenttypes holds no bundled type, and the reachability rule drops
+           interactions whose type is not enabled, so every richtext fixture would be unreachable. */
         $this->getDataGenerator()->get_plugin_generator('mod_interactivevideo')->enable_bundled_contenttypes();
 
         $moduleid = $DB->get_field('modules', 'id', ['name' => 'interactivevideo'], MUST_EXIST);
@@ -141,7 +140,7 @@ final class dynamic_form_context_test extends \advanced_testcase {
     }
 
     /**
-     * Build one of the four forms the way core_form_dynamic_form does.
+     * Build one of the dynamic forms the way core_form_dynamic_form does.
      *
      * The last argument is what makes the constructor validate the context and check access, which
      * is the whole authorisation of these classes.
@@ -207,10 +206,10 @@ final class dynamic_form_context_test extends \advanced_testcase {
     /**
      * Quick settings keep the outcome screen options of the activity they write, not of the one named.
      *
-     * The form does not offer those three options, so it carries the stored ones forward. It used to
-     * read them from the posted interaction id, which let a forged id copy another activity's choices
-     * onto this one. The control is the authorised activity's own stored option surviving the save:
-     * without it, a save that dropped the stored options altogether would pass the first assertion.
+     * The form does not offer those three options, so it carries the stored ones forward; reading them
+     * from the posted interaction id would let a forged id copy another activity's choices. The
+     * control is the authorised activity's own stored option surviving the save: without it, a save
+     * that dropped the stored options altogether would pass the first assertion.
      *
      * @return void
      */
@@ -481,11 +480,10 @@ final class dynamic_form_context_test extends \advanced_testcase {
     /**
      * A bulk reset writes by instance id and answers by course module id.
      *
-     * The two ids are different and both are needed: `update_record` addresses the interactivevideo
-     * row, while the list the answer feeds is keyed by course module id. Returning the instance id
-     * made the browser look up a row that does not exist and throw, so a save that had succeeded
-     * left the table stale. The assertions below are a pair on purpose — re-keying before the write
-     * instead of after it would satisfy the response half and silently write to the wrong activity.
+     * Both ids are needed: `update_record` addresses the interactivevideo row, while the manage.php
+     * table the answer feeds is keyed by course module id, so an instance id there matches no row.
+     * The assertions are a pair: re-keying before the write instead of after it would satisfy the
+     * response half and write to the wrong activity.
      *
      * @return void
      */
@@ -557,10 +555,9 @@ final class dynamic_form_context_test extends \advanced_testcase {
     /**
      * Course settings are written to the authorised course's row, not to a row id in the payload.
      *
-     * The write used to be keyed on both a courseid and a settings row id taken from the
-     * submission, so naming another course's row overwrote it and reattributed it. get_data() is
-     * stubbed here because driving the full mform submission machinery is not portable across the
-     * PHPUnit versions this plugin is built on; everything the write depends on is real.
+     * Keying the write on the submitted courseid or settings row id would let an actor overwrite and
+     * reattribute another course's row. get_data() is stubbed to skip the mform submission
+     * machinery; everything the write depends on is real.
      *
      * @return void
      */
@@ -683,8 +680,8 @@ final class dynamic_form_context_test extends \advanced_testcase {
     /**
      * base_form refuses to create an interaction in an activity the actor may not edit.
      *
-     * The shape the finding was about: every value here except the annotationid points at the
-     * actor's own course, and the annotationid is what actually decides where the row lands.
+     * Every value here except the annotationid points at the actor's own course, and the
+     * annotationid is what decides where a new row lands.
      *
      * @return void
      */
@@ -739,9 +736,8 @@ final class dynamic_form_context_test extends \advanced_testcase {
     /**
      * The capability asked for is the one the editor page already demands.
      *
-     * :addinstance is a course-level capability about creating activities, and asking for it at a
-     * module context meant every module context on the site answered yes. The page that leads here
-     * gates on :edit, so requiring anything less was the form disagreeing with its own entry point.
+     * :addinstance is a course-level capability for creating activities; interactions.php, the page
+     * that leads here, requires :edit, and the form must not ask for less.
      *
      * @return void
      */
@@ -750,8 +746,8 @@ final class dynamic_form_context_test extends \advanced_testcase {
         $roleid = $this->getDataGenerator()->create_role();
         role_assign($roleid, $GLOBALS['USER']->id, $context->id);
 
-        /* Granted the capability the form used to ask for, and refused the one it asks for now.
-           A form still checking :addinstance would build; this one must not. */
+        /* Granted :addinstance and refused :edit: a form checking :addinstance would build; this one
+           must not. */
         assign_capability('mod/interactivevideo:addinstance', CAP_ALLOW, $roleid, $context->id, true);
         assign_capability('mod/interactivevideo:edit', CAP_PROHIBIT, $roleid, $context->id, true);
         accesslib_clear_all_caches_for_unit_testing();
@@ -805,13 +801,9 @@ final class dynamic_form_context_test extends \advanced_testcase {
         $this->assertNotSame((int) $this->ownvideo->cmid, (int) $this->othervideo->cmid);
         $this->assertNotSame((int) $this->owncourse->id, (int) $this->othercourse->id);
 
-        /* And again on the edit leg, which is the one that proves this. Creating an interaction runs
-           the course-defaults merge, and that merge writes a record over the data and so has to
-           re-derive afterwards — which means the create path is covered twice and would still pass
-           if the derivation at the top of this method were removed. Editing skips the merge, so
-           there the derivation at the top is the only thing standing between a posted cmid and the
-           file areas prepared from it. Mutation testing is what found that; the create case alone
-           was green against exactly that defect. */
+        /* And again on the edit leg, the only one that pins the derivation at the top of
+           set_data_default(): creating an interaction re-derives after the course-defaults merge, so
+           the create case would still pass with that derivation removed. Editing skips the merge. */
         $ownitem = $this->create_item($this->ownvideo);
         $editform = $this->build(\mod_interactivevideo\form\base_form::class, [
             'contextid' => \context_module::instance($this->othervideo->cmid)->id,
@@ -837,11 +829,10 @@ final class dynamic_form_context_test extends \advanced_testcase {
     /**
      * The submitted data carries the derived fields, whoever ends up writing it.
      *
-     * This is the assertion that covers the content types the fix would otherwise have missed. Five
-     * of them — including richtext, this plugin's default — reimplement process_dynamic_submission()
-     * and never call parent, so forcing the fields there would have protected everything except the
-     * most common case. All five begin with get_data(), so that is where the forcing lives, and this
-     * is what proves it survives the route they take.
+     * Several content types, richtext (the default) among them, reimplement
+     * process_dynamic_submission() without calling parent but start from get_data(), so the fields
+     * are forced there ({@see \mod_interactivevideo\form\base_form::get_data()}); this proves the
+     * forcing survives that route.
      *
      * @return void
      */

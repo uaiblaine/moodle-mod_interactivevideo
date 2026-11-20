@@ -282,13 +282,10 @@ class provider implements
 
         [$insql, $inparams] = $DB->get_in_or_equal($contexts, SQL_PARAMS_NAMED);
 
-        /* The same two restrictions the deletion path needs, for the same reason: cm.instance and
-           iv.id are ids from different sequences, so joining them on equality alone matches whichever
-           interactive video happens to carry another module's instance number. Not exploitable here —
-           the contexts can only have come from this provider's own get_contexts_for_userid(), which
-           has always filtered properly — so this is the export agreeing with the deletion rather than
-           a leak being closed. It matters that they agree: a subject access request that exported one
-           set of rows while an erasure removed another would be worse than either alone. */
+        /* The same two restrictions as the deletion path (a module context, of an interactivevideo module):
+           cm.instance and iv.id come from different sequences, so equality alone matches whichever interactive
+           video carries another module's instance number. The contexts here come from get_contexts_for_userid(),
+           which already filters; this keeps the export on the same rows the erasure removes. */
         $restrict = "JOIN {modules} m ON m.id = cm.module AND m.name = :modname";
 
         // Export completion data.
@@ -424,18 +421,11 @@ class provider implements
         $DB->delete_records('interactivevideo_videoack', ['contextid' => $context->id]);
         upload_session::delete_sessions('contextid = :contextid', ['contextid' => $context->id]);
 
-        /* Core hands this method every context it is asked to erase, for every registered component
-           and with no filtering by level: tool_dataprivacy's expired-contexts purge drives it with
-           course contexts, with a user context, and with every child of one. The two statements below
-           used to join {course_modules} on nothing but raw id equality, so a user context whose
-           instanceid happened to match a course module id resolved to whichever activity carried that
-           number, and then to whichever interactive video shared that module's instance value — and
-           deleted every learner's progress and answers in it. Ids from different sequences collide as
-           a matter of course, so that was the ordinary case rather than an exotic one.
-
-           The guard and the helper below are the same two restrictions get_users_in_context() and
-           get_contexts_for_userid() have always applied: the context must be a module context, and
-           the module must be an interactive video. */
+        /* Core calls this for every registered component on every context it erases, whatever its level:
+           tool_dataprivacy's expired-contexts purge passes course contexts, user contexts and their children.
+           A context's instanceid matches some course module id as a matter of course, so the rows are resolved
+           only from a module context of an interactivevideo module, the restrictions get_contexts_for_userid()
+           and get_users_in_context() apply. */
         if (!is_a($context, \context_module::class)) {
             return;
         }
@@ -460,11 +450,9 @@ class provider implements
             },
             'interactivevideo_completion'
         );
-        /* Erasing a whole activity stays a bulk delete, unlike the two user-scoped methods below.
-           Taking one lock per learner would mean a lock per row on a cohort-sized activity, and it
-           would buy less than it does there: this runs when the activity itself is being torn down,
-           and the interleaving a lock closes — a save already in flight — is the smaller half of the
-           problem, since a save that starts afterwards writes the data again either way. */
+        /* A bulk delete without the per-learner completion lock the user-scoped methods take: a lock per
+           learner on a cohort-sized activity costs a lock per row, and only closes a save already in flight,
+           while a save that starts afterwards writes the data again either way. */
         if (!empty($completions)) {
             $DB->delete_records_list('interactivevideo_completion', 'id', array_keys($completions));
             // Invalidation must follow the delete: purging first leaves a window in which a concurrent
@@ -483,11 +471,9 @@ class provider implements
             'interactivevideo_log'
         );
         if (!empty($logids)) {
-            /* Files first, rows second. The learner's uploads are keyed by the log id, and nothing in
-               the plugin ever enumerates an orphaned itemid, so a failure between the two steps has to
-               leave the recoverable half: rows without their files can be retried from, files without
-               their rows are lost for good. The context is the one already proved to own these
-               instances, so it needs no second lookup. */
+            /* Files first, rows second: the files are keyed by the log id and nothing enumerates an
+               orphaned itemid, so a failure in between must leave rows, which a retry can start from.
+               The context is the one already proved to own these instances. */
             \interactivevideo_util::delete_log_files_in_context($context->id, $logids);
             $DB->delete_records_list('interactivevideo_log', 'id', $logids);
         }

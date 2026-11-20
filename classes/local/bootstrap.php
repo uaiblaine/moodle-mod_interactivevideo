@@ -31,10 +31,11 @@ namespace mod_interactivevideo\local;
  * BS5 name `visually-hidden`, because 5.x's SCSS deprecation check fails a page that renders
  * BS4's `sr-only`; 4.5's forward bridge (theme/boost/scss/moodle/bs5-bridge.scss) does not
  * define `visually-hidden`, so styles.css polyfills it behind a body class only 4.5 receives.
+ * The gate keeps 5.x on core's own definition alone.
  *
- * The gate keeps 5.x on core's own definition alone. When 405 leaves `$plugin->supported`,
- * remove this class, its hook registration, the polyfill block in styles.css and the polyfill
- * arm of tests/bootstrap_compat_test.php.
+ * `$plugin->supported` no longer includes 4.5, so no supported site receives the class. This
+ * class, its hook registration, the polyfill block in styles.css and the polyfill arm of
+ * tests/bootstrap_compat_test.php can be removed together.
  *
  * The marker goes on every page, not only the activity's: the cards render on course pages and
  * the player opens in a modal over them. {@see \mod_interactivevideo\hook_callbacks::mark_bootstrap_version()}

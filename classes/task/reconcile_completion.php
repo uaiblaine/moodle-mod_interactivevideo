@@ -21,22 +21,16 @@ use mod_interactivevideo\completion_reconciler;
 /**
  * Repair completion records that drifted away from the evidence in the log.
  *
- * Two things were only ever repaired by someone remembering to run a CLI script. Duplicate
- * completion rows for one (instance, user) are created whenever the lock that prevents them cannot
- * be had, which is exactly what happens under the contention this is deployed into; while they
- * exist a learner's progress alternates between two rows depending on which one a query reaches
- * first. And an interaction whose completion detail survived while completeditems lost its id is
- * the residue of the historic race, which is repaired by putting the id back.
+ * Two drifts neither repair themselves nor show anywhere. Duplicate completion rows for one (instance,
+ * user) are created when the lock that prevents them cannot be had under contention; while they exist a
+ * learner's progress alternates between two rows depending on which one a query reaches first. And an
+ * interaction whose completion detail survived while completeditems lost its id is repaired by putting
+ * the id back.
  *
- * Neither repairs itself, and nothing surfaces either of them, so on a site where nobody runs the
- * script they simply accumulate. That is the whole reason this is a task.
- *
- * What it deliberately does not do is promote a log row that carries no completion detail. Those are
- * where the content types keep per-user state — the H5P resume snapshot, the last page read, the
- * analytics watch log — and crediting them would grant the interaction's full configured XP for
- * having opened it. The reconciler asks for that behaviour with a flag; unattended, the answer is
- * no. Backdating completion timestamps is likewise left to an operator who has decided the history
- * should move.
+ * It does not promote a log row that carries no completion detail: content types keep per-user state
+ * there (the H5P resume snapshot, the last page read, the analytics watch log), and crediting it would
+ * grant the interaction's full configured XP for having opened it. That and backdating completion
+ * timestamps stay operator choices, flags of cli/reconcile_completion.php.
  *
  * Each run looks only at what changed since the last one, stops at a time limit and resumes where it
  * stopped, with a full sweep weekly: {@see completion_reconciler::run_scheduled()}.
@@ -61,8 +55,8 @@ class reconcile_completion extends \core\task\scheduled_task {
      * @return void
      */
     public function execute() {
-        // Refreshes core activity completion for the records that change: without it the row is
-        // repaired but the mark the learner sees is not, until their next interaction.
+        // The scheduled run also refreshes core activity completion for the records it changes: without
+        // that the row is repaired but the mark the learner sees is not, until their next interaction.
         $summary = completion_reconciler::run_scheduled(function ($message) {
             mtrace($message);
         });

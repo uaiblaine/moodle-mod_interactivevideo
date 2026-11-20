@@ -15,7 +15,8 @@
 // along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 
 /**
- * Manage page of a course: tabbed lists of its interactive videos and interaction defaults.
+ * Course page for managing interactive videos: tabs for the activity list, interaction defaults and,
+ * when enabled, course settings.
  *
  * @package    mod_interactivevideo
  * @copyright  2025 Sokunthearith Makara <sokunthearithmakara@gmail.com>

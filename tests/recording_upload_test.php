@@ -176,9 +176,9 @@ final class recording_upload_test extends \advanced_testcase {
     /**
      * The upload action takes the activity, the context and the user from the interaction and the session.
      *
-     * Structural, because ajax.php is a script and not callable from a test. What it pins is the
-     * difference from the upstream action this replaced: that one authorised against the posted
-     * contextid, skipped require_login(), and created the log row without the completion lock.
+     * Structural, because ajax.php is a script and not callable from a test. Changes that must make it
+     * fail: authorising against the posted contextid, skipping require_login() or the guest refusal, or
+     * creating the log row anywhere but get_recording_log_id(), which holds the completion lock.
      *
      * @return void
      */

@@ -100,7 +100,7 @@ final class upgrade_report_exports_test extends \advanced_testcase {
     }
 
     /**
-     * The step runs the helper and ends at its own savepoint, which is the version this plugin declares.
+     * The step runs the helper and ends at its own savepoint, which is not above the version this plugin declares.
      *
      * Structural: running the upgrade itself would replay every step from the version it is handed.
      *

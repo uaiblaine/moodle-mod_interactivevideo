@@ -201,7 +201,7 @@ class report_export {
      * Read the outcome ratings the next rows need: the whole activity's, or one chunk's learners'.
      *
      * Read on demand rather than in the constructor: the tab-bound export builds this object once per
-     * chunk, and the whole activity's ratings at 200,000 learners would be read forty times.
+     * chunk, so reading the whole activity's ratings there would repeat that read on every chunk.
      *
      * @param array|null $userids The chunk's learners, or null for every learner of the activity.
      * @return void
@@ -500,9 +500,7 @@ class report_export {
      * cell through the content type's JavaScript renderReportView(), which can show more than the
      * stored string; a type needing the same in the export needs a server-side hook of its own.
      *
-     * Formula escaping is not done here. In the streamed file it is core's: every dataformat offered here
-     * extends spout_base, which escapes each data cell. The tab-bound export gets the same escape from
-     * {@see self::chunk()}. Core leaves the header row alone, which {@see self::get_columns()} escapes instead.
+     * The cells are not formula-escaped here; {@see self::chunk()} says who escapes them on each path.
      *
      * @param \stdClass $record A row from {@see self::rows()}.
      * @return array

@@ -17,7 +17,7 @@
 namespace mod_interactivevideo\local\video;
 
 /**
- * HandBrake presets built from the accepted-format rows in force (docs/video-upload-pipeline.md, sections 2 and 7).
+ * HandBrake presets built from the accepted-format rows in force.
  *
  * One preset per row that HandBrake can produce within the row: an MP4 container, H.264 (x264) or else H.265 (x265)
  * video, and AAC-LC audio. A file encoded with a row's preset meets that row by construction: the picture is scaled
@@ -201,8 +201,8 @@ final class handbrake_preset {
     }
 
     /**
-     * Every key of a preset, at the values every row shares; HandBrake's "Fast 1080p30" in the 1.11 template's
-     * shape, with what the standard changes.
+     * Every key of a preset, at the values every row shares: HandBrake's "Fast 1080p30" in the 1.11 template's
+     * shape, changed where these presets need it.
      *
      * @return array
      */

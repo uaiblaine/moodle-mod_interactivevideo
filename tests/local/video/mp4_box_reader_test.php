@@ -65,6 +65,8 @@ final class mp4_box_reader_test extends \advanced_testcase {
     /**
      * Run the reader over bytes held in memory.
      *
+     * The stream is left at offset 3, so every case also checks that the reader reads from the start.
+     *
      * @param string $bytes The stream's content.
      * @return bool|null
      */

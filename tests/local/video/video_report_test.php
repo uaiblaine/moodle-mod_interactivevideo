@@ -380,7 +380,7 @@ final class video_report_test extends \advanced_testcase {
 
     /**
      * The origin column says "Converted in the browser" for bytes the uploader's browser converted, and nothing for
-     * the rest, on the page and in a download (P4).
+     * the rest, on the page and in a download.
      *
      * @return void
      */

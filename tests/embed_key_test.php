@@ -27,15 +27,13 @@ use PHPUnit\Framework\Attributes\CoversMethod;
 /**
  * Tests for the key the Moodle app trades for a session on the embedded player.
  *
- * The app renders the activity in a web view that carries no session, so something in the URL has to
- * open one. That used to be the caller's permanent web-service token, honoured by a query that
- * checked neither its validity nor the state of the account behind it. These tests pin what replaced
- * it: a single-use key, bound to one activity and one address, that expires, and that refuses an
- * account which is no longer allowed to log in.
+ * The app renders the activity in a web view that carries no session, so a key in the URL opens one.
+ * These tests pin its properties: single use, bound to one activity and one address, expiring, and
+ * refused for an account that may no longer log in.
  *
- * They also cover the two ends the key hangs between: the app callback that mints one, which has to
- * establish that the caller may see the activity it is asked about, and the handler view.php runs on
- * an embedded request, which has to answer a learner with a page rather than with an exception.
+ * They also cover both ends of the key: the app callback that mints one, which must establish that
+ * the caller may see the activity, and the handler view.php runs on an embedded request, which must
+ * answer a learner with a page rather than with an exception.
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
@@ -70,9 +68,8 @@ final class embed_key_test extends \advanced_testcase {
      */
     private function create_video(): \stdClass {
         global $DB;
-        /* A fresh site's enablecontenttypes holds no bundled type, and since 2.0 the reachability
-           rule drops interactions whose type is not enabled, so enable them the way upstream's own
-           generator does or every richtext fixture is unreachable. */
+        /* A fresh site's enablecontenttypes holds no bundled type, and the reachability rule drops
+           interactions whose type is not enabled, so enable them as a real installation has them. */
         $this->getDataGenerator()->get_plugin_generator('mod_interactivevideo')->enable_bundled_contenttypes();
 
         $course = $this->getDataGenerator()->create_course();
@@ -194,9 +191,8 @@ final class embed_key_test extends \advanced_testcase {
         $value = mobile::create_embed_key($video->cmid);
 
         $this->setUser(null);
-        /* Suppressed the way core's own test_complete_user_login does: session_regenerate_id() warns
-           under CLI because there is no active session to regenerate. The warning belongs to the test
-           environment, not to the code, and CI runs phpunit with --fail-on-warning. */
+        /* Suppressed as core's test_complete_user_login does: session_regenerate_id() warns under CLI,
+           where there is no session to regenerate, and a warning fails the test. */
         @mobile::login_with_embed_key($value, $video->cmid);
         $this->assertSame((int) $student->id, (int) $USER->id);
 
@@ -275,8 +271,7 @@ final class embed_key_test extends \advanced_testcase {
     /**
      * A suspended account cannot log in, even holding a valid key.
      *
-     * The old token query joined only on the token value, so an account that had since been
-     * suspended, deleted or left unconfirmed was still honoured.
+     * The key is checked against the account's current state, not only its own validity.
      *
      * @return void
      */
@@ -345,8 +340,8 @@ final class embed_key_test extends \advanced_testcase {
      * A key that arrives on a request which already has a session is spent, not left lying around.
      *
      * The app logs its own web view in on the first activity opened in each six-minute window, so
-     * this is the ordinary case rather than an edge one. Nothing else would consume the key, and it
-     * stays replayable from the access log for the rest of its minute.
+     * this is the ordinary case. Nothing else would consume the key, which would stay replayable from
+     * the access log until it expires.
      *
      * @return void
      */
@@ -391,8 +386,8 @@ final class embed_key_test extends \advanced_testcase {
     /**
      * The embedded request handler redeems a good key.
      *
-     * This is the control for the two refusal tests below: without it they would both keep passing
-     * on a handler that had been emptied out, since a method that does nothing also throws nothing.
+     * The control for the refusal tests below: a handler that had been emptied out would also throw
+     * nothing.
      *
      * @return void
      */
@@ -408,8 +403,7 @@ final class embed_key_test extends \advanced_testcase {
         $value = mobile::create_embed_key($video->cmid);
 
         $this->setUser(null);
-        /* Suppressed the way core's own test_complete_user_login does: session_regenerate_id() warns
-           under CLI because there is no active session to regenerate. */
+        // Suppressed for the reason given in test_a_valid_key_logs_in_once().
         @mobile::handle_embed_request($value, $video->cmid);
 
         $this->assertSame((int) $student->id, (int) $USER->id);
@@ -418,11 +412,11 @@ final class embed_key_test extends \advanced_testcase {
     /**
      * A guest session does not stand in the way of a key opening the learner's real session.
      *
-     * Reachable because of the fall-through this branch introduced: a refused key now reaches
-     * require_login() with autologinguest on, so a site with $CFG->autologinguests set answers it
-     * with a guest cookie. Treating that cookie as a session would block every later key and leave
-     * each one unspent. Core reads it the same way -- autologin.php takes its already-logged-in
-     * branch on "isloggedin() and !isguestuser()".
+     * A refused key falls through to require_login() with autologinguest on, so a site with
+     * $CFG->autologinguests set answers it with a guest cookie. Treating that cookie as a session
+     * would block every later key and leave each one unspent. Core reads it the same way:
+     * admin/tool/mobile/autologin.php takes its already-logged-in branch on
+     * "isloggedin() and !isguestuser()".
      *
      * @return void
      */
@@ -441,8 +435,7 @@ final class embed_key_test extends \advanced_testcase {
         // The control: the request really does arrive holding a session, just not a usable one.
         $this->assertTrue(isloggedin());
 
-        /* Suppressed the way core's own test_complete_user_login does: session_regenerate_id() warns
-           under CLI because there is no active session to regenerate. */
+        // Suppressed for the reason given in test_a_valid_key_logs_in_once().
         @mobile::handle_embed_request($value, $video->cmid);
 
         $this->assertSame((int) $student->id, (int) $USER->id);
@@ -451,11 +444,10 @@ final class embed_key_test extends \advanced_testcase {
     /**
      * A key the server will not redeem leaves the request anonymous instead of raising an exception.
      *
-     * Found by driving the real app rather than by reading the code, which is the only way it shows
-     * up: the app caches the HTML a key was minted into and reloads it, so the second visit presents
-     * a key the first visit already spent. That is the key working as designed. view.php goes on to
-     * require_login(), which renders the page for a web view holding a session and shows the login
-     * page to one without -- either of which a learner can act on, unlike an exception page.
+     * The app caches the HTML a key was minted into and reloads it, so a second visit presents a key
+     * the first already spent: the key working as designed. view.php goes on to require_login(), which
+     * renders the page for a web view holding a session and the login page for one without, either of
+     * which a learner can act on, unlike an exception page.
      *
      * @return void
      */
@@ -479,11 +471,9 @@ final class embed_key_test extends \advanced_testcase {
 
         $this->assertFalse(isloggedin());
         /*
-         * And it stays quiet about it. debugging() means a developer made a mistake; a spent key on
-         * a second visit is ordinary operation, and reporting it that way would fail every Behat
-         * scenario and PHPUnit test that reloads an embedded page. Asserted rather than left to the
-         * runner: only the 4.05 leg turns a notice into a failure, so on 5.1 and 5.2 a debugging()
-         * added here later would ship green.
+         * And it stays quiet: a spent key on a second visit is ordinary operation, not a developer
+         * mistake. Asserted explicitly because an unexpected debugging() only raises an E_USER_NOTICE,
+         * which Moodle's phpunit.xml.dist does not fail on.
          */
         $this->assertDebuggingNotCalled();
     }
@@ -524,9 +514,8 @@ final class embed_key_test extends \advanced_testcase {
     /**
      * Discarding does nothing under a guest session, because that account is shared site-wide.
      *
-     * Spending "the guest's key" would revoke it for every concurrent guest. The clause is otherwise
-     * unreachable through view.php, since a guest now takes the redemption branch, so nothing but
-     * this test says whether it is load-bearing or leftover.
+     * Spending "the guest's key" would revoke it for every concurrent guest. The clause is unreachable
+     * through view.php, where a guest takes the redemption branch, so only this test pins it.
      *
      * @return void
      */
@@ -540,8 +529,7 @@ final class embed_key_test extends \advanced_testcase {
         /*
          * The key has to belong to the guest account for this to test anything: delete_user_key()
          * deletes by script and userid, so a key owned by a real learner survives a guest discard
-         * whether the clause is there or not. A first draft did exactly that and passed with the
-         * clause removed.
+         * whether the clause is there or not.
          */
         $this->setGuestUser();
         $value = mobile::create_embed_key($video->cmid);
@@ -556,11 +544,10 @@ final class embed_key_test extends \advanced_testcase {
      * view.php hands the embedded request to the helper, before require_login, and without demanding
      * a key.
      *
-     * A source check rather than a render, the way test_view_escapes_the_hidden_poster_image already
-     * does it here: view.php is a page script and cannot be invoked from a unit test, and this plugin
-     * ships no Behat suite. Everything the helper decides is tested above; what this pins is that the
-     * page still calls it, still calls it early enough, and still tolerates a request with no key --
-     * three edits that would otherwise revert with the whole suite green.
+     * A source check rather than a render, as output_escaping_test::test_view_escapes_the_hidden_poster_image()
+     * does: view.php is a page script a unit test cannot invoke, and the plugin ships no Behat suite.
+     * The helper's decisions are tested above; this pins that the page still calls it, calls it before
+     * require_login(), and tolerates a request with no key.
      *
      * @return void
      */
@@ -601,9 +588,8 @@ final class embed_key_test extends \advanced_testcase {
     /**
      * The handler spends a key that arrived on a request which already carries a session.
      *
-     * Separate from the discard_embed_key test above, and not redundant with it: that one proves the
-     * helper works, this one proves the handler still calls it. Removing the call passed every other
-     * test in this file, which is how the gap was found.
+     * Not redundant with the discard_embed_key() tests above: they prove the helper works, this one
+     * proves the handler calls it. Without this test, removing that call fails nothing in this file.
      *
      * @return void
      */
@@ -632,8 +618,8 @@ final class embed_key_test extends \advanced_testcase {
      * A request carrying no key at all is not an error either.
      *
      * The app serves cached template HTML, so for a while after an upgrade the web view still asks
-     * for this page with no key. require_param would answer that with missingparam; the learner has
-     * no way out of that, and a login page they do.
+     * for this page with no key. required_param() would answer that with missingparam, a dead end for
+     * the learner, where a login page is not.
      *
      * @return void
      */
@@ -661,8 +647,8 @@ final class embed_key_test extends \advanced_testcase {
     /**
      * The app callback refuses someone with no access to the course.
      *
-     * tool_mobile passes it a cmid straight from the request and validates none of it, so before
-     * this the callback minted a session credential for whatever activity it was named.
+     * tool_mobile passes it a cmid straight from the request and validates none of it, so the
+     * callback must authorise the caller before it mints a session credential.
      *
      * @return void
      */
@@ -700,13 +686,10 @@ final class embed_key_test extends \advanced_testcase {
         $this->setUser($student);
 
         /*
-         * require_login_exception, not required_capability_exception, and that is not a slip.
+         * require_login_exception, not required_capability_exception:
          * cm_info::is_user_access_restricted_by_capability() consults mod/interactivevideo:view, so
-         * require_login() refuses first and the explicit require_capability() in the callback is
-         * never reached for this capability. That call stays because it is what the rest of the
-         * plugin does and because it becomes load-bearing the moment the course module stops being
-         * passed to require_login(); what this test pins down is that the callback refuses, not
-         * which of its lines does the refusing.
+         * require_login() refuses before the callback's require_capability() is reached. The test
+         * pins that the callback refuses, not which of its lines does it.
          */
         $this->expectException(\require_login_exception::class);
         mobile::mobile_module_view(['cmid' => $video->cmid, 'applang' => 'en']);
@@ -731,9 +714,8 @@ final class embed_key_test extends \advanced_testcase {
     /**
      * A user who may see the activity is served, and gets a key minted for that activity.
      *
-     * The control for the three refusals above. Without it they would all keep passing on a callback
-     * that refused everyone, and a test suite that only proves a door is shut has not shown it is a
-     * door.
+     * The control for the three refusals above, which would all pass on a callback that refused
+     * everyone.
      *
      * @return void
      */

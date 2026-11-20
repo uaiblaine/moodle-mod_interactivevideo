@@ -21,7 +21,7 @@
  * item without calling the content type's renderer: the item's percentage when the detail has one,
  * else its XP, else 1 when the item is among the completed ones and 0 when not. A learner without a
  * detail, or whose detail an instructor deleted, is -1, so they come last in descending order.
- * The server-side table does not sort these columns at all (docs/report-paging.md, P4).
+ * The server-side table does not sort these columns at all.
  *
  * @module     mod_interactivevideo/report_sort
  * @copyright  2026 Anderson Blaine

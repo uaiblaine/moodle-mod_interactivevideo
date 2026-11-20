@@ -19,8 +19,8 @@ namespace mod_interactivevideo\local;
 /**
  * The facts a report row needs for its participant picture, without the picture's markup.
  *
- * The report sends every learner of the course at once, and rendering core's user_picture for
- * each of them was most of the cost of the request. The rows carry these fields instead, and the
+ * The client-side report sends every learner of the course at once, and rendering core's user_picture
+ * for each of them is most of the cost of that request. The rows carry these fields instead, and the
  * report's JavaScript builds the markup core would have rendered: amd/src/report_picture.js, which must
  * stay in step with this class and with {@see \core_renderer::render_user_picture()}.
  *

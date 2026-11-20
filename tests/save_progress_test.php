@@ -30,7 +30,7 @@ require_once($CFG->libdir . '/gradelib.php');
  * Tests for save_progress() and the completion reconciler.
  *
  * Every fixture is a real interactivevideo activity with real interactivevideo_items rows: the
- * saver now refuses any interaction id that is not a gradable interaction of the activity being
+ * saver refuses any interaction id that is not a gradable interaction of the activity being
  * written to, so synthetic instance ids cannot exercise it.
  *
  * @package    mod_interactivevideo
@@ -71,9 +71,9 @@ final class save_progress_test extends \advanced_testcase {
      */
     private function create_video(array $overrides = [], ?\stdClass $course = null): \stdClass {
         global $DB;
-        /* A fresh site's enablecontenttypes holds no bundled type, and since 2.0 the reachability
-           rule drops interactions whose type is not enabled, so enable them the way upstream's own
-           generator does or every richtext fixture is unreachable. */
+        /* A fresh site's enablecontenttypes holds no bundled type, and the reachability rule drops
+           interactions whose type is not enabled, so without this every richtext fixture is
+           unreachable. */
         $this->getDataGenerator()->get_plugin_generator('mod_interactivevideo')->enable_bundled_contenttypes();
 
         $course = $course ?? $this->getDataGenerator()->create_course();
@@ -286,7 +286,7 @@ final class save_progress_test extends \advanced_testcase {
 
     /**
      * A second save_progress() with a stale completeditems snapshot must not drop the item
-     * persisted by the first call (the historic race that orphaned log rows).
+     * persisted by the first call, which would leave its log row orphaned.
      *
      * @return void
      */
@@ -301,7 +301,7 @@ final class save_progress_test extends \advanced_testcase {
         $this->setUser($user);
 
         $this->save_item($video, $user->id, $one, true, ['xp' => 5], [$one]);
-        // Second interaction marked done, with a STALE snapshot that omits the first one.
+        // Second interaction marked done, with a stale snapshot that omits the first one.
         $this->save_item($video, $user->id, $two, true, ['xp' => 7], [$two]);
 
         $record = $this->get_completion($video, $user->id);
@@ -526,8 +526,7 @@ final class save_progress_test extends \advanced_testcase {
 
     /**
      * The percentage denominator must only count interactions inside the trimmed window, so a
-     * trimmed video can still reach 100%. This is the regression that pinned trimmed videos below
-     * the completion threshold forever.
+     * trimmed video can still reach 100% rather than stay below the completion threshold forever.
      *
      * @return void
      */
@@ -704,7 +703,7 @@ final class save_progress_test extends \advanced_testcase {
         ];
         $completion->id = $DB->insert_record('interactivevideo_completion', $completion);
 
-        // ... but the log also carries the second (an orphan from the historic race).
+        // ... but the log also carries the second (an orphan left by a racing save).
         $DB->insert_record('interactivevideo_log', (object) [
             'userid' => $user->id,
             'cmid' => $video->id,
@@ -1335,9 +1334,9 @@ final class save_progress_test extends \advanced_testcase {
     /**
      * An activity with no interactions caches that fact instead of asking again every time.
      *
-     * The readers used to treat an empty result as a miss, so a zero-interaction activity queried
-     * the table and rewrote the cache on every player load, every course page that shows it inline,
-     * and every completion recompute.
+     * Treating an empty result as a miss would make a zero-interaction activity query the table and
+     * rewrite the cache on every player load, every course page that shows it inline, and every
+     * completion recompute.
      *
      * @return void
      */
@@ -1363,9 +1362,9 @@ final class save_progress_test extends \advanced_testcase {
     /**
      * Editing an interaction invalidates the cached list rather than leaving it to the browser.
      *
-     * Freshness used to depend on the editor's JavaScript firing a second, fire-and-forget request
-     * after each save. The cache has no expiry, so a lost call left the stale list serving learners
-     * and deciding activity completion indefinitely.
+     * Freshness must not depend on the editor's JavaScript firing a second, fire-and-forget request
+     * after each save: the cache has no expiry, so a lost call would leave the stale list serving
+     * learners and deciding activity completion indefinitely.
      *
      * @return void
      */
@@ -1435,8 +1434,8 @@ final class save_progress_test extends \advanced_testcase {
     /**
      * The drift the reconciler exists to repair: the detail survived, completeditems lost the id.
      *
-     * That is the shape the historic race produced — the client's stale completeditems snapshot
-     * overwrote the stored one while completiondetails, merged per item, kept its entry.
+     * That is the shape left when a client's stale completeditems snapshot overwrote the stored one
+     * while completiondetails, merged per item, kept its entry.
      *
      * @return void
      */
@@ -1488,8 +1487,8 @@ final class save_progress_test extends \advanced_testcase {
      *
      * The H5P resume snapshot, the last PDF page and the analytics watch log are all written to
      * interactivevideo_log while the interaction is unfinished, and nothing in the row separates
-     * them from an answer. Promoting them credited the interaction's full configured XP for having
-     * opened it.
+     * them from an answer. Promoting them would credit the interaction's full configured XP for
+     * having opened it.
      *
      * @return void
      */
@@ -1544,8 +1543,8 @@ final class save_progress_test extends \advanced_testcase {
      * A log row on an interaction that grades nothing is not evidence of a completion.
      *
      * interactivevideo_log doubles as per-user storage for content types: local_ivreaction keeps one
-     * row per comment, on an interaction whose hascompletion is 0. Promoting those put a phantom
-     * item into completeditems for every learner who had ever commented.
+     * row per comment, on an interaction whose hascompletion is 0. Promoting those would put a
+     * phantom item into completeditems for every learner who had ever commented.
      *
      * @return void
      */
@@ -1764,9 +1763,6 @@ final class save_progress_test extends \advanced_testcase {
      * is already correct. The paths nobody is waiting on keep the long budget, because there giving
      * up is worse than waiting — a privacy erasure that throws is one that did not happen.
      *
-     * That last one is the control. Lowering the shared constant would satisfy the first two
-     * assertions just as well, and would be wrong; only the third one fails when it happens.
-     *
      * @return void
      */
     public function test_lock_budgets_differ_by_who_is_waiting(): void {
@@ -1830,20 +1826,13 @@ final class save_progress_test extends \advanced_testcase {
     /**
      * The browser outlasts the server on the save it is waiting for.
      *
-     * These two numbers live in different languages and neither file mentions the other, which is
-     * how they came to be equal: the client aborted at the same instant the lock wait expired, so a
-     * save that was committing was reported as failed and the learner answered again. Nothing in the
-     * pipeline compares them — phpcs and eslint do not read across the boundary — so the comparison
-     * has to be a test or it is only a comment.
+     * The ajax timeout in amd/src/type/base.js must exceed SAVE_LOCK_TIMEOUT: a client that aborts
+     * when the lock wait expires reports a save that was committing as failed, and the learner
+     * answers again. The two values live in different languages, so only a test compares them.
+     * What is asserted is the ordering, not the particular numbers.
      *
-     * What is asserted is the ordering, not the particular number: thirty seconds against three is a
-     * tuning choice, but a client that gives up before the server has stopped waiting is a defect at
-     * any pair of values. So raising the lock budget to meet the client fails this just as reverting
-     * the client would.
-     *
-     * The built bundle is checked as well as the source, and the two are required to agree, because
-     * Moodle serves amd/build: an edit to amd/src that was never rebuilt is a value nobody ships,
-     * and grunt is the only thing that keeps the pair in step.
+     * The built bundle is checked as well and must agree with the source, because Moodle serves
+     * amd/build.
      *
      * @return void
      */
@@ -1893,14 +1882,11 @@ final class save_progress_test extends \advanced_testcase {
     /**
      * Unattended, the reconciler repairs what the evidence supports and promotes nothing.
      *
-     * The repair had to be remembered: it existed only as a CLI script, so on a site where nobody
-     * ran it the duplicates and the lost ids simply accumulated — and duplicates are minted by
-     * exactly the lock contention this work is deployed into. Running it on a schedule is only safe
-     * because the argument that would credit a draft is one the task declines to pass.
+     * Running the reconciler on a schedule is safe only because the task does not pass the argument
+     * that would credit a draft.
      *
-     * Both halves are asserted together on purpose. The item whose detail survived is the control:
-     * if the task did not run the reconciler at all, or ran it over nothing, that assertion fails,
-     * and without it "the draft was not promoted" would be satisfied by a task that does nothing.
+     * The item whose detail survived is the control: without it, "the draft was not promoted" would
+     * be satisfied by a task that does nothing.
      *
      * @return void
      */
@@ -1959,12 +1945,10 @@ final class save_progress_test extends \advanced_testcase {
     }
 
     /**
-     * The repair runs on a replica site, on every branch, because it owns its decisive reads.
+     * The repair runs on a replica site, because it owns its decisive reads.
      *
-     * It used to refuse on branches without mark_tables_for_primary(); now every read a write is
-     * computed from goes through read_from_primary(), which owns the statement everywhere — a pin
-     * on 5.2, a per-read transaction before it — so a replica in the configuration must not stop
-     * it, and no abort message may appear.
+     * Every read a write is computed from goes through read_from_primary(), so a replica in the
+     * configuration must not stop it, and no abort message may appear.
      *
      * The no-replica case is the control. Without it this would pass just as well against a repair
      * that had simply stopped working.
@@ -2020,7 +2004,7 @@ final class save_progress_test extends \advanced_testcase {
             $this->completed_ids($DB->get_record('interactivevideo_completion', ['id' => $completion->id], '*', MUST_EXIST))
         );
 
-        // And now with one: the routed reads make the branch irrelevant, so the repair still runs.
+        // And now with one: the decisive reads are routed to the primary, so the repair still runs.
         $CFG->dboptions['readonly'] = ['instance' => [['dbhost' => 'replica.invalid']]];
         [$video2, $user2, $completion2, $two2] = $seed();
         $said = [];
@@ -2041,19 +2025,11 @@ final class save_progress_test extends \advanced_testcase {
     /**
      * A pinned read hands back what it read, lets a failure out, and leaves the caller alone.
      *
-     * Deliberately modest, because this suite cannot reach the interesting branch and saying
-     * otherwise would be worse than not testing it. What runs here is one of the two early returns —
-     * which one depends on the database, see below — and what is asserted is that it is transparent
-     * and that it does not disturb whatever transaction state the caller had.
-     *
-     * That last one is the property worth having. save_progress reaches this helper from inside its
-     * own delegated transaction, and a helper that opened a nested one and rolled it back would take
-     * the caller's with it, losing a learner's save to a failed read.
-     *
-     * The branch that opens a transaction is unreachable from any advanced_testcase, and the routing
-     * it exists for needs a replica to be visible at all. That half was measured separately against
-     * a second PostgreSQL standing in as one; a green suite on a single connection proves nothing
-     * about it, which is exactly how the defect reached production in the first place.
+     * On Moodle 5.2 and later the helper always takes its mark_tables_for_primary() branch, so the
+     * per-read transaction branch is not reached here, and the routing itself needs a replica this
+     * suite does not have. What is asserted is transparency, including the caller's transaction
+     * state: save_progress calls this inside its own delegated transaction, and a helper that opened
+     * a nested one and rolled it back would lose the learner's save to a failed read.
      *
      * @return void
      */
@@ -2062,12 +2038,8 @@ final class save_progress_test extends \advanced_testcase {
 
         $this->resetAfterTest();
 
-        /* Read rather than asserted, because it is not the same on every database and an earlier
-           version of this test assumed it was: advanced_testcase wraps a test in a delegated
-           transaction only on postgres and mssql — "Database must allow rollback of DDL, so no mysql
-           here" — so on MariaDB there is none, and the helper takes its no-replica early return
-           instead of its already-in-a-transaction one. Both are early returns and both must be
-           transparent, so what follows holds either way. */
+        /* Read rather than asserted: advanced_testcase wraps each test in a delegated transaction
+           only on PostgreSQL and SQL Server, so the starting state differs by database. */
         $before = $DB->is_transaction_started();
 
         $record = \interactivevideo_util::read_from_primary(function () {
@@ -2094,9 +2066,9 @@ final class save_progress_test extends \advanced_testcase {
     /**
      * Every read whose answer decides a write still goes through read_from_primary.
      *
-     * This is the finding in one line: the completion lock serialises the writers of a row and can
-     * do nothing about the freshness of the row they read, so with replicas a request holds the lock
-     * correctly and still decides from a copy that predates the previous holder's commit.
+     * The completion lock serialises the writers of a row but not the freshness of the row they read,
+     * so with replicas a request can hold the lock and still decide from a copy that predates the
+     * previous holder's commit.
      *
      * Seventeen reads in locallib.php qualify, on three grounds. Some choose between updating a row
      * and creating a second one. Some are published: get_cached_items and get_course_settings fill
@@ -2112,8 +2084,8 @@ final class save_progress_test extends \advanced_testcase {
      * equally when an eighteenth is added, which is the moment to decide whether it belongs here.
      *
      * Routed reads outside this file are guarded separately: custom_completion::get_state() by
-     * tests/completion/custom_completion_test.php, ajax.php and the privacy provider by the sibling
-     * test below.
+     * tests/completion/custom_completion_test.php; ajax.php, the privacy provider, the reconciler,
+     * lib.php and grade_sync by the sibling test below.
      *
      * @return void
      */
@@ -2186,7 +2158,7 @@ final class save_progress_test extends \advanced_testcase {
 
         // The reconciler's five: the dupe-merge source rows, the per-pair log rows, the
         // create-or-update completion read, the committed row the post-commit work reads, and the
-        // backdate gate. What lets it run on replica sites on every branch instead of refusing pre-5.2.
+        // backdate gate.
         $reconciler = file_get_contents(__DIR__ . '/../classes/completion_reconciler.php');
         $this->assertNotEmpty($reconciler);
         $this->assertSame(

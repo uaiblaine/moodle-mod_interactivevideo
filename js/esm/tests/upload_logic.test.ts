@@ -401,7 +401,7 @@ describe('the check stage layout', () => {
         expect(checkLayout(blocked)).toEqual({
             lead: false, impact: 'quiet', stop: true, checks: 'chips', ack: false, start: false, chooseprimary: true,
         });
-        // The control: the same verdict for a role that may go past it keeps today's acknowledgement.
+        // The control: the same verdict for a role that may go past it keeps the acknowledgement.
         expect(checkLayout({...blocked, canbypass: true})).toEqual({
             lead: true, impact: 'full', stop: false, checks: 'chips', ack: true, start: true, chooseprimary: false,
         });
