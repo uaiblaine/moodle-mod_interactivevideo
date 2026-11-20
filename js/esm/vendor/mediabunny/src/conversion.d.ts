@@ -190,6 +190,11 @@ export type ConversionVideoOptions = {
      * `'no-preference'`, the default.
      */
     hardwareAcceleration?: 'no-preference' | 'prefer-hardware' | 'prefer-software';
+    /**
+     * mod_interactivevideo patch (readme_moodle.txt): the full codec string the encoder is configured and probed with,
+     * as for {@link VideoEncodingConfig.fullCodecString}; needs `codec`.
+     */
+    fullCodecString?: string;
     /** When `true`, video will always be re-encoded instead of directly copying over the encoded packets. */
     forceTranscode?: boolean;
     /**

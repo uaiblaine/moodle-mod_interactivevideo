@@ -63,6 +63,7 @@ const row = (index: number, name: string, short: number, long: number, fps: numb
     containers: ['mp4'],
     videocodecs: ['h264'],
     audiocodecs: ['aac-lc'],
+    videoprofiles: ['baseline', 'main', 'high'],
     ...overrides,
 });
 
@@ -198,10 +199,10 @@ describe('scaling', () => {
 
 describe('bitrate targets', () => {
     it('is stereo at 96 kbps, mono at 64, at 48 kHz, at most two channels', () => {
-        expect(audioTarget(2, 2)).toEqual({channels: 2, kbps: 96, sampleRate: 48000});
-        expect(audioTarget(6, 8)).toEqual({channels: 2, kbps: 96, sampleRate: 48000});
-        expect(audioTarget(1, 2)).toEqual({channels: 1, kbps: 64, sampleRate: 48000});
-        expect(audioTarget(2, 1)).toEqual({channels: 1, kbps: 64, sampleRate: 48000});
+        expect(audioTarget(2, 2)).toEqual({channels: 2, kbps: 96, sampleRate: 48000, copy: false});
+        expect(audioTarget(6, 8)).toEqual({channels: 2, kbps: 96, sampleRate: 48000, copy: false});
+        expect(audioTarget(1, 2)).toEqual({channels: 1, kbps: 64, sampleRate: 48000, copy: false});
+        expect(audioTarget(2, 1)).toEqual({channels: 1, kbps: 64, sampleRate: 48000, copy: false});
         expect(audioTarget(0, 2)).toBeNull();
     });
 
@@ -214,9 +215,10 @@ describe('bitrate targets', () => {
     });
 
     it('plans a 1080p60 file to 720p30 by halving the rate and scaling down', () => {
-        const plan = conversionPlan(measurement(), ROWS[0], FIRST_TRY_SHARE);
+        // Audio above the copy ceiling, so it is encoded at 96 kbps.
+        const plan = conversionPlan(measurement({audiobitrate: 256000}), ROWS[0], FIRST_TRY_SHARE);
         expect(plan).toMatchObject({width: 1280, height: 720, frameRate: 30, outputFps: 30, videoKbps: 1929, keyFrameInterval: 4});
-        expect(plan.audio).toEqual({channels: 2, kbps: 96, sampleRate: 48000});
+        expect(plan.audio).toEqual({channels: 2, kbps: 96, sampleRate: 48000, copy: false});
     });
 
     it('names the source\'s rate when the row holds it, for the encoder\'s rate control', () => {
@@ -242,7 +244,7 @@ describe('the size estimate', () => {
     it('is the target bitrates over the duration', () => {
         // (4554 + 96) kbps over 480 s is 279 MB.
         expect(estimatedBytes(4554, 96, 480)).toBe(279000000);
-        expect(conversionPlan(measurement(), ROWS[3], FIRST_TRY_SHARE).estimatedBytes).toBe(279000000);
+        expect(conversionPlan(measurement({audiobitrate: 256000}), ROWS[3], FIRST_TRY_SHARE).estimatedBytes).toBe(279000000);
         expect(estimatedBytes(1000, 0, 0)).toBe(0);
     });
 });
