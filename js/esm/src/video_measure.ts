@@ -35,7 +35,8 @@ import {
 } from './upload_logic';
 import type {Measurement, VideoFormat} from './upload_logic';
 
-type Subset = typeof import('./mediabunny_subset');
+/** The bundle's exports. */
+export type Subset = typeof import('./mediabunny_subset');
 
 /** The specifier the import map serves js/esm/build/mediabunny/bundle.js under. */
 const BUNDLE = '@moodle/lms/mod_interactivevideo/mediabunny/bundle';
@@ -43,12 +44,13 @@ const BUNDLE = '@moodle/lms/mod_interactivevideo/mediabunny/bundle';
 let subset: Promise<Subset> | null = null;
 
 /**
- * Load the bundle once. The specifier is a variable so neither tsc nor core's build resolves it: the
- * bundle has no source file of that name, and the browser resolves it through the import map.
+ * Load the bundle once; the conversion (video_convert) loads it through here too. The specifier is a variable so
+ * neither tsc nor core's build resolves it: the bundle has no source file of that name, and the browser resolves it
+ * through the import map.
  *
  * @returns The subset's exports.
  */
-const loadSubset = (): Promise<Subset> => {
+export const loadSubset = (): Promise<Subset> => {
     if (!subset) {
         const specifier: string = BUNDLE;
         subset = import(/* WebpackIgnore: true */ specifier) as Promise<Subset>;

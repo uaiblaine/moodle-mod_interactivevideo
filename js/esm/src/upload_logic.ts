@@ -225,8 +225,8 @@ export const chunkAction = (answer: ChunkAnswer): ChunkAction => {
     return answer.status >= 500 ? 'retry' : 'fatal';
 };
 
-/** The stages of the panel (section 4.4), plus where it rests before and after. */
-export type Stage = 'choose' | 'check' | 'transfer' | 'processing' | 'ready' | 'message';
+/** The stages of the panel (section 4.4), plus where it rests before and after, and the conversion's two (P4). */
+export type Stage = 'choose' | 'check' | 'convert' | 'converted' | 'transfer' | 'processing' | 'ready' | 'message';
 
 /** The tone of the panel's status label for each state the page can be in. */
 export type Tone = 'neutral' | 'info' | 'brand' | 'warning' | 'success' | 'danger';
@@ -905,3 +905,452 @@ export const sameOrigin = (url: string, wwwroot: string, base: string): boolean 
  */
 export const presetLink = (base: string, row: string): string =>
     row === '' ? base : `${base}${base.includes('?') ? '&' : '?'}row=${encodeURIComponent(row)}`;
+
+/** An accepted-format row as the page carries it (\mod_interactivevideo\local\video\upload_page::client_rows()). */
+export interface StandardRow {
+    /** The row's place in the rule set: what a verdict's rowindex names. */
+    index: number;
+    /** The name as stored, for the HandBrake preset's address. */
+    name: string;
+    /** The name for reading. */
+    label: string;
+    maxlongside: number;
+    maxshortside: number;
+    maxfps: number;
+    /** Video plus audio, in kbps. */
+    maxbitrate: number;
+    maxaudiochannels: number;
+    containers: string[];
+    videocodecs: string[];
+    audiocodecs: string[];
+}
+
+/**
+ * The rules a conversion in the browser can bring a file within (P4): everything the encoder chooses. The duration and
+ * an unreadable file are never among them, and resolution and frame rate only ever go down.
+ */
+export const CONVERTIBLE_RULES: readonly string[] = [
+    'audiochannels', 'audiocodec', 'bitrate', 'container', 'framerate', 'indexfirst', 'resolution', 'videocodec',
+    'videoformat',
+];
+
+/** How far above a row's frame rate a file may be and still pass; \mod_interactivevideo\local\video\evaluator::FPS_TOLERANCE. */
+export const FPS_TOLERANCE = 0.01;
+
+/** Seconds between keyframes; \mod_interactivevideo\local\video\handbrake_preset::KEYFRAME_SECONDS. */
+export const KEYFRAME_SECONDS = 4;
+
+/** Audio kbps for stereo; handbrake_preset::AUDIO_KBPS_STEREO. */
+export const AUDIO_KBPS_STEREO = 96;
+
+/** Audio kbps for mono; handbrake_preset::AUDIO_KBPS_MONO. */
+export const AUDIO_KBPS_MONO = 64;
+
+/** The lowest video bitrate a target is given, in kbps; handbrake_preset::MIN_VIDEO_KBPS. */
+export const MIN_VIDEO_KBPS = 300;
+
+/** The output's audio sample rate, as the HandBrake presets set it. */
+export const AUDIO_SAMPLE_RATE = 48000;
+
+/** The share of a row's bitrate ceiling the first conversion aims for (P4-3). */
+export const FIRST_TRY_SHARE = 0.75;
+
+/** The share the second, automatic try aims for when the first copy still fails the bitrate rule. */
+export const SECOND_TRY_SHARE = 0.6;
+
+/** The free space a conversion needs, as a multiple of its estimated output. */
+export const SPACE_MARGIN = 1.2;
+
+/** After this long the conversion's measured rate gives the time left, in milliseconds. */
+export const RATE_AFTER_MS = 5000;
+
+/** Above this duration, in seconds, a phone is told a computer converts better (P4-4). */
+export const LONG_ON_PHONE_SECONDS = 1200;
+
+/**
+ * Whether the browser's output (H.264, AAC-LC, MP4) can fit a row at all.
+ *
+ * @param row The row.
+ * @param hasAudio Whether the source has an audio track; without one the audio codecs do not matter.
+ * @returns Whether it can.
+ */
+export const rowProducible = (row: StandardRow, hasAudio: boolean): boolean =>
+    row.containers.includes('mp4')
+    && row.videocodecs.includes('h264')
+    && (!hasAudio || row.audiocodecs.includes('aac-lc'));
+
+/**
+ * The rows the format select offers for a file (P4-2): the verdict's closest row, and the rows that ask for no more
+ * than the file has, so none would need the picture or the frame rate raised; only rows the browser's output can fit.
+ *
+ * @param measurement What the browser measured.
+ * @param rows The accepted-format rows.
+ * @param closest The verdict's rowindex.
+ * @returns The rows, in the rule set's order.
+ */
+export const reachableRows = (measurement: Measurement, rows: StandardRow[], closest: number): StandardRow[] => {
+    const short = Math.min(measurement.displaywidth, measurement.displayheight);
+    const hasAudio = measurement.audiocodec !== '';
+    return rows.filter((row) => rowProducible(row, hasAudio)
+        && (row.index === closest
+            || (row.maxshortside <= short && row.maxfps <= measurement.fps * (1 + FPS_TOLERANCE))));
+};
+
+/**
+ * The row the select starts on: the verdict's closest when it is offered, else the first offered.
+ *
+ * @param reachable What {@link reachableRows} gave.
+ * @param closest The verdict's rowindex.
+ * @returns The row, or null when none is offered.
+ */
+export const defaultRow = (reachable: StandardRow[], closest: number): StandardRow | null =>
+    reachable.find((row) => row.index === closest) ?? reachable[0] ?? null;
+
+/**
+ * The frame rate divisor: the smallest whole k that brings the source within the row, so 50 becomes 25, never 30, and
+ * 60 becomes 30. Within the evaluator's tolerance, as a file of 29.97 or 30.2 meets 30.
+ *
+ * @param sourceFps The source's frame rate; 0 when unknown.
+ * @param maxFps The row's maximum.
+ * @returns k, at least 1.
+ */
+export const frameRateDivisor = (sourceFps: number, maxFps: number): number => {
+    if (sourceFps <= 0 || maxFps <= 0) {
+        return 1;
+    }
+    return Math.max(1, Math.ceil(sourceFps / (maxFps * (1 + FPS_TOLERANCE)) - 1e-9));
+};
+
+/**
+ * A dimension rounded down to an even number, as 4:2:0 encoders need, never below 2.
+ *
+ * @param value The dimension.
+ * @returns The even dimension.
+ */
+export const evenDown = (value: number): number => Math.max(2, 2 * Math.floor(value / 2));
+
+/**
+ * The output's displayed size: the source scaled down, never up, until its long side is within the row's long side and
+ * its short side within the row's short side, keeping its shape; both even.
+ *
+ * @param width The source's displayed width.
+ * @param height The source's displayed height.
+ * @param maxLong The row's maximum long side.
+ * @param maxShort The row's maximum short side.
+ * @returns The width and height.
+ */
+export const scaledSize = (
+    width: number,
+    height: number,
+    maxLong: number,
+    maxShort: number,
+): {width: number; height: number} => {
+    const long = Math.max(width, height);
+    const short = Math.min(width, height);
+    const factor = Math.min(1, long > 0 ? maxLong / long : 1, short > 0 ? maxShort / short : 1);
+    return {width: evenDown(width * factor), height: evenDown(height * factor)};
+};
+
+/** The audio of a conversion target. */
+export interface AudioTarget {
+    channels: number;
+    kbps: number;
+    sampleRate: number;
+}
+
+/**
+ * The output's audio: AAC at 48 kHz, stereo at 96 kbps, or mono at 64 kbps when the source or the row is mono.
+ *
+ * @param sourceChannels The source's channels; 0 without audio.
+ * @param rowChannels The row's maximum.
+ * @returns The audio, or null without an audio track.
+ */
+export const audioTarget = (sourceChannels: number, rowChannels: number): AudioTarget | null => {
+    if (sourceChannels <= 0) {
+        return null;
+    }
+    const channels = Math.max(1, Math.min(2, sourceChannels, rowChannels));
+    return {channels, kbps: channels >= 2 ? AUDIO_KBPS_STEREO : AUDIO_KBPS_MONO, sampleRate: AUDIO_SAMPLE_RATE};
+};
+
+/**
+ * The video bitrate a try aims for: a share of the row's ceiling, which counts video and audio together, less the
+ * audio; never below {@link MIN_VIDEO_KBPS}.
+ *
+ * @param maxBitrate The row's ceiling, in kbps.
+ * @param audioKbps The audio's kbps; 0 without audio.
+ * @param share {@link FIRST_TRY_SHARE} or {@link SECOND_TRY_SHARE}.
+ * @returns kbps.
+ */
+export const videoKbps = (maxBitrate: number, audioKbps: number, share: number): number =>
+    Math.max(MIN_VIDEO_KBPS, Math.floor(maxBitrate * share - audioKbps));
+
+/**
+ * The converted copy's estimated size: the target bitrates over the duration.
+ *
+ * @param videoRate The video's kbps.
+ * @param audioRate The audio's kbps; 0 without audio.
+ * @param duration Seconds.
+ * @returns Bytes.
+ */
+export const estimatedBytes = (videoRate: number, audioRate: number, duration: number): number =>
+    Math.round((videoRate + audioRate) * 1000 / 8 * Math.max(0, duration));
+
+/** What one conversion try aims for. */
+export interface ConversionPlan {
+    /** The row aimed at. */
+    row: StandardRow;
+    width: number;
+    height: number;
+    /**
+     * The output frame rate, or null when the file's rate is unknown. Set even when k is 1: the track's frame rate is
+     * the only rate WebCodecs' encoder is told, and without it Chromium's rate control assumes 30, so a 60 fps copy
+     * came out at twice its bitrate target (measured on m503, 2026-11-20).
+     */
+    frameRate: number | null;
+    /** The frame rate the output will have, for the packet bound: the source's, or the row's when unknown. */
+    outputFps: number;
+    videoKbps: number;
+    audio: AudioTarget | null;
+    keyFrameInterval: number;
+    duration: number;
+    estimatedBytes: number;
+}
+
+/**
+ * Plan one try of a conversion of a file to a row: mirror of the HandBrake presets where they apply.
+ *
+ * @param measurement What the browser measured.
+ * @param row The row aimed at.
+ * @param share The share of the row's ceiling.
+ * @returns The plan.
+ */
+export const conversionPlan = (measurement: Measurement, row: StandardRow, share: number): ConversionPlan => {
+    const size = scaledSize(measurement.displaywidth, measurement.displayheight, row.maxlongside, row.maxshortside);
+    const k = frameRateDivisor(measurement.fps, row.maxfps);
+    const audio = audioTarget(measurement.audiocodec === '' ? 0 : measurement.audiochannels || 2, row.maxaudiochannels);
+    const video = videoKbps(row.maxbitrate, audio?.kbps ?? 0, share);
+    return {
+        row,
+        width: size.width,
+        height: size.height,
+        frameRate: measurement.fps > 0 ? measurement.fps / k : null,
+        outputFps: measurement.fps > 0 ? measurement.fps / k : row.maxfps,
+        videoKbps: video,
+        audio,
+        keyFrameInterval: KEYFRAME_SECONDS,
+        duration: measurement.duration,
+        estimatedBytes: estimatedBytes(video, audio?.kbps ?? 0, measurement.duration),
+    };
+};
+
+/**
+ * Upper bounds of the packet counts, which the MP4 muxer's index-first mode needs to reserve the index's room before the
+ * media: the frames, or the AAC frames of 1024 samples, over the duration, with five percent and 64 to spare.
+ *
+ * @param duration Seconds.
+ * @param outputFps The output frame rate.
+ * @param sampleRate The audio's sample rate.
+ * @returns The video and audio bounds.
+ */
+export const packetBounds = (
+    duration: number,
+    outputFps: number,
+    sampleRate = AUDIO_SAMPLE_RATE,
+): {video: number; audio: number} => ({
+    video: Math.ceil(Math.max(0, duration) * Math.max(1, outputFps) * 1.05) + 64,
+    audio: Math.ceil(Math.max(0, duration) * sampleRate / 1024 * 1.05) + 64,
+});
+
+/**
+ * Whether every rule a verdict holds against a file is one a conversion fixes.
+ *
+ * @param verdict The verdict.
+ * @returns Whether it is.
+ */
+export const onlyConvertibleFailures = (verdict: Verdict): boolean =>
+    violations(verdict).every((rule) => CONVERTIBLE_RULES.includes(rule));
+
+/**
+ * Whether the check stage offers to bring the file to the standard (P4): the site allows it; the verdict is a warning or
+ * a block every one of whose failures a conversion fixes, or a file over the size limit only, whose copy would fit under
+ * it; and a row is offered. An unreadable file never is.
+ *
+ * @param enabled The site's browserconvert setting.
+ * @param verdict The browser's verdict.
+ * @param measurement What the browser measured.
+ * @param rows The accepted-format rows.
+ * @returns Whether to offer it.
+ */
+export const conversionOffered = (
+    enabled: boolean,
+    verdict: Verdict,
+    measurement: Measurement,
+    rows: StandardRow[],
+): boolean => {
+    if (!enabled || measurement.duration <= 0 || !onlyConvertibleFailures(verdict)) {
+        return false;
+    }
+    const row = defaultRow(reachableRows(measurement, rows, verdict.rowindex), verdict.rowindex);
+    if (!row) {
+        return false;
+    }
+    if (verdict.outcome === 'warn' || verdict.outcome === 'block') {
+        return true;
+    }
+    return verdict.outcome === 'reject' && verdict.reason === 'toolarge'
+        && conversionPlan(measurement, row, FIRST_TRY_SHARE).estimatedBytes <= verdict.maxbytes;
+};
+
+/**
+ * Whether "Convert here" is the stage's main action: when the file cannot go as it is (a block, or over the limit), not
+ * beside a warning the person may accept.
+ *
+ * @param verdict The browser's verdict.
+ * @returns Whether it is.
+ */
+export const conversionPrimary = (verdict: Verdict): boolean => verdict.outcome !== 'warn';
+
+/**
+ * Whether a converted copy's verdict calls for the second, lower try: the bitrate rule still fails while on, or the copy
+ * is still over the size limit.
+ *
+ * @param verdict The copy's verdict.
+ * @returns Whether to try again.
+ */
+export const needsLowerTry = (verdict: Verdict): boolean =>
+    (verdict.outcome === 'reject' && verdict.reason === 'toolarge')
+    || verdict.rules.some((rule) => rule.rule === 'bitrate' && !rule.passed && rule.mode !== 'off');
+
+/** Characters a file name loses when Moodle cleans it (PARAM_FILE), and that a storage name may not hold. */
+const UNSAFE_CHARS = '&<>"`|\':;*?\\/';
+
+/**
+ * A name without the characters Moodle's PARAM_FILE drops: control characters and {@link UNSAFE_CHARS}.
+ *
+ * @param name The name.
+ * @returns The cleaned name.
+ */
+export const cleanFileName = (name: string): string =>
+    Array.from(name).filter((char) => {
+        const code = char.charCodeAt(0);
+        return code > 31 && code !== 127 && !UNSAFE_CHARS.includes(char);
+    }).join('');
+
+/**
+ * The converted copy's name: the original's without its extension, a dash and the row's name, as MP4. Cleaned as Moodle
+ * cleans a file name, so the upload session's name is this same one and a resume finds the copy by it.
+ *
+ * @param original The chosen file's name.
+ * @param rowName The row's name.
+ * @returns The name, at most 255 characters.
+ */
+export const copyName = (original: string, rowName: string): string => {
+    const dot = original.lastIndexOf('.');
+    const base = cleanFileName(dot > 0 ? original.slice(0, dot) : original).trim() || 'video';
+    const suffix = `-${cleanFileName(rowName).trim().replace(/\s+/g, '-')}.mp4`;
+    return base.slice(0, Math.max(1, 255 - suffix.length)) + suffix;
+};
+
+/**
+ * The time left of a conversion from the rate it has kept so far, once it has run long enough to say.
+ *
+ * @param elapsedMs Milliseconds since the conversion started.
+ * @param progress The share done, 0 to 1.
+ * @returns Seconds, or null before {@link RATE_AFTER_MS} or any progress.
+ */
+export const conversionSecondsLeft = (elapsedMs: number, progress: number): number | null => {
+    if (elapsedMs < RATE_AFTER_MS || progress <= 0) {
+        return null;
+    }
+    return Math.max(0, Math.ceil(elapsedMs / 1000 * (1 - Math.min(1, progress)) / progress));
+};
+
+/**
+ * Minutes and seconds of a position in the video, for "3 min 22 s of 8 min".
+ *
+ * @param seconds The position.
+ * @returns Whole minutes and the seconds left over.
+ */
+export const minutesSeconds = (seconds: number): {min: number; sec: number} => {
+    const total = Math.max(0, Math.floor(seconds));
+    return {min: Math.floor(total / 60), sec: total % 60};
+};
+
+/**
+ * How much smaller the copy is than the original, in whole percent.
+ *
+ * @param original The original's size.
+ * @param converted The copy's size.
+ * @returns 0 to 100.
+ */
+export const savedPercent = (original: number, converted: number): number =>
+    original > 0 ? Math.max(0, Math.min(100, Math.round((1 - converted / original) * 100))) : 0;
+
+/**
+ * Whether the device's storage holds the copy with room to spare: {@link SPACE_MARGIN} times its estimate.
+ *
+ * @param quota StorageManager.estimate()'s quota; undefined when unknown.
+ * @param usage Its usage.
+ * @param needed The copy's estimated size.
+ * @returns Whether there is room; true when the browser does not say.
+ */
+export const enoughSpace = (quota: number | undefined, usage: number | undefined, needed: number): boolean =>
+    quota === undefined || quota - (usage ?? 0) >= needed * SPACE_MARGIN;
+
+/**
+ * Whether the panel is on a phone: a touch screen whose shorter side is a phone's, in either orientation. A tablet and a
+ * narrow desktop window are not.
+ *
+ * @param coarse Whether the main pointer is coarse.
+ * @param screenWidth The screen's width in CSS pixels.
+ * @param screenHeight Its height.
+ * @returns Whether it is a phone.
+ */
+export const isPhoneLike = (coarse: boolean, screenWidth: number, screenHeight: number): boolean =>
+    coarse && Math.min(screenWidth, screenHeight) < 600;
+
+/**
+ * Whether a stored copy is past the retention: older than the days an unfinished upload is kept.
+ *
+ * @param lastModified The copy's lastModified, in milliseconds.
+ * @param now The time, in milliseconds.
+ * @param days The retention, in days.
+ * @returns Whether to delete it.
+ */
+export const copyExpired = (lastModified: number, now: number, days: number): boolean =>
+    now - lastModified > Math.max(1, days) * 86400000;
+
+/**
+ * Whether a value read from the page is an accepted-format row.
+ *
+ * @param value The value.
+ * @returns Whether it is one.
+ */
+const isStandardRow = (value: unknown): value is StandardRow => {
+    if (typeof value !== 'object' || value === null) {
+        return false;
+    }
+    const row = value as Record<string, unknown>;
+    const numbers = ['index', 'maxlongside', 'maxshortside', 'maxfps', 'maxbitrate', 'maxaudiochannels'];
+    const lists = ['containers', 'videocodecs', 'audiocodecs'];
+    return typeof row.name === 'string' && typeof row.label === 'string'
+        && numbers.every((key) => typeof row[key] === 'number')
+        && lists.every((key) => Array.isArray(row[key]));
+};
+
+/**
+ * The accepted-format rows from the panel's data-rows attribute; nothing for a value that is not a list of rows.
+ *
+ * @param json The attribute.
+ * @returns The rows that are well formed.
+ */
+export const parseRows = (json: string | undefined): StandardRow[] => {
+    let value: unknown;
+    try {
+        value = JSON.parse(json ?? '[]');
+    } catch {
+        return [];
+    }
+    return Array.isArray(value) ? value.filter(isStandardRow) : [];
+};

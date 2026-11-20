@@ -23,6 +23,7 @@ require_once(__DIR__ . '/../fixtures/fake_ffprobe.php');
 require_once(__DIR__ . '/../fixtures/finalise_upload_with_probe.php');
 
 use mod_interactivevideo\local\video\ffprobe;
+use mod_interactivevideo\local\video\probe_store;
 use mod_interactivevideo\local\video\rule_set;
 use mod_interactivevideo\local\video\upload_finaliser;
 use mod_interactivevideo\local\video\upload_session;
@@ -133,6 +134,37 @@ final class finalise_upload_test extends \advanced_testcase {
         $this->assertCount(1, $messages);
         $this->assertSame((int) $this->teacher->id, (int) $messages[0]->useridto);
         $this->assertSame('videoupload', $messages[0]->eventtype);
+    }
+
+    /**
+     * The origin of the bytes on the measurements row (P4): "browser" for a session the browser said it converted,
+     * nothing for one it did not, and an origin already recorded is left as it is.
+     *
+     * @return void
+     */
+    public function test_a_converted_session_records_the_origin(): void {
+        global $DB;
+        $this->redirectMessages();
+        $plain = $this->received_session($this->teacher, $this->course, self::BYTES);
+        $finaliser = new upload_finaliser(new fake_ffprobe(fake_ffprobe::measurement()));
+        $this->assertSame('ready', $finaliser->finalise((int) $plain->id));
+        $this->assertNull($DB->get_field('interactivevideo_videoprobe', 'origin', ['contenthash' => sha1(self::BYTES)]));
+
+        $bytes = 'Converted bytes, which the fake probe never reads.';
+        $converted = $this->received_session($this->teacher, $this->course, $bytes);
+        $DB->set_field(upload_session::TABLE, 'converted', 1, ['id' => $converted->id]);
+        $this->assertSame('ready', $finaliser->finalise((int) $converted->id));
+        $this->assertSame(
+            probe_store::ORIGIN_BROWSER,
+            $DB->get_field('interactivevideo_videoprobe', 'origin', ['contenthash' => sha1($bytes)])
+        );
+
+        // The same bytes again, under an origin recorded by something else: the first origin stays.
+        $DB->set_field('interactivevideo_videoprobe', 'origin', 'other', ['contenthash' => sha1($bytes)]);
+        $again = $this->received_session($this->manager, $this->course, $bytes);
+        $DB->set_field(upload_session::TABLE, 'converted', 1, ['id' => $again->id]);
+        $this->assertSame('ready', $finaliser->finalise((int) $again->id));
+        $this->assertSame('other', $DB->get_field('interactivevideo_videoprobe', 'origin', ['contenthash' => sha1($bytes)]));
     }
 
     /**

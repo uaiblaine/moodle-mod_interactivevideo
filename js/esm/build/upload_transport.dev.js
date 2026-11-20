@@ -34,7 +34,7 @@ import {
 const PREFIX = "mod_interactivevideo_";
 const call = /* @__PURE__ */ __name((name, args) => fetchOne({ methodname: PREFIX + name, args }), "call");
 const checkVideo = /* @__PURE__ */ __name((courseid, measurement) => call("check_video", { courseid, ...measurement }), "checkVideo");
-const startUpload = /* @__PURE__ */ __name((courseid, file, fingerprint2) => call("start_upload", { courseid, filename: file.name, filesize: file.size, fingerprint: fingerprint2 }), "startUpload");
+const startUpload = /* @__PURE__ */ __name((courseid, file, fingerprint2, converted = false) => call("start_upload", { courseid, filename: file.name, filesize: file.size, fingerprint: fingerprint2, converted }), "startUpload");
 const uploadStatus = /* @__PURE__ */ __name((uploadid, lease = "") => call("upload_status", { uploadid, lease }), "uploadStatus");
 const takeOverUpload = /* @__PURE__ */ __name((uploadid) => call("take_over_upload", { uploadid }), "takeOverUpload");
 const discardUpload = /* @__PURE__ */ __name((uploadid) => call("discard_upload", { uploadid }), "discardUpload");
@@ -86,6 +86,68 @@ const heldInAnotherTab = /* @__PURE__ */ __name(async (uploadid) => {
   const state = await navigator.locks.query();
   return (state.held ?? []).some((lock) => lock.name === lockName(uploadid));
 }, "heldInAnotherTab");
+class PageGuard {
+  static {
+    __name(this, "PageGuard");
+  }
+  wakelock = null;
+  held = false;
+  beforeunload = /* @__PURE__ */ __name((e) => {
+    e.preventDefault();
+    e.returnValue = "";
+  }, "beforeunload");
+  visible = /* @__PURE__ */ __name(() => {
+    if (document.visibilityState === "visible") {
+      this.request();
+    }
+  }, "visible");
+  /** Start holding. */
+  hold() {
+    if (this.held) {
+      return;
+    }
+    this.held = true;
+    window.addEventListener("beforeunload", this.beforeunload);
+    document.addEventListener("visibilitychange", this.visible);
+    this.request();
+  }
+  /** Stop holding. */
+  release() {
+    if (!this.held) {
+      return;
+    }
+    this.held = false;
+    window.removeEventListener("beforeunload", this.beforeunload);
+    document.removeEventListener("visibilitychange", this.visible);
+    this.wakelock?.release().catch(() => null);
+    this.wakelock = null;
+  }
+  /**
+   * Release a wake lock granted after the guard was released.
+   *
+   * @param sentinel The lock.
+   */
+  static drop(sentinel) {
+    sentinel.release().catch(() => null);
+  }
+  /** Ask for the screen wake lock, once. */
+  request() {
+    if (!("wakeLock" in navigator) || this.wakelock || !this.held) {
+      return;
+    }
+    navigator.wakeLock.request("screen").then((sentinel) => {
+      if (!this.held) {
+        PageGuard.drop(sentinel);
+        return sentinel;
+      }
+      this.wakelock = sentinel;
+      sentinel.addEventListener("release", () => {
+        this.wakelock = null;
+      });
+      return sentinel;
+    }).catch(() => null);
+  }
+}
 class UploadRun {
   static {
     __name(this, "UploadRun");
@@ -95,7 +157,7 @@ class UploadRun {
   events;
   controller = new AbortController();
   channel = null;
-  wakelock = null;
+  guard = new PageGuard();
   wakeup = null;
   speed = 0;
   lastwritten = Date.now();
@@ -144,45 +206,18 @@ class UploadRun {
    * @returns Nothing.
    */
   async guarded() {
-    const beforeunload = /* @__PURE__ */ __name((e) => {
-      e.preventDefault();
-      e.returnValue = "";
-    }, "beforeunload");
     const online = /* @__PURE__ */ __name(() => this.wakeup?.(), "online");
-    const visible = /* @__PURE__ */ __name(() => {
-      if (document.visibilityState === "visible") {
-        this.holdWakeLock();
-      }
-    }, "visible");
-    window.addEventListener("beforeunload", beforeunload);
     window.addEventListener("online", online);
-    document.addEventListener("visibilitychange", visible);
     this.channel = typeof BroadcastChannel === "function" ? new BroadcastChannel(CHANNEL) : null;
-    this.holdWakeLock();
+    this.guard.hold();
     try {
       await this.loop();
     } finally {
-      window.removeEventListener("beforeunload", beforeunload);
       window.removeEventListener("online", online);
-      document.removeEventListener("visibilitychange", visible);
-      this.wakelock?.release().catch(() => null);
-      this.wakelock = null;
+      this.guard.release();
       this.channel?.close();
       this.channel = null;
     }
-  }
-  /** Ask for a screen wake lock; a browser without one, or a hidden tab, simply goes on without it. */
-  holdWakeLock() {
-    if (!("wakeLock" in navigator) || this.wakelock) {
-      return;
-    }
-    navigator.wakeLock.request("screen").then((sentinel) => {
-      this.wakelock = sentinel;
-      sentinel.addEventListener("release", () => {
-        this.wakelock = null;
-      });
-      return sentinel;
-    }).catch(() => null);
   }
   /**
    * Wait for a delay, or less when the browser comes back online or the page asks to retry now.
@@ -304,6 +339,7 @@ class UploadRun {
 }
 export {
   CHANNEL,
+  PageGuard,
   UploadRun,
   acknowledgeUpload,
   checkVideo,

@@ -60,7 +60,7 @@ class video_report_table extends \core_table\sql_table {
             $columns[] = 'identity_' . $field;
             $headers[] = \core_user\fields::get_display_name($field);
         }
-        array_push($columns, 'status', 'violations', 'filesize', 'duration', 'filetime', 'acknowledged');
+        array_push($columns, 'status', 'violations', 'filesize', 'duration', 'filetime', 'acknowledged', 'origin');
         array_push(
             $headers,
             get_string('videoreport_status', 'mod_interactivevideo'),
@@ -68,7 +68,8 @@ class video_report_table extends \core_table\sql_table {
             get_string('videoreport_size', 'mod_interactivevideo'),
             get_string('videoreport_duration', 'mod_interactivevideo'),
             get_string('videoreport_date', 'mod_interactivevideo'),
-            get_string('videoreport_acknowledged', 'mod_interactivevideo')
+            get_string('videoreport_acknowledged', 'mod_interactivevideo'),
+            get_string('videoreport_origin', 'mod_interactivevideo')
         );
         $this->define_columns($columns);
         $this->define_headers($headers);
@@ -263,6 +264,17 @@ class video_report_table extends \core_table\sql_table {
      */
     public function col_acknowledged($row) {
         return $row->acknowledged ? get_string('yes') : get_string('no');
+    }
+
+    /**
+     * How the video was made, when the uploader's browser said it converted it.
+     *
+     * @param \stdClass $row The row.
+     * @return string
+     */
+    public function col_origin($row) {
+        $label = video_report::origin_label($row);
+        return $this->is_downloading() ? $this->download_cell($label) : s($label);
     }
 
     /**

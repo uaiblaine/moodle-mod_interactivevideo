@@ -3,6 +3,34 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Added (version `2026112000`)
+- **Convert a video to the standard in the browser, beside HandBrake** (docs/video-upload-pipeline.md, P4). When the
+  check finds a video outside the standard and every rule it fails is one a conversion fixes (bitrate, index first,
+  video codec and format, audio codec and channels, MOV to MP4, resolution and frame rate downward only), the panel
+  shows "Bring it to the standard before uploading": a select of the standard's formats the video can reach without
+  raising its picture or frame rate, and two equal cards, converting in this browser with Mediabunny (estimated size,
+  the quality caveat, "Convert here") and converting in HandBrake (the app, the preset of the format chosen, "Choose
+  the converted video"). A video over the size limit only is offered too when its copy would fit. The conversion
+  aims at 75 % of the format's bitrate ceiling with a keyframe every 4 s, the frame rate divided by a whole number
+  (50 becomes 25) and AAC at 96 kbps stereo or 64 mono, tries again at 60 % when the copy still fails the bitrate rule,
+  and points to HandBrake when that fails too. The copy is written with its index first to the browser's private
+  storage, never held in memory, then measured and checked like a chosen file; the panel shows it against the
+  original with a preview, and offers "Upload the converted video", "Download a copy" and "Back to the original".
+  An unfinished upload of a copy resumes from the stored copy after a reload. On a phone the HandBrake card becomes a
+  line for the computer, with a tip for recording in the standard, and a video longer than 20 minutes is advised to
+  a computer. Unavailable where the browser cannot encode H.264 and AAC, decode the video, write the private storage,
+  or has less free space than 1.2 times the copy; the card then says why.
+- **Setting `browserconvert`** (_Allow conversion in the browser_, on by default).
+- **"Origin" in the report of the videos outside the standard**: "Converted in the browser" for bytes the uploader's
+  browser converted. `start_upload` takes an optional `converted` flag, stored in the new
+  `interactivevideo_upload.converted` field and copied by the finalisation into the new
+  `interactivevideo_videoprobe.origin` field when that has none; nothing decides on it. The privacy export of upload
+  sessions includes it.
+
+### Changed (version `2026112000`)
+- The Mediabunny bundle carries the conversion (MP4 output, stream target, Conversion, the encoder probes): 395,747
+  bytes minified and 102,069 gzipped, against 147,025 and 42,319 before. It is still loaded only once a file is chosen.
+
 ### Changed (version `2026111908`)
 - **The video upload panel has a new layout.** The chosen file is a row of its own (name, size, dimensions and frame
   rate, "Choose another video"). A video outside the standard shows what it costs first: two bars and a sentence
