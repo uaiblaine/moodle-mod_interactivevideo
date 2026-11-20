@@ -39,7 +39,7 @@ Example context (json):
             <span class="visually-hidden">{{#str}}launchvideo,mod_interactivevideo{{/str}}</span>
         </a>
     {{/cm.uservisible}}
-    <span class="badge duration" aria-label="{{duration}} minutes">{{duration}}</span>
+    <span class="badge duration" aria-label="{{#str}}cardduration, mod_interactivevideo, {{duration}}{{/str}}">{{duration}}</span>
     {{#passwordprotected}}
     <span class="badge password"
           title="{{#str}}passwordrequired,interactivevideo{{/str}}"
@@ -57,7 +57,7 @@ Example context (json):
      aria-label="{{#str}}progress,interactivevideo{{/str}}">
     <div class="progress-bar"
          role="progressbar"
-         aria-label="Video analytics progress"
+         aria-label="{{#str}}videoanalyticsprogress, mod_interactivevideo{{/str}}"
          style="width: {{analytics}}%"
          aria-valuenow="{{analytics}}"
          aria-valuemin="0"
@@ -76,7 +76,7 @@ Example context (json):
          data-id="{{displayoptions.sectionid}}"
          role="link"
          tabindex="0"
-         aria-label="Section: {{{displayoptions.sectionname}}}">#{{{displayoptions.sectionname}}}</div>
+         aria-label="{{#str}}cardsection, mod_interactivevideo, {{{displayoptions.sectionname}}}{{/str}}">#{{{displayoptions.sectionname}}}</div>
 {{/displayoptions.sectionname}}
 {{#displayoptions.subsection}}
 <div class="cursor-pointer small text-primary subsection-tag">{{{displayoptions.subsection}}}</div>
@@ -92,14 +92,14 @@ Example context (json):
            data-instance="{{cm.instance}}"
            data-course="{{cm.course}}"
            data-title="{{formattedname}}"
-           aria-label="Open video: {{{formattedname}}}">{{{formattedname}}}</a>
+           aria-label="{{#str}}openvideo, mod_interactivevideo, {{{formattedname}}}{{/str}}">{{{formattedname}}}</a>
         {{#hascompletion}}
         {{#overallcomplete}}
         <i class="bi bi-check-circle-fill text-success iv-ml-2 fs-n"
-           aria-label="Completed"></i>
+           aria-label="{{#str}}completed, mod_interactivevideo{{/str}}"></i>
     {{/overallcomplete}}
     {{^overallcomplete}}
-    <i class="bi bi-circle iv-ml-2" aria-label="Incomplete"></i>
+    <i class="bi bi-circle iv-ml-2" aria-label="{{#str}}incomplete, mod_interactivevideo{{/str}}"></i>
 {{/overallcomplete}}
 {{/hascompletion}}
 {{/cm.uservisible}}
@@ -116,7 +116,7 @@ Example context (json):
             aria-controls="description-{{cm.id}}">
         <i class="dir-rtl-hide fa fa-chevron-right description-show mb-0"></i>
         <i class="dir-ltr-hide fa fa-chevron-left description-show mb-0"></i>
-        <span class="visually-hidden">Show description</span>
+        <span class="visually-hidden">{{#str}}toggledescription, mod_interactivevideo{{/str}}</span>
     </button>
 </div>
 {{/usecustomdesc}}
@@ -144,7 +144,7 @@ Example context (json):
          aria-valuemin="0"
          aria-valuemax="100"
          aria-valuenow="{{usercompletion.completionpercentage}}"
-         aria-label="Task completion: {{usercompletion.completionpercentage}}%">
+         aria-label="{{#str}}taskcompletionpercent, mod_interactivevideo, {{usercompletion.completionpercentage}}{{/str}}">
         <div class="progress-bar {{#completed}}bg-success{{/completed}}{{^completed}}bg-primary{{/completed}}"
              style="width: {{usercompletion.completionpercentage}}%"></div>
     </div>

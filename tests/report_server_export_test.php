@@ -67,6 +67,8 @@ final class report_server_export_test extends \advanced_testcase {
         $this->cm = get_coursemodule_from_id('interactivevideo', $this->instance->cmid, 0, false, MUST_EXIST);
         $this->context = \context_module::instance($this->cm->id);
         $this->teacher = $generator->create_and_enrol($this->course, 'editingteacher');
+        // The export carries the report fields its viewer may see (report_field_visibility): the teacher's.
+        $this->setUser($this->teacher);
     }
 
     /**

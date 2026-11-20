@@ -22,6 +22,7 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 import {dispatchEvent} from 'core/event_dispatcher';
+import {getString} from 'core/str';
 import $ from 'jquery';
 import {PeerTubePlayer} from 'mod_interactivevideo/libraries/peertube';
 import allowAutoplay from 'mod_interactivevideo/player/checkautoplay';
@@ -155,7 +156,10 @@ class PeerTube {
         videoInfo = await videoInfo.json();
         if (videoInfo.code === 'video_requires_password' || videoInfo.code === 'incorrect_video_password') {
             // Show the password prompt.
-            let string = videoInfo.code === 'video_requires_password' ? 'This video is password protected' : 'Incorrect password';
+            const string = await getString(
+                videoInfo.code === 'video_requires_password' ? 'videopasswordprotected' : 'videopasswordincorrect',
+                'mod_interactivevideo'
+            );
             // eslint-disable-next-line no-alert
             const pwd = window.prompt(string, "");
             if (pwd === null) {
@@ -168,7 +172,7 @@ class PeerTube {
 
         if (!videoInfo.duration) {
             // eslint-disable-next-line no-alert
-            alert('The video is not available');
+            alert(await getString('videonotavailable', 'mod_interactivevideo'));
             return false;
         }
         let self = this;
