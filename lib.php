@@ -162,6 +162,18 @@ function interactivevideo_add_instance($moduleinstance, $mform = null, $batch = 
 
     $cmid = $moduleinstance->coursemodule;
 
+    // An uploaded video enters only through the resumable upload, checked before anything is written, on the
+    // same predicate as the move below: anything but a URL source moves the draft.
+    $guardvideo = ($moduleinstance->source ?? null) != 'url';
+    if ($guardvideo) {
+        \mod_interactivevideo\local\video\save_guard::require_accepted(
+            (int) $USER->id,
+            (int) $moduleinstance->course,
+            (int) ($moduleinstance->video ?? 0),
+            []
+        );
+    }
+
     $moduleinstance->timecreated = time();
     $moduleinstance->timemodified = time();
 
@@ -211,23 +223,33 @@ function interactivevideo_add_instance($moduleinstance, $mform = null, $batch = 
             $fs->delete_area_files($usercontext->id, 'user', 'draft', $moduleinstance->video);
         }
     } else {
-        $draftitemid = $moduleinstance->video;
-        // Move the file from draft area to the correct area.
-        file_save_draft_area_files(
-            $draftitemid,
-            $context->id,
-            'mod_interactivevideo',
-            'video',
-            0,
-        );
+        $draftitemid = (int) ($moduleinstance->video ?? 0);
+        // Move the file from the draft area, decided again and verified after the move (save_guard::save_draft());
+        // a non-positive draft item moves nothing. A refusal leaves no half-made activity behind.
+        try {
+            \mod_interactivevideo\local\video\save_guard::save_draft(
+                (int) $USER->id,
+                (int) $moduleinstance->course,
+                $draftitemid,
+                [],
+                $context,
+                'mod_interactivevideo',
+                'video',
+                0
+            );
+        } catch (moodle_exception $e) {
+            $DB->delete_records('interactivevideo', ['id' => $moduleinstance->id]);
+            throw $e;
+        }
 
         // Clear the videourl field.
         $DB->set_field('interactivevideo', 'videourl', '', ['id' => $moduleinstance->id]);
 
         // Delete the draft area files. This is normally done by the cron job, but we might as well do it now.
-        $usercontext = context_user::instance($USER->id);
-        $fs = get_file_storage();
-        $fs->delete_area_files($usercontext->id, 'user', 'draft', $draftitemid);
+        if ($draftitemid > 0) {
+            $usercontext = context_user::instance($USER->id);
+            get_file_storage()->delete_area_files($usercontext->id, 'user', 'draft', $draftitemid);
+        }
     }
 
     $requiredupdate = false;
@@ -291,6 +313,20 @@ function interactivevideo_update_instance($moduleinstance, $mform = null) {
     $moduleinstance->id = $moduleinstance->instance;
     // Before we do anything, we need to check if the module instance has any video file, so we can delete it later.
     $oldvideo = $DB->get_field('interactivevideo', 'video', ['id' => $moduleinstance->id]);
+    // A new draft becomes the video only when the resumable upload vouches for it, or it is the video the activity
+    // already holds; the draft item the activity already names moves nothing, so it is not checked. The same
+    // predicates as the move below: anything but a URL source, and a changed draft item.
+    $videocontext = context_module::instance($moduleinstance->coursemodule);
+    $heldvideo = \mod_interactivevideo\local\video\save_guard::held_hashes($videocontext, 'mod_interactivevideo', 'video', 0);
+    $movevideo = ($moduleinstance->source ?? null) != 'url' && $oldvideo != $moduleinstance->video;
+    if ($movevideo) {
+        \mod_interactivevideo\local\video\save_guard::require_accepted(
+            (int) $USER->id,
+            (int) $moduleinstance->course,
+            (int) $moduleinstance->video,
+            $heldvideo
+        );
+    }
     // The previous grade maximum decides how existing grades are brought back into step, so it is
     // read from the primary: a replica still holding the old maximum would rescale the wrong way.
     require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
@@ -344,25 +380,23 @@ function interactivevideo_update_instance($moduleinstance, $mform = null) {
             $moduleinstance->video = '';
         }
     } else {
-        if ($oldvideo != $moduleinstance->video) {
-            // Move the file from draft area to the correct area. This process will delete the old file, if any.
-            $draftitemid = $moduleinstance->video;
-            file_save_draft_area_files(
+        if ($movevideo && (int) $moduleinstance->video > 0) {
+            // Move the file from draft area to the correct area, replacing the old file, decided again and verified
+            // after the move (save_guard::save_draft()). A non-positive draft item moves nothing and keeps the video.
+            $draftitemid = (int) $moduleinstance->video;
+            \mod_interactivevideo\local\video\save_guard::save_draft(
+                (int) $USER->id,
+                (int) $moduleinstance->course,
                 $draftitemid,
-                $context->id,
+                $heldvideo,
+                $context,
                 'mod_interactivevideo',
                 'video',
-                0,
+                0
             );
             // Delete the draft area files. This is normally done by the cron job, but we might as well do it now.
             $usercontext = context_user::instance($USER->id);
-            $fs = get_file_storage();
-            $fs->delete_area_files(
-                $usercontext->id,
-                'user',
-                'draft',
-                $draftitemid
-            );
+            get_file_storage()->delete_area_files($usercontext->id, 'user', 'draft', $draftitemid);
         }
 
         // Make sure the videourl field is empty.
@@ -1598,6 +1632,54 @@ function interactivevideo_output_fragment_getcontent($arg) {
 }
 
 /**
+ * The video upload panel, for a page that opens it in a dialogue (the flexbook editor's video upload).
+ *
+ * Reached through core's get_fragment web service, which has validated the context the caller supplied
+ * and nothing else. The course is that context's own course, and the panel is offered only to who may add
+ * an interactive video there, which is what every upload service checks again on each call. No argument
+ * is read.
+ *
+ * @param array $arg Fragment arguments; context is the validated context.
+ * @return string The rendered panel.
+ * @throws moodle_exception guestsarenotallowed for the guest user.
+ * @throws coding_exception When the context is not in a course.
+ * @throws required_capability_exception Without mod/interactivevideo:addinstance in the course.
+ */
+function interactivevideo_output_fragment_upload_panel($arg) {
+    if (isguestuser()) {
+        throw new moodle_exception('guestsarenotallowed', 'error');
+    }
+    $coursecontext = $arg['context']->get_course_context();
+    require_capability('mod/interactivevideo:addinstance', $coursecontext);
+    return \mod_interactivevideo\local\video\upload_page::render((int) $coursecontext->instanceid);
+}
+
+/**
+ * Refuse a drag-and-drop list that names a draft video the resumable upload did not vouch for.
+ *
+ * Runs before interactivevideo_dndupload_handle() creates any activity of the list, on the predicate the
+ * add path moves a draft on (any source but a URL); interactivevideo_add_instance() decides each one again.
+ *
+ * @param array $videoinfo The parsed rows, each with source and video (the draft item id) when it is a file.
+ * @param int $courseid The course the list is dropped in.
+ * @return void
+ * @throws moodle_exception videonotuploaded, videonotacknowledged or videoblocked.
+ */
+function interactivevideo_dndupload_check_videos(array $videoinfo, int $courseid): void {
+    global $USER;
+    foreach ($videoinfo as $video) {
+        if (($video->source ?? null) != 'url') {
+            \mod_interactivevideo\local\video\save_guard::require_accepted(
+                (int) $USER->id,
+                $courseid,
+                (int) ($video->video ?? 0),
+                []
+            );
+        }
+    }
+}
+
+/**
  * Register the ability to handle drag and drop csv file which contains list of videos and details.
  * @return array containing details of the files / types the mod can handle
  */
@@ -1629,8 +1711,8 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
 
         $content = $file->get_content();
 
-        $csv = str_getcsv($content, "\n");
-        $headers = array_map('trim', str_getcsv(array_shift($csv)));
+        $csv = str_getcsv($content, "\n", '"', '\\');
+        $headers = array_map('trim', str_getcsv(array_shift($csv), ',', '"', '\\'));
 
         // Verify the first row contains the correct headers.
         $requiredfields = [
@@ -1642,15 +1724,15 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
             }
         }
     } else {
-        $csv = str_getcsv($videodata, "\n");
-        $headers = array_map('trim', str_getcsv(array_shift($csv)));
+        $csv = str_getcsv($videodata, "\n", '"', '\\');
+        $headers = array_map('trim', str_getcsv(array_shift($csv), ',', '"', '\\'));
     }
 
     $videotypes = get_config('mod_interactivevideo', 'videosources');
     $videotypes = explode(',', $videotypes);
     $videoinfo = [];
     foreach ($csv as $row) {
-        $row = array_map('trim', str_getcsv($row));
+        $row = array_map('trim', str_getcsv($row, ',', '"', '\\'));
         $video = new stdClass();
         foreach ($headers as $key => $header) {
             $video->{$header} = $row[$key];
@@ -2236,6 +2318,9 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
     if (empty($videoinfo)) {
         throw new moodle_exception('novalidvideoinfo', 'mod_interactivevideo');
     }
+    // Every uploaded video is decided before the first activity of the list is created, so a refusal leaves none
+    // of them behind.
+    interactivevideo_dndupload_check_videos($videoinfo, (int) $uploadinfo->course->id);
 
     require_once($CFG->dirroot . '/course/modlib.php');
     // Get section number from course_modules table.

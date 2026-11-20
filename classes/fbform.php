@@ -48,12 +48,27 @@ class fbform extends \mod_flexbook\form\base_form {
     /**
      * Process dynamic submission
      *
-     * @return void
+     * @return \stdClass The saved item, as mod_flexbook's data_post_processing() returns it.
+     * @throws \moodle_exception videonotuploaded, videonotacknowledged or videoblocked for a draft the video upload
+     *     did not vouch for; nothing is written then.
      */
     public function process_dynamic_submission() {
-        global $DB;
+        global $DB, $USER;
         // We're going to submit the data to database. If id is not 0, we're updating an existing record.
         $fromform = $this->get_data();
+
+        /* A video file enters only through the resumable upload (docs/video-upload-pipeline.md, 3.4), decided before
+           anything is written. contextid is the flexbook module's, forced by mod_flexbook's base_form::get_data() from
+           the item or instance it authorised; the course is that context's. The file the item already holds is the
+           exemption, read before the area is touched: editing an item prepares a new draft of its own video. */
+        $draftitemid = (int) ($fromform->draftitemid ?? 0);
+        $itemcontext = \context::instance_by_id((int) $fromform->contextid, MUST_EXIST);
+        $courseid = local\video\save_guard::course_of_context($itemcontext->id);
+        $held = $fromform->id > 0
+            ? local\video\save_guard::held_hashes($itemcontext, 'mod_flexbook', 'content', (int) $fromform->id)
+            : [];
+        local\video\save_guard::require_accepted((int) $USER->id, $courseid, $draftitemid, $held);
+
         $fromform = $this->pre_processing_data($fromform);
         $fromform->advanced = $this->process_advanced_settings($fromform);
 
@@ -66,18 +81,20 @@ class fbform extends \mod_flexbook\form\base_form {
             $fromform->id = $DB->insert_record('flexbook_items', $fromform);
         }
 
-        // Delete existing files.
-        if ($fromform->draftitemid) {
+        // Replace the item's files with the draft's, decided again and verified after the move.
+        if ($draftitemid > 0) {
             $fs = get_file_storage();
             $fs->delete_area_files($fromform->contextid, 'mod_flexbook', 'content', $fromform->id);
 
-            $draftitemid = $fromform->draftitemid ?? 0;
-            $fromform->content = file_save_draft_area_files(
+            $fromform->content = local\video\save_guard::save_draft(
+                (int) $USER->id,
+                $courseid,
                 $draftitemid,
-                $fromform->contextid,
+                $held,
+                $itemcontext,
                 'mod_flexbook',
                 'content',
-                $fromform->id,
+                (int) $fromform->id,
                 ['subdirs' => true],
                 $fromform->content
             );

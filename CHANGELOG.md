@@ -3,6 +3,32 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Added (version `2026111903`)
+- **Resumable video upload, the browser side** (docs/video-upload-pipeline.md, phase P2b). The activity
+  form's _Upload video/audio_ button opens a panel instead of the core file picker dialogue, in five stages:
+  checking the video (measured in the browser with a read-only Mediabunny subset, judged by
+  `mod_interactivevideo_check_video`, one row per rule with the value read and how to fix it, the
+  acknowledgement when one is needed, the size it would have in the standard), uploading (bytes, speed,
+  time left, adaptive chunks, a screen wake lock and a leave warning), no connection (retries with backoff,
+  "nothing is lost"), processing and ready. One tab writes a session at a time (Web Locks), the others
+  follow it; another browser can continue an upload once its lease has expired. The form lists unfinished
+  uploads to continue or discard, and ready ones not used yet. The flexbook editor's video upload opens the
+  same panel. The panel's code is TypeScript under `js/esm/src`, loaded through `core/esm!`.
+- `mod_interactivevideo_upload_status` and `_list_incomplete_uploads` return the draft of a ready session
+  (`draftitemid`, `draftfileurl`); `_list_incomplete_uploads` takes `includeready` and returns each
+  session's fingerprint. New fragment `upload_panel` for the flexbook editor.
+
+### Changed (version `2026111903`)
+- **An uploaded video enters an activity only through the resumable upload.** Adding or updating an activity
+  with an uploaded video is refused, in the form and in `lib.php`, unless the draft's file has a ready upload
+  session of the same user in the same course whose verdict passes, or was acknowledged; the video the
+  activity already holds always saves. The old upload dialogue (`video_upload_form`) is no longer opened; the
+  class stays. The check runs for any source but a URL, decides on the most recent ready session only (an
+  acknowledgement must postdate it, and a block needs `mod/interactivevideo:bypassvideorules` at save time),
+  and is repeated after the move against what landed in the file area. The video page of a flexbook
+  (`classes/main.php`, `classes/fbform.php`) is checked the same way, and a drag-and-drop list is checked whole
+  before its first activity is created.
+
 ### Added (version `2026111902`)
 - **Resumable video upload, server side** (docs/video-upload-pipeline.md, phase P2a). A new table,
   `interactivevideo_upload`, holds one session per video being sent in chunks, owned by its uploader and

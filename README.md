@@ -82,6 +82,19 @@ The chunks of an upload are posted to a route of the Moodle 5.3 router
 `$CFG->routerconfigured` is off); each chunk stays below PHP's `post_max_size` and `upload_max_filesize`
 and is at most 16 MB, so the web server's body limit (nginx `client_max_body_size`) must allow that.
 
+**Uploading a video.** The activity form's _Upload video/audio_ button, and the flexbook editor's upload
+button, open the resumable upload panel; it is the only way a video file enters an activity. The browser
+first measures the file (MP4 and MOV are read in the browser with a read-only build of
+[Mediabunny](https://github.com/Vanilagy/mediabunny) 1.61.3, MPL-2.0, vendored under `js/esm/vendor/` and
+declared in `thirdpartylibs.xml`; other files are measured by the server after the upload) and shows the
+verdict of the video rules before any byte is sent. The file then goes up in chunks that survive a lost
+connection, a closed tab, a new login and a change of browser: the form offers an unfinished upload again,
+and selecting the same file continues it. Saving the activity is refused for a video that did not arrive
+this way, or that is outside the standard and was not acknowledged; a video the activity already holds
+always saves. The same holds for the video of a flexbook page. Backup and restore, course copy and import, and
+activity duplication copy a video that was already accepted, without the check, by design. The browser needs `crypto.subtle`, so the site must be served over HTTPS (or from
+`localhost`).
+
 ## Optional content types, paid content types and external services ##
 
 More content types are installed as separate `local_iv*` plugins. Some are free; others are sold by

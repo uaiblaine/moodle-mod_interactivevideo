@@ -1,0 +1,162 @@
+{{!
+    This file is part of Moodle - https://moodle.org/
+
+    Moodle is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    (at your option) any later version.
+
+    Moodle is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with Moodle.  If not, see <https://www.gnu.org/licenses/>.
+}}
+{{!
+    @template mod_interactivevideo/video_upload_panel
+
+    The resumable video upload (docs/video-upload-pipeline.md, section 4.4): the banners of unfinished
+    uploads, the panel with its five stages, and the two row templates the page clones. Every visible
+    word is a lang string; the values (sizes, times, the verdict's rows) are filled in by
+    js/esm/src/video_upload.ts with textContent. The panel carries no form control with a name, so
+    nothing in it is submitted with the activity form it sits in.
+
+    Context variables required for this template:
+    * uniqid - A unique id for the labels.
+    * courseid - The course the video is uploaded in.
+    * maxbytes - The size limit, in bytes.
+    * maxsize - The size limit, for reading.
+    * retentiondays - How many days an unfinished upload is kept.
+    * rulesactive - Whether any video rule is switched on.
+    * formats - The accepted formats' names, joined, when rules are on.
+
+    Example context (json):
+    {
+        "uniqid": "ivup1",
+        "courseid": 2,
+        "maxbytes": 1073741824,
+        "maxsize": "1 GB",
+        "retentiondays": 3,
+        "rulesactive": true,
+        "formats": "720p30, 720p60, 1080p30, 1080p60"
+    }
+}}
+<div class="interactivevideo-upload" data-region="interactivevideo-upload" data-courseid="{{courseid}}"
+    data-maxbytes="{{maxbytes}}">
+    <div class="interactivevideo-upload-banners" data-region="banners"></div>
+    <section class="interactivevideo-upload-panel" data-region="panel" aria-labelledby="{{uniqid}}-title" hidden>
+        <div class="interactivevideo-upload-head">
+            <h4 class="interactivevideo-upload-title" id="{{uniqid}}-title">{{#str}} uploadpanel_title, mod_interactivevideo {{/str}}</h4>
+            <span class="interactivevideo-upload-status interactivevideo-upload-status--neutral" data-region="status" hidden></span>
+        </div>
+        <p class="interactivevideo-upload-intro">{{#str}} uploadpanel_intro, mod_interactivevideo {{/str}}</p>
+        <ul class="interactivevideo-upload-facts">
+            <li>{{#str}} uploadpanel_factsize, mod_interactivevideo, {{maxsize}} {{/str}}</li>
+            {{#rulesactive}}
+            <li>{{#str}} uploadpanel_factformats, mod_interactivevideo, {{formats}} {{/str}}</li>
+            {{/rulesactive}}
+            {{^rulesactive}}
+            <li>{{#str}} uploadpanel_factnoformats, mod_interactivevideo {{/str}}</li>
+            {{/rulesactive}}
+            <li>{{#str}} uploadpanel_factretention, mod_interactivevideo, {{retentiondays}} {{/str}}</li>
+        </ul>
+
+        <div class="interactivevideo-upload-stage" data-stage="choose">
+            <p data-region="choosehelp">{{#str}} uploadpanel_choosehelp, mod_interactivevideo {{/str}}</p>
+            <input type="file" accept="video/*,.mp4,.m4v,.mov" id="{{uniqid}}-file"
+                class="interactivevideo-upload-file" data-region="file">
+            <label for="{{uniqid}}-file" class="btn btn-primary interactivevideo-upload-choose">{{#str}} uploadpanel_choose, mod_interactivevideo {{/str}}</label>
+        </div>
+
+        <div class="interactivevideo-upload-stage" data-stage="check" hidden>
+            <p class="interactivevideo-upload-lead" data-region="checklead" aria-live="polite"></p>
+            <div class="interactivevideo-upload-sk" data-region="checkloading" aria-hidden="true">
+                <span class="interactivevideo-upload-sk-block"></span>
+                <span class="interactivevideo-upload-sk-block"></span>
+                <span class="interactivevideo-upload-sk-block"></span>
+            </div>
+            <ul class="interactivevideo-upload-rules" data-region="rules"></ul>
+            <p class="interactivevideo-upload-cost" data-region="cost" hidden></p>
+            <div class="form-check interactivevideo-upload-ack" data-region="ack" hidden>
+                <input type="checkbox" class="form-check-input" id="{{uniqid}}-ack" data-region="ackbox">
+                <label class="form-check-label" for="{{uniqid}}-ack" data-region="acktext"></label>
+            </div>
+            <div class="interactivevideo-upload-actions">
+                <button type="button" class="btn btn-primary" data-action="start" hidden>{{#str}} uploadpanel_start, mod_interactivevideo {{/str}}</button>
+                <button type="button" class="btn btn-outline-secondary" data-action="chooseother">{{#str}} uploadpanel_chooseother, mod_interactivevideo {{/str}}</button>
+            </div>
+        </div>
+
+        <div class="interactivevideo-upload-stage" data-stage="transfer" hidden>
+            <div class="interactivevideo-upload-progress">
+                <div class="interactivevideo-upload-progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100"
+                    aria-valuenow="0" aria-labelledby="{{uniqid}}-title" data-region="bar">
+                    <span class="interactivevideo-upload-progress-fill" data-region="fill"></span>
+                </div>
+                <span class="interactivevideo-upload-progress-pct" aria-hidden="true" data-region="pct">0%</span>
+            </div>
+            <p class="interactivevideo-upload-line" data-region="transferline"></p>
+            <p class="interactivevideo-upload-hint" data-region="transferhint"></p>
+            <div class="interactivevideo-upload-offline" data-region="offline" role="status" hidden>
+                <p data-region="retryline"></p>
+                <p data-region="nothinglost" hidden></p>
+                <button type="button" class="btn btn-sm btn-outline-secondary" data-action="retrynow">{{#str}} uploadpanel_retrynow, mod_interactivevideo {{/str}}</button>
+            </div>
+            <div class="interactivevideo-upload-actions">
+                <button type="button" class="btn btn-outline-secondary" data-action="discard">{{#str}} uploadpanel_discardthis, mod_interactivevideo {{/str}}</button>
+            </div>
+        </div>
+
+        <div class="interactivevideo-upload-stage" data-stage="processing" hidden aria-busy="true">
+            <div class="interactivevideo-upload-sk" aria-hidden="true">
+                <span class="interactivevideo-upload-sk-block"></span>
+            </div>
+            <p role="status">{{#str}} uploadpanel_processing, mod_interactivevideo {{/str}}</p>
+        </div>
+
+        <div class="interactivevideo-upload-stage" data-stage="ready" hidden>
+            <p class="interactivevideo-upload-lead" data-region="readylead" role="status"></p>
+            <ul class="interactivevideo-upload-rules" data-region="readyrules"></ul>
+            <div class="form-check interactivevideo-upload-ack" data-region="readyack" hidden>
+                <input type="checkbox" class="form-check-input" id="{{uniqid}}-readyack" data-region="readyackbox">
+                <label class="form-check-label" for="{{uniqid}}-readyack" data-region="readyacktext"></label>
+            </div>
+            <div class="interactivevideo-upload-actions">
+                <button type="button" class="btn btn-primary" data-action="usevideo" hidden>{{#str}} uploadpanel_usevideo, mod_interactivevideo {{/str}}</button>
+            </div>
+        </div>
+
+        <div class="interactivevideo-upload-stage" data-stage="message" hidden>
+            <p class="interactivevideo-upload-lead" data-region="message" role="alert"></p>
+            <div class="interactivevideo-upload-actions">
+                <button type="button" class="btn btn-primary" data-action="continuehere" hidden>{{#str}} uploadpanel_continuehere, mod_interactivevideo {{/str}}</button>
+                <button type="button" class="btn btn-outline-secondary" data-action="restart">{{#str}} uploadpanel_chooseother, mod_interactivevideo {{/str}}</button>
+            </div>
+        </div>
+    </section>
+
+    <template data-template="rule">
+        <li class="interactivevideo-upload-rule">
+            <span class="interactivevideo-upload-status" data-region="mark"></span>
+            <span class="interactivevideo-upload-rule-body">
+                <span class="interactivevideo-upload-rule-name" data-region="name"></span>
+                <span class="interactivevideo-upload-rule-value" data-region="actual"></span>
+                <span class="interactivevideo-upload-rule-expected" data-region="expected"></span>
+                <span class="interactivevideo-upload-rule-fix" data-region="fix"></span>
+            </span>
+        </li>
+    </template>
+    <template data-template="banner">
+        <div class="interactivevideo-upload-banner" role="status">
+            <p class="interactivevideo-upload-banner-text" data-region="text"></p>
+            <div class="interactivevideo-upload-actions">
+                <button type="button" class="btn btn-sm btn-primary" data-action="resume">{{#str}} uploadpanel_selectsame, mod_interactivevideo {{/str}}</button>
+                <button type="button" class="btn btn-sm btn-primary" data-action="follow" hidden>{{#str}} uploadpanel_follow, mod_interactivevideo {{/str}}</button>
+                <button type="button" class="btn btn-sm btn-primary" data-action="use" hidden>{{#str}} uploadpanel_usevideo, mod_interactivevideo {{/str}}</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" data-action="discard">{{#str}} uploadpanel_discard, mod_interactivevideo {{/str}}</button>
+            </div>
+        </div>
+    </template>
+</div>

@@ -23,12 +23,15 @@ use core_external\external_value;
 use mod_interactivevideo\local\video\upload_session;
 
 /**
- * The caller's own video uploads in a course that are not ready yet, for the "incomplete upload" banner.
+ * The caller's own video uploads in a course that are not finished, for the "incomplete upload" banner.
  *
  * docs/video-upload-pipeline.md, 4.4: the form shows each with its received bytes, when it was last active and
  * when it will be discarded, and a file selected again resumes it through mod_interactivevideo_start_upload.
- * Only the active states are listed (created, uploading, received, processing), newest activity first. It
- * writes nothing, session included.
+ * The active states are listed (created, uploading, received, processing), newest activity first. With
+ * includeready, so are the ready sessions whose draft still holds the video: the "ready" notification sends the
+ * uploader back to the form, which must offer what it promised; once an activity is saved with it, lib.php
+ * deletes the draft and the session drops out. Each entry carries its fingerprint, so the page can refuse
+ * another file before it starts anything; the caller's own digest of their own file. It writes nothing.
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine
@@ -43,6 +46,12 @@ class list_incomplete_uploads extends upload_service {
     public static function execute_parameters(): external_function_parameters {
         return new external_function_parameters([
             'courseid' => new external_value(PARAM_INT, 'The course'),
+            'includeready' => new external_value(
+                PARAM_BOOL,
+                'Also list the ready sessions whose draft still holds the video',
+                VALUE_DEFAULT,
+                false
+            ),
         ]);
     }
 
@@ -50,17 +59,25 @@ class list_incomplete_uploads extends upload_service {
      * List them.
      *
      * @param int $courseid The course.
+     * @param bool $includeready Whether to list the unused ready sessions too.
      * @return array The sessions.
      * @throws \moodle_exception guestsarenotallowed for the guest user.
      * @throws \require_login_exception When the caller may not enter the course.
      * @throws \required_capability_exception Without mod/interactivevideo:addinstance in the course.
      */
-    public static function execute($courseid): array {
+    public static function execute($courseid, $includeready = false): array {
         global $DB, $USER;
-        $params = self::validate_parameters(self::execute_parameters(), ['courseid' => $courseid]);
+        $params = self::validate_parameters(
+            self::execute_parameters(),
+            ['courseid' => $courseid, 'includeready' => $includeready]
+        );
         $context = self::authorise_course($params['courseid']);
 
-        [$insql, $sqlparams] = $DB->get_in_or_equal(upload_session::ACTIVE_STATES, SQL_PARAMS_NAMED);
+        $states = upload_session::ACTIVE_STATES;
+        if ($params['includeready']) {
+            $states[] = upload_session::STATE_READY;
+        }
+        [$insql, $sqlparams] = $DB->get_in_or_equal($states, SQL_PARAMS_NAMED);
         $sqlparams += ['userid' => (int) $USER->id, 'courseid' => (int) $context->instanceid];
         $rows = $DB->get_records_select(
             upload_session::TABLE,
@@ -68,10 +85,17 @@ class list_incomplete_uploads extends upload_service {
             $sqlparams,
             'timemodified DESC, id DESC'
         );
-        return ['uploads' => array_values(array_map(
-            fn(\stdClass $row): array => video_upload_structures::session_values($row),
-            $rows
-        ))];
+        $uploads = [];
+        foreach ($rows as $row) {
+            $draft = video_upload_structures::draft_values($row);
+            if ($row->state === upload_session::STATE_READY && $draft['draftitemid'] === 0) {
+                continue;
+            }
+            $uploads[] = video_upload_structures::session_values($row)
+                + $draft
+                + ['fingerprint' => (string) $row->fingerprint];
+        }
+        return ['uploads' => $uploads];
     }
 
     /**
@@ -82,8 +106,12 @@ class list_incomplete_uploads extends upload_service {
     public static function execute_returns(): external_single_structure {
         return new external_single_structure([
             'uploads' => new external_multiple_structure(
-                new external_single_structure(video_upload_structures::session_fields()),
-                'The sessions not ready yet, newest activity first'
+                new external_single_structure(
+                    video_upload_structures::session_fields()
+                    + video_upload_structures::draft_fields()
+                    + ['fingerprint' => new external_value(PARAM_ALPHANUM, 'The digest the browser computed of the file')]
+                ),
+                'The sessions not finished, newest activity first'
             ),
         ]);
     }

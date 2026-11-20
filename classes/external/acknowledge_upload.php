@@ -91,14 +91,17 @@ class acknowledge_upload extends upload_service {
                 throw new \moodle_exception('uploadnotacknowledgeable', 'mod_interactivevideo');
             }
 
+            // One time for the acknowledgement and the session: the save guard accepts an acknowledgement recorded no
+            // earlier than the session's last change (local\video\save_guard::check_hash()).
+            $now = time();
             $ack = (object) ($conditions + [
                 'violations' => json_encode($verdict->violations()),
                 'acktext' => format_string(upload_settings::ack_message(), true, ['context' => $context, 'escape' => false]),
-                'timecreated' => time(),
+                'timecreated' => $now,
             ]);
             $ack->id = $DB->insert_record('interactivevideo_videoack', $ack);
             $row->needsack = 0;
-            $row->timemodified = time();
+            $row->timemodified = $now;
             $DB->update_record(upload_session::TABLE, $row);
         } finally {
             $lock->release();

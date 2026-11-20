@@ -1,0 +1,12 @@
+{
+    "entry": "src/mediabunny_subset.ts",
+    "outfile": "build/mediabunny/bundle.js",
+    "sources": {
+        "src/box_reader.ts": "b34220fdfcfacff45e32b56ffb2981dec476ab51",
+        "src/mediabunny_subset.ts": "2c2fa3262953dca007802bc452ad23c9a0914cfd",
+        "src/upload_logic.ts": "b869e48173d0d5cb028dcc511cf9ebe553924140",
+        "src/upload_transport.ts": "c9d3968b55fb111cbf83582e60a3b5ee7948f3cc",
+        "src/video_measure.ts": "c86b2745bff25d4394545b1c610a436e87c1c09f",
+        "src/video_upload.ts": "bd24aba0ffd1b609519dbe114a3c470f18fb0e27"
+    }
+}

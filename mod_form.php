@@ -18,6 +18,8 @@ defined('MOODLE_INTERNAL') || die();
 
 require_once($CFG->dirroot . '/course/moodleform_mod.php');
 
+use mod_interactivevideo\local\video\save_guard;
+
 /**
  * Form for adding and editing Interactivevideo instances
  *
@@ -173,6 +175,13 @@ class mod_interactivevideo_mod_form extends moodleform_mod {
                 'class' => 'd-none',
             ]);
             $mform->hideIf('delete', 'source', 'eq', 'url');
+
+            // The resumable upload (docs/video-upload-pipeline.md, 4.4), opened by the upload button. It is the only
+            // way a video file enters the activity: validation() and lib.php refuse a draft it did not produce.
+            $mform->addElement(
+                'html',
+                \mod_interactivevideo\local\video\upload_page::render((int) $this->get_course()->id)
+            );
         }
 
         // Add url field.
@@ -545,6 +554,20 @@ class mod_interactivevideo_mod_form extends moodleform_mod {
         // If the source is url, type is required.
         if ($data['source'] == 'url' && empty($data['type'])) {
             $errors['videourl'] = get_string('novideourl', 'mod_interactivevideo');
+        }
+
+        // A new draft becomes the video only through the resumable upload: the decision lib.php takes again on save,
+        // on the same predicates (anything but a URL source, a draft item other than the one the activity names).
+        $newdraft = !$this->_cm || ($this->current->video ?? '') != $data['video'];
+        if (($data['source'] ?? null) != 'url' && !empty($data['video']) && $newdraft) {
+            $held = [];
+            if ($this->_cm) {
+                $held = save_guard::held_hashes(context_module::instance($this->_cm->id), 'mod_interactivevideo', 'video', 0);
+            }
+            $refusal = save_guard::check((int) $USER->id, (int) $this->get_course()->id, (int) $data['video'], $held);
+            if ($refusal !== null) {
+                $errors['upload'] = save_guard::message($refusal);
+            }
         }
 
         // If source is file, video file must be uploaded.
