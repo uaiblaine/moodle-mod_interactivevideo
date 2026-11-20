@@ -42,7 +42,12 @@ namespace mod_interactivevideo\local\video;
  *    refused: nothing is kept. Anything else is registered in the uploader's draft area under a new item
  *    id and the session is ready, needing an acknowledgement for a warning or a bypassed block. A failure
  *    to record ready deletes the draft just registered, so the retry does not leave a second one behind.
- * 8. The part file is deleted, and the uploader is told through the videoupload message provider.
+ * 8. The part file is deleted, and the uploader is told ({@see self::finished()}): a refusal at once; a ready video at
+ *    once when nobody has polled its panel lately, or else by a reminder some minutes later, and then only when no
+ *    save has used the video by then ({@see \mod_interactivevideo\task\remind_upload}).
+ *
+ * Steps 3, 4 and 7 are reported to the reporter the task passes (its stored progress): the share of the file read
+ * for its hash, then checking, then storing.
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine
@@ -55,16 +60,25 @@ class upload_finaliser {
     /** @var int How long to wait for the session's lock, in seconds, before the task is retried. */
     const LOCK_TIMEOUT = 10;
 
+    /** @var int How much of the file is read at a time for its hash, in bytes. */
+    const HASH_BLOCK = 1048576;
+
     /** @var ffprobe The measurer. */
     protected ffprobe $probe;
+
+    /** @var \Closure|null Told the stage and its percentage: fn(string $stage, float $percent): void. */
+    protected ?\Closure $report;
 
     /**
      * A finaliser that measures with the given probe.
      *
      * @param ffprobe $probe The measurer; the finalise_upload task passes the one the site configures.
+     * @param \Closure|null $report Told each stage (finalise_upload::STAGE_ASSEMBLING, _CHECKING, _STORING) and, while
+     *     assembling, the percentage of the file read; null to report nothing.
      */
-    public function __construct(ffprobe $probe) {
+    public function __construct(ffprobe $probe, ?\Closure $report = null) {
         $this->probe = $probe;
+        $this->report = $report;
     }
 
     /**
@@ -92,6 +106,9 @@ class upload_finaliser {
             if (!$row || !in_array($row->state, $pending, true)) {
                 return '';
             }
+            // Written by other requests without the lock while this runs (the panel's poll, a save): never written
+            // back from this copy, and read afresh where they decide something.
+            unset($row->lastpolled, $row->usedtime);
             $row->state = upload_session::STATE_PROCESSING;
             $row->timemodified = time();
             $DB->update_record(upload_session::TABLE, $row);
@@ -113,11 +130,10 @@ class upload_finaliser {
                 }
                 return $this->resume($row, $held);
             }
-            $hash = hash_init('sha1');
-            hash_update_stream($hash, $handle);
+            $contenthash = $this->hash_file($handle, $held);
             fclose($handle);
-            $contenthash = hash_final($hash);
 
+            $this->report(\mod_interactivevideo\task\finalise_upload::STAGE_CHECKING, 100);
             try {
                 $measured = $this->probe->probe($path);
             } catch (\moodle_exception $e) {
@@ -145,6 +161,7 @@ class upload_finaliser {
                 return $this->reject($row, self::ERROR_BLOCKED, $user, $context);
             }
 
+            $this->report(\mod_interactivevideo\task\finalise_upload::STAGE_STORING, 100);
             $draftitemid = $this->register_draft($row, $user, $path);
             $row->draftitemid = $draftitemid;
             $row->state = upload_session::STATE_READY;
@@ -163,6 +180,51 @@ class upload_finaliser {
             return upload_session::STATE_READY;
         } finally {
             $lock->release();
+        }
+    }
+
+    /**
+     * The file's SHA-1, read through the open handle in blocks, reporting the share read.
+     *
+     * The stored progress is written only when the whole percentage changes, so a large file costs at most a hundred
+     * writes.
+     *
+     * @param resource $handle The part file, at its start.
+     * @param int $size Its size in bytes.
+     * @return string The hash, lower-case hex.
+     */
+    protected function hash_file($handle, int $size): string {
+        $stage = \mod_interactivevideo\task\finalise_upload::STAGE_ASSEMBLING;
+        $hash = hash_init('sha1');
+        $read = 0;
+        $reported = -1;
+        $this->report($stage, 0);
+        while (!feof($handle)) {
+            $buffer = fread($handle, self::HASH_BLOCK);
+            if ($buffer === false || $buffer === '') {
+                break;
+            }
+            hash_update($hash, $buffer);
+            $read += strlen($buffer);
+            $percent = $size > 0 ? (int) floor($read * 100 / $size) : 100;
+            if ($percent !== $reported) {
+                $this->report($stage, $percent);
+                $reported = $percent;
+            }
+        }
+        return hash_final($hash);
+    }
+
+    /**
+     * Tell the reporter where the finalisation stands.
+     *
+     * @param string $stage A finalise_upload::STAGE_ constant.
+     * @param float $percent The percentage of the stage done.
+     * @return void
+     */
+    protected function report(string $stage, float $percent): void {
+        if ($this->report !== null) {
+            ($this->report)($stage, $percent);
         }
     }
 
@@ -264,14 +326,20 @@ class upload_finaliser {
     }
 
     /**
-     * Log the end of the finalisation and tell the uploader, in their language.
+     * Log the end of the finalisation and tell the uploader, or leave it to the reminder.
      *
-     * @param \stdClass $row The session, ready or rejected.
+     * Decided on recorded facts only, which every node reads alike: a refusal is sent at once; a ready video is sent
+     * at once when the panel has not polled within {@see upload_session::WATCHED_SECONDS} (the person left), and
+     * otherwise someone is watching it become ready, so nothing is sent now and a reminder is queued for
+     * {@see \mod_interactivevideo\task\remind_upload::DELAY} later, which sends only if no save has used it.
+     *
+     * @param \stdClass $row The session, ready or rejected, under its lock.
      * @param \stdClass $user The uploader.
      * @param \context_course $context The course.
      * @return void
      */
     protected function finished(\stdClass $row, \stdClass $user, \context_course $context): void {
+        global $DB;
         \mod_interactivevideo\event\video_upload_finalised::create([
             'objectid' => (int) $row->id,
             'context' => $context,
@@ -279,59 +347,15 @@ class upload_finaliser {
             'other' => ['state' => (string) $row->state, 'errorcode' => (string) $row->errorcode],
         ])->trigger();
 
-        $course = get_course((int) $row->courseid);
-        $previous = force_current_language($user->lang ?? '');
-        try {
-            $a = (object) [
-                'filename' => $row->filename,
-                'course' => format_string($course->fullname, true, ['context' => $context, 'escape' => false]),
-                'reason' => '',
-            ];
-            if ($row->state === upload_session::STATE_READY) {
-                $subject = get_string('videouploadready_subject', 'mod_interactivevideo', $row->filename);
-                $bodyid = $row->needsack ? 'videouploadreadyack_body' : 'videouploadready_body';
-                $body = get_string($bodyid, 'mod_interactivevideo', $a);
-            } else {
-                $a->reason = $this->reason($row->errorcode);
-                $subject = get_string('videouploadrejected_subject', 'mod_interactivevideo', $row->filename);
-                $body = get_string('videouploadrejected_body', 'mod_interactivevideo', $a);
-            }
-
-            $message = new \core\message\message();
-            $message->component = 'mod_interactivevideo';
-            $message->name = 'videoupload';
-            $message->userfrom = \core_user::get_noreply_user();
-            $message->userto = $user;
-            $message->subject = $subject;
-            $message->fullmessage = $body;
-            $message->fullmessageformat = FORMAT_PLAIN;
-            $message->fullmessagehtml = '<p>' . s($body) . '</p>';
-            $message->smallmessage = $subject;
-            $message->notification = 1;
-            $message->courseid = (int) $course->id;
-            $message->contexturl = (new \moodle_url('/course/view.php', ['id' => $course->id]))->out(false);
-            $message->contexturlname = $a->course;
-            message_send($message);
-        } finally {
-            force_current_language($previous);
+        if ($row->state === upload_session::STATE_READY && upload_session::is_watched((int) $row->id)) {
+            \mod_interactivevideo\task\remind_upload::queue((int) $row->id);
+            return;
         }
-    }
-
-    /**
-     * The reason a file was refused, in words.
-     *
-     * @param string $errorcode The session's error code.
-     * @return string
-     */
-    protected function reason(string $errorcode): string {
-        return match ($errorcode) {
-            verdict::REASON_TOO_LARGE => get_string(
-                'videouploadreason_toolarge',
-                'mod_interactivevideo',
-                display_size(reevaluation::effective_max_bytes())
-            ),
-            verdict::REASON_UNREADABLE => get_string('videouploadreason_unreadable', 'mod_interactivevideo'),
-            default => get_string('videouploadreason_blocked', 'mod_interactivevideo'),
-        };
+        $DB->set_field(upload_session::TABLE, 'notifiedtime', time(), ['id' => $row->id]);
+        upload_notice::send(
+            $row->state === upload_session::STATE_READY ? upload_notice::READY : upload_notice::REJECTED,
+            $row,
+            $user
+        );
     }
 }

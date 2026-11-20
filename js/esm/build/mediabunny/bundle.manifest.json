@@ -4,10 +4,10 @@
     "sources": {
         "src/box_reader.ts": "c1ffb697dac4c33f88e48ac8380f8d4d84f4ced0",
         "src/mediabunny_subset.ts": "0b61ddb3027e200c32eb06b649bd6952904c4212",
-        "src/upload_logic.ts": "37aeacbe7a9c291a029b2220c0c8bc3b49d6e489",
-        "src/upload_transport.ts": "7c66f1d221d095114bdb132e7edebf5a23c0f51d",
+        "src/upload_logic.ts": "78a5973e67ce21905cc4df288a7828c49f6e7161",
+        "src/upload_transport.ts": "82f734c69ee91c63d06fcba0c6e7b05e117d8607",
         "src/video_convert.ts": "d6988a2258cd9da8371330a836049d64ab7e3a48",
         "src/video_measure.ts": "b950d696e93c33f5a346195970947821cb022a47",
-        "src/video_upload.ts": "3b3b755a148de1939579ecc8fdf126647c919a07"
+        "src/video_upload.ts": "a14326f3285deb4893c56166fb239c577f0eedf5"
     }
 }

@@ -312,8 +312,11 @@ System.
 3. **No connection:** amber status, the bar stays where it was, "trying again in 12 s" with "try now";
    after a few minutes, "nothing is lost: 412 MB are already on the server". Retries back off with jitter,
    resume on the `online` event, and never give up while the page is open.
-4. **Processing on the server:** "checking and storing the video (up to a minute)". The user may leave; a
-   Moodle notification says when it is ready.
+4. **Processing on the server:** "Checking and storing the video on the server. Save becomes available when it is
+   done." No time is promised, since it depends on how often cron runs, and nothing invites leaving the page, since
+   the activity is not saved yet. A progress line shows where the finalisation stands, with a bar while the file is
+   read (4.11). Someone who leaves anyway finds the video offered by the form's banner when they come back, and a
+   notification tells them (4.11).
 5. **Ready:** the preview in the activity's player. Until then the form's save button is disabled, with
    the reason shown.
 
@@ -583,6 +586,54 @@ Written when P4 was built (version 2026112000). It is offered beside HandBrake, 
   two or three real lessons converted in both ways (P4-3).
 - **Left as a follow-up:** a file that fails only "index first" or "container" with a video already in the standard
   could be remuxed by copying its packets, losslessly and in seconds; the approved design always re-encodes.
+
+### 4.11 Processing progress and the notifications (version 2026112003)
+
+The owner's test on m503 found four problems with the processing stage and the message sent at its end: the text
+promised "up to a minute" and invited leaving an unsaved activity, the stage had no progress, the "ready" message was
+sent even to someone who had waited on the page and saved, and it came in the profile language with a link to the
+course page. What was settled:
+
+- **Progress.** `finalise_upload` uses core's `stored_progress_task_trait`. Its record (`stored_progress`, in the
+  database, so every node reads the same) is named after the upload session, not the task id, so `upload_status`
+  finds it from the session alone: `finalise_upload::queue()`, called by the last chunk in the transaction that sets
+  `received`, initialises it pending; the running task stores the stage in the record's message and the percentage in
+  its value: `assembling` while the part file is read whole for its SHA-1 (the bytes read, written when the whole
+  percentage changes), `checking` while ffprobe measures and the rules judge, `storing` while the file is copied into
+  the pool. The record is deleted when the finalisation ends and set back to pending when a run fails and waits for its
+  retry. `upload_status` returns `progressstage` (queued, assembling, checking, storing, or empty) and
+  `progresspercent` (0 to 100 while assembling, -1 otherwise) while the session is received or processing; the panel
+  maps each stage to a literal string (`processingView()` in `upload_logic.ts`) and draws a bar like the transfer's
+  while assembling, the waiting skeleton otherwise. The chunks are already one file when the task runs, so "assembling"
+  is the read of that file, the one step whose length is proportional to its bytes; the copy into the pool has no
+  callback, so "storing" has no percentage.
+- **Watching or left.** `upload_status` writes `lastpolled`, at most every 10 s, and only that column, outside the
+  session's lock and without touching `timemodified`. When the finaliser reaches ready it reads `lastpolled` from the
+  database (never from the row it read at the start, which it no longer writes back): a poll within 30 s means someone
+  is watching the panel, so nothing is sent and `remind_upload` is queued for 15 minutes later; otherwise the ready
+  message is sent at once and no reminder is queued. A refusal is always sent at once.
+- **Used.** `save_guard::save_draft()`, once the files are in the target area, sets `usedtime` on the uploader's ready
+  sessions in that course with those content hashes, where it is still 0 (`upload_session::mark_used()`); the form's
+  validation, which only decides, records nothing. `timemodified` is left alone, since the acknowledgement check reads
+  it.
+- **The reminder** runs on any node and reads one row when nothing is due. It sends only while the session is ready,
+  `usedtime` and `notifiedtime` are 0 and the draft still holds the file; under the session's lock it records
+  `notifiedtime` before sending, so a second run, on any node, sends nothing (a failure between the two loses one
+  reminder rather than sending two). "It is kept for N days" is core's draft lifetime, 4 days.
+- **Language and link.** `start_upload` records `current_language()` and, from the page, the course module whose form
+  the panel is in and the section a new activity is added to (`cmid`, `section`; a module of another course or a
+  section the course lacks is recorded as unknown; old clients send neither). A resumed session takes the new values,
+  so the message follows the form last used. The notification is written under `force_current_language()` with that
+  language when it is still installed, otherwise the profile's. Its link (`upload_notice::form_url()`) is
+  `course/modedit.php?update=<cmid>` for an interactive video, `mod/flexbook/interactions.php?id=<cmid>` for a flexbook
+  (the `upload_panel` fragment takes the module of the editor page's context), `course/modedit.php?add=interactivevideo`
+  with the course and section for a new activity, and the course page otherwise; the link is named "Use the video"
+  ("Open the form" on a refusal).
+- **Cold node, fresh cron:** every decision reads the session row and the stored progress record; nothing is kept in
+  a node's memory or local disk, so a poll on one node, the finalisation on a fresh cron container and the reminder on
+  a third agree.
+- **Not measured yet:** anything in a browser (the processing line and bar, the three paths a teacher can take), and
+  the mini cluster (polls on two web nodes, the finalisation and the reminder in fresh cron containers).
 
 ## 5. Front-end packaging
 
