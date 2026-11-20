@@ -224,7 +224,10 @@ class Vimeo {
             keyboard: 0,
             dnt: 1,
             chapters: showControls ? 1 : 0,
+            // Vimeo's embed options dictate these two names.
+            // eslint-disable-next-line camelcase
             interactive_markers: showControls ? 1 : 0,
+            // eslint-disable-next-line camelcase
             vimeo_logo: 0,
             quality: '360p',
         });
