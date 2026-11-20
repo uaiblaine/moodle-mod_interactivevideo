@@ -26,23 +26,36 @@ import {
     audioCodecName,
     backoffDelay,
     BACKOFF_CAP_MS,
+    barRatio,
+    checkCounts,
+    summaryParts,
+    checkLayout,
+    chipRules,
+    chipState,
+    chipTone,
     chunkAction,
     chunkFailure,
+    fileMeta,
+    firstBlocking,
     fingerprintMaterial,
     fingerprintRanges,
     formatBytes,
     initialChunkSize,
     isUploadId,
+    markedParts,
     MIB,
     nextChunk,
     parseAvcCodecString,
     parseHevcCodecString,
     percent,
+    popoverLeft,
+    presetLink,
     roughDuration,
     sameOrigin,
     showCost,
     stageForState,
     toHex,
+    VALUE_MARK,
     verdictBadge,
     verdictStep,
     videoCodecName,
@@ -186,7 +199,7 @@ describe('verdicts', () => {
         expect(verdictBadge(verdict({rules: [rule('bitrate', true, 'off')]}))).toEqual({state: 'notchecked', tone: 'neutral'});
         expect(verdictBadge(verdict())).toEqual({state: 'notchecked', tone: 'neutral'});
         expect(verdictBadge(verdict({outcome: 'warn', rules: on}))).toEqual({state: 'outside', tone: 'warning'});
-        expect(verdictBadge(verdict({outcome: 'block', canbypass: true}))).toEqual({state: 'outside', tone: 'warning'});
+        expect(verdictBadge(verdict({outcome: 'block', canbypass: true}))).toEqual({state: 'blocked', tone: 'danger'});
         expect(verdictBadge(verdict({outcome: 'block'}))).toEqual({state: 'blocked', tone: 'danger'});
         expect(verdictBadge(verdict({outcome: 'reject'}))).toEqual({state: 'notaccepted', tone: 'danger'});
     });
@@ -304,5 +317,136 @@ describe('untrusted values', () => {
         expect(sameOrigin('http://moodle.example.org/lms/x', root, page)).toBe(false);
         expect(sameOrigin('//evil.example.com/x', root, page)).toBe(false);
         expect(sameOrigin('https://moodle.example.org/x', 'not a url', page)).toBe(false);
+    });
+});
+
+describe('the check stage layout', () => {
+    const required = (name: string, passed: boolean) => rule(name, passed, 'required');
+
+    it('names a chip state from the rule and its mode', () => {
+        expect(chipState(rule('bitrate', true))).toBe('meets');
+        expect(chipState(required('bitrate', true))).toBe('meets');
+        expect(chipState(rule('bitrate', false))).toBe('differs');
+        expect(chipState(required('bitrate', false))).toBe('blocks');
+        expect(chipTone('meets')).toBe('success');
+        expect(chipTone('differs')).toBe('warning');
+        expect(chipTone('blocks')).toBe('danger');
+    });
+
+    it('orders the chips failures first and leaves out the rules that are off', () => {
+        const rules = [
+            rule('container', true),
+            rule('bitrate', false),
+            rule('audiocodec', false, 'off'),
+            required('resolution', false),
+            rule('framerate', true),
+            rule('indexfirst', false),
+            required('videocodec', false),
+        ];
+        expect(chipRules(rules).map((r) => r.rule))
+            .toEqual(['resolution', 'videocodec', 'bitrate', 'indexfirst', 'container', 'framerate']);
+        expect(checkCounts(rules)).toEqual({pass: 2, fail: 2, blocked: 2});
+        expect(firstBlocking(rules)?.rule).toBe('resolution');
+        expect(firstBlocking([rule('bitrate', false)])).toBeNull();
+        expect(chipRules([rule('bitrate', false, 'off')])).toEqual([]);
+        expect(checkCounts([rule('bitrate', false, 'off')])).toEqual({pass: 0, fail: 0, blocked: 0});
+    });
+
+    it('words the summary in reading order, singular for one and leaving out an empty kind', () => {
+        expect(summaryParts({pass: 7, fail: 1, blocked: 1})).toEqual([
+            {kind: 'meets', count: 7, one: false},
+            {kind: 'blocks', count: 1, one: true},
+            {kind: 'differs', count: 1, one: true},
+        ]);
+        expect(summaryParts({pass: 1, fail: 2, blocked: 0})).toEqual([
+            {kind: 'meets', count: 1, one: true},
+            {kind: 'differs', count: 2, one: false},
+        ]);
+        expect(summaryParts({pass: 0, fail: 0, blocked: 0})).toEqual([]);
+    });
+
+    it('sizes the standard bar against the video, never empty while there is an estimate', () => {
+        expect(barRatio(400, 1200)).toBe(33);
+        expect(barRatio(1, 1000000)).toBe(1);
+        expect(barRatio(2000, 1000)).toBe(100);
+        expect(barRatio(0, 1000)).toBe(0);
+        expect(barRatio(400, 0)).toBe(0);
+    });
+
+    it('shows a video in the standard as the single line, with no lead and no data-plan block', () => {
+        const layout = checkLayout(verdict({rules: [rule('bitrate', true)], size: 1200, estimatedbytes: 400}));
+        expect(layout).toEqual({
+            lead: false, impact: 'none', stop: false, checks: 'compact', ack: false, start: true, chooseprimary: false,
+        });
+    });
+
+    it('shows the lead and no checks when every rule is off', () => {
+        const layout = checkLayout(verdict({rules: [rule('bitrate', true, 'off')]}));
+        expect(layout.lead).toBe(true);
+        expect(layout.checks).toBe('none');
+        expect(layout.start).toBe(true);
+    });
+
+    it('asks for the acknowledgement on a warning, with the data plan only when the video is heavier', () => {
+        const heavy = checkLayout(verdict({outcome: 'warn', rules: [rule('bitrate', false)], size: 1200, estimatedbytes: 400}));
+        expect(heavy).toEqual({
+            lead: true, impact: 'full', stop: false, checks: 'chips', ack: true, start: true, chooseprimary: false,
+        });
+        const light = checkLayout(verdict({outcome: 'warn', rules: [rule('indexfirst', false)], size: 420, estimatedbytes: 400}));
+        expect(light.impact).toBe('none');
+    });
+
+    it('stops a block without a bypass: the stop block, a quiet data plan, and "Choose another video" first', () => {
+        const blocked = verdict({outcome: 'block', rules: [required('bitrate', false)], size: 1200, estimatedbytes: 400});
+        expect(checkLayout(blocked)).toEqual({
+            lead: false, impact: 'quiet', stop: true, checks: 'chips', ack: false, start: false, chooseprimary: true,
+        });
+        // The control: the same verdict for a role that may go past it keeps today's acknowledgement.
+        expect(checkLayout({...blocked, canbypass: true})).toEqual({
+            lead: true, impact: 'full', stop: false, checks: 'chips', ack: true, start: true, chooseprimary: false,
+        });
+    });
+
+    it('offers nothing but another video when the server would not accept the file', () => {
+        const layout = checkLayout(verdict({outcome: 'reject', reason: 'toolarge', size: 1200, estimatedbytes: 400}));
+        expect(layout).toEqual({
+            lead: true, impact: 'none', stop: false, checks: 'none', ack: false, start: false, chooseprimary: true,
+        });
+    });
+
+    it('splits a sentence into plain text and bold values without reading markup', () => {
+        const text = `Each view uses ${VALUE_MARK}0${VALUE_MARK} instead of ${VALUE_MARK}1${VALUE_MARK}.`;
+        expect(markedParts(text, ['1.2 GB', '<b>400 MB</b>'])).toEqual([
+            {text: 'Each view uses ', strong: false},
+            {text: '1.2 GB', strong: true},
+            {text: ' instead of ', strong: false},
+            {text: '<b>400 MB</b>', strong: true},
+            {text: '.', strong: false},
+        ]);
+        expect(markedParts(`${VALUE_MARK}0${VALUE_MARK} first`, ['A'])).toEqual([
+            {text: 'A', strong: true},
+            {text: ' first', strong: false},
+        ]);
+        expect(markedParts('No values.', [])).toEqual([{text: 'No values.', strong: false}]);
+    });
+
+    it('keeps a popover inside its container', () => {
+        expect(popoverLeft(40, 300, 800)).toBe(40);
+        expect(popoverLeft(700, 300, 800)).toBe(500);
+        expect(popoverLeft(-10, 300, 800)).toBe(0);
+        expect(popoverLeft(100, 900, 800)).toBe(0);
+    });
+
+    it('joins the known parts of the file row', () => {
+        expect(fileMeta(['1.2 GB', '1920×1080', '30 fps'])).toBe('1.2 GB · 1920×1080 · 30 fps');
+        expect(fileMeta(['1.2 GB', '', ''])).toBe('1.2 GB');
+    });
+
+    it('links one row\'s HandBrake preset, or all of them without a row', () => {
+        const base = 'https://example.com/mod/interactivevideo/videopresets.php';
+        expect(presetLink(base, '720p30')).toBe(`${base}?row=720p30`);
+        expect(presetLink(base, 'Screen & slides')).toBe(`${base}?row=Screen%20%26%20slides`);
+        expect(presetLink(base, '')).toBe(base);
+        expect(presetLink(`${base}?lang=en`, '720p30')).toBe(`${base}?lang=en&row=720p30`);
     });
 });

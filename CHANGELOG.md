@@ -3,6 +3,28 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Changed (version `2026111908`)
+- **The video upload panel has a new layout.** The chosen file is a row of its own (name, size, dimensions and frame
+  rate, "Choose another video"). A video outside the standard shows what it costs first: two bars and a sentence
+  with what each full view takes of a student's data plan against the standard. The browser check is a row of chips,
+  failures first (a lock on a required rule, a warning on an informative one, a tick on those met); each opens one
+  popover with this video against the standard and the fix, a bottom sheet on a phone. A required rule with no
+  bypass shows a stop block naming the rule, with "Choose another video" as the only action; a video in the
+  standard is one line with "Show details". The intro and the facts move into "How the upload works" once a file
+  is chosen. A block the user's role may go past is labelled "Blocked" too.
+- **HandBrake presets built from the rules.** `videopresets.php` sends a HandBrake preset file (format of HandBrake
+  1.9, which 1.9 and later import) with one preset per accepted-format row HandBrake can produce, or only the row
+  named by `row`: MP4 optimised for the web, x264 `slow` at RF 22 with the row's best profile and the level its
+  size and frame rate need, a VBV cap below the row's bitrate ceiling, a keyframe every 4 s, the frame rate capped
+  at the row's, no crop, and AAC at 48 kHz. Any logged-in user but the guest may download it.
+- **HandBrake links where the bitrate fails.** The bitrate's fix, in its popover and in the stop block, links
+  HandBrake's download page and the platform's preset for the closest format; "How the upload works" links both
+  when a rule is on.
+- **The acknowledgement holds only the commitment.** `videoackmessage_default` is now "I have read the points above
+  and choose to upload it as it is."; the sentence on storage and delivery moved into the data-plan block. The
+  upgrade step of 2026111907 compares the stored setting with the old English text written out, so a site coming
+  from an earlier version still gets the empty value back.
+
 ### Fixed (version `2026111907`)
 - **The video upload panel is translated.** The rule rows showed the evaluator's English tokens ("no", "yes",
   "high 8-bit 4:2:0", "baseline,main,high up to 8-bit 4:2:0") in every language; the web services and the report's

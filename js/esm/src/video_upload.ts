@@ -18,7 +18,9 @@
  * unfinished uploads.
  *
  * The panel is templates/video_upload_panel.mustache, rendered by the server with every word as a lang
- * string; this module shows one stage at a time and writes the values with textContent. The strings it
+ * string; this module shows one stage at a time and writes the values with textContent. The verdict is drawn as one
+ * chip per rule that is on; a chip, an in-standard rule's icon and "How the upload works" share one popover, a
+ * bottom sheet on a narrow screen. The strings it
  * formats with values are sent with the page by \mod_interactivevideo\local\video\upload_page::STRINGS, so
  * {@link str} reads them from M.str without a request. Callers are amd/src/mod_form.js and amd/src/fbmain.js,
  * through core/esm!; they receive the ready video through onReady and keep their save buttons in step
@@ -31,19 +33,40 @@
 
 import {
     ackCovers,
+    barRatio,
+    checkCounts,
+    summaryParts,
+    checkLayout,
+    chipRules,
+    chipState,
+    chipTone,
     chunkFailure,
+    fileMeta,
+    firstBlocking,
     formatBytes,
     formatDuration,
     formatRelative,
     formatSpeed,
     isUploadId,
+    markedParts,
     percent,
-    showCost,
+    popoverLeft,
+    presetLink,
     stageForState,
+    VALUE_MARK,
     verdictBadge,
-    verdictStep,
 } from './upload_logic';
-import type {ChunkAction, Stage, Tone, Verdict, VerdictBadgeState} from './upload_logic';
+import type {
+    ChipState,
+    ChunkAction,
+    Measurement,
+    RuleResult,
+    Stage,
+    SummaryPart,
+    Tone,
+    Verdict,
+    VerdictBadgeState,
+} from './upload_logic';
 import {
     acknowledgeUpload,
     CHANNEL,
@@ -92,6 +115,15 @@ const POLL_MS = 3000;
 /** How often a session written in another browser is polled, in milliseconds. */
 const ELSEWHERE_POLL_MS = 5000;
 
+/** Below this width the popover is a bottom sheet: Bootstrap's sm breakpoint. */
+const SHEET_QUERY = '(max-width: 575.98px)';
+
+/** What a rule's popover shows: the rule, and the closest row of the standard for its HandBrake preset. */
+interface RuleDetail {
+    rule: RuleResult;
+    rowname: string;
+}
+
 /**
  * A string of the plugin, from M.str.
  *
@@ -132,6 +164,13 @@ export class Panel {
     private readonly lang: string;
     private readonly courseid: number;
     private readonly maxbytes: number;
+    private readonly presetsurl: string;
+    /** Where the intro and the facts sit at the choose stage: their parent, and the element after them. */
+    private readonly abouthome: {parent: HTMLElement; next: Element | null};
+    /** The control the popover is open from, or null while it is closed. */
+    private popanchor: HTMLElement | null = null;
+    /** Whether the open popover is drawn as a bottom sheet. */
+    private popsheet = false;
     private stage: Stage = 'choose';
     private file: File | null = null;
     private resumeof: ListedSession | null = null;
@@ -154,7 +193,11 @@ export class Panel {
         this.lang = document.documentElement.lang || 'en';
         this.courseid = Number(this.root.dataset.courseid);
         this.maxbytes = Number(this.root.dataset.maxbytes);
+        this.presetsurl = this.root.dataset.presetsurl ?? '';
+        const about = this.region('about');
+        this.abouthome = {parent: about.parentElement as HTMLElement, next: about.nextElementSibling};
         this.wire();
+        this.wirePopover();
         this.loadBanners();
         if (typeof BroadcastChannel === 'function') {
             this.channel = new BroadcastChannel(CHANNEL);
@@ -214,7 +257,9 @@ export class Panel {
                 this.chosen(file);
             }
         });
-        this.action('chooseother').addEventListener('click', () => this.restart());
+        this.region('panel').querySelectorAll('[data-action="chooseother"]').forEach((button) => {
+            button.addEventListener('click', () => this.restart());
+        });
         this.action('restart').addEventListener('click', () => this.restart());
         this.action('start').addEventListener('click', () => this.begin());
         this.action('retrynow').addEventListener('click', () => {
@@ -230,6 +275,39 @@ export class Panel {
         this.region<HTMLInputElement>('readyackbox').addEventListener('change', (e) => {
             this.action('usevideo').disabled = !(e.target as HTMLInputElement).checked;
         });
+        this.action('details').addEventListener('click', () => this.toggleDetails());
+    }
+
+    /** Attach the popover's listeners: its controls, Escape, a press outside it, and a resize. */
+    private wirePopover(): void {
+        const pop = this.region('pop');
+        const how = this.action('howitworks');
+        how.addEventListener('click', () => this.togglePop(how, null));
+        this.action('popclose', pop).addEventListener('click', () => this.closePop(true));
+        this.action('popback', pop).addEventListener('click', () => this.closePop(true));
+        this.region('scrim').addEventListener('click', () => this.closePop(true));
+        // On the popover itself, so the Escape that closes it does not also close a dialogue around the panel.
+        pop.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape' && this.popanchor) {
+                e.preventDefault();
+                e.stopPropagation();
+                this.closePop(true);
+            }
+        });
+        document.addEventListener('click', (e) => {
+            const target = e.target as Node;
+            if (!this.popanchor || pop.contains(target) || this.popanchor.contains(target)) {
+                return;
+            }
+            // The focus goes back to the control unless the press gave it to something else.
+            const active = document.activeElement;
+            this.closePop(active === null || active === document.body || pop.contains(active));
+        });
+        window.addEventListener('resize', () => {
+            if (this.popanchor && !this.popsheet) {
+                this.placePop(this.popanchor);
+            }
+        });
     }
 
     /**
@@ -240,7 +318,11 @@ export class Panel {
      * @param label The label's text.
      */
     private show(stage: Stage, tone: Tone | null, label = ''): void {
+        if (stage !== this.stage) {
+            this.closePop(false);
+        }
         this.stage = stage;
+        this.placeAbout(stage);
         this.root.querySelectorAll<HTMLElement>('[data-stage]').forEach((el) => {
             el.hidden = el.dataset.stage !== stage;
         });
@@ -333,15 +415,8 @@ export class Panel {
     private async check(file: File): Promise<void> {
         this.block(str('uploadpanel_savedisabled'));
         this.show('check', 'info', str('uploadpanel_status_checking'));
-        this.region('checklead').textContent = str('uploadpanel_checking', file.name);
-        this.region('checkloading').hidden = false;
-        this.region('rules').replaceChildren();
-        this.region('cost').hidden = true;
-        this.region('ack').hidden = true;
+        this.resetCheck(file);
         const start = this.action('start');
-        start.hidden = true;
-        start.disabled = false;
-        this.shownverdict = null;
 
         const result = await measure(file);
         this.region('checkloading').hidden = true;
@@ -354,8 +429,10 @@ export class Panel {
                 ? str('uploadpanel_checkreject_unreadable')
                 : str('uploadpanel_checkunmeasured');
             start.hidden = result.reason === 'novideo';
+            this.setChooseAction(result.reason === 'novideo');
             return;
         }
+        this.fillFileRow(file, result.measurement);
 
         let verdict: Verdict;
         try {
@@ -367,25 +444,91 @@ export class Panel {
         if (this.file !== file) {
             return;
         }
-        this.renderVerdict(verdict, 'rules');
-        const step = verdictStep(verdict);
-        this.region('checklead').textContent = this.verdictLead(verdict);
-        if (showCost(verdict)) {
-            const cost = this.region('cost');
-            cost.textContent = str('uploadpanel_cost', {
-                size: formatBytes(verdict.size, this.lang),
-                estimated: formatBytes(verdict.estimatedbytes, this.lang),
-            });
-            cost.hidden = false;
+        this.showVerdict(verdict);
+    }
+
+    /**
+     * Empty the check stage for a file being measured: its row, the lead and the skeleton, nothing else.
+     *
+     * @param file The file.
+     */
+    private resetCheck(file: File): void {
+        const lead = this.region('checklead');
+        lead.hidden = false;
+        lead.textContent = str('uploadpanel_checking', file.name);
+        this.region('checkloading').hidden = false;
+        this.fillFileRow(file, null);
+        for (const name of ['stop', 'impact', 'checkcompact', 'checkchecks', 'ack']) {
+            this.region(name).hidden = true;
         }
+        this.region('checkchips').replaceChildren();
+        const start = this.action('start');
+        start.hidden = true;
+        start.disabled = false;
+        this.setChooseAction(false);
+        this.shownverdict = null;
+    }
+
+    /**
+     * The file row: the name, and the size, the dimensions and the frame rate once they are measured.
+     *
+     * @param file The file.
+     * @param measurement What the browser measured, or null before it has.
+     */
+    private fillFileRow(file: File, measurement: Measurement | null): void {
+        this.region('filename').textContent = file.name;
+        const parts = [formatBytes(file.size, this.lang)];
+        if (measurement && measurement.displaywidth > 0 && measurement.displayheight > 0) {
+            parts.push(`${measurement.displaywidth}×${measurement.displayheight}`);
+        }
+        if (measurement && measurement.fps > 0) {
+            const fps = new Intl.NumberFormat(this.lang, {maximumFractionDigits: 2}).format(measurement.fps);
+            parts.push(str('uploadpanel_fps', fps));
+        }
+        this.region('filemeta').textContent = fileMeta(parts);
+        this.region('filerow').hidden = false;
+    }
+
+    /**
+     * "Choose another video" as the stage's main action, when nothing else can go on, or as the secondary one beside
+     * the upload, with its quiet copy on the file row.
+     *
+     * @param primary Whether it is the main action.
+     */
+    private setChooseAction(primary: boolean): void {
+        const main = this.region('chooseotheraction');
+        main.classList.toggle('btn-primary', primary);
+        main.classList.toggle('btn-outline-secondary', !primary);
+        this.region('fileother').hidden = primary;
+    }
+
+    /**
+     * Draw the browser's verdict on the check stage, as {@link checkLayout} decides.
+     *
+     * @param verdict The verdict.
+     */
+    private showVerdict(verdict: Verdict): void {
+        const layout = checkLayout(verdict);
+        const lead = this.region('checklead');
+        lead.hidden = !layout.lead;
+        lead.textContent = layout.lead ? this.verdictLead(verdict) : '';
+        this.renderStop(verdict, layout.stop);
+        this.renderImpact(verdict, layout.impact);
+        this.renderChecks(verdict, 'check');
+        this.renderCompact(verdict, layout.checks === 'compact');
+        if (layout.checks === 'none') {
+            this.region('checkchecks').hidden = true;
+        }
+        this.setChooseAction(layout.chooseprimary);
         const badge = verdictBadge(verdict);
         this.show('check', badge.tone, this.badgeLabel(badge.state));
-        if (step === 'stop') {
+        if (!layout.start) {
             return;
         }
         this.shownverdict = verdict;
+        const start = this.action('start');
         start.hidden = false;
-        if (step === 'ack') {
+        if (layout.ack) {
             this.region('acktext').textContent = verdict.acktext;
             this.region<HTMLInputElement>('ackbox').checked = false;
             this.region('ack').hidden = false;
@@ -448,9 +591,8 @@ export class Panel {
     private verdictLead(verdict: Verdict): string {
         switch (verdict.outcome) {
             case 'pass':
-                return verdict.rules.every((rule) => rule.mode === 'off')
-                    ? str('uploadpanel_checknorules')
-                    : str('uploadpanel_checkpass');
+                // An in-standard video with rules on has no lead: its single line says it.
+                return str('uploadpanel_checknorules');
             case 'warn':
                 return str('uploadpanel_checkwarn');
             case 'block':
@@ -466,39 +608,340 @@ export class Panel {
     }
 
     /**
-     * Write one row per rule: its mark, its name, the value read, the standard's value, and how to fix it.
+     * The stop block of a required rule that fails: which rule, this video against the standard, and the fix.
      *
      * @param verdict The verdict.
-     * @param regionname Where the rows go.
+     * @param show Whether the verdict stops here.
      */
-    private renderVerdict(verdict: Verdict, regionname: string): void {
-        const template = this.root.querySelector('template[data-template="rule"]') as HTMLTemplateElement;
-        const list = this.region(regionname);
-        list.replaceChildren(...verdict.rules.map((rule) => {
-            const row = template.content.firstElementChild!.cloneNode(true) as HTMLElement;
-            const mark = row.querySelector('[data-region="mark"]') as HTMLElement;
-            let tone: Tone = 'success';
-            let label = str('uploadpanel_rulepass');
-            if (rule.mode === 'off') {
-                tone = 'neutral';
-                label = str('uploadpanel_ruleoff');
-            } else if (!rule.passed) {
-                tone = rule.mode === 'required' ? 'danger' : 'warning';
-                label = str('uploadpanel_rulefail');
+    private renderStop(verdict: Verdict, show: boolean): void {
+        this.region('stop').hidden = !show;
+        if (!show) {
+            return;
+        }
+        const rule = firstBlocking(verdict.rules);
+        this.region('stoptext').textContent = rule ? str('uploadpanel_stopblock', rule.name) : str('uploadpanel_checkblock');
+        this.region('stopcompare').hidden = rule === null;
+        this.region('stopfix').textContent = rule ? this.fixFor(rule.rule) : '';
+        this.fillHandbrake('stop', rule, verdict.rowname);
+        if (rule) {
+            this.region('stopactual').textContent = this.withUnit(rule.rule, rule.actual);
+            this.region('stopexpected').textContent = this.withUnit(rule.rule, rule.expected);
+            this.region('stopexpectedcell').hidden = rule.expected === '';
+        }
+    }
+
+    /**
+     * The data-plan block: the two bars, and the sentence that says the same in words for every reader.
+     *
+     * @param verdict The verdict.
+     * @param mode In full, quiet, or not shown.
+     */
+    private renderImpact(verdict: Verdict, mode: 'full' | 'quiet' | 'none'): void {
+        const impact = this.region('impact');
+        impact.hidden = mode === 'none';
+        impact.classList.toggle('interactivevideo-upload-impact--quiet', mode === 'quiet');
+        if (mode === 'none') {
+            return;
+        }
+        const size = formatBytes(verdict.size, this.lang);
+        const estimated = formatBytes(verdict.estimatedbytes, this.lang);
+        this.region('impactsize').textContent = size;
+        this.region('impactestimated').textContent = str('uploadpanel_upto', estimated);
+        this.region('impactfill').style.width = `${barRatio(verdict.estimatedbytes, verdict.size)}%`;
+        const lead = str('uploadpanel_impactlead', {
+            size: `${VALUE_MARK}0${VALUE_MARK}`,
+            estimated: `${VALUE_MARK}1${VALUE_MARK}`,
+        });
+        this.region('impactlead').replaceChildren(...markedParts(lead, [size, estimated]).map((part) => {
+            if (!part.strong) {
+                return document.createTextNode(part.text);
             }
-            mark.className = `interactivevideo-upload-status interactivevideo-upload-status--${tone}`;
-            mark.textContent = label;
-            (row.querySelector('[data-region="name"]') as HTMLElement).textContent = rule.name;
-            (row.querySelector('[data-region="actual"]') as HTMLElement).textContent = this.withUnit(rule.rule, rule.actual);
-            const expected = row.querySelector('[data-region="expected"]') as HTMLElement;
-            const showexpected = rule.expected !== '' && rule.mode !== 'off';
-            expected.textContent = showexpected
-                ? str('uploadpanel_ruleexpected', this.withUnit(rule.rule, rule.expected))
-                : '';
-            const fix = row.querySelector('[data-region="fix"]') as HTMLElement;
-            fix.textContent = !rule.passed && rule.mode !== 'off' ? this.fixFor(rule.rule) : '';
-            return row;
+            const strong = document.createElement('strong');
+            strong.textContent = part.text;
+            return strong;
         }));
+    }
+
+    /**
+     * The checks' summary and one chip per rule that is on, failures first.
+     *
+     * @param verdict The verdict.
+     * @param prefix The stage whose regions they go in: "check" or "ready".
+     */
+    private renderChecks(verdict: Verdict, prefix: 'check' | 'ready'): void {
+        const rules = chipRules(verdict.rules);
+        const counts = checkCounts(verdict.rules);
+        this.region(`${prefix}summary`).textContent = summaryParts(counts).map((part) => this.summaryText(part)).join(' · ');
+        this.region(`${prefix}chips`).replaceChildren(...rules.map((rule) => this.chip(rule, verdict.rowname)));
+        this.region(`${prefix}checks`).hidden = rules.length === 0;
+    }
+
+    /**
+     * One part of the checks' summary in words, as a literal string per kind and number.
+     *
+     * @param part The part.
+     * @returns The text.
+     */
+    private summaryText(part: SummaryPart): string {
+        switch (part.kind) {
+            case 'meets':
+                return part.one ? str('uploadpanel_countmeetsone') : str('uploadpanel_countmeets', part.count);
+            case 'blocks':
+                return part.one ? str('uploadpanel_countblocksone') : str('uploadpanel_countblocks', part.count);
+            default:
+                return part.one ? str('uploadpanel_countdiffersone') : str('uploadpanel_countdiffers', part.count);
+        }
+    }
+
+    /**
+     * The single line of an in-standard video: one icon button per rule checked, the sentence, and "Show details",
+     * which reveals the chips.
+     *
+     * @param verdict The verdict.
+     * @param show Whether the video is in the standard with rules on.
+     */
+    private renderCompact(verdict: Verdict, show: boolean): void {
+        this.region('checkcompact').hidden = !show;
+        if (!show) {
+            return;
+        }
+        const rules = chipRules(verdict.rules);
+        this.region('checkcompacticons').replaceChildren(...rules.map((rule) => {
+            const button = this.clone('iconbutton');
+            button.setAttribute('aria-label', str('uploadpanel_chipmeets', rule.name));
+            this.part(button, 'icon').replaceChildren(this.icon('meets'));
+            button.addEventListener('click', () => this.togglePop(button, {rule, rowname: verdict.rowname}));
+            return button;
+        }));
+        this.region('checkcompacttext').textContent = str('uploadpanel_allmeet', rules.length);
+        const details = this.action('details');
+        details.setAttribute('aria-expanded', 'false');
+        details.textContent = str('uploadpanel_showdetails');
+        this.region('checkchecks').hidden = true;
+    }
+
+    /** "Show details" and "Hide details" on an in-standard video. */
+    private toggleDetails(): void {
+        const details = this.action('details');
+        const open = details.getAttribute('aria-expanded') !== 'true';
+        details.setAttribute('aria-expanded', String(open));
+        details.textContent = open ? str('uploadpanel_hidedetails') : str('uploadpanel_showdetails');
+        this.region('checkchecks').hidden = !open;
+    }
+
+    /**
+     * One chip: its icon, the rule's name, the value read when it meets, and its state in words for a screen reader.
+     *
+     * @param rule The rule.
+     * @param rowname The closest row of the standard.
+     * @returns The chip.
+     */
+    private chip(rule: RuleResult, rowname: string): HTMLElement {
+        const state = chipState(rule);
+        const chip = this.clone('chip');
+        chip.classList.add(`interactivevideo-upload-chip--${state}`);
+        this.part(chip, 'icon').replaceChildren(this.icon(state));
+        this.part(chip, 'name').textContent = rule.name;
+        this.part(chip, 'value').textContent = state === 'meets' ? this.withUnit(rule.rule, rule.actual) : '';
+        this.part(chip, 'state').textContent = this.stateLabel(state);
+        chip.addEventListener('click', () => this.togglePop(chip, {rule, rowname}));
+        return chip;
+    }
+
+    /**
+     * A copy of one of the templates the panel carries.
+     *
+     * @param name The template's name.
+     * @returns Its first element, cloned.
+     */
+    private clone(name: string): HTMLElement {
+        const template = this.root.querySelector(`template[data-template="${name}"]`) as HTMLTemplateElement;
+        return template.content.firstElementChild!.cloneNode(true) as HTMLElement;
+    }
+
+    /**
+     * An element of a cloned template by its data-region.
+     *
+     * @param scope The clone.
+     * @param name The region.
+     * @returns The element.
+     */
+    private part(scope: HTMLElement, name: string): HTMLElement {
+        return scope.querySelector(`[data-region="${name}"]`) as HTMLElement;
+    }
+
+    /**
+     * The icon of a chip state, from core's pix the template rendered. Core's icon map paints two of them with a
+     * Bootstrap text utility, which no plugin rule outweighs; the chip's own ink replaces it.
+     *
+     * @param state The state.
+     * @returns The icon.
+     */
+    private icon(state: ChipState): Element {
+        const template = this.root.querySelector('template[data-template="icons"]') as HTMLTemplateElement;
+        const icon = template.content.querySelector(`[data-icon="${state}"]`)!.firstElementChild!.cloneNode(true) as Element;
+        Array.from(icon.classList).filter((name) => name.startsWith('text-')).forEach((name) => icon.classList.remove(name));
+        return icon;
+    }
+
+    /**
+     * A chip state in words, as a literal string per state.
+     *
+     * @param state The state.
+     * @returns The label.
+     */
+    private stateLabel(state: ChipState): string {
+        switch (state) {
+            case 'blocks':
+                return str('uploadpanel_ruleblocks');
+            case 'differs':
+                return str('uploadpanel_rulefail');
+            default:
+                return str('uploadpanel_rulepass');
+        }
+    }
+
+    /**
+     * Open the popover from a control, or close it when it is already open from that one.
+     *
+     * @param anchor The control.
+     * @param detail The rule to detail, or null for how the upload works.
+     */
+    private togglePop(anchor: HTMLElement, detail: RuleDetail | null): void {
+        if (this.popanchor === anchor) {
+            this.closePop(true);
+            return;
+        }
+        this.openPop(anchor, detail);
+    }
+
+    /**
+     * Open the popover under a control, or as a bottom sheet on a narrow screen, and move the focus to its title.
+     *
+     * @param anchor The control.
+     * @param detail The rule to detail, or null for how the upload works.
+     */
+    private openPop(anchor: HTMLElement, detail: RuleDetail | null): void {
+        this.closePop(false);
+        const pop = this.region('pop');
+        if (detail) {
+            this.fillDetail(detail);
+        } else {
+            this.fillAbout();
+        }
+        this.popsheet = window.matchMedia(SHEET_QUERY).matches;
+        pop.classList.toggle('interactivevideo-upload-pop--sheet', this.popsheet);
+        this.region('scrim').hidden = !this.popsheet;
+        pop.hidden = false;
+        if (this.popsheet) {
+            pop.style.top = '';
+            pop.style.left = '';
+        } else {
+            this.placePop(anchor);
+        }
+        anchor.setAttribute('aria-expanded', 'true');
+        this.popanchor = anchor;
+        this.region('poptitle').focus();
+    }
+
+    /**
+     * Place the popover under its control, inside the panel's width.
+     *
+     * @param anchor The control.
+     */
+    private placePop(anchor: HTMLElement): void {
+        const pop = this.region('pop');
+        const root = this.root.getBoundingClientRect();
+        const at = anchor.getBoundingClientRect();
+        pop.style.top = `${at.bottom - root.top + 6}px`;
+        pop.style.left = `${popoverLeft(at.left - root.left, pop.offsetWidth, root.width)}px`;
+    }
+
+    /**
+     * Close the popover.
+     *
+     * @param restore Whether the focus goes back to the control that opened it.
+     */
+    private closePop(restore: boolean): void {
+        const anchor = this.popanchor;
+        if (!anchor) {
+            return;
+        }
+        this.popanchor = null;
+        this.region('pop').hidden = true;
+        this.region('scrim').hidden = true;
+        anchor.setAttribute('aria-expanded', 'false');
+        if (restore && anchor.isConnected) {
+            anchor.focus();
+        }
+    }
+
+    /**
+     * The popover as a rule's detail: its name and state, this video against the standard, and the fix.
+     *
+     * @param detail The rule and the closest row.
+     */
+    private fillDetail({rule, rowname}: RuleDetail): void {
+        const state = chipState(rule);
+        this.region('popname').textContent = rule.name;
+        const status = this.region('popstatus');
+        status.className = `interactivevideo-upload-status interactivevideo-upload-status--${chipTone(state)}`;
+        status.textContent = this.stateLabel(state);
+        status.hidden = false;
+        this.region('popactual').textContent = this.withUnit(rule.rule, rule.actual);
+        this.region('popexpected').textContent = this.withUnit(rule.rule, rule.expected);
+        this.region('popexpectedcell').hidden = rule.expected === '';
+        this.region('popfix').textContent = state === 'meets' ? '' : this.fixFor(rule.rule);
+        this.fillHandbrake('pop', state === 'meets' ? null : rule, rowname);
+        this.region('popdetail').hidden = false;
+        this.region('popabout').hidden = true;
+        this.action('popback', this.region('pop')).hidden = false;
+    }
+
+    /** The popover as how the upload works: the intro and the facts, which {@link placeAbout} moved into it. */
+    private fillAbout(): void {
+        this.region('popname').textContent = str('uploadpanel_howitworks');
+        this.region('popstatus').hidden = true;
+        this.region('popdetail').hidden = true;
+        this.region('popabout').hidden = false;
+        this.action('popback', this.region('pop')).hidden = true;
+    }
+
+    /**
+     * The intro and the facts in the panel at the choose stage, and in the popover from the check stage on, where
+     * "How the upload works" opens them.
+     *
+     * @param stage The stage being shown.
+     */
+    private placeAbout(stage: Stage): void {
+        const about = this.region('about');
+        if (stage === 'choose') {
+            this.abouthome.parent.insertBefore(about, this.abouthome.next);
+        } else {
+            this.region('popabout').appendChild(about);
+        }
+        this.action('howitworks').hidden = stage === 'choose';
+    }
+
+    /**
+     * The HandBrake links under a failing bitrate's fix: the application, and the preset of the closest row, or all
+     * the presets when the verdict names none.
+     *
+     * @param prefix Where they go: "stop" or "pop".
+     * @param rule The rule shown, or null.
+     * @param rowname The closest row of the standard.
+     */
+    private fillHandbrake(prefix: 'stop' | 'pop', rule: RuleResult | null, rowname: string): void {
+        const show = rule !== null && rule.rule === 'bitrate' && !rule.passed;
+        this.region(`${prefix}handbrake`).hidden = !show;
+        if (!show) {
+            return;
+        }
+        const preset = this.region<HTMLAnchorElement>(`${prefix}preset`);
+        preset.href = presetLink(this.presetsurl, rowname);
+        preset.textContent = rowname === ''
+            ? str('uploadpanel_handbrakepresets')
+            : str('uploadpanel_handbrakepreset', rowname);
     }
 
     /**
@@ -903,7 +1346,8 @@ export class Panel {
             return;
         }
         const use = this.action('usevideo');
-        this.region('readyrules').replaceChildren();
+        this.region('readychips').replaceChildren();
+        this.region('readychecks').hidden = true;
         this.region('readyack').hidden = true;
         use.hidden = true;
         if (status.needsack && status.verdict) {
@@ -914,7 +1358,7 @@ export class Panel {
             }
             this.show('ready', 'warning', str('uploadpanel_status_ready'));
             this.region('readylead').textContent = str('uploadpanel_readyack');
-            this.renderVerdict(status.verdict, 'readyrules');
+            this.renderChecks(status.verdict, 'ready');
             this.region('readyacktext').textContent = status.verdict.acktext;
             this.region<HTMLInputElement>('readyackbox').checked = false;
             this.region('readyack').hidden = false;
