@@ -34,27 +34,31 @@ final class upload_page {
      *     keeps this list in step with the module.
      */
     const STRINGS = [
-        'uploadpanel_checkblock', 'uploadpanel_checkblockbypass', 'uploadpanel_checking', 'uploadpanel_checknorules',
-        'uploadpanel_checkpass', 'uploadpanel_checkreject_unreadable', 'uploadpanel_checkunmeasured',
-        'uploadpanel_checkwarn', 'uploadpanel_cost', 'uploadpanel_draftgone', 'uploadpanel_failed',
-        'uploadpanel_failreason_access', 'uploadpanel_failreason_busy', 'uploadpanel_failreason_integrity',
-        'uploadpanel_failreason_origin', 'uploadpanel_failreason_storage', 'uploadpanel_failreason_toolarge',
-        'uploadpanel_failreason_unknown', 'uploadpanel_fix_audiochannels', 'uploadpanel_fix_audiocodec',
-        'uploadpanel_fix_bitrate', 'uploadpanel_fix_container', 'uploadpanel_fix_framerate',
-        'uploadpanel_fix_indexfirst', 'uploadpanel_fix_resolution', 'uploadpanel_fix_videocodec',
-        'uploadpanel_fix_videoformat', 'uploadpanel_forbidden', 'uploadpanel_incomplete',
+        'uploadpanel_allmeet', 'uploadpanel_checkblock', 'uploadpanel_checkblockbypass', 'uploadpanel_checking',
+        'uploadpanel_checknorules', 'uploadpanel_checkreject_unreadable', 'uploadpanel_checkunmeasured',
+        'uploadpanel_checkwarn', 'uploadpanel_chipmeets', 'uploadpanel_countblocks', 'uploadpanel_countblocksone',
+        'uploadpanel_countdiffers', 'uploadpanel_countdiffersone', 'uploadpanel_countmeets', 'uploadpanel_countmeetsone',
+        'uploadpanel_draftgone', 'uploadpanel_failed', 'uploadpanel_failreason_access',
+        'uploadpanel_failreason_busy', 'uploadpanel_failreason_integrity', 'uploadpanel_failreason_origin',
+        'uploadpanel_failreason_storage', 'uploadpanel_failreason_toolarge', 'uploadpanel_failreason_unknown',
+        'uploadpanel_fix_audiochannels', 'uploadpanel_fix_audiocodec', 'uploadpanel_fix_bitrate',
+        'uploadpanel_fix_container', 'uploadpanel_fix_framerate', 'uploadpanel_fix_indexfirst',
+        'uploadpanel_fix_resolution', 'uploadpanel_fix_videocodec', 'uploadpanel_fix_videoformat',
+        'uploadpanel_forbidden', 'uploadpanel_fps', 'uploadpanel_handbrakepreset', 'uploadpanel_handbrakepresets',
+        'uploadpanel_hidedetails', 'uploadpanel_howitworks', 'uploadpanel_impactlead', 'uploadpanel_incomplete',
         'uploadpanel_incompleteprocessing', 'uploadpanel_incompleteready', 'uploadpanel_keepopen',
         'uploadpanel_leaselost', 'uploadpanel_loggedout', 'uploadpanel_nosession', 'uploadpanel_nothinglost',
         'uploadpanel_notsame_content', 'uploadpanel_notsame_name', 'uploadpanel_otherbrowser',
         'uploadpanel_otherbrowserexpired', 'uploadpanel_othertab', 'uploadpanel_preparing', 'uploadpanel_progress',
         'uploadpanel_ready', 'uploadpanel_readyack', 'uploadpanel_rejected', 'uploadpanel_retryin',
-        'uploadpanel_retrying', 'uploadpanel_ruleexpected', 'uploadpanel_rulefail', 'uploadpanel_ruleoff',
-        'uploadpanel_rulepass', 'uploadpanel_saveack', 'uploadpanel_savedisabled', 'uploadpanel_status_blocked',
+        'uploadpanel_retrying', 'uploadpanel_ruleblocks', 'uploadpanel_rulefail', 'uploadpanel_rulepass',
+        'uploadpanel_saveack', 'uploadpanel_savedisabled', 'uploadpanel_showdetails', 'uploadpanel_status_blocked',
         'uploadpanel_status_checking', 'uploadpanel_status_elsewhere', 'uploadpanel_status_instandard',
         'uploadpanel_status_notaccepted', 'uploadpanel_status_notchecked', 'uploadpanel_status_offline',
         'uploadpanel_status_outside', 'uploadpanel_status_processing', 'uploadpanel_status_ready',
-        'uploadpanel_status_stopped', 'uploadpanel_status_uploading', 'uploadpanel_timeleft', 'uploadpanel_toolarge',
-        'videobitratekbps', 'videouploadreason_blocked', 'videouploadreason_toolarge', 'videouploadreason_unreadable',
+        'uploadpanel_status_stopped', 'uploadpanel_status_uploading', 'uploadpanel_stopblock', 'uploadpanel_timeleft',
+        'uploadpanel_toolarge', 'uploadpanel_upto', 'videobitratekbps', 'videouploadreason_blocked',
+        'videouploadreason_toolarge', 'videouploadreason_unreadable',
     ];
 
     /**
@@ -83,6 +87,8 @@ final class upload_page {
             'retentiondays' => upload_settings::retention_days(),
             'rulesactive' => $active,
             'formats' => implode(', ', $names),
+            'presetsurl' => (new \moodle_url('/mod/interactivevideo/videopresets.php'))->out(false),
+            'handbrakeurl' => 'https://handbrake.fr/downloads.php',
         ];
     }
 
