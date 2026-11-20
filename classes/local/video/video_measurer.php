@@ -134,8 +134,9 @@ class video_measurer {
             'lowdisk' => false,
         ];
         $fs = get_file_storage();
-        $rules = rule_set::load();
-        $maxbytes = upload_settings::max_bytes();
+        // From the database, as reevaluation reads them: this runs in cron, whose config cache can be stale.
+        $rules = rule_set::load(true);
+        $maxbytes = reevaluation::effective_max_bytes();
         $fetched = 0;
         $started = false;
         foreach ($candidates as $candidate) {

@@ -48,7 +48,7 @@ final class handbrake_preset {
     /** @var int What the VBV maximum rate leaves below a row's ceiling besides the audio, in kbps (container, peaks). */
     const MARGIN_KBPS = 104;
 
-    /** @var int The lowest VBV maximum rate a preset is given, in kbps, whatever the row says. */
+    /** @var int The lowest VBV maximum rate a preset is given, in kbps; a row with less room gets no preset. */
     const MIN_VIDEO_KBPS = 300;
 
     /** @var int Seconds between keyframes. */
@@ -104,6 +104,9 @@ final class handbrake_preset {
     /**
      * One row's preset, or null when HandBrake cannot produce a file within the row.
      *
+     * A row whose ceiling leaves less than {@see self::MIN_VIDEO_KBPS} for the video, after the audio and the margin,
+     * gets none: a preset at that floor would make files above the row's own ceiling.
+     *
      * @param array $row An accepted-format row of {@see rule_set}.
      * @param string $sitename The site's short name.
      * @return array|null The preset.
@@ -123,7 +126,10 @@ final class handbrake_preset {
         }
         $mono = (int) $row['maxaudiochannels'] < 2;
         $audiokbps = $mono ? self::AUDIO_KBPS_MONO : self::AUDIO_KBPS_STEREO;
-        $maxrate = max(self::MIN_VIDEO_KBPS, (int) $row['maxbitrate'] - $audiokbps - self::MARGIN_KBPS);
+        $maxrate = (int) $row['maxbitrate'] - $audiokbps - self::MARGIN_KBPS;
+        if ($maxrate < self::MIN_VIDEO_KBPS) {
+            return null;
+        }
         $keyint = (int) ceil((float) $fps) * self::KEYFRAME_SECONDS;
         $name = format_string((string) $row['name'], true, ['context' => \context_system::instance(), 'escape' => false]);
 
@@ -137,6 +143,8 @@ final class handbrake_preset {
         $preset['PictureHeight'] = $long;
         $preset['VideoEncoder'] = $video['encoder'];
         $preset['VideoProfile'] = $video['profile'];
+        /* Sized for long x short, not for the long x long box: a square picture larger than long x short in
+           macroblocks has a side above the row's short side, so the row refuses that file whatever its level. */
         $preset['VideoLevel'] = $video['encoder'] === 'x264' ? self::h264_level($long, $short, (float) $fps) : 'auto';
         $preset['VideoFramerate'] = $fps;
         // The same option names reach x264 and x265.

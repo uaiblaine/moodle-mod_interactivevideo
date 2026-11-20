@@ -34,7 +34,7 @@ require_once($CFG->libdir . '/gradelib.php');
  * written to, so synthetic instance ids cannot exercise it.
  *
  * @package    mod_interactivevideo
- * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
+ * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 #[CoversMethod(\interactivevideo_util::class, 'save_progress')]
@@ -2025,11 +2025,10 @@ final class save_progress_test extends \advanced_testcase {
     /**
      * A pinned read hands back what it read, lets a failure out, and leaves the caller alone.
      *
-     * On Moodle 5.2 and later the helper always takes its mark_tables_for_primary() branch, so the
-     * per-read transaction branch is not reached here, and the routing itself needs a replica this
-     * suite does not have. What is asserted is transparency, including the caller's transaction
-     * state: save_progress calls this inside its own delegated transaction, and a helper that opened
-     * a nested one and rolled it back would lose the learner's save to a failed read.
+     * The routing itself needs a replica this suite does not have. What is asserted is transparency,
+     * including the caller's transaction state: save_progress calls this inside its own delegated
+     * transaction, and a helper that opened a nested one and rolled it back would lose the learner's
+     * save to a failed read.
      *
      * @return void
      */

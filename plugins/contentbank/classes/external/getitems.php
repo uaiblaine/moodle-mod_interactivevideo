@@ -63,6 +63,11 @@ class getitems extends external_api {
         self::validate_context($context);
         require_capability('moodle/contentbank:access', $context);
         $contents = \ivplugin_contentbank\main::get_contentbank_contents($contextid);
+        // Formatted as helper::picker_name() formats the first render, unescaped: the picker escapes it as text.
+        foreach ($contents as &$content) {
+            $content['name'] = format_string($content['name'], true, ['context' => $context, 'escape' => false]);
+        }
+        unset($content);
         return ['contents' => json_encode($contents)];
     }
 

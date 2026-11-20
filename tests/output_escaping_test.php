@@ -26,7 +26,7 @@ use PHPUnit\Framework\Attributes\CoversNothing;
  * The reportView rendering is copied in every content type, which makes it easy to reintroduce.
  *
  * @package    mod_interactivevideo
- * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
+ * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 #[CoversNothing]

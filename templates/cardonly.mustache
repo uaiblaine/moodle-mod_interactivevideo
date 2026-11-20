@@ -46,7 +46,7 @@
         </a>
         {{/cm.uservisible}}
 
-        <span class="position-absolute badge duration" aria-label="Duration: {{duration}} minutes">{{duration}}</span>
+        <span class="position-absolute badge duration" aria-label="{{#str}}cardduration, mod_interactivevideo, {{duration}}{{/str}}">{{duration}}</span>
 
         {{#passwordprotected}}
         <span class="badge password" title="{{#str}}passwordrequired,interactivevideo{{/str}}" aria-label="{{#str}}passwordrequired,interactivevideo{{/str}}">
@@ -56,17 +56,17 @@
 
         {{#cm.uservisible}}
         {{^noitems}}
-        <span class="position-absolute badge percentage-badge d-flex" aria-label="Task completion: {{usercompletion.completionpercentage}}%">
+        <span class="position-absolute badge percentage-badge d-flex" aria-label="{{#str}}taskcompletionpercent, mod_interactivevideo, {{usercompletion.completionpercentage}}{{/str}}">
             <i class="fa fa-bullseye iv-mr-1" aria-hidden="true"></i>
             <span class="percentage">{{usercompletion.completionpercentage}}</span>%
         </span>
         {{/noitems}}
 
         {{#hasanalytics}}
-        <div class="analytics iv-rounded-0 progress" aria-label="Video analytics progress">
+        <div class="analytics iv-rounded-0 progress" aria-label="{{#str}}videoanalyticsprogress, mod_interactivevideo{{/str}}">
             <div class="progress-bar bg-danger"
                  role="progressbar"
-                 aria-label="Video analytics progress"
+                 aria-label="{{#str}}videoanalyticsprogress, mod_interactivevideo{{/str}}"
                  style="width: {{analytics}}%"
                  aria-valuenow="{{analytics}}"
                  aria-valuemin="0"
@@ -82,15 +82,15 @@
     <div class="info p-2 w-100 position-absolute small">
         <a href="{{baseurl}}/mod/interactivevideo/view.php?id={{cm.id}}"
            class="title iv-font-weight-bold nolink no-pointer text-decoration-none text-white"
-           aria-label="Open video: {{{formattedname}}}">
+           aria-label="{{#str}}openvideo, mod_interactivevideo, {{{formattedname}}}{{/str}}">
            {{{formattedname}}}
         </a>
 
         {{#hasanalytics}}
-        <div class="analytics progress position-relative mt-2" aria-label="Video analytics progress">
+        <div class="analytics progress position-relative mt-2" aria-label="{{#str}}videoanalyticsprogress, mod_interactivevideo{{/str}}">
             <div class="progress-bar bg-danger"
                  role="progressbar"
-                 aria-label="Video analytics progress"
+                 aria-label="{{#str}}videoanalyticsprogress, mod_interactivevideo{{/str}}"
                  style="width: {{analytics}}%"
                  aria-valuenow="{{analytics}}"
                  aria-valuemin="0"
@@ -106,7 +106,7 @@
         {{/hasanalytics}}
 
         {{^noitems}}
-        <div class="tasks progress mt-2 bg-primary-alt" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{usercompletion.completionpercentage}}" aria-label="Task completion: {{usercompletion.completionpercentage}}%">
+        <div class="tasks progress mt-2 bg-primary-alt" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{usercompletion.completionpercentage}}" aria-label="{{#str}}taskcompletionpercent, mod_interactivevideo, {{usercompletion.completionpercentage}}{{/str}}">
             <div class="progress-bar {{#completed}}bg-success{{/completed}}{{^completed}}bg-primary{{/completed}}" style="width: {{usercompletion.completionpercentage}}%;"></div>
         </div>
 
@@ -138,7 +138,7 @@
     {{#cm.uservisible}}
     <a href="{{baseurl}}/mod/interactivevideo/view.php?id={{cm.id}}"
        class="clamp-2 text-dark h5 text-decoration-none mb-1"
-       aria-label="Open video: {{{formattedname}}}">{{{formattedname}}}</a>
+       aria-label="{{#str}}openvideo, mod_interactivevideo, {{{formattedname}}}{{/str}}">{{{formattedname}}}</a>
     {{/cm.uservisible}}
 
     {{^cm.uservisible}}

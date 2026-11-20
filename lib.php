@@ -475,8 +475,8 @@ function interactivevideo_delete_instance($id) {
 
     $cm = get_coursemodule_from_instance('interactivevideo', $id);
 
-    // The acknowledgements recorded in this module's context: once the context is gone, no privacy request reaches them.
-    $DB->delete_records('interactivevideo_videoack', ['contextid' => context_module::instance($cm->id)->id]);
+    /* Video acknowledgements are recorded on the course, not the activity, and stay: the save guard of every
+       activity in the course reads them. The course deletion removes them (hook_callbacks). */
 
     // Handle external plugins.
     $subplugins = interactivevideo_get_subplugins('ivmform');
@@ -570,7 +570,8 @@ function interactivevideo_get_file_info($browser, $areas, $course, $cm, $context
  *
  * These areas are keyed by interactivevideo_log id, so serving one discloses that learner's
  * submission. Every other area of this module holds authored content, which stays readable
- * to anyone who can view the activity.
+ * to anyone who can view the activity. The same list as {@see interactivevideo_util::LOG_FILE_AREAS},
+ * kept here so serving a file does not load locallib.php.
  *
  * @param string $filearea The file area being served.
  * @return bool
@@ -640,13 +641,15 @@ function interactivevideo_pluginfile($course, $cm, $context, $filearea, $args, $
        from the URL, so $context already confines every lookup to this activity, but the log areas
        hold one learner's work rather than the activity's content and are checked further below. */
     $itemareas = ['content', 'itext1', 'itext2', 'itext3', 'asset', 'unpacked'];
-    $logareas = ['attachments', 'text1', 'text2', 'text3'];
     $instanceareas = ['video', 'endscreentext'];
     // Deliberately readable without a session: the office and document viewers are external services
     // that fetch these themselves, and the poster image is rendered on the course page.
     $openareas = ['public', 'posterimage'];
 
-    if (!in_array($filearea, array_merge($itemareas, $logareas, $instanceareas, $openareas), true)) {
+    if (
+        !interactivevideo_is_user_owned_filearea($filearea)
+        && !in_array($filearea, array_merge($itemareas, $instanceareas, $openareas), true)
+    ) {
         send_file_not_found();
     }
 
@@ -1539,12 +1542,16 @@ function interactivevideo_reset_userdata($data) {
             ['module' => $DB->get_field('modules', 'id', ['name' => 'interactivevideo']), 'course' => $courseid]
         );
 
-        $contextids = $DB->get_fieldset_select(
-            'context',
-            'id',
-            'instanceid IN (' . implode(',', $coursemoduleids) . ') AND contextlevel = :contextlevel',
-            ['contextlevel' => CONTEXT_MODULE]
-        );
+        $contextids = [];
+        if ($coursemoduleids) {
+            [$insql, $params] = $DB->get_in_or_equal($coursemoduleids, SQL_PARAMS_NAMED);
+            $contextids = $DB->get_fieldset_select(
+                'context',
+                'id',
+                "instanceid {$insql} AND contextlevel = :contextlevel",
+                $params + ['contextlevel' => CONTEXT_MODULE]
+            );
+        }
 
         foreach ($contextids as $contextid) {
             $fs->delete_area_files($contextid, 'mod_interactivevideo', 'text1');

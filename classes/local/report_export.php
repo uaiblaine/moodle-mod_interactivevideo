@@ -124,14 +124,16 @@ class report_export {
      * The identity columns, as the report table's header lists them.
      *
      * Mirrors report_helper::get_identity_fields() for the headers and
-     * {@see \interactivevideo_util::get_report_data_by_group()} for the profile field objects.
+     * {@see \interactivevideo_util::get_report_data_by_group()} for the profile field objects: the report
+     * fields the viewer may see ({@see report_field_visibility}), so the file carries no column the table
+     * would not show them.
      *
      * @return void
      */
     protected function load_identity(): void {
         global $CFG, $DB;
 
-        $fields = $this->module->report_fields();
+        $fields = report_field_visibility::filter($this->module->report_fields(), $this->context);
         $shortnames = [];
         foreach ($fields as $field) {
             $this->identity[$field] = strpos($field, 'profile_field_') === 0

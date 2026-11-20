@@ -25,7 +25,7 @@ namespace mod_interactivevideo\event;
  * endpoint adding a segment from the timeline, has no source and omits both.
  *
  * @package    mod_interactivevideo
- * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
+ * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 class interaction_created extends \core\event\base {

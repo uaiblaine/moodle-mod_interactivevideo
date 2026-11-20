@@ -36,7 +36,7 @@ use PHPUnit\Framework\Attributes\CoversClass;
  * whose text links to files it does not include fails here.
  *
  * @package    mod_interactivevideo
- * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
+ * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 #[CoversClass(\mod_interactivevideo\privacy\provider::class)]

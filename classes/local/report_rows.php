@@ -37,7 +37,9 @@ namespace mod_interactivevideo\local;
  * A shaped row carries the user picture and identity columns it was selected with, minus the picture
  * columns {@see report_picture} replaces and, unless the viewer may read it ({@see self::email_shown()}),
  * email; plus fullname, the picture fields, customfields (one entry per custom profile field among the
- * report fields that the learner has filled in) and, when the activity has outcomes, outcomes.
+ * report fields that the learner has filled in) and, when the activity has outcomes, outcomes. The report
+ * fields are those the viewer may see ({@see report_field_visibility}): a field the setting names and core
+ * would not show this viewer is never selected.
  *
  * Email is selected for every row because core's picture needs it: {@see \user_picture::get_url()} reads
  * it to tell a deleted user and hashes it for Gravatar. Both happen here, on the server, before the row
@@ -87,7 +89,9 @@ class report_rows {
         require_once($CFG->dirroot . '/user/profile/lib.php');
 
         $module = $module ?? report_module::interactivevideo();
-        $this->extrafields = self::report_fields($module);
+        $identitycontext = $identitycontext ?? $page->context;
+        // The setting caps the columns; the viewer's rights decide which of them each row carries.
+        $this->extrafields = report_field_visibility::filter(self::report_fields($module), $identitycontext);
 
         $shortnames = [];
         foreach ($this->extrafields as $field) {
@@ -128,7 +132,7 @@ class report_rows {
             ];
         }
 
-        $this->showsemail = self::email_shown($this->extrafields, $identitycontext ?? $page->context);
+        $this->showsemail = self::email_shown($identitycontext);
         $this->outcometotal = count(outcome_mapping::get_outcome_grade_items($module->modname(), $instanceid));
         $this->pictures = new report_picture($page);
     }
@@ -146,18 +150,17 @@ class report_rows {
     /**
      * Whether a report's viewer may read the learners' email addresses.
      *
-     * Only when the address is one of the report's own columns, which an administrator chose in the
-     * report fields setting, or one of the identity fields core shows this viewer: listed in
-     * showuseridentity and read under moodle/site:viewuseridentity, as \core_user\fields::with_identity()
-     * decides it. mod_flexbook's client-side report decides the same way and must stay in step.
+     * Only when the address is one of the identity fields core shows this viewer: listed in
+     * showuseridentity, read under moodle/site:viewuseridentity, and not hidden by hiddenuserfields from a
+     * viewer without moodle/course:viewhiddenuserfields, as \core_user\fields::with_identity() decides it.
+     * Choosing email in the report fields setting grants nothing ({@see report_field_visibility}).
+     * mod_flexbook's client-side report decides this in its own util class and must follow.
      *
-     * @param array $reportfields The report fields, lower-cased, as {@see self::report_fields()} reads them.
      * @param \context $context The context the viewer's identity fields are decided in.
      * @return bool
      */
-    public static function email_shown(array $reportfields, \context $context): bool {
-        return in_array('email', $reportfields, true)
-            || in_array('email', \core_user\fields::get_identity_fields($context, false), true);
+    public static function email_shown(\context $context): bool {
+        return in_array('email', \core_user\fields::get_identity_fields($context, false), true);
     }
 
     /**
@@ -171,7 +174,7 @@ class report_rows {
     }
 
     /**
-     * The report fields this builder was set up with.
+     * The report fields this builder was set up with: the setting cut down to what the viewer may see.
      *
      * @return array
      */

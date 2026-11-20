@@ -36,7 +36,7 @@ require_once($CFG->dirroot . '/contentbank/tests/fixtures/testable_content.php')
  * the course restore or restore silently wrong.
  *
  * @package    mod_interactivevideo
- * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
+ * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 #[CoversClass(\restore_interactivevideo_activity_structure_step::class)]

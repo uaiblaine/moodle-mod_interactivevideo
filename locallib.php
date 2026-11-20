@@ -999,40 +999,19 @@ class interactivevideo_util {
      * progress reaches a shared cache with an hour of TTL. Every read whose answer decides a write
      * has to come from the primary.
      *
-     * Moodle's own way to say this is mark_tables_for_primary(), declared on moodle_database from 5.2
-     * (a no-op there; moodle_read_replica_trait implements it) and returning at once when no replica
-     * is configured. The method is detected rather than the version.
-     *
-     * Where it is missing (before 5.2), a transaction does the same job, because a read inside one is
-     * never routed to a replica. That costs a real BEGIN/COMMIT, so it is only paid on sites that have
-     * a replica at all.
+     * Moodle's own way to say this is mark_tables_for_primary(), declared on moodle_database (a no-op
+     * there; moodle_read_replica_trait implements it) and returning at once when no replica is
+     * configured.
      *
      * @param callable $read Performs the read and returns its result.
      * @param string ...$tables Unprefixed names of the tables being read.
      * @return mixed Whatever $read returned.
      */
     public static function read_from_primary(callable $read, string ...$tables) {
-        global $CFG, $DB;
+        global $DB;
 
-        if (method_exists($DB, 'mark_tables_for_primary')) {
-            $DB->mark_tables_for_primary(...$tables);
-            return $read();
-        }
-
-        if (empty($CFG->dboptions['readonly']) || $DB->is_transaction_started()) {
-            return $read();
-        }
-
-        $transaction = $DB->start_delegated_transaction();
-        try {
-            $result = $read();
-        } catch (\Throwable $e) {
-            // Rollback rethrows, so nothing after this line runs.
-            $transaction->rollback($e);
-            throw $e;
-        }
-        $transaction->allow_commit();
-        return $result;
+        $DB->mark_tables_for_primary(...$tables);
+        return $read();
     }
 
     /**
@@ -1044,20 +1023,13 @@ class interactivevideo_util {
      * before core is called, so its reads land inside the replica-latency window and go to the
      * primary.
      *
-     * Needs mark_tables_for_primary() (Moodle 5.2 and later). Before it there is no way to say "prefer
-     * the primary" without owning the statement, and a transaction is not an option around core's
-     * completion work: it raises events, and observers in other plugins would end up inside it. So
-     * this reports whether it managed anything, and callers decide what to do without it.
-     *
      * @param string ...$tables Unprefixed table names.
-     * @return bool True when the reads are now pinned, false when this branch cannot pin them.
+     * @return bool Always true on the supported branches; kept for callers, the dependants among them,
+     *      that test it.
      */
     public static function pin_tables_to_primary(string ...$tables) {
         global $DB;
 
-        if (!method_exists($DB, 'mark_tables_for_primary')) {
-            return false;
-        }
         $DB->mark_tables_for_primary(...$tables);
         return true;
     }
@@ -3285,6 +3257,7 @@ class interactivevideo_util {
      * @param int $oldcontextid Context of the source activity, resolved by the caller. Never read from
      *                          the annotation data, which is caller-supplied and drives the file copy.
      * @return array The copied annotations.
+     * @throws \moodle_exception contenttypeunknown when a row's type is not enabled here, before any row is inserted.
      */
     public static function import_annotations(
         $fromcourse,
@@ -3299,6 +3272,14 @@ class interactivevideo_util {
         global $DB, $PAGE;
         $PAGE->set_context(context::instance_by_id($contextid));
         $classmap = self::get_contenttype_class_map();
+        // A type missing from the enabled map would be inserted without copy(), leaving its embedded
+        // files in the source context, so the whole import is refused before anything is written.
+        foreach ($annotations as $annotation) {
+            $class = $classmap[((object) $annotation)->type ?? ''] ?? '';
+            if ($class === '' || !class_exists($class)) {
+                throw new \moodle_exception('contenttypeunknown', 'mod_interactivevideo');
+            }
+        }
         $copied = [];
         $idmap = [];
         foreach ($annotations as $annotation) {
@@ -3317,14 +3298,10 @@ class interactivevideo_util {
             );
             $annotation->id = $DB->insert_record('interactivevideo_items', $annotation);
             $idmap[(int) $annotation->oldid] = (int) $annotation->id;
-            /* Resolve the handling class from the row's own type, never from a 'prop' blob (see
-               render_interaction()). The map is built from get_all_activitytypes(true), so a
-               deactivated content type is already absent from it. */
-            $class = $classmap[$annotation->type] ?? '';
-            if ($class !== '' && class_exists($class)) {
-                $contenttype = new $class($annotation);
-                $annotation = $contenttype->copy($fromcourse, $tocourse, $fromcm, $tocm, $annotation, $oldcontextid);
-            }
+            // Resolved from the row's own type, never from a 'prop' blob (see render_interaction()).
+            $class = $classmap[$annotation->type];
+            $contenttype = new $class($annotation);
+            $annotation = $contenttype->copy($fromcourse, $tocourse, $fromcm, $tocm, $annotation, $oldcontextid);
             $annotation->formattedtitle = format_string($annotation->title);
             $copied[] = $annotation;
         }
@@ -3871,6 +3848,21 @@ class interactivevideo_util {
     }
 
     /**
+     * Whether a requested VdoCipher id is the whole id of the video an activity shows.
+     *
+     * The entitlement check of get_vdocipher in ajax.php: a prefix of the real id, an empty id, or an
+     * activity whose video is not on VdoCipher is not a match.
+     *
+     * @param string $videoid The id the caller asked an OTP for.
+     * @param string $videourl The stored videourl of the activity being watched.
+     * @return bool
+     */
+    public static function is_activity_vdocipher_video($videoid, $videourl) {
+        $own = self::extract_vdocipher_videoid($videourl);
+        return (string) $videoid !== '' && $own !== '' && (string) $videoid === $own;
+    }
+
+    /**
      * Save course defaults onto the course the caller was authorised against.
      *
      * The course cannot be a parameter of save_defaults() itself. mod_flexbook extends this class and
@@ -4006,16 +3998,22 @@ class interactivevideo_util {
                 },
                 'interactivevideo_completion'
             );
-            $completeditems = json_decode($completion->completeditems);
+            // Both columns are nullable: a row that holds no JSON array is read as empty, not as a TypeError.
+            $completeditems = json_decode((string) $completion->completeditems);
+            $completeditems = is_array($completeditems) ? $completeditems : [];
             $key = array_search($itemid, $completeditems);
             if ($key !== false) {
                 unset($completeditems[$key]);
                 $completion->completeditems = json_encode(array_values($completeditems));
             }
-            $completiondetails = json_decode($completion->completiondetails);
+            $completiondetails = json_decode((string) $completion->completiondetails);
+            $completiondetails = is_array($completiondetails) ? $completiondetails : [];
             // Update the item with id = $itemid to mark its detail as "deleted".
             $completiondetails = array_map(function ($item) use ($itemid) {
-                $decoded = json_decode($item);
+                $decoded = is_string($item) ? json_decode($item) : null;
+                if (!is_object($decoded) || !isset($decoded->id)) {
+                    return $item;
+                }
                 if ($decoded->id == $itemid) {
                     $new = [
                         'id' => $decoded->id,
@@ -4086,7 +4084,7 @@ class interactivevideo_util {
 
         $record = $DB->get_record('interactivevideo_completion', ['id' => $id]);
         if (!$record) {
-            return json_encode(['error' => 'Completion record not found']);
+            return json_encode(['error' => get_string('completionrecordnotfound', 'mod_interactivevideo')]);
         }
         $userid = $record->userid;
         $cmid = $record->cmid;
@@ -4130,7 +4128,7 @@ class interactivevideo_util {
             }
 
             if (!isset($itemmaxmap[(string)$itemid])) {
-                return json_encode(['error' => 'Interaction not found or not gradable']);
+                return json_encode(['error' => get_string('interactionnotgradable', 'mod_interactivevideo')]);
             }
             $itemmax = $itemmaxmap[(string)$itemid];
 
@@ -4145,7 +4143,7 @@ class interactivevideo_util {
                 $completeditems = [];
             }
             if (!in_array((string)$itemid, array_map('strval', $completeditems), true)) {
-                return json_encode(['error' => 'Interaction not completed']);
+                return json_encode(['error' => get_string('interactionnotcompleted', 'mod_interactivevideo')]);
             }
 
             $rawdetails = json_decode($record->completiondetails);
@@ -4199,7 +4197,7 @@ class interactivevideo_util {
             }, $rawdetails);
 
             if (!$found) {
-                return json_encode(['error' => 'Interaction completion not found']);
+                return json_encode(['error' => get_string('interactioncompletionnotfound', 'mod_interactivevideo')]);
             }
 
             $record->completiondetails = json_encode(array_values($rawdetails));
@@ -4228,10 +4226,6 @@ class interactivevideo_util {
 
             // Recalculate and update the gradebook grade.
             require_once($CFG->libdir . '/gradelib.php');
-            if (!$courseid) {
-                $cm = get_coursemodule_from_instance('interactivevideo', $cmid);
-                $courseid = $cm->course;
-            }
             $grade = null;
             // Item number 0 is the activity's own grade item; outcomes attached to this
             // activity add sibling items that fetch() would refuse to choose between.

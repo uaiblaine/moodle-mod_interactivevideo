@@ -544,27 +544,28 @@ final class completion_reconciler_test extends \advanced_testcase {
         $this->assertSame([], $none['instanceids']);
         $this->assertSame(0, completion_reconciler::reconcile($none)['scanned']);
 
+        // Each refused for its own reason: the error message names the option it is about.
         $refused = [
-            'alias disagrees' => ['instanceid' => $one->id, 'cmid' => $other->id],
-            'course and instance' => ['courseid' => $course->id, 'instanceid' => $one->id],
-            'no such course' => ['courseid' => 999999999],
-            'no such instance' => ['instanceid' => 999999999],
-            'unreadable since' => ['since' => 'yesterday'],
-            'impossible date' => ['since' => '2026-02-30'],
-            'full and since' => ['full' => true, 'since' => '2026-10-01'],
-            'unreadable time limit' => ['time-limit' => 'soon'],
+            'alias disagrees' => [['instanceid' => $one->id, 'cmid' => $other->id], 'alias of --instanceid'],
+            'course and instance' => [['courseid' => $course->id, 'instanceid' => $one->id], 'not both'],
+            'no such course' => [['courseid' => 999999999], 'invalidcourseid'],
+            'no such instance' => [['instanceid' => 999999999], 'invalidrecord'],
+            'unreadable since' => [['since' => 'yesterday'], '--since takes'],
+            'impossible date' => [['since' => '2026-02-30'], '--since takes'],
+            'full and since' => [['full' => true, 'since' => '2026-10-01'], '--full or --since'],
+            'unreadable time limit' => [['time-limit' => 'soon'], '--time-limit takes'],
             // A cast would read each of these as 0, which is every activity on the site.
-            'word as instance' => ['instanceid' => 'abc'],
-            'negative course' => ['courseid' => '-1'],
-            'trailing letters' => ['cmid' => '12abc'],
-            'explicit zero' => ['instanceid' => '0'],
+            'word as instance' => [['instanceid' => 'abc'], '--instanceid takes a positive id'],
+            'negative course' => [['courseid' => '-1'], '--courseid takes a positive id'],
+            'trailing letters' => [['cmid' => '12abc'], '--cmid takes a positive id'],
+            'explicit zero' => [['instanceid' => '0'], '--instanceid takes a positive id'],
         ];
-        foreach ($refused as $case => $cli) {
+        foreach ($refused as $case => [$cli, $reason]) {
             try {
                 completion_reconciler::options_from_cli($cli);
                 $this->fail("accepted: {$case}");
             } catch (\moodle_exception $e) {
-                $this->assertInstanceOf(\moodle_exception::class, $e, $case);
+                $this->assertStringContainsString($reason, $e->errorcode . ' ' . $e->getMessage(), $case);
             }
         }
 
@@ -757,6 +758,39 @@ final class completion_reconciler_test extends \advanced_testcase {
             $this->assertSame(2, $summary['windows']);
         }
         $this->assertSame($queries[20], $queries[40], 'a window costs statements per learner');
+    }
+
+    /**
+     * A site that never ran the 2026073000 step, having come from an upstream build numbered past it, gets the
+     * cmiduserid indexes from the repeat step.
+     *
+     * @return void
+     */
+    public function test_the_repeat_step_adds_the_cmiduserid_indexes(): void {
+        global $CFG, $DB;
+        $this->resetAfterTest();
+        require_once($CFG->libdir . '/upgradelib.php');
+        require_once($CFG->dirroot . '/mod/interactivevideo/db/upgrade.php');
+        $dbman = $DB->get_manager();
+        $tables = ['interactivevideo_completion', 'interactivevideo_log'];
+        foreach ($tables as $tablename) {
+            $index = new \xmldb_index('cmiduserid', XMLDB_INDEX_NOTUNIQUE, ['cmid', 'userid']);
+            $this->assertTrue($dbman->index_exists(new \xmldb_table($tablename), $index), "install: {$tablename}");
+            $dbman->drop_index(new \xmldb_table($tablename), $index);
+        }
+
+        set_config('version', 2026112001, 'mod_interactivevideo');
+        ob_start();
+        try {
+            xmldb_interactivevideo_upgrade(2026112001);
+        } finally {
+            ob_end_clean();
+        }
+
+        foreach ($tables as $tablename) {
+            $index = new \xmldb_index('cmiduserid', XMLDB_INDEX_NOTUNIQUE, ['cmid', 'userid']);
+            $this->assertTrue($dbman->index_exists(new \xmldb_table($tablename), $index), "upgrade: {$tablename}");
+        }
     }
 
     /**
@@ -1002,6 +1036,39 @@ final class completion_reconciler_test extends \advanced_testcase {
         $this->assertSame([[]], completion_lock_probe::$seen, 'the completion event was raised under the learner\'s lock');
         $grades = grade_get_grades($course->id, 'mod', 'interactivevideo', $instance->id, $student->id);
         $this->assertEquals(100, (float) $grades->items[0]->grades[$student->id]->grade, 'the repair did not grade');
+    }
+
+    /**
+     * A log repair that brings a learner to the threshold stamps timecompleted, as the merge does.
+     *
+     * The control is a learner repaired to half the interactions, who stays uncompleted.
+     *
+     * @return void
+     */
+    public function test_a_log_repair_reaching_the_threshold_stamps_timecompleted(): void {
+        $this->resetAfterTest();
+        [, $instance, , [$one, $two]] = $this->activity(['completionpercentage' => 100]);
+        $id = (int) $instance->id;
+        $learners = [];
+        foreach (['reached' => [$one, $two], 'below' => [$one]] as $name => $items) {
+            $userid = (int) $this->getDataGenerator()->create_user()->id;
+            $details = array_map(fn($item) => ['id' => $item, 'hasDetails' => true, 'xp' => 10], $items);
+            $completionid = $this->insert_completion($id, $userid, [], $details);
+            foreach ($items as $item) {
+                $this->insert_log($id, $userid, $item, $completionid, time(), '');
+            }
+            $learners[$name] = $userid;
+        }
+
+        $before = time();
+        completion_reconciler::reconcile([]);
+
+        [$row] = $this->merged($id, $learners['reached']);
+        $this->assertEquals(100, (int) $row->completionpercentage);
+        $this->assertGreaterThanOrEqual($before, (int) $row->timecompleted, 'a repaired threshold has no completion instant');
+        [$row] = $this->merged($id, $learners['below']);
+        $this->assertEquals(50, (int) $row->completionpercentage, 'the control was not repaired');
+        $this->assertEquals(0, (int) $row->timecompleted);
     }
 
     /**

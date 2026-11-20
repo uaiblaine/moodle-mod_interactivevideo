@@ -30,11 +30,12 @@ require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
  * OTP is minted for.
  *
  * @package    mod_interactivevideo
- * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
+ * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 #[CoversMethod(\interactivevideo_util::class, 'save_defaults_for_course')]
 #[CoversMethod(\interactivevideo_util::class, 'extract_vdocipher_videoid')]
+#[CoversMethod(\interactivevideo_util::class, 'is_activity_vdocipher_video')]
 final class authorisation_gaps_test extends \advanced_testcase {
     /**
      * A default is written to the authorised course, whatever the payload says.
@@ -132,11 +133,33 @@ final class authorisation_gaps_test extends \advanced_testcase {
             \interactivevideo_util::extract_vdocipher_videoid($url . '|something')
         );
 
-        // A prefix of the real id is a different id.
-        $this->assertNotSame('abc123', \interactivevideo_util::extract_vdocipher_videoid($url));
-
         // Nothing to match against when the activity's video is not on VdoCipher, or there is none.
         $this->assertSame('', \interactivevideo_util::extract_vdocipher_videoid('https://youtu.be/abc123def456'));
         $this->assertSame('', \interactivevideo_util::extract_vdocipher_videoid(''));
+    }
+
+    /**
+     * Only the activity's own whole VdoCipher id is an entitlement; a prefix, an empty id or a video
+     * on another provider sends get_vdocipher to the authoring capability.
+     *
+     * @return void
+     */
+    public function test_only_the_activitys_own_vdocipher_id_is_entitled(): void {
+        $url = 'https://www.vdocipher.com/dashboard/video/embed/abc123def456';
+        $this->assertTrue(\interactivevideo_util::is_activity_vdocipher_video('abc123def456', $url), 'the control');
+        $this->assertFalse(\interactivevideo_util::is_activity_vdocipher_video('abc123', $url), 'a prefix');
+        $this->assertFalse(\interactivevideo_util::is_activity_vdocipher_video('', $url), 'an empty id');
+        $this->assertFalse(\interactivevideo_util::is_activity_vdocipher_video('abc123def4567', $url), 'a longer id');
+        $this->assertFalse(\interactivevideo_util::is_activity_vdocipher_video('', 'https://youtu.be/x'), 'another provider');
+
+        // And get_vdocipher decides with it.
+        global $CFG;
+        $ajax = file_get_contents($CFG->dirroot . '/mod/interactivevideo/ajax.php');
+        $this->assertSame(1, preg_match("/case 'get_vdocipher':(.*?)\n}/s", $ajax, $case));
+        $this->assertStringContainsString(
+            'if (!interactivevideo_util::is_activity_vdocipher_video($videoid, $videourl)) {' . "\n"
+                . '                require_capability(\'mod/interactivevideo:edit\', $context);',
+            $case[1]
+        );
     }
 }

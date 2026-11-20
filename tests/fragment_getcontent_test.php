@@ -35,7 +35,7 @@ require_once($CFG->dirroot . '/mod/interactivevideo/tests/fixtures/servergraded_
  * interactions, and that a handler class or content bank id in the request has no effect.
  *
  * @package    mod_interactivevideo
- * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
+ * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 #[CoversFunction('interactivevideo_output_fragment_getcontent')]

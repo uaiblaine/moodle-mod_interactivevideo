@@ -16,7 +16,7 @@
 
 namespace mod_interactivevideo;
 
-use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\CoversNothing;
 
 /**
  * The player records the resume position on every leave that moved it.
@@ -30,10 +30,10 @@ use PHPUnit\Framework\Attributes\CoversClass;
  *
  * @package    mod_interactivevideo
  * @category   test
- * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
+ * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
-#[CoversClass(\mod_interactivevideo\output\mobile::class)]
+#[CoversNothing]
 final class watchedpoint_leave_test extends \basic_testcase {
     /**
      * Read the player module's source.
@@ -120,7 +120,7 @@ final class watchedpoint_leave_test extends \basic_testcase {
         $this->assertStringContainsString(
             'force && watchedpoint === lastSaved',
             $map,
-            'amd/build is stale: rebuild it with mdl grunt'
+            'amd/build is stale: rebuild it with grunt amd'
         );
         $this->assertStringNotContainsString('leaveWatchedPointPending', $map);
     }

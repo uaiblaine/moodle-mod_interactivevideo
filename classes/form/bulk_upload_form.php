@@ -93,7 +93,7 @@ class bulk_upload_form extends \core_form\dynamic_form {
      * @return \stdClass
      */
     public function process_dynamic_submission() {
-        global $CFG, $USER, $DB;
+        global $USER;
         $fromform = $this->get_data();
         $prevent = explode(',', $fromform->prevent);
         $usercontextid = \context_user::instance($USER->id)->id;
@@ -102,7 +102,6 @@ class bulk_upload_form extends \core_form\dynamic_form {
         // context the files are unpacked into all come from the course module that was authorised.
         $cm = $this->get_target_cm();
         $contextid = $this->get_context_for_dynamic_submission()->id;
-        $coursecontext = \context_course::instance($cm->course);
         // Get the uploaded file and extract the content.
         $fs = get_file_storage();
         $files = $fs->get_area_files(
@@ -138,11 +137,56 @@ class bulk_upload_form extends \core_form\dynamic_form {
             'annotations.json'
         );
 
-        $cleaned = str_replace('&lt;', '<', $annotationfile->get_content());
-        $cleaned = str_replace('&gt;', '>', $cleaned);
-        $annotations = json_decode($cleaned);
+        try {
+            return $this->import_unpacked($fromform, $annotationfile, $prevent);
+        } finally {
+            $fs->delete_area_files($contextid, 'mod_interactivevideo', 'unpacked', $cm->id);
+        }
+    }
+
+    /**
+     * Insert the interactions of an unpacked package, with their files and content bank items.
+     *
+     * @param \stdClass $fromform The submitted data.
+     * @param \stored_file|false $annotationfile The package's annotations.json.
+     * @param array $prevent Content types the editor asked to leave out.
+     * @return \stdClass The submitted data, with the new rows in new and the package's in annotations.
+     * @throws \moodle_exception importnotapackage without a readable annotations.json; nopermissions when the
+     *     package carries a content bank item this user may not add to the course.
+     */
+    protected function import_unpacked(\stdClass $fromform, $annotationfile, array $prevent): \stdClass {
+        global $CFG, $USER, $DB;
+        $cm = $this->get_target_cm();
+        $contextid = $this->get_context_for_dynamic_submission()->id;
+        $coursecontext = \context_course::instance($cm->course);
+        $fs = get_file_storage();
+
+        $annotations = null;
+        if ($annotationfile) {
+            $cleaned = str_replace('&lt;', '<', $annotationfile->get_content());
+            $cleaned = str_replace('&gt;', '>', $cleaned);
+            $annotations = json_decode($cleaned);
+        }
+        if (!is_array($annotations)) {
+            throw new \moodle_exception('importnotapackage', 'mod_interactivevideo');
+        }
         $newannotations = [];
         require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
+        $contentbank = new contentbank();
+        // Refused before any row is written: mod/interactivevideo:edit does not let a user add to the content bank.
+        foreach ($annotations as $annotation) {
+            if (($annotation->type ?? '') !== 'contentbank' || empty($annotation->files) || in_array('contentbank', $prevent)) {
+                continue;
+            }
+            $packed = end($annotation->files);
+            $packedfile = $fs->get_file($contextid, 'mod_interactivevideo', 'unpacked', $cm->id, '/', $packed->formattedfilename);
+            if (
+                $packedfile
+                && !\ivplugin_contentbank\main::may_create_from_file($contentbank, $coursecontext, $packedfile)
+            ) {
+                throw new \required_capability_exception($coursecontext, 'moodle/contentbank:upload', 'nopermissions', '');
+            }
+        }
         // Add each annotation to the database.
         foreach ($annotations as $annotation) {
             if (in_array($annotation->type, $prevent)) {
@@ -162,6 +206,13 @@ class bulk_upload_form extends \core_form\dynamic_form {
             $newannotation->cmid = (int) $cm->id;
             $newannotation->annotationid = (int) $cm->instance;
             $newannotation->courseid = (int) $cm->course;
+            // The package names its own item, which may live in another course; only a bundled file re-creates one.
+            if (
+                $annotation->type === 'contentbank'
+                && !\ivplugin_contentbank\main::can_use_content((int) ($annotation->contentid ?? 0), (int) $cm->course)
+            ) {
+                $newannotation->contentid = null;
+            }
             $newannotation->id = $DB->insert_record('interactivevideo_items', $newannotation, true, true);
             \interactivevideo_util::invalidate_items_cache($newannotation->annotationid);
 
@@ -203,7 +254,6 @@ class bulk_upload_form extends \core_form\dynamic_form {
 
             // Handle contentbank items.
             if ($annotation->type == 'contentbank') {
-                $contentbank = new contentbank();
                 $contentbankfile = $fs->get_file(
                     $contextid,
                     'mod_interactivevideo',
@@ -230,7 +280,6 @@ class bulk_upload_form extends \core_form\dynamic_form {
             unset($newannotation->files);
             $newannotations[] = $newannotation;
         }
-        $fs->delete_area_files($contextid, 'mod_interactivevideo', 'unpacked', $cm->id);
         $fromform->new = $newannotations;
         $fromform->annotations = $annotations;
 

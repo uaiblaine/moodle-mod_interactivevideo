@@ -1,0 +1,353 @@
+<?php
+// This file is part of Moodle - http://moodle.org/
+//
+// Moodle is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Moodle is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
+
+namespace mod_interactivevideo\local;
+
+use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\CoversMethod;
+
+defined('MOODLE_INTERNAL') || die();
+
+global $CFG;
+require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
+require_once($CFG->dirroot . '/user/profile/lib.php');
+
+/**
+ * The report fields setting caps the report's user columns; core's rules decide which a viewer sees.
+ *
+ * The viewer is an editing teacher holding mod/interactivevideo:viewreport. One case per kind of field,
+ * each read on every path the report has: the decision itself, the table's column header, the
+ * client-side rows, one page of the web service and the export. A hidden case and its control differ by
+ * the one capability or setting the rule reads, so each proves the rule is what removed the column.
+ *
+ * - An identity field (phone1): moodle/site:viewuseridentity, with phone1 in showuseridentity.
+ * - A field in hiddenuserfields (city): moodle/course:viewhiddenuserfields.
+ * - A custom profile field visible to the user only: moodle/user:viewalldetails.
+ *
+ * @package    mod_interactivevideo
+ * @copyright  2026 Anderson Blaine
+ * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ */
+#[CoversClass(report_field_visibility::class)]
+#[CoversClass(report_rows::class)]
+#[CoversClass(report_export::class)]
+#[CoversClass(\mod_interactivevideo\report_helper::class)]
+#[CoversMethod(\interactivevideo_util::class, 'get_report_data_by_group')]
+final class report_field_visibility_test extends \advanced_testcase {
+    /** @var string The learner's phone, an identity field. */
+    const PHONE = '555-0101-7';
+
+    /** @var string The learner's city, a field hiddenuserfields can hide. */
+    const CITY = 'Quixeramobim';
+
+    /** @var string The learner's private custom profile field. */
+    const NICK = 'Nickname-Zeta';
+
+    /** @var \stdClass The course. */
+    private $course;
+
+    /** @var \stdClass The activity instance, with cmid. */
+    private $instance;
+
+    /** @var \stdClass The course module. */
+    private $cm;
+
+    /** @var \context_module The module context. */
+    private $context;
+
+    /** @var \context_course The course context. */
+    private $coursecontext;
+
+    /** @var \stdClass The editing teacher who reads the report. */
+    private $teacher;
+
+    /** @var int The editing teacher role. */
+    private $roleid;
+
+    /**
+     * A course with one learner whose phone, city and private profile field are filled in.
+     *
+     * @return void
+     */
+    protected function setUp(): void {
+        global $DB;
+        parent::setUp();
+        $this->resetAfterTest();
+        $generator = $this->getDataGenerator();
+
+        $field = $generator->create_custom_profile_field([
+            'datatype' => 'text',
+            'shortname' => 'nick',
+            'name' => 'Nick',
+            'visible' => PROFILE_VISIBLE_PRIVATE,
+        ]);
+        set_config('reportfields', 'phone1,city,profile_field_nick', 'mod_interactivevideo');
+        set_config('showuseridentity', 'email,phone1');
+        set_config('hiddenuserfields', '');
+
+        $this->course = $generator->create_course();
+        $this->coursecontext = \context_course::instance($this->course->id);
+        $this->instance = $generator->create_module('interactivevideo', ['course' => $this->course->id]);
+        $this->cm = get_coursemodule_from_id('interactivevideo', $this->instance->cmid, 0, false, MUST_EXIST);
+        $this->context = \context_module::instance($this->cm->id);
+        $this->teacher = $generator->create_and_enrol($this->course, 'editingteacher');
+        $this->roleid = (int) $DB->get_field('role', 'id', ['shortname' => 'editingteacher'], MUST_EXIST);
+        $learner = $generator->create_and_enrol($this->course, 'student', [
+            'firstname' => 'Dora',
+            'lastname' => 'Dias',
+            'phone1' => self::PHONE,
+            'city' => self::CITY,
+        ]);
+        $DB->insert_record('user_info_data', (object) [
+            'userid' => $learner->id,
+            'fieldid' => $field->id,
+            'data' => self::NICK,
+            'dataformat' => 0,
+        ]);
+    }
+
+    /**
+     * Set a capability for the editing teacher in the course, then act as the teacher.
+     *
+     * @param string $capability The capability.
+     * @param int $permission CAP_ALLOW or CAP_PROHIBIT.
+     * @return void
+     */
+    private function teacher_with(string $capability, int $permission): void {
+        assign_capability($capability, $permission, $this->roleid, $this->coursecontext->id, true);
+        $this->act_as_teacher();
+    }
+
+    /**
+     * Act as the teacher, with a fresh session key for the web service.
+     *
+     * @return void
+     */
+    private function act_as_teacher(): void {
+        $this->setUser($this->teacher);
+        $_POST['sesskey'] = sesskey();
+    }
+
+    /**
+     * What every path of the report gives the current viewer, one JSON string per path.
+     *
+     * @return array Path name => what it carries, encoded.
+     */
+    private function paths(): array {
+        global $DB, $PAGE;
+
+        $PAGE = new \moodle_page();
+        $PAGE->set_url(new \moodle_url('/mod/interactivevideo/report.php', ['id' => $this->cm->id]));
+        $PAGE->set_cm($this->cm, $this->course);
+        $PAGE->set_context($this->context);
+        $template = \mod_interactivevideo\report_helper::prepare_template_data(
+            'mod_interactivevideo',
+            $this->cm,
+            $DB->get_record('interactivevideo', ['id' => $this->instance->id], '*', MUST_EXIST),
+            $this->course,
+            $this->context,
+            []
+        );
+        $header = array_column($template['reporttable']['identity'], 'name');
+
+        $client = \interactivevideo_util::get_report_data_by_group(
+            (int) $this->instance->id,
+            0,
+            $this->context->id,
+            (int) $this->course->id
+        );
+
+        $response = \core_external\external_api::call_external_function('mod_interactivevideo_get_report_page', [
+            'cmid' => (int) $this->instance->id,
+        ]);
+        $this->assertFalse($response['error'], json_encode($response['exception'] ?? null));
+
+        $chunk = (new report_export($this->cm, $this->context, 0))->chunk(0, 10);
+
+        return [
+            'decision' => json_encode(report_field_visibility::filter(
+                report_rows::report_fields(),
+                $this->context
+            )),
+            'header' => json_encode($header),
+            'client rows' => json_encode($client),
+            'web service' => json_encode($response['data']),
+            'export' => json_encode($chunk),
+        ];
+    }
+
+    /**
+     * Assert that a field reaches the viewer on every path: its name in the decision, the header and the
+     * export's columns, its value in every set of rows.
+     *
+     * @param string $field The field name.
+     * @param string $value The learner's value.
+     * @param string $case What the case is, for the messages.
+     * @return void
+     */
+    private function assert_shown(string $field, string $value, string $case): void {
+        $paths = $this->paths();
+        $this->assertStringContainsString('"' . $field . '"', $paths['decision'], "$case: decision");
+        $this->assertStringContainsString('"' . $field . '"', $paths['header'], "$case: header");
+        foreach (['client rows', 'web service', 'export'] as $path) {
+            $this->assertStringContainsString($value, $paths[$path], "$case: $path");
+        }
+    }
+
+    /**
+     * Assert that a field reaches the viewer on no path, neither its name as a column nor its value.
+     *
+     * @param string $field The field name.
+     * @param string $value The learner's value.
+     * @param string $case What the case is, for the messages.
+     * @return void
+     */
+    private function assert_hidden(string $field, string $value, string $case): void {
+        $paths = $this->paths();
+        $this->assertStringNotContainsString('"' . $field . '"', $paths['decision'], "$case: decision");
+        $this->assertStringNotContainsString('"' . $field . '"', $paths['header'], "$case: header");
+        foreach (['client rows', 'web service', 'export'] as $path) {
+            $this->assertStringNotContainsString($value, $paths[$path], "$case: $path");
+        }
+        // Control: the learner is still in every set of rows.
+        foreach (['client rows', 'web service', 'export'] as $path) {
+            $this->assertStringContainsString('Dora', $paths[$path], "$case: the learner, $path");
+        }
+    }
+
+    /**
+     * An identity field needs moodle/site:viewuseridentity, whatever the report fields setting says.
+     *
+     * @return void
+     */
+    public function test_an_identity_field_needs_viewuseridentity(): void {
+        $this->teacher_with('moodle/site:viewuseridentity', CAP_PROHIBIT);
+        $this->assert_hidden('phone1', self::PHONE, 'without viewuseridentity');
+    }
+
+    /**
+     * The control of the case above: only the capability differs.
+     *
+     * @return void
+     */
+    public function test_an_identity_field_is_shown_with_viewuseridentity(): void {
+        $this->teacher_with('moodle/site:viewuseridentity', CAP_ALLOW);
+        $this->assert_shown('phone1', self::PHONE, 'with viewuseridentity');
+    }
+
+    /**
+     * An identity field the site does not list in showuseridentity is hidden even with the capability.
+     *
+     * @return void
+     */
+    public function test_an_identity_field_outside_showuseridentity_is_hidden(): void {
+        set_config('showuseridentity', 'email');
+        $this->teacher_with('moodle/site:viewuseridentity', CAP_ALLOW);
+        $this->assert_hidden('phone1', self::PHONE, 'not listed');
+    }
+
+    /**
+     * A field in hiddenuserfields needs moodle/course:viewhiddenuserfields.
+     *
+     * @return void
+     */
+    public function test_a_hidden_field_needs_viewhiddenuserfields(): void {
+        set_config('hiddenuserfields', 'city,country');
+        $this->teacher_with('moodle/course:viewhiddenuserfields', CAP_PROHIBIT);
+        $this->assert_hidden('city', self::CITY, 'hidden, without viewhiddenuserfields');
+    }
+
+    /**
+     * The controls of the case above: the capability, or a city hiddenuserfields does not hide.
+     *
+     * @return void
+     */
+    public function test_a_hidden_field_is_shown_with_viewhiddenuserfields_or_when_not_hidden(): void {
+        set_config('hiddenuserfields', 'city,country');
+        $this->teacher_with('moodle/course:viewhiddenuserfields', CAP_ALLOW);
+        $this->assert_shown('city', self::CITY, 'hidden, with viewhiddenuserfields');
+
+        set_config('hiddenuserfields', 'country');
+        $this->teacher_with('moodle/course:viewhiddenuserfields', CAP_PROHIBIT);
+        $this->assert_shown('city', self::CITY, 'not hidden, without viewhiddenuserfields');
+    }
+
+    /**
+     * A custom profile field visible to the user alone needs moodle/user:viewalldetails.
+     *
+     * An editing teacher does not hold it by default, so the default role is the hidden case.
+     *
+     * @return void
+     */
+    public function test_a_private_profile_field_needs_viewalldetails(): void {
+        $this->act_as_teacher();
+        $this->assert_hidden('profile_field_nick', self::NICK, 'private, the default teacher');
+    }
+
+    /**
+     * The control of the case above: only the capability differs.
+     *
+     * @return void
+     */
+    public function test_a_private_profile_field_is_shown_with_viewalldetails(): void {
+        $this->teacher_with('moodle/user:viewalldetails', CAP_ALLOW);
+        $this->assert_shown('profile_field_nick', self::NICK, 'private, with viewalldetails');
+    }
+
+    /**
+     * The other profile field visibilities, and a field the setting names that no longer exists.
+     *
+     * Each visibility is its own field, created before the first read: core keeps the fields in a
+     * request cache, which one test method never leaves.
+     *
+     * @return void
+     */
+    public function test_profile_field_visibilities(): void {
+        $generator = $this->getDataGenerator();
+        $visibilities = ['open' => PROFILE_VISIBLE_ALL, 'team' => PROFILE_VISIBLE_TEACHERS, 'secret' => PROFILE_VISIBLE_NONE];
+        foreach ($visibilities as $name => $visible) {
+            $generator->create_custom_profile_field([
+                'datatype' => 'text',
+                'shortname' => $name,
+                'name' => ucfirst($name),
+                'visible' => $visible,
+            ]);
+        }
+        $fields = ['profile_field_open', 'profile_field_team', 'profile_field_secret', 'profile_field_gone'];
+        $decide = fn() => report_field_visibility::filter($fields, $this->context);
+
+        $this->teacher_with('moodle/site:viewuseridentity', CAP_PROHIBIT);
+        $this->assertSame(['profile_field_open'], $decide(), 'without viewuseridentity');
+        $this->teacher_with('moodle/site:viewuseridentity', CAP_ALLOW);
+        $this->assertSame(['profile_field_open', 'profile_field_team'], $decide(), 'with viewuseridentity');
+        $this->setAdminUser();
+        $this->assertSame(
+            ['profile_field_open', 'profile_field_team', 'profile_field_secret'],
+            $decide(),
+            'the admin, who holds viewalldetails'
+        );
+    }
+
+    /**
+     * A name the setting no longer offers is never shown, even to the admin.
+     *
+     * @return void
+     */
+    public function test_an_unknown_field_is_never_shown(): void {
+        $this->setAdminUser();
+        $this->assertSame(['phone1'], report_field_visibility::filter(['password', 'phone1', 'lastip'], $this->context));
+    }
+}

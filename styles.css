@@ -37,7 +37,7 @@
     --ivwhite: #343a40;
     --ivgray: #6a737b;
     --ivgray-dark: #343a40;
-    --ivprimary: #0f6cbf;
+    --ivprimary: var(--bs-primary, var(--primary, #0f6cbf));
     --ivsecondary: #535d66;
     --ivsuccess: #357a32;
     --ivinfo: #008196;
@@ -5074,23 +5074,6 @@ body:has(.interactivevideo-card) #format_tiles_overlay {
     color: var(--bs-secondary-color, #6c757d);
     background-color: var(--bs-tertiary-bg, #2b3035);
     border-color: transparent;
-}
-/* Bootstrap 5's visually-hidden for Moodle 4.5, whose Bootstrap 4 has only sr-only. The
-   plugin's markup uses the BS5 name alone because 5.x marks sr-only deprecated (core's
-   deprecated-styles mixin, which fails a Behat scenario that renders it). Gated on
-   body.mod-interactivevideo-bs4, which mod_interactivevideo\local\bootstrap adds only when
-   $CFG->branch < 500, so 5.x keeps core's own definition. BS5 marks these declarations
-   !important; the body gate supplies the specificity instead. */
-body.mod-interactivevideo-bs4 .visually-hidden {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    padding: 0;
-    margin: -1px;
-    overflow: hidden;
-    clip: rect(0, 0, 0, 0);
-    white-space: nowrap;
-    border: 0;
 }
 
 [data-bs-theme="dark"] .path-mod-flexbook:not(.darkmode) #wrapper:not(.fullscreen)

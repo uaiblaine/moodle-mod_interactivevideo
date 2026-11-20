@@ -3,6 +3,52 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Fixed (version `2026112002`, from the comment audit and the plugins directory review)
+- **The report's user columns follow core's visibility rules.** _Report fields_ is now a cap on what the report and
+  its CSV or Excel export may show, not a grant: username, ID number, email, phones, department and institution appear
+  only when _Show user identity_ lists them and the viewer holds moodle/site:viewuseridentity; city and country only
+  when _Hide user fields_ does not hide them or the viewer holds moodle/course:viewhiddenuserfields; a custom profile
+  field only as its own visibility allows. A column a viewer may not see is left out of the table, its rows, sorts and
+  filters, the email search and the export; on a default site teachers lose the ID number, phone, department,
+  institution and username columns.
+- Importing or pasting interactions of a type this site does not enable is refused before anything is copied.
+- The completion repair stamps `timecompleted` when it brings a learner to the threshold.
+- Quick settings "reset to defaults" and the bulk reset read the course defaults from the database on a cold cache,
+  and the bulk reset no longer reads options the site defaults omit.
+- No HandBrake preset is offered for a row whose ceiling leaves the video under the 300 kbps floor.
+- An on-demand measuring run that finds the scheduled task holding the lock queues itself again.
+- A repeat upgrade step adds the `cmiduserid` indexes to sites that came from an upstream build numbered past
+  2026073000.
+- The course reset no longer fails on a course whose activity lost its course module.
+- The player modal escapes the page title in the iframe's title attribute.
+- The interactions upload refuses a file without `annotations.json`, always cleans up its unpacked files, drops a
+  content bank reference the course cannot use, and needs moodle/contentbank:upload to add a bundled item.
+- Clearing one interaction tolerates a completion row whose JSON columns are empty.
+- A video page created without a video gets `videonotuploaded`.
+- The plugins catalog refuses the flexbook target on a site without mod_flexbook.
+- A content type module that fails to load no longer holds the player on its spinner.
+- Dark mode follows the theme's primary colour.
+- Finalising and measuring read the video rules and the size cap from the database.
+- Strings shown to users are translatable: the activity card labels, the loading overlay, two close buttons, the
+  PeerTube player's messages and the XP override errors; three strings in sentence case.
+- `thirdpartylibs.xml` corrected from the libraries' own headers (dash.js 5.0.0 under BSD 3-Clause, DataTables
+  Buttons 2.4.0, jQuery UI 1.13.3, RowGroup 1.4.1, Select 1.7.0); the PeerTube embed API (AGPL 3.0) is named.
+
+### Added (version `2026112002`)
+- Privacy external locations for Embedly and jsDelivr (scripts the viewer's browser loads) and for the video
+  metadata lookups (the video address the server sends to its provider).
+
+### Changed (version `2026112002`)
+- `update_ivitems_cache` logs into the activity; the unaccent lookup runs once per request; skip segment `intg`
+  values are stored as integers; converted copy names are cut by code point; the browser's index-first check reads
+  files that do not start with `ftyp`, as the server does; the content bank picker formats names on refresh; the
+  single-reset button is released when its request ends; an out-of-range start time is reset to 0.
+
+### Removed (version `2026112002`)
+- The Moodle 4.5 Bootstrap marker, its hook and its polyfill; the unused `video_upload_form` and `flexbook_upload`
+  forms; `report_population::first_allowed_group()`; the pre-5.2 transaction fallback of `read_from_primary()`; the
+  per-activity delete of video acknowledgements, which are recorded per course.
+
 ### Changed (version `2026112001`)
 - **Comments audited across the plugin and its tests** (fork mode: only the comments this fork added since upstream
   6f416e7). Comments that contradicted their code were corrected, history and references to the development

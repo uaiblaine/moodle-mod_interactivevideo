@@ -39,13 +39,23 @@ require_once($CFG->dirroot . '/mod/interactivevideo/tests/fixtures/servergraded_
  * $CFG->enable_read_only_sessions, and write_close() releases the lock on every site that does not.
  *
  * @package    mod_interactivevideo
- * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
+ * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 #[CoversClass(\mod_interactivevideo\external\get_interaction_content::class)]
 #[CoversMethod(\interactivevideo_util::class, 'render_interaction')]
 #[CoversMethod(\interactivevideo_util::class, 'resolve_interaction_for_render')]
 final class interaction_content_ws_test extends \advanced_testcase {
+    /**
+     * Drop the sesskey login_enrolled() plants, which core's reset leaves in $_POST.
+     *
+     * @return void
+     */
+    protected function tearDown(): void {
+        unset($_POST['sesskey']);
+        parent::tearDown();
+    }
+
     /**
      * Create a real interactive video activity with its course module.
      *

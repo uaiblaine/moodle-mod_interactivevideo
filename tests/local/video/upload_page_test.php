@@ -231,13 +231,14 @@ final class upload_page_test extends \advanced_testcase {
     }
 
     /**
-     * Nothing opens the old video_upload_form any more: every video goes through the resumable upload. The
-     * class stays, for anything outside the plugin that names it.
+     * The old upload dialogues are gone: every video goes through the resumable upload, and a dynamic form
+     * nothing opens would still accept a video into a draft from any request that names it.
      *
      * @return void
      */
     public function test_the_old_upload_modal_is_not_opened(): void {
-        $this->assertTrue(class_exists(\mod_interactivevideo\form\video_upload_form::class));
+        $this->assertFalse(class_exists(\mod_interactivevideo\form\video_upload_form::class));
+        $this->assertFalse(class_exists(\mod_interactivevideo\form\flexbook_upload::class));
         $sources = array_merge(glob($this->root() . '/amd/src/*.js'), glob($this->root() . '/amd/build/*.min.js'));
         $this->assertNotEmpty($sources);
         foreach ($sources as $file) {

@@ -449,7 +449,7 @@ const copyName = /* @__PURE__ */ __name((original, rowName) => {
   const dot = original.lastIndexOf(".");
   const base = cleanFileName(dot > 0 ? original.slice(0, dot) : original).trim() || "video";
   const suffix = `-${cleanFileName(rowName).trim().replace(/\s+/g, "-")}.mp4`;
-  return base.slice(0, Math.max(1, 255 - suffix.length)) + suffix;
+  return Array.from(base).slice(0, Math.max(1, 255 - Array.from(suffix).length)).join("") + suffix;
 }, "copyName");
 const conversionSecondsLeft = /* @__PURE__ */ __name((elapsedMs, progress) => {
   if (elapsedMs < RATE_AFTER_MS || progress <= 0) {

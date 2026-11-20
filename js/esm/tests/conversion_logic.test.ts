@@ -327,6 +327,13 @@ describe('the copy\'s name', () => {
         expect(name).toHaveLength(255);
         expect(name.endsWith('-1080p60.mp4')).toBe(true);
     });
+
+    it('counts and cuts by code point, as the server does, never inside a surrogate pair', () => {
+        const name = copyName(`${'x'.repeat(242)}${'\u{1F600}'.repeat(20)}.mp4`, '1080p60');
+        expect(Array.from(name)).toHaveLength(255);
+        expect(name).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/);
+        expect(name.endsWith('\u{1F600}-1080p60.mp4')).toBe(true);
+    });
 });
 
 describe('the conversion\'s progress', () => {
