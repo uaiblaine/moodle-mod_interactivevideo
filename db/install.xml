@@ -192,6 +192,7 @@
         <FIELD NAME="contenthash" TYPE="char" LENGTH="40" NOTNULL="true" SEQUENCE="false" COMMENT="SHA-1 of the file, as the file pool names it."/>
         <FIELD NAME="measurements" TYPE="text" NOTNULL="true" SEQUENCE="false" COMMENT="The measurement, as JSON."/>
         <FIELD NAME="verdict" TYPE="text" NOTNULL="true" SEQUENCE="false" COMMENT="The verdict per rule and overall, as JSON."/>
+        <FIELD NAME="outcome" TYPE="char" LENGTH="10" NOTNULL="false" SEQUENCE="false" COMMENT="The verdict's outcome (pass, warn, block, reject), or error when the file could not be read; the report filters on it."/>
         <FIELD NAME="rulesrevision" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false" COMMENT="The revision of the rules the verdict was computed under."/>
         <FIELD NAME="timecreated" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
         <FIELD NAME="timemodified" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>

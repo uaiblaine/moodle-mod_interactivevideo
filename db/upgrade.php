@@ -515,6 +515,25 @@ function xmldb_interactivevideo_upgrade($oldversion) {
         upgrade_mod_savepoint(true, 2026111902, 'interactivevideo');
     }
 
+    if ($oldversion < 2026111904) {
+        // Uploaded video: the verdict's outcome beside its JSON, so the report of the videos outside the standard
+        // filters on it in SQL. Existing rows take the outcome their stored verdict names.
+        $table = new xmldb_table('interactivevideo_videoprobe');
+        $field = new xmldb_field('outcome', XMLDB_TYPE_CHAR, '10', null, null, null, null, 'verdict');
+        if (!$dbman->field_exists($table, $field)) {
+            $dbman->add_field($table, $field);
+        }
+        $rows = $DB->get_recordset('interactivevideo_videoprobe', null, 'id', 'id, verdict');
+        foreach ($rows as $row) {
+            $verdict = json_decode((string) $row->verdict, true);
+            $outcome = is_array($verdict) && is_string($verdict['outcome'] ?? null) ? $verdict['outcome'] : 'error';
+            $DB->set_field('interactivevideo_videoprobe', 'outcome', substr($outcome, 0, 10), ['id' => $row->id]);
+        }
+        $rows->close();
+
+        upgrade_mod_savepoint(true, 2026111904, 'interactivevideo');
+    }
+
     // Enforcement is otherwise silent: an unactivated content type simply stops appearing. Say so
     // while the administrator is looking at the upgrade output.
     interactivevideo_report_unactivated_contenttypes($OUTPUT);

@@ -1,0 +1,74 @@
+{{!
+    This file is part of Moodle - https://moodle.org/
+
+    Moodle is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    (at your option) any later version.
+
+    Moodle is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with Moodle.  If not, see <https://www.gnu.org/licenses/>.
+}}
+{{!
+    @template mod_interactivevideo/video_report
+
+    The report of the activity videos outside the current video standard (videoreport.php): what is still being
+    re-evaluated or was never measured, the filters, then the table or the empty state. The page draws inside the
+    upload panel's root, whose tokens the status labels and the empty state read.
+
+    Context variables required for this template:
+    * stale - How many measurements still carry a verdict of older rules; 0 when none.
+    * unmeasured - How many videos have no measurement.
+    * canmeasure - Whether the viewer may queue the measuring.
+    * actionurl - Where the measuring request is posted.
+    * sesskey - The session key for that request.
+    * filters - The filter form, server HTML.
+    * hasrows - Whether the table has rows.
+    * table - The table, server HTML.
+
+    Example context (json):
+    {
+        "stale": 12,
+        "unmeasured": 3,
+        "canmeasure": true,
+        "actionurl": "https://example.com/mod/interactivevideo/videoreport.php",
+        "sesskey": "abc123",
+        "filters": "<form></form>",
+        "hasrows": true,
+        "table": "<table class=\"generaltable\"><tbody><tr><td>Lesson 3</td></tr></tbody></table>"
+    }
+}}
+<div class="interactivevideo-upload interactivevideo-videoreport">
+    <p>{{#str}} videoreport_desc, mod_interactivevideo {{/str}}</p>
+    {{#stale}}
+    <div class="alert alert-info" role="status">{{#str}} videoreport_stale, mod_interactivevideo, {{stale}} {{/str}}</div>
+    {{/stale}}
+    {{#unmeasured}}
+    <div class="alert alert-secondary">
+        <p class="mb-2">{{#str}} videoreport_unmeasured, mod_interactivevideo, {{unmeasured}} {{/str}}</p>
+        {{#canmeasure}}
+        <form method="post" action="{{actionurl}}" class="mb-0">
+            <input type="hidden" name="sesskey" value="{{sesskey}}">
+            <input type="hidden" name="action" value="measure">
+            <button type="submit" class="btn btn-secondary">{{#str}} videoreport_measure, mod_interactivevideo {{/str}}</button>
+        </form>
+        {{/canmeasure}}
+    </div>
+    {{/unmeasured}}
+    {{{filters}}}
+    {{#hasrows}}
+    {{{table}}}
+    {{/hasrows}}
+    {{^hasrows}}
+    <div class="interactivevideo-upload-empty">
+        <span class="interactivevideo-upload-empty-icon">{{#pix}} i/checked, core {{/pix}}</span>
+        <p class="interactivevideo-upload-empty-title">{{#str}} videoreport_empty, mod_interactivevideo {{/str}}</p>
+        <p class="interactivevideo-upload-empty-text">{{#str}} videoreport_empty_help, mod_interactivevideo {{/str}}</p>
+    </div>
+    {{/hasrows}}
+</div>
