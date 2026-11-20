@@ -44,10 +44,14 @@ namespace mod_interactivevideo\local;
  *   would show a private field's values in every row here.
  * - Anything else, a name the setting no longer offers, never.
  *
- * Every arm is decided in the course context, so the header ({@see \mod_interactivevideo\report_helper}),
- * the rows of both table modes ({@see report_rows}), the sorts and filters ({@see report_page}) and the
- * export ({@see report_export}) agree whatever context each was handed. The reference this mirrors is
- * local_groupdist's profilefields class.
+ * Every arm is decided in the activity's module context, the one mod/interactivevideo:viewreport is
+ * checked in, so a permission override on the activity reaches every field: a module-level prohibit of
+ * moodle/site:viewuseridentity hides the identity fields here as core hides them from that activity's
+ * pages. The header ({@see \mod_interactivevideo\report_helper}), the rows of both table modes
+ * ({@see report_rows}), the sorts and filters ({@see report_page}) and the export ({@see report_export})
+ * hand it that context and select the identity columns in it too, so a column one of them decides and
+ * another selects never differ; {@see self::require_module_context()} refuses any other context. The
+ * reference this mirrors is local_groupdist's profilefields class.
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine
@@ -67,26 +71,27 @@ final class report_field_visibility {
      * The report fields the current user may see, in the setting's order.
      *
      * @param array $fields The report fields, lower-cased, as {@see report_module::report_fields()} reads them.
-     * @param \context $context The report's context, or any context inside its course.
+     * @param \context $context The report's module context.
      * @return array The fields the viewer may see.
+     * @throws \coding_exception When the context is not a module context.
      */
     public static function filter(array $fields, \context $context): array {
         global $CFG;
         require_once($CFG->dirroot . '/user/profile/lib.php');
 
-        $coursecontext = $context->get_course_context(false) ?: $context;
-        $identity = \core_user\fields::get_identity_fields($coursecontext, false);
+        self::require_module_context($context);
+        $identity = \core_user\fields::get_identity_fields($context, false);
         $hidden = array_map('trim', explode(',', (string) ($CFG->hiddenuserfields ?? '')));
 
         $shown = [];
         foreach ($fields as $field) {
             if (strpos($field, self::PROFILE_PREFIX) === 0) {
-                $allowed = self::profile_field_visible(substr($field, strlen(self::PROFILE_PREFIX)), $coursecontext);
+                $allowed = self::profile_field_visible(substr($field, strlen(self::PROFILE_PREFIX)), $context);
             } else if (in_array($field, self::IDENTITY_FIELDS, true)) {
                 $allowed = in_array($field, $identity, true);
             } else if (in_array($field, self::PROFILE_COLUMNS, true)) {
                 $allowed = !in_array($field, $hidden, true)
-                    || has_capability('moodle/course:viewhiddenuserfields', $coursecontext);
+                    || has_capability('moodle/course:viewhiddenuserfields', $context);
             } else {
                 $allowed = false;
             }
@@ -98,13 +103,29 @@ final class report_field_visibility {
     }
 
     /**
+     * Refuse a context other than a module's, where the report's user fields are decided.
+     *
+     * A course context would skip the activity's overrides, and a caller that decided in one context and
+     * selected the columns in another would send a column it was not shown.
+     *
+     * @param \context $context The context a caller decides or selects the user fields in.
+     * @return void
+     * @throws \coding_exception When the context is not a module context.
+     */
+    public static function require_module_context(\context $context): void {
+        if ((int) $context->contextlevel !== CONTEXT_MODULE) {
+            throw new \coding_exception('The report decides its user fields in the activity\'s module context.');
+        }
+    }
+
+    /**
      * Whether the current user may see a custom profile field's values in a list of users.
      *
      * @param string $shortname The field's short name, in any case.
-     * @param \context $coursecontext The course context.
+     * @param \context $context The report's module context.
      * @return bool False as well when the field no longer exists.
      */
-    private static function profile_field_visible(string $shortname, \context $coursecontext): bool {
+    private static function profile_field_visible(string $shortname, \context $context): bool {
         $field = profile_get_custom_field_data_by_shortname($shortname, false);
         if ($field === null) {
             return false;
@@ -113,10 +134,10 @@ final class report_field_visibility {
             case PROFILE_VISIBLE_ALL:
                 return true;
             case PROFILE_VISIBLE_TEACHERS:
-                return has_capability('moodle/site:viewuseridentity', $coursecontext);
+                return has_capability('moodle/site:viewuseridentity', $context);
             default:
                 // PROFILE_VISIBLE_PRIVATE and PROFILE_VISIBLE_NONE.
-                return has_capability('moodle/user:viewalldetails', $coursecontext);
+                return has_capability('moodle/user:viewalldetails', $context);
         }
     }
 }

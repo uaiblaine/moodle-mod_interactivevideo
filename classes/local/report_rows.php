@@ -64,6 +64,9 @@ class report_rows {
     /** @var bool Whether the rows keep the learner's email address ({@see self::email_shown()}). */
     protected $showsemail;
 
+    /** @var \context_module The context every user field is decided and selected in. */
+    protected $identitycontext;
+
     /** @var report_picture Draws nothing: gives each row its picture fields. */
     protected $pictures;
 
@@ -76,8 +79,9 @@ class report_rows {
      * @param \moodle_page $page The page the pictures are drawn for, with its context set.
      * @param int $instanceid The activity's instance id, which keys its outcome grade items in both modules.
      * @param report_module|null $module The module whose report this is; mod_interactivevideo by default.
-     * @param \context|null $identitycontext The context the viewer's identity fields are decided in, which
-     *     {@see self::user_fields()} must be given too; the page's by default.
+     * @param \context|null $identitycontext The activity's module context, where the report fields, email
+     *     and the identity columns {@see self::user_fields()} selects are all decided; the page's by default.
+     * @throws \coding_exception When that context is not a module context.
      */
     public function __construct(
         \moodle_page $page,
@@ -90,6 +94,8 @@ class report_rows {
 
         $module = $module ?? report_module::interactivevideo();
         $identitycontext = $identitycontext ?? $page->context;
+        report_field_visibility::require_module_context($identitycontext);
+        $this->identitycontext = $identitycontext;
         // The setting caps the columns; the viewer's rights decide which of them each row carries.
         $this->extrafields = report_field_visibility::filter(self::report_fields($module), $identitycontext);
 
@@ -156,10 +162,13 @@ class report_rows {
      * Choosing email in the report fields setting grants nothing ({@see report_field_visibility}).
      * mod_flexbook's client-side report decides this in its own util class and must follow.
      *
-     * @param \context $context The context the viewer's identity fields are decided in.
+     * @param \context $context The activity's module context, as {@see report_field_visibility::filter()}
+     *     is given it.
      * @return bool
+     * @throws \coding_exception When the context is not a module context.
      */
     public static function email_shown(\context $context): bool {
+        report_field_visibility::require_module_context($context);
         return in_array('email', \core_user\fields::get_identity_fields($context, false), true);
     }
 
@@ -202,13 +211,14 @@ class report_rows {
 
     /**
      * The user columns a row is selected with: the picture fields, the viewer's identity fields and
-     * the report fields. Email is among the picture fields; {@see self::shape()} drops it.
+     * the report fields, the identity fields decided in the same module context as the report fields, so
+     * the SELECT carries no column the decision withheld. Email is among the picture fields;
+     * {@see self::shape()} drops it.
      *
-     * @param \context $context The context the identity fields are decided in.
      * @return \core_user\fields
      */
-    public function user_fields(\context $context): \core_user\fields {
-        return \core_user\fields::for_userpic()->with_identity($context)->including(...$this->extrafields);
+    public function user_fields(): \core_user\fields {
+        return \core_user\fields::for_userpic()->with_identity($this->identitycontext)->including(...$this->extrafields);
     }
 
     /**

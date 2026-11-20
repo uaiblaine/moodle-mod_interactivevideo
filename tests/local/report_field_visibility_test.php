@@ -33,7 +33,8 @@ require_once($CFG->dirroot . '/user/profile/lib.php');
  * client-side rows, one page of the web service and the export. A hidden case and its control differ by
  * the one capability or setting the rule reads, so each proves the rule is what removed the column.
  *
- * - An identity field (phone1): moodle/site:viewuseridentity, with phone1 in showuseridentity.
+ * - An identity field (phone1): moodle/site:viewuseridentity, with phone1 in showuseridentity, read in the
+ *   activity's module context, so an override on the activity alone decides it, email included.
  * - A field in hiddenuserfields (city): moodle/course:viewhiddenuserfields.
  * - A custom profile field visible to the user only: moodle/user:viewalldetails.
  *
@@ -77,6 +78,9 @@ final class report_field_visibility_test extends \advanced_testcase {
     /** @var int The editing teacher role. */
     private $roleid;
 
+    /** @var \stdClass The learner whose fields the report shows. */
+    private $learner;
+
     /**
      * A course with one learner whose phone, city and private profile field are filled in.
      *
@@ -105,7 +109,7 @@ final class report_field_visibility_test extends \advanced_testcase {
         $this->context = \context_module::instance($this->cm->id);
         $this->teacher = $generator->create_and_enrol($this->course, 'editingteacher');
         $this->roleid = (int) $DB->get_field('role', 'id', ['shortname' => 'editingteacher'], MUST_EXIST);
-        $learner = $generator->create_and_enrol($this->course, 'student', [
+        $learner = $this->learner = $generator->create_and_enrol($this->course, 'student', [
             'firstname' => 'Dora',
             'lastname' => 'Dias',
             'phone1' => self::PHONE,
@@ -163,10 +167,14 @@ final class report_field_visibility_test extends \advanced_testcase {
         );
         $header = array_column($template['reporttable']['identity'], 'name');
 
+        // The course context id, as ajax.php hands it: the rows must still be decided in the activity's. A
+        // fresh page, as that request has: moving this one from the module context to the course's is a
+        // debugging() call.
+        $PAGE = new \moodle_page();
         $client = \interactivevideo_util::get_report_data_by_group(
             (int) $this->instance->id,
             0,
-            $this->context->id,
+            $this->coursecontext->id,
             (int) $this->course->id
         );
 
@@ -246,6 +254,64 @@ final class report_field_visibility_test extends \advanced_testcase {
     public function test_an_identity_field_is_shown_with_viewuseridentity(): void {
         $this->teacher_with('moodle/site:viewuseridentity', CAP_ALLOW);
         $this->assert_shown('phone1', self::PHONE, 'with viewuseridentity');
+    }
+
+    /**
+     * A prohibit of moodle/site:viewuseridentity on the activity alone hides the identity fields on every
+     * path, though the course allows it: the report decides them in the module context, as core does on
+     * the activity's own pages, and selects them in that context too.
+     *
+     * The control is the same teacher before the override: phone1 and the email address on every path
+     * that carries them. Email is not a report field here, so the export, which writes only the report
+     * fields' columns, never carries it either way.
+     *
+     * @return void
+     */
+    public function test_an_identity_field_follows_an_override_on_the_activity(): void {
+        $email = $this->learner->email;
+        $this->teacher_with('moodle/site:viewuseridentity', CAP_ALLOW);
+        $this->assert_shown('phone1', self::PHONE, 'control: allowed in the course');
+        $this->assertTrue(report_rows::email_shown($this->context), 'control: email, decision');
+        $paths = $this->paths();
+        foreach (['client rows', 'web service'] as $path) {
+            $this->assertStringContainsString($email, $paths[$path], "control: email, $path");
+        }
+
+        assign_capability('moodle/site:viewuseridentity', CAP_PROHIBIT, $this->roleid, $this->context->id, true);
+        $this->act_as_teacher();
+        $this->assert_hidden('phone1', self::PHONE, 'prohibited in the activity');
+        $this->assertFalse(report_rows::email_shown($this->context), 'prohibited in the activity: email, decision');
+        $paths = $this->paths();
+        foreach (['client rows', 'web service', 'export'] as $path) {
+            $this->assertStringNotContainsString($email, $paths[$path], "prohibited in the activity: email, $path");
+        }
+    }
+
+    /**
+     * A prohibit of moodle/course:viewhiddenuserfields on the activity alone hides a field hiddenuserfields
+     * hides, though the course allows it; the control is the same teacher before the override.
+     *
+     * @return void
+     */
+    public function test_a_hidden_field_follows_an_override_on_the_activity(): void {
+        set_config('hiddenuserfields', 'city,country');
+        $this->teacher_with('moodle/course:viewhiddenuserfields', CAP_ALLOW);
+        $this->assert_shown('city', self::CITY, 'control: allowed in the course');
+
+        assign_capability('moodle/course:viewhiddenuserfields', CAP_PROHIBIT, $this->roleid, $this->context->id, true);
+        $this->act_as_teacher();
+        $this->assert_hidden('city', self::CITY, 'prohibited in the activity');
+    }
+
+    /**
+     * The report refuses to decide its user fields in a context other than the activity's.
+     *
+     * @return void
+     */
+    public function test_a_course_context_is_refused(): void {
+        $this->setAdminUser();
+        $this->expectException(\coding_exception::class);
+        report_field_visibility::filter(['phone1'], $this->coursecontext);
     }
 
     /**
