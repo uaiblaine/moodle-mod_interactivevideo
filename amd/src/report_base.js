@@ -62,6 +62,101 @@ const foldSearchTypes = () => {
 };
 
 /**
+ * Read the XP the report row holds for the interaction, which may be newer than the navigation context's.
+ *
+ * Private to {@link ReportBase.handleCompletionDetailXpSave}.
+ *
+ * @param {Object} context Navigation context.
+ * @returns {Number} The row's XP, or the context's when the row cannot be read.
+ */
+const getCurrentCompletionXp = (context) => {
+    let currentXp = Number(context.xp) || 0;
+    if (!context.tabledata) {
+        return currentXp;
+    }
+    try {
+        const rowApi = context.tabledata.row(`#${context.userid}`);
+        if (rowApi && rowApi.any()) {
+            const detail = ReportBase.getCompletionDetailForItem(rowApi.data() || {}, context.itemId);
+            if (detail && detail.xp !== undefined) {
+                currentXp = Number(detail.xp) || 0;
+            }
+        }
+    } catch (e) {
+        // Keep context.xp.
+    }
+    return currentXp;
+};
+
+/**
+ * Ask the content type for the row's report view patched with the new XP.
+ *
+ * Private to {@link ReportBase.handleCompletionDetailXpSave}.
+ *
+ * @param {Object} context Navigation context.
+ * @param {Number} newXp The XP being saved.
+ * @param {Number} maxXp Maximum XP for the interaction.
+ * @returns {String} The patched report view, or '' to let the server patch it.
+ */
+const getPatchedReportView = (context, newXp, maxXp) => {
+    if (!context.tabledata || typeof context.patchReportViewForXp !== 'function') {
+        return '';
+    }
+    try {
+        const rowApi = context.tabledata.row(`#${context.userid}`);
+        if (rowApi && rowApi.any()) {
+            const rowData = rowApi.data() || {};
+            const detail = ReportBase.getCompletionDetailForItem(rowData, context.itemId);
+            const patched = context.patchReportViewForXp(context.type, detail, newXp, maxXp);
+            return patched?.reportView ?? '';
+        }
+    } catch (e) {
+        // Fall back to server-side reportView patch.
+    }
+    return '';
+};
+
+/**
+ * Turn a failed XP override response into the message to show.
+ *
+ * Private to {@link ReportBase.handleCompletionDetailXpSave}.
+ *
+ * @param {Object|null} response The server response.
+ * @param {String} component Language component.
+ * @returns {Promise<String>}
+ */
+const getXpOverrideErrorMessage = async(response, component) => {
+    const errorKey = response && response.error;
+    if (errorKey === 'invalidxpvalue') {
+        return getString('invalidxpvalue', component);
+    }
+    if (errorKey) {
+        return errorKey;
+    }
+    return getString('overridexperror', component);
+};
+
+/**
+ * Show the toast for a failed XP override.
+ *
+ * Private to {@link ReportBase.handleCompletionDetailXpSave}.
+ *
+ * @param {*} error What the save threw.
+ * @param {String} component Language component.
+ * @returns {Promise<void>}
+ */
+const showXpOverrideFailure = async(error, component) => {
+    try {
+        const message = error && error.message && error.message !== 'error'
+            ? error.message
+            : await getString('overridexperror', component);
+        addToast(message, {type: 'danger'});
+    } catch (ignore) {
+        // Ignore string load failure.
+    }
+};
+
+/**
  * Base Report Class
  */
 export default class ReportBase {
@@ -512,17 +607,18 @@ export default class ReportBase {
             try {
                 // Custom Profile Fields (Date range).
                 let customFieldsValid = true;
+                // In jQuery's each(), returning true continues with the next field and false stops the loop.
                 $('#filterregion .custom-field-start').each(function() {
                     let index = $(this).data('index');
                     if (index === undefined || index === null || !columns[index]) {
-                        return;
+                        return true;
                     }
 
                     let start = $(this).val();
                     let end = $(`#filter-${index}-end`).val();
 
                     if (start === '' && end === '') {
-                        return;
+                        return true;
                     }
 
                     let value = data[index]; // Use display/filter value from data array.
@@ -552,6 +648,7 @@ export default class ReportBase {
                             return false;
                         }
                     }
+                    return true;
                 });
                 if (!customFieldsValid) {
                     return false;
@@ -736,6 +833,8 @@ export default class ReportBase {
      */
     static getCompletionDetailColumnIndex(tabledata, itemId) {
         let columnIndex = -1;
+        // DataTables' every() ignores the callback's return value; the rule mistakes it for Array's.
+        // eslint-disable-next-line array-callback-return
         tabledata.columns().every(function(index) {
             const header = this.header();
             if ($(header).data('item') == itemId) {
@@ -796,6 +895,8 @@ export default class ReportBase {
      */
     static getCompletionDetailNavUsers(tabledata, itemId, maxXp = 0) {
         const users = [];
+        // DataTables' every() ignores the callback's return value; the rule mistakes it for Array's.
+        /* eslint-disable array-callback-return */
         tabledata.rows({search: 'applied', order: 'applied'}).every(function() {
             const rowData = this.data() || {};
             const itemDetails = ReportBase.getCompletionDetailForItem(rowData, itemId);
@@ -818,6 +919,7 @@ export default class ReportBase {
                 completionid: rowData.completionid || '',
             });
         });
+        /* eslint-enable array-callback-return */
 
         return users;
     }
@@ -1258,21 +1360,7 @@ export default class ReportBase {
             return;
         }
 
-        let currentXp = Number(context.xp) || 0;
-        if (context.tabledata) {
-            try {
-                const rowApi = context.tabledata.row(`#${context.userid}`);
-                if (rowApi && rowApi.any()) {
-                    const detail = ReportBase.getCompletionDetailForItem(rowApi.data() || {}, context.itemId);
-                    if (detail && detail.xp !== undefined) {
-                        currentXp = Number(detail.xp) || 0;
-                    }
-                }
-            } catch (e) {
-                // Keep context.xp.
-            }
-        }
-
+        const currentXp = getCurrentCompletionXp(context);
         const roundedNew = Math.round(newXp * 100) / 100;
         const roundedCurrent = Math.round(currentXp * 100) / 100;
         if (roundedNew === roundedCurrent) {
@@ -1283,34 +1371,12 @@ export default class ReportBase {
         saveBtn.prop('disabled', true);
         input.prop('disabled', true);
 
-        let reportview = '';
-        if (context.tabledata && typeof context.patchReportViewForXp === 'function') {
-            try {
-                const rowApi = context.tabledata.row(`#${context.userid}`);
-                if (rowApi && rowApi.any()) {
-                    const rowData = rowApi.data() || {};
-                    const detail = ReportBase.getCompletionDetailForItem(rowData, context.itemId);
-                    const patched = context.patchReportViewForXp(context.type, detail, newXp, maxXp);
-                    reportview = patched?.reportView ?? '';
-                }
-            } catch (e) {
-                // Fall back to server-side reportView patch.
-            }
-        }
+        const reportview = getPatchedReportView(context, newXp, maxXp);
 
         try {
             const response = await context.saveXpOverride(context, newXp, reportview);
             if (!response || response.error) {
-                const errorKey = response && response.error;
-                let message;
-                if (errorKey === 'invalidxpvalue') {
-                    message = await getString('invalidxpvalue', component);
-                } else if (errorKey) {
-                    message = errorKey;
-                } else {
-                    message = await getString('overridexperror', component);
-                }
-                throw new Error(message);
+                throw new Error(await getXpOverrideErrorMessage(response, component));
             }
 
             const savedXp = Number(response.itemxp ?? newXp);
@@ -1321,14 +1387,7 @@ export default class ReportBase {
             ReportBase.updateReportRowAfterXpOverride(context, response);
             addToast(await getString('overridexpsaved', component), {type: 'success'});
         } catch (e) {
-            try {
-                const message = e && e.message && e.message !== 'error'
-                    ? e.message
-                    : await getString('overridexperror', component);
-                addToast(message, {type: 'danger'});
-            } catch (ignore) {
-                // Ignore string load failure.
-            }
+            await showXpOverrideFailure(e, component);
         } finally {
             saveBtn.prop('disabled', false);
             input.prop('disabled', false);
@@ -2032,7 +2091,7 @@ export default class ReportBase {
                         });
                     }
                 } else if (config.ajaxUrl) {
-                    return $.ajax({
+                    await $.ajax({
                         url: config.ajaxUrl,
                         method: 'POST',
                         dataType: "text",

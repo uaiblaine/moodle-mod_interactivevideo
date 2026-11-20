@@ -1004,7 +1004,7 @@ const init = async(cmid, groupid, grademax, itemids, completionpercentage, video
                                 // Fall through.
                             }
                         }
-                        return Promise.reject(jqXHR);
+                        throw jqXHR;
                     });
             },
             patchReportViewForXp: (type, detail, newXp, maxXp) => {
