@@ -222,27 +222,7 @@ class upload_finaliser {
      * @return void
      */
     protected function record_probe(string $contenthash, measurement $measurement, verdict $verdict): void {
-        global $DB;
-        $now = time();
-        $values = [
-            'measurements' => json_encode($measurement->to_array()),
-            'verdict' => json_encode($verdict->to_array()),
-            'rulesrevision' => $verdict->rulesrevision,
-            'timemodified' => $now,
-        ];
-        $existing = $DB->get_record('interactivevideo_videoprobe', ['contenthash' => $contenthash], 'id');
-        if ($existing) {
-            $DB->update_record('interactivevideo_videoprobe', (object) (['id' => $existing->id] + $values));
-            return;
-        }
-        try {
-            $DB->insert_record('interactivevideo_videoprobe', (object) (['contenthash' => $contenthash, 'timecreated' => $now]
-                + $values));
-        } catch (\dml_write_exception $e) {
-            // Another session finalised the same file meanwhile; its row is replaced with this verdict.
-            $existing = $DB->get_record('interactivevideo_videoprobe', ['contenthash' => $contenthash], 'id', MUST_EXIST);
-            $DB->update_record('interactivevideo_videoprobe', (object) (['id' => $existing->id] + $values));
-        }
+        probe_store::record($contenthash, $measurement, $verdict);
     }
 
     /**

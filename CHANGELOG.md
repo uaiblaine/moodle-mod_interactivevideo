@@ -3,6 +3,35 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Added (version `2026111904`)
+- **Report of the videos outside the standard** (docs/video-upload-pipeline.md, phase P3): _Site administration >
+  Plugins > Activity modules > Interactive video > Videos outside the standard_, behind the new capability
+  `mod/interactivevideo:viewvideoreport` (manager archetype, system context). One row per activity video that
+  fails the current rules (warning, blocked, over a hard limit) or was never measured: course, activity, uploader
+  with the identity fields the viewer may see, the rules not met with their modes, size, duration, upload date and
+  whether it was acknowledged. Filters by course and status, paged, downloadable in every dataformat. Holders of
+  the capability without `moodle/site:config` open it from _Reports_ on their own profile.
+- **Re-evaluation when the rules change.** Saving the video rules, or changing the size limit, queues the
+  `reevaluate_videos` ad hoc task, which re-applies the rules to every stored measurement without running
+  ffprobe again; the daily cleanup also catches a size limit changed outside the settings page. `interactivevideo_videoprobe` gains an `outcome` column, filled from the stored verdicts on upgrade.
+- **Measuring existing videos.** "Measure the videos not measured" on the report (needs `moodle/site:config`)
+  queues the `measure_videos` ad hoc task, which measures activity videos with no measurement in batches of 20
+  and at most 2 GB, fetching each from an object store when needed and recording a file it cannot read instead
+  of failing. A video over `videomaxbytes` is recorded as over the limit without being fetched, and the sequence
+  stops when the file pool's disk runs low. The
+  same in a scheduled task, `measure_unmeasured_videos`, shipped disabled.
+- **The measurements are deleted when no file uses them**, by the daily `cleanup_videoprobe` scheduled task,
+  which also catches up a re-evaluation that did not run.
+
+### Changed (version `2026111904`)
+- **Replacing a video keeps its duration.** When an activity that has interactions on its timeline gets a new
+  uploaded video, the new one must last the old one's measured duration within one second; when the old video
+  was never measured, or the activity went through a video link in between, it must reach the end of the
+  activity's window and its last interaction. The form and
+  `lib.php` refuse otherwise and say why. An activity without interactions changes its video freely.
+- The upload panel shows the bitrate with its unit (kbps), and sits in the activity form's field column, under
+  the _Upload video/audio_ button.
+
 ### Added (version `2026111903`)
 - **Resumable video upload, the browser side** (docs/video-upload-pipeline.md, phase P2b). The activity
   form's _Upload video/audio_ button opens a panel instead of the core file picker dialogue, in five stages:

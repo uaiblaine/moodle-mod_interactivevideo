@@ -441,14 +441,27 @@ export class Panel {
             mark.className = `interactivevideo-upload-status interactivevideo-upload-status--${tone}`;
             mark.textContent = label;
             (row.querySelector('[data-region="name"]') as HTMLElement).textContent = rule.name;
-            (row.querySelector('[data-region="actual"]') as HTMLElement).textContent = rule.actual;
+            (row.querySelector('[data-region="actual"]') as HTMLElement).textContent = this.withUnit(rule.rule, rule.actual);
             const expected = row.querySelector('[data-region="expected"]') as HTMLElement;
             const showexpected = rule.expected !== '' && rule.mode !== 'off';
-            expected.textContent = showexpected ? str('uploadpanel_ruleexpected', rule.expected) : '';
+            expected.textContent = showexpected
+                ? str('uploadpanel_ruleexpected', this.withUnit(rule.rule, rule.expected))
+                : '';
             const fix = row.querySelector('[data-region="fix"]') as HTMLElement;
             fix.textContent = !rule.passed && rule.mode !== 'off' ? this.fixFor(rule.rule) : '';
             return row;
         }));
+    }
+
+    /**
+     * A rule's value with its unit: the evaluator writes the bitrate as a bare number of kbps.
+     *
+     * @param rule The rule name.
+     * @param value The value, as the verdict carries it.
+     * @returns The value to show.
+     */
+    private withUnit(rule: string, value: string): string {
+        return rule === 'bitrate' && value !== '' ? str('videobitratekbps', value) : value;
     }
 
     /**

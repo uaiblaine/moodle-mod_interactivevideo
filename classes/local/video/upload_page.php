@@ -50,8 +50,8 @@ final class upload_page {
         'uploadpanel_saveack', 'uploadpanel_savedisabled', 'uploadpanel_status_checking',
         'uploadpanel_status_elsewhere', 'uploadpanel_status_offline', 'uploadpanel_status_processing',
         'uploadpanel_status_ready', 'uploadpanel_status_stopped', 'uploadpanel_status_uploading',
-        'uploadpanel_timeleft', 'uploadpanel_toolarge', 'videouploadreason_blocked', 'videouploadreason_toolarge',
-        'videouploadreason_unreadable',
+        'uploadpanel_timeleft', 'uploadpanel_toolarge', 'videobitratekbps', 'videouploadreason_blocked',
+        'videouploadreason_toolarge', 'videouploadreason_unreadable',
     ];
 
     /**
@@ -86,12 +86,18 @@ final class upload_page {
     /**
      * Render the panel and send its strings with the page.
      *
+     * In the activity form the panel sits in a form row of its own, in the field column under the upload button
+     * (templates/video_upload_formrow.mustache, core_form/element-template's columns); in the flexbook editor's
+     * dialogue it takes the whole width.
+     *
      * @param int $courseid The course.
+     * @param bool $formrow Whether to lay the panel out as a row of a moodleform.
      * @return string The HTML.
      */
-    public static function render(int $courseid): string {
+    public static function render(int $courseid, bool $formrow = false): string {
         global $OUTPUT, $PAGE;
         $PAGE->requires->strings_for_js(self::STRINGS, 'mod_interactivevideo');
-        return $OUTPUT->render_from_template('mod_interactivevideo/video_upload_panel', self::context($courseid));
+        $template = $formrow ? 'mod_interactivevideo/video_upload_formrow' : 'mod_interactivevideo/video_upload_panel';
+        return $OUTPUT->render_from_template($template, self::context($courseid));
     }
 }
