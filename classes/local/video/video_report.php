@@ -141,7 +141,7 @@ final class video_report {
         $ackcontexts = 'a.contextid = cctx.id OR a.contextid = ctx.id';
         $fields = "f.id AS fileid, f.contenthash, f.filesize, f.timecreated AS filetime, f.author AS fileauthor,
                    cm.id AS cmid, i.id AS instanceid, i.name AS activityname, c.id AS courseid, c.fullname AS coursename,
-                   p.id AS probeid, p.outcome, p.verdict, p.measurements, p.rulesrevision,
+                   p.id AS probeid, p.outcome, p.verdict, p.measurements, p.rulesrevision, p.origin,
                    u.id AS uploaderid{$user->selects},
                    CASE WHEN EXISTS (SELECT 1 FROM {interactivevideo_videoack} a
                                       WHERE a.contenthash = f.contenthash AND ($ackcontexts)) THEN 1 ELSE 0 END AS acknowledged,
@@ -284,6 +284,19 @@ final class video_report {
      */
     public static function status(?verdict $verdict): string {
         return $verdict ? $verdict->outcome : self::NOT_MEASURED;
+    }
+
+    /**
+     * How a row's bytes were made, in words: converted in the browser, or nothing when the uploader's browser did not
+     * say (an upload as it was, a video measured from the activity, a row from before P4).
+     *
+     * @param \stdClass $row A row of {@see self::get_rows()}.
+     * @return string Plain text, possibly empty.
+     */
+    public static function origin_label(\stdClass $row): string {
+        return ($row->origin ?? null) === probe_store::ORIGIN_BROWSER
+            ? get_string('videoreport_origin_browser', 'mod_interactivevideo')
+            : '';
     }
 
     /**

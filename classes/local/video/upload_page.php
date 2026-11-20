@@ -36,9 +36,15 @@ final class upload_page {
     const STRINGS = [
         'uploadpanel_allmeet', 'uploadpanel_checkblock', 'uploadpanel_checkblockbypass', 'uploadpanel_checking',
         'uploadpanel_checknorules', 'uploadpanel_checkreject_unreadable', 'uploadpanel_checkunmeasured',
-        'uploadpanel_checkwarn', 'uploadpanel_chipmeets', 'uploadpanel_countblocks', 'uploadpanel_countblocksone',
-        'uploadpanel_countdiffers', 'uploadpanel_countdiffersone', 'uploadpanel_countmeets', 'uploadpanel_countmeetsone',
-        'uploadpanel_draftgone', 'uploadpanel_failed', 'uploadpanel_failreason_access',
+        'uploadpanel_checkwarn', 'uploadpanel_chipmeets', 'uploadpanel_convert_about', 'uploadpanel_convert_checking',
+        'uploadpanel_convert_expected', 'uploadpanel_convert_failed', 'uploadpanel_convert_measuring',
+        'uploadpanel_convert_min', 'uploadpanel_convert_minsec', 'uploadpanel_convert_noinstall',
+        'uploadpanel_convert_progress', 'uploadpanel_convert_reason_nodecoder', 'uploadpanel_convert_reason_noencoder',
+        'uploadpanel_convert_reason_nospace', 'uploadpanel_convert_reason_nostorage', 'uploadpanel_convert_rowsame',
+        'uploadpanel_convert_to', 'uploadpanel_convert_unavailable', 'uploadpanel_converted_allmeet',
+        'uploadpanel_converted_lead', 'uploadpanel_countblocks', 'uploadpanel_countblocksone',
+        'uploadpanel_countdiffers', 'uploadpanel_countdiffersone', 'uploadpanel_countmeets',
+        'uploadpanel_countmeetsone', 'uploadpanel_draftgone', 'uploadpanel_failed', 'uploadpanel_failreason_access',
         'uploadpanel_failreason_busy', 'uploadpanel_failreason_integrity', 'uploadpanel_failreason_origin',
         'uploadpanel_failreason_storage', 'uploadpanel_failreason_toolarge', 'uploadpanel_failreason_unknown',
         'uploadpanel_fix_audiochannels', 'uploadpanel_fix_audiocodec', 'uploadpanel_fix_bitrate',
@@ -53,12 +59,12 @@ final class upload_page {
         'uploadpanel_ready', 'uploadpanel_readyack', 'uploadpanel_rejected', 'uploadpanel_retryin',
         'uploadpanel_retrying', 'uploadpanel_ruleblocks', 'uploadpanel_rulefail', 'uploadpanel_rulepass',
         'uploadpanel_saveack', 'uploadpanel_savedisabled', 'uploadpanel_showdetails', 'uploadpanel_status_blocked',
-        'uploadpanel_status_checking', 'uploadpanel_status_elsewhere', 'uploadpanel_status_instandard',
-        'uploadpanel_status_notaccepted', 'uploadpanel_status_notchecked', 'uploadpanel_status_offline',
-        'uploadpanel_status_outside', 'uploadpanel_status_processing', 'uploadpanel_status_ready',
-        'uploadpanel_status_stopped', 'uploadpanel_status_uploading', 'uploadpanel_stopblock', 'uploadpanel_timeleft',
-        'uploadpanel_toolarge', 'uploadpanel_upto', 'videobitratekbps', 'videouploadreason_blocked',
-        'videouploadreason_toolarge', 'videouploadreason_unreadable',
+        'uploadpanel_status_checking', 'uploadpanel_status_converting', 'uploadpanel_status_elsewhere',
+        'uploadpanel_status_instandard', 'uploadpanel_status_notaccepted', 'uploadpanel_status_notchecked',
+        'uploadpanel_status_offline', 'uploadpanel_status_outside', 'uploadpanel_status_processing',
+        'uploadpanel_status_ready', 'uploadpanel_status_stopped', 'uploadpanel_status_uploading',
+        'uploadpanel_stopblock', 'uploadpanel_timeleft', 'uploadpanel_toolarge', 'uploadpanel_upto', 'videobitratekbps',
+        'videouploadreason_blocked', 'videouploadreason_toolarge', 'videouploadreason_unreadable',
     ];
 
     /**
@@ -89,7 +95,40 @@ final class upload_page {
             'formats' => implode(', ', $names),
             'presetsurl' => (new \moodle_url('/mod/interactivevideo/videopresets.php'))->out(false),
             'handbrakeurl' => 'https://handbrake.fr/downloads.php',
+            'browserconvert' => upload_settings::browser_convert(),
+            'rowsjson' => json_encode(self::client_rows($rules, $names)),
         ];
+    }
+
+    /**
+     * The accepted-format rows as the client plans a conversion with them (js/esm/src/upload_logic.ts, StandardRow).
+     *
+     * Only what the conversion targets reads: the limits it scales and paces to, and the lists that say whether the
+     * browser's output (H.264, AAC-LC, MP4) can fit the row at all. The index is the row's place in the rule set, the
+     * one a verdict's rowindex names.
+     *
+     * @param rule_set $rules The rules in force.
+     * @param array $names The rows' names for reading, by row index.
+     * @return array One array per row.
+     */
+    public static function client_rows(rule_set $rules, array $names): array {
+        $rows = [];
+        foreach ($rules->rows as $index => $row) {
+            $rows[] = [
+                'index' => (int) $index,
+                'name' => (string) $row['name'],
+                'label' => (string) ($names[$index] ?? $row['name']),
+                'maxlongside' => (int) $row['maxlongside'],
+                'maxshortside' => (int) $row['maxshortside'],
+                'maxfps' => (int) $row['maxfps'],
+                'maxbitrate' => (int) $row['maxbitrate'],
+                'maxaudiochannels' => (int) $row['maxaudiochannels'],
+                'containers' => array_values(array_map('strval', $row['containers'])),
+                'videocodecs' => array_values(array_map('strval', $row['videocodecs'])),
+                'audiocodecs' => array_values(array_map('strval', $row['audiocodecs'])),
+            ];
+        }
+        return $rows;
     }
 
     /**

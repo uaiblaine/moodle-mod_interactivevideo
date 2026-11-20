@@ -105,8 +105,8 @@ const call = <T>(name: string, args: Record<string, unknown>): Promise<T> =>
 export const checkVideo = (courseid: number, measurement: Measurement): Promise<Verdict> =>
     call<Verdict>('check_video', {courseid, ...measurement});
 
-export const startUpload = (courseid: number, file: File, fingerprint: string): Promise<WriterSession> =>
-    call<WriterSession>('start_upload', {courseid, filename: file.name, filesize: file.size, fingerprint});
+export const startUpload = (courseid: number, file: File, fingerprint: string, converted = false): Promise<WriterSession> =>
+    call<WriterSession>('start_upload', {courseid, filename: file.name, filesize: file.size, fingerprint, converted});
 
 export const uploadStatus = (uploadid: number, lease = ''): Promise<StatusSession> =>
     call<StatusSession>('upload_status', {uploadid, lease});
@@ -239,6 +239,76 @@ export const heldInAnotherTab = async(uploadid: number): Promise<boolean> => {
 };
 
 /**
+ * A screen wake lock and the leave warning, held while the page does long work the person must not lose by closing the
+ * tab or letting the screen sleep: an upload, or a conversion in the browser (P4). The wake lock is asked again when
+ * the tab comes back into view, since the browser releases it when the tab is hidden; a browser without one, or a
+ * hidden tab, simply goes on without it.
+ */
+export class PageGuard {
+    private wakelock: WakeLockSentinel | null = null;
+    private held = false;
+    private readonly beforeunload = (e: BeforeUnloadEvent): void => {
+        e.preventDefault();
+        e.returnValue = '';
+    };
+    private readonly visible = (): void => {
+        if (document.visibilityState === 'visible') {
+            this.request();
+        }
+    };
+
+    /** Start holding. */
+    hold(): void {
+        if (this.held) {
+            return;
+        }
+        this.held = true;
+        window.addEventListener('beforeunload', this.beforeunload);
+        document.addEventListener('visibilitychange', this.visible);
+        this.request();
+    }
+
+    /** Stop holding. */
+    release(): void {
+        if (!this.held) {
+            return;
+        }
+        this.held = false;
+        window.removeEventListener('beforeunload', this.beforeunload);
+        document.removeEventListener('visibilitychange', this.visible);
+        this.wakelock?.release().catch(() => null);
+        this.wakelock = null;
+    }
+
+    /**
+     * Release a wake lock granted after the guard was released.
+     *
+     * @param sentinel The lock.
+     */
+    private static drop(sentinel: WakeLockSentinel): void {
+        sentinel.release().catch(() => null);
+    }
+
+    /** Ask for the screen wake lock, once. */
+    private request(): void {
+        if (!('wakeLock' in navigator) || this.wakelock || !this.held) {
+            return;
+        }
+        navigator.wakeLock.request('screen').then((sentinel) => {
+            if (!this.held) {
+                PageGuard.drop(sentinel);
+                return sentinel;
+            }
+            this.wakelock = sentinel;
+            sentinel.addEventListener('release', () => {
+                this.wakelock = null;
+            });
+            return sentinel;
+        }).catch(() => null);
+    }
+}
+
+/**
  * One writer's run over one session: sends the chunks from the server's receivedbytes to the end.
  */
 export class UploadRun {
@@ -247,7 +317,7 @@ export class UploadRun {
     private readonly events: RunEvents;
     private readonly controller = new AbortController();
     private channel: BroadcastChannel | null = null;
-    private wakelock: WakeLockSentinel | null = null;
+    private readonly guard = new PageGuard();
     private wakeup: (() => void) | null = null;
     private speed = 0;
     private lastwritten = Date.now();
@@ -301,46 +371,18 @@ export class UploadRun {
      * @returns Nothing.
      */
     private async guarded(): Promise<void> {
-        const beforeunload = (e: BeforeUnloadEvent) => {
-            e.preventDefault();
-            e.returnValue = '';
-        };
         const online = () => this.wakeup?.();
-        const visible = () => {
-            if (document.visibilityState === 'visible') {
-                this.holdWakeLock();
-            }
-        };
-        window.addEventListener('beforeunload', beforeunload);
         window.addEventListener('online', online);
-        document.addEventListener('visibilitychange', visible);
         this.channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel(CHANNEL) : null;
-        this.holdWakeLock();
+        this.guard.hold();
         try {
             await this.loop();
         } finally {
-            window.removeEventListener('beforeunload', beforeunload);
             window.removeEventListener('online', online);
-            document.removeEventListener('visibilitychange', visible);
-            this.wakelock?.release().catch(() => null);
-            this.wakelock = null;
+            this.guard.release();
             this.channel?.close();
             this.channel = null;
         }
-    }
-
-    /** Ask for a screen wake lock; a browser without one, or a hidden tab, simply goes on without it. */
-    private holdWakeLock(): void {
-        if (!('wakeLock' in navigator) || this.wakelock) {
-            return;
-        }
-        navigator.wakeLock.request('screen').then((sentinel) => {
-            this.wakelock = sentinel;
-            sentinel.addEventListener('release', () => {
-                this.wakelock = null;
-            });
-            return sentinel;
-        }).catch(() => null);
     }
 
     /**

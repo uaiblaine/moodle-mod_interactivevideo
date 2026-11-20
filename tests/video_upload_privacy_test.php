@@ -129,7 +129,9 @@ final class video_upload_privacy_test extends \core_privacy\tests\provider_testc
      * @return void
      */
     public function test_contexts_users_and_export(): void {
-        $this->session_with_part($this->teacher, $this->course, 'one');
+        global $DB;
+        $converted = $this->session_with_part($this->teacher, $this->course, 'one');
+        $DB->set_field('interactivevideo_upload', 'converted', 1, ['id' => $converted]);
         $this->session_with_part($this->colleague, $this->othercourse, 'theirs');
         $context = \context_course::instance($this->course->id);
 
@@ -146,6 +148,7 @@ final class video_upload_privacy_test extends \core_privacy\tests\provider_testc
         $this->assertCount(1, $data->uploads);
         $this->assertSame('lesson.mp4', $data->uploads[0]->filename);
         $this->assertSame('one', $data->uploads[0]->fingerprint);
+        $this->assertSame(get_string('yes'), $data->uploads[0]->converted, 'whether the browser converted the file');
         $this->assertObjectNotHasProperty('leasetoken', $data->uploads[0]);
     }
 

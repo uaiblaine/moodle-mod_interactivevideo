@@ -351,18 +351,163 @@ const sameOrigin = /* @__PURE__ */ __name((url, wwwroot, base) => {
   }
 }, "sameOrigin");
 const presetLink = /* @__PURE__ */ __name((base, row) => row === "" ? base : `${base}${base.includes("?") ? "&" : "?"}row=${encodeURIComponent(row)}`, "presetLink");
+const CONVERTIBLE_RULES = [
+  "audiochannels",
+  "audiocodec",
+  "bitrate",
+  "container",
+  "framerate",
+  "indexfirst",
+  "resolution",
+  "videocodec",
+  "videoformat"
+];
+const FPS_TOLERANCE = 0.01;
+const KEYFRAME_SECONDS = 4;
+const AUDIO_KBPS_STEREO = 96;
+const AUDIO_KBPS_MONO = 64;
+const MIN_VIDEO_KBPS = 300;
+const AUDIO_SAMPLE_RATE = 48e3;
+const FIRST_TRY_SHARE = 0.75;
+const SECOND_TRY_SHARE = 0.6;
+const SPACE_MARGIN = 1.2;
+const RATE_AFTER_MS = 5e3;
+const LONG_ON_PHONE_SECONDS = 1200;
+const rowProducible = /* @__PURE__ */ __name((row, hasAudio) => row.containers.includes("mp4") && row.videocodecs.includes("h264") && (!hasAudio || row.audiocodecs.includes("aac-lc")), "rowProducible");
+const reachableRows = /* @__PURE__ */ __name((measurement, rows, closest) => {
+  const short = Math.min(measurement.displaywidth, measurement.displayheight);
+  const hasAudio = measurement.audiocodec !== "";
+  return rows.filter((row) => rowProducible(row, hasAudio) && (row.index === closest || row.maxshortside <= short && row.maxfps <= measurement.fps * (1 + FPS_TOLERANCE)));
+}, "reachableRows");
+const defaultRow = /* @__PURE__ */ __name((reachable, closest) => reachable.find((row) => row.index === closest) ?? reachable[0] ?? null, "defaultRow");
+const frameRateDivisor = /* @__PURE__ */ __name((sourceFps, maxFps) => {
+  if (sourceFps <= 0 || maxFps <= 0) {
+    return 1;
+  }
+  return Math.max(1, Math.ceil(sourceFps / (maxFps * (1 + FPS_TOLERANCE)) - 1e-9));
+}, "frameRateDivisor");
+const evenDown = /* @__PURE__ */ __name((value) => Math.max(2, 2 * Math.floor(value / 2)), "evenDown");
+const scaledSize = /* @__PURE__ */ __name((width, height, maxLong, maxShort) => {
+  const long = Math.max(width, height);
+  const short = Math.min(width, height);
+  const factor = Math.min(1, long > 0 ? maxLong / long : 1, short > 0 ? maxShort / short : 1);
+  return { width: evenDown(width * factor), height: evenDown(height * factor) };
+}, "scaledSize");
+const audioTarget = /* @__PURE__ */ __name((sourceChannels, rowChannels) => {
+  if (sourceChannels <= 0) {
+    return null;
+  }
+  const channels = Math.max(1, Math.min(2, sourceChannels, rowChannels));
+  return { channels, kbps: channels >= 2 ? AUDIO_KBPS_STEREO : AUDIO_KBPS_MONO, sampleRate: AUDIO_SAMPLE_RATE };
+}, "audioTarget");
+const videoKbps = /* @__PURE__ */ __name((maxBitrate, audioKbps, share) => Math.max(MIN_VIDEO_KBPS, Math.floor(maxBitrate * share - audioKbps)), "videoKbps");
+const estimatedBytes = /* @__PURE__ */ __name((videoRate, audioRate, duration) => Math.round((videoRate + audioRate) * 1e3 / 8 * Math.max(0, duration)), "estimatedBytes");
+const conversionPlan = /* @__PURE__ */ __name((measurement, row, share) => {
+  const size = scaledSize(measurement.displaywidth, measurement.displayheight, row.maxlongside, row.maxshortside);
+  const k = frameRateDivisor(measurement.fps, row.maxfps);
+  const audio = audioTarget(measurement.audiocodec === "" ? 0 : measurement.audiochannels || 2, row.maxaudiochannels);
+  const video = videoKbps(row.maxbitrate, audio?.kbps ?? 0, share);
+  return {
+    row,
+    width: size.width,
+    height: size.height,
+    frameRate: k > 1 ? measurement.fps / k : null,
+    outputFps: measurement.fps > 0 ? measurement.fps / k : row.maxfps,
+    videoKbps: video,
+    audio,
+    keyFrameInterval: KEYFRAME_SECONDS,
+    duration: measurement.duration,
+    estimatedBytes: estimatedBytes(video, audio?.kbps ?? 0, measurement.duration)
+  };
+}, "conversionPlan");
+const packetBounds = /* @__PURE__ */ __name((duration, outputFps, sampleRate = AUDIO_SAMPLE_RATE) => ({
+  video: Math.ceil(Math.max(0, duration) * Math.max(1, outputFps) * 1.05) + 64,
+  audio: Math.ceil(Math.max(0, duration) * sampleRate / 1024 * 1.05) + 64
+}), "packetBounds");
+const onlyConvertibleFailures = /* @__PURE__ */ __name((verdict) => violations(verdict).every((rule) => CONVERTIBLE_RULES.includes(rule)), "onlyConvertibleFailures");
+const conversionOffered = /* @__PURE__ */ __name((enabled, verdict, measurement, rows) => {
+  if (!enabled || measurement.duration <= 0 || !onlyConvertibleFailures(verdict)) {
+    return false;
+  }
+  const row = defaultRow(reachableRows(measurement, rows, verdict.rowindex), verdict.rowindex);
+  if (!row) {
+    return false;
+  }
+  if (verdict.outcome === "warn" || verdict.outcome === "block") {
+    return true;
+  }
+  return verdict.outcome === "reject" && verdict.reason === "toolarge" && conversionPlan(measurement, row, FIRST_TRY_SHARE).estimatedBytes <= verdict.maxbytes;
+}, "conversionOffered");
+const conversionPrimary = /* @__PURE__ */ __name((verdict) => verdict.outcome !== "warn", "conversionPrimary");
+const needsLowerTry = /* @__PURE__ */ __name((verdict) => verdict.outcome === "reject" && verdict.reason === "toolarge" || verdict.rules.some((rule) => rule.rule === "bitrate" && !rule.passed && rule.mode !== "off"), "needsLowerTry");
+const UNSAFE_CHARS = "&<>\"`|':;*?\\/";
+const cleanFileName = /* @__PURE__ */ __name((name) => Array.from(name).filter((char) => {
+  const code = char.charCodeAt(0);
+  return code > 31 && code !== 127 && !UNSAFE_CHARS.includes(char);
+}).join(""), "cleanFileName");
+const copyName = /* @__PURE__ */ __name((original, rowName) => {
+  const dot = original.lastIndexOf(".");
+  const base = cleanFileName(dot > 0 ? original.slice(0, dot) : original).trim() || "video";
+  const suffix = `-${cleanFileName(rowName).trim().replace(/\s+/g, "-")}.mp4`;
+  return base.slice(0, Math.max(1, 255 - suffix.length)) + suffix;
+}, "copyName");
+const conversionSecondsLeft = /* @__PURE__ */ __name((elapsedMs, progress) => {
+  if (elapsedMs < RATE_AFTER_MS || progress <= 0) {
+    return null;
+  }
+  return Math.max(0, Math.ceil(elapsedMs / 1e3 * (1 - Math.min(1, progress)) / progress));
+}, "conversionSecondsLeft");
+const minutesSeconds = /* @__PURE__ */ __name((seconds) => {
+  const total = Math.max(0, Math.floor(seconds));
+  return { min: Math.floor(total / 60), sec: total % 60 };
+}, "minutesSeconds");
+const savedPercent = /* @__PURE__ */ __name((original, converted) => original > 0 ? Math.max(0, Math.min(100, Math.round((1 - converted / original) * 100))) : 0, "savedPercent");
+const enoughSpace = /* @__PURE__ */ __name((quota, usage, needed) => quota === void 0 || quota - (usage ?? 0) >= needed * SPACE_MARGIN, "enoughSpace");
+const isPhoneLike = /* @__PURE__ */ __name((coarse, screenWidth, screenHeight) => coarse && Math.min(screenWidth, screenHeight) < 600, "isPhoneLike");
+const copyExpired = /* @__PURE__ */ __name((lastModified, now, days) => now - lastModified > Math.max(1, days) * 864e5, "copyExpired");
+const isStandardRow = /* @__PURE__ */ __name((value) => {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  const row = value;
+  const numbers = ["index", "maxlongside", "maxshortside", "maxfps", "maxbitrate", "maxaudiochannels"];
+  const lists = ["containers", "videocodecs", "audiocodecs"];
+  return typeof row.name === "string" && typeof row.label === "string" && numbers.every((key) => typeof row[key] === "number") && lists.every((key) => Array.isArray(row[key]));
+}, "isStandardRow");
+const parseRows = /* @__PURE__ */ __name((json) => {
+  let value;
+  try {
+    value = JSON.parse(json ?? "[]");
+  } catch {
+    return [];
+  }
+  return Array.isArray(value) ? value.filter(isStandardRow) : [];
+}, "parseRows");
 export {
+  AUDIO_KBPS_MONO,
+  AUDIO_KBPS_STEREO,
+  AUDIO_SAMPLE_RATE,
   BACKOFF_BASE_MS,
   BACKOFF_CAP_MS,
+  CONVERTIBLE_RULES,
   FINGERPRINT_SLICE,
+  FIRST_TRY_SHARE,
+  FPS_TOLERANCE,
+  KEYFRAME_SECONDS,
+  LONG_ON_PHONE_SECONDS,
   MIB,
   MIN_CHUNK,
+  MIN_VIDEO_KBPS,
   NOTHING_LOST_AFTER_MS,
+  RATE_AFTER_MS,
+  SECOND_TRY_SHARE,
+  SPACE_MARGIN,
   TARGET_CHUNK_MS,
   VALUE_MARK,
   ackCovers,
   adaptChunkSize,
   audioCodecName,
+  audioTarget,
   backoffDelay,
   barRatio,
   checkCounts,
@@ -372,6 +517,17 @@ export {
   chipTone,
   chunkAction,
   chunkFailure,
+  cleanFileName,
+  conversionOffered,
+  conversionPlan,
+  conversionPrimary,
+  conversionSecondsLeft,
+  copyExpired,
+  copyName,
+  defaultRow,
+  enoughSpace,
+  estimatedBytes,
+  evenDown,
   fileMeta,
   fingerprintMaterial,
   fingerprintRanges,
@@ -380,17 +536,28 @@ export {
   formatDuration,
   formatRelative,
   formatSpeed,
+  frameRateDivisor,
   initialChunkSize,
+  isPhoneLike,
   isUploadId,
   markedParts,
+  minutesSeconds,
+  needsLowerTry,
   nextChunk,
+  onlyConvertibleFailures,
+  packetBounds,
   parseAvcCodecString,
   parseHevcCodecString,
+  parseRows,
   percent,
   popoverLeft,
   presetLink,
+  reachableRows,
   roughDuration,
+  rowProducible,
   sameOrigin,
+  savedPercent,
+  scaledSize,
   secondsLeft,
   showCost,
   smoothSpeed,
@@ -400,6 +567,7 @@ export {
   verdictBadge,
   verdictStep,
   videoCodecName,
+  videoKbps,
   violations
 };
 //# sourceMappingURL=upload_logic.dev.js.map

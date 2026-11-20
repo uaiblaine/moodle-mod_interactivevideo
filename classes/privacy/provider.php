@@ -113,6 +113,7 @@ class provider implements
             'draftitemid' => 'privacy:metadata:upload:draftitemid',
             'needsack' => 'privacy:metadata:upload:needsack',
             'errorcode' => 'privacy:metadata:upload:errorcode',
+            'converted' => 'privacy:metadata:upload:converted',
             'timecreated' => 'privacy:metadata:upload:timecreated',
             'timemodified' => 'privacy:metadata:upload:timemodified',
         ], 'privacy:metadata:interactivevideo_upload');
@@ -601,6 +602,7 @@ class provider implements
                 'draftitemid' => (int) $record->draftitemid,
                 'needsack' => transform::yesno($record->needsack),
                 'errorcode' => $record->errorcode,
+                'converted' => transform::yesno($record->converted),
                 'leaseexpires' => $record->leaseexpires ? transform::datetime($record->leaseexpires) : '',
                 'timecreated' => transform::datetime($record->timecreated),
                 'timemodified' => transform::datetime($record->timemodified),
