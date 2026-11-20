@@ -167,7 +167,10 @@ final class report_field_visibility_test extends \advanced_testcase {
         );
         $header = array_column($template['reporttable']['identity'], 'name');
 
-        // The course context id, as ajax.php hands it: the rows must still be decided in the activity's.
+        // The course context id, as ajax.php hands it: the rows must still be decided in the activity's. A
+        // fresh page, as that request has: moving this one from the module context to the course's is a
+        // debugging() call.
+        $PAGE = new \moodle_page();
         $client = \interactivevideo_util::get_report_data_by_group(
             (int) $this->instance->id,
             0,
