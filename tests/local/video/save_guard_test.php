@@ -201,6 +201,33 @@ final class save_guard_test extends \advanced_testcase {
     }
 
     /**
+     * A save that moves an uploaded video records its session as used, which stops the upload reminder; deciding alone
+     * (the form's validation) records nothing, and neither do the same bytes' sessions of another user or another
+     * course.
+     *
+     * @return void
+     */
+    public function test_a_save_records_the_session_as_used(): void {
+        $other = $this->getDataGenerator()->create_course();
+        $this->getDataGenerator()->enrol_user($this->teacher->id, $other->id, 'editingteacher');
+        $session = $this->ready_upload($this->teacher, $this->course, 'used bytes');
+        $colleagues = $this->ready_upload($this->colleague, $this->course, 'used bytes');
+        $othercourse = $this->ready_upload($this->teacher, $other, 'used bytes');
+        $usedtime = fn(\stdClass $row): int => (int) upload_session::get((int) $row->id)->usedtime;
+
+        $this->setUser($this->teacher);
+        $this->assertNull(save_guard::check((int) $this->teacher->id, (int) $this->course->id, (int) $session->draftitemid, []));
+        $this->assertSame(0, $usedtime($session), 'deciding is not saving');
+
+        $this->add_with_video($this->teacher, $this->course, (int) $session->draftitemid);
+
+        $this->assertGreaterThanOrEqual(time() - 5, $usedtime($session));
+        $this->assertSame(0, $usedtime($colleagues), 'another user\'s session of the same bytes');
+        $this->assertSame(0, $usedtime($othercourse), 'the same user\'s session in another course');
+        $this->assertSame((int) $session->timemodified, (int) upload_session::get((int) $session->id)->timemodified);
+    }
+
+    /**
      * A warned upload is refused until the uploader acknowledges it, and saves after.
      *
      * @return void

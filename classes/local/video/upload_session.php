@@ -103,6 +103,15 @@ final class upload_session {
     /** @var int How much of a chunk's body is read at a time, in bytes. */
     const READ_BLOCK = 65536;
 
+    /** @var int The least time between two writes of lastpolled, in seconds: the panel polls every few seconds. */
+    const POLL_STAMP_SECONDS = 10;
+
+    /**
+     * @var int How recent a poll must be, in seconds, for the session to count as watched when it becomes ready: the
+     *     stamp's interval, plus the panel's polling backoff and a margin.
+     */
+    const WATCHED_SECONDS = 30;
+
     /**
      * A session row.
      *
@@ -212,6 +221,9 @@ final class upload_session {
      * @param string $fingerprint The browser's digest of the file.
      * @param bool $converted Whether the browser says it converted the file; stored on a new session only, since a
      *     resumed one is the same bytes, and never read for a decision.
+     * @param array $origin Where the caller started or resumed it, {@see self::origin()}: lang, cmid and section,
+     *     already checked against the course. Recorded on a new session and replaced on a resumed one, so the
+     *     notifications follow the form and the language the person last used. Missing keys are unknown.
      * @return array The session row, whether it was created, whether a lease was granted to the caller.
      * @throws \moodle_exception uploadbusy when the start lock cannot be taken, uploadtoomany at the cap.
      */
@@ -221,9 +233,15 @@ final class upload_session {
         string $filename,
         int $filesize,
         string $fingerprint,
-        bool $converted = false
+        bool $converted = false,
+        array $origin = []
     ): array {
         global $DB;
+        $origin = [
+            'lang' => (string) ($origin['lang'] ?? ''),
+            'cmid' => (int) ($origin['cmid'] ?? 0),
+            'section' => (int) ($origin['section'] ?? -1),
+        ];
 
         $factory = \core\lock\lock_config::get_lock_factory(self::LOCK_TYPE);
         $lock = $factory->get_lock('start_' . $userid, self::LOCK_TIMEOUT);
@@ -256,8 +274,23 @@ final class upload_session {
                     $row->leasetoken = self::new_token();
                     $row->leaseexpires = $now + self::LEASE_SECONDS;
                     $row->timemodified = $now;
-                    $DB->update_record(self::TABLE, $row);
+                    $DB->update_record(self::TABLE, (object) [
+                        'id' => $row->id,
+                        'leasetoken' => $row->leasetoken,
+                        'leaseexpires' => $row->leaseexpires,
+                        'timemodified' => $now,
+                    ]);
                     $granted = true;
+                }
+                // Not under the session's lock, so only these columns are written, never the whole row the
+                // finalisation may be changing; timemodified is left alone, since this is not activity on the upload.
+                $recorded = ['lang' => (string) $row->lang, 'cmid' => (int) $row->cmid, 'section' => (int) $row->section];
+                $changed = array_diff_assoc($origin, $recorded);
+                if ($changed) {
+                    $DB->update_record(self::TABLE, (object) (['id' => $row->id] + $changed));
+                    foreach ($changed as $name => $value) {
+                        $row->$name = $value;
+                    }
                 }
                 return [$row, false, $granted];
             }
@@ -288,6 +321,12 @@ final class upload_session {
                 'needsack' => 0,
                 'errorcode' => '',
                 'converted' => $converted ? 1 : 0,
+                'lang' => $origin['lang'],
+                'cmid' => $origin['cmid'],
+                'section' => $origin['section'],
+                'lastpolled' => 0,
+                'usedtime' => 0,
+                'notifiedtime' => 0,
                 'timecreated' => $now,
                 'timemodified' => $now,
             ];
@@ -296,6 +335,102 @@ final class upload_session {
         } finally {
             $lock->release();
         }
+    }
+
+    /**
+     * Where an upload starts, checked against its course: the language in use, and the form it was opened from.
+     *
+     * A course module the caller names counts only when it is in the course; a section only when the course has it.
+     * They are not trusted for anything but a link in the notification, which the form at the other end authorises
+     * again.
+     *
+     * @param \context_course $context The course the video is uploaded in.
+     * @param int $cmid The course module whose form the panel is in; 0 for none.
+     * @param int $section The section number a new activity's form was opened for; -1 for none.
+     * @return array lang, cmid (0 when unknown or not in the course), section (-1 when unknown or not in the course).
+     */
+    public static function origin(\context_course $context, int $cmid, int $section): array {
+        global $DB;
+        $courseid = (int) $context->instanceid;
+        if ($cmid > 0 && !$DB->record_exists('course_modules', ['id' => $cmid, 'course' => $courseid])) {
+            $cmid = 0;
+        }
+        if ($section < 0 || !$DB->record_exists('course_sections', ['course' => $courseid, 'section' => $section])) {
+            $section = -1;
+        }
+        return ['lang' => current_language(), 'cmid' => $cmid, 'section' => $section];
+    }
+
+    /**
+     * Record that the owner's panel asked for the session's state, at most once every {@see self::POLL_STAMP_SECONDS}.
+     *
+     * The throttle does not apply to the first poll that returns an outcome (ready or rejected), the one whose
+     * lastpolled is older than the moment the session reached it (timemodified): that poll is the recorded fact "the
+     * panel saw the outcome", which the confirm phase of {@see \mod_interactivevideo\task\remind_upload} reads.
+     *
+     * Only lastpolled is written, never the whole row: this runs outside the session's lock, beside a finalisation that
+     * may be writing the row, and it is not activity on the upload, so timemodified and the retention are untouched.
+     *
+     * @param \stdClass $row The session, as read for the answer.
+     * @param int|null $now The time; now by default.
+     * @return bool Whether it was written.
+     */
+    public static function mark_polled(\stdClass $row, ?int $now = null): bool {
+        global $DB;
+        $now ??= time();
+        $sawoutcome = in_array($row->state, [self::STATE_READY, self::STATE_REJECTED], true)
+            && (int) $row->lastpolled < (int) $row->timemodified;
+        if (!$sawoutcome && $now - (int) $row->lastpolled < self::POLL_STAMP_SECONDS) {
+            return false;
+        }
+        $DB->set_field(self::TABLE, 'lastpolled', $now, ['id' => $row->id]);
+        $row->lastpolled = $now;
+        return true;
+    }
+
+    /**
+     * Whether someone is watching the session's panel: it polled within {@see self::WATCHED_SECONDS}.
+     *
+     * Read from the database, not from a row the caller holds, since the poll that decides it is written by another
+     * request while the finalisation runs.
+     *
+     * @param int $uploadid The session id.
+     * @param int|null $now The time; now by default.
+     * @return bool
+     */
+    public static function is_watched(int $uploadid, ?int $now = null): bool {
+        global $DB;
+        $polled = (int) $DB->get_field(self::TABLE, 'lastpolled', ['id' => $uploadid]);
+        return $polled > 0 && ($now ?? time()) - $polled <= self::WATCHED_SECONDS;
+    }
+
+    /**
+     * Record that a save put these videos into an activity or a flexbook item: the ready sessions of that user and
+     * course with those content hashes are used, and no reminder is sent for them.
+     *
+     * Called by {@see save_guard::save_draft()} once the files are in the target area. Only usedtime is written, and
+     * only where it is still 0, so the first save is the one recorded; timemodified is left alone, since the save
+     * guard compares acknowledgements with it.
+     *
+     * @param int $userid The user whose draft held the files.
+     * @param int $courseid The course of the target.
+     * @param array $hashes The content hashes now in the target area.
+     * @param int|null $now The time; now by default.
+     * @return void
+     */
+    public static function mark_used(int $userid, int $courseid, array $hashes, ?int $now = null): void {
+        global $DB;
+        if (!$hashes) {
+            return;
+        }
+        [$insql, $params] = $DB->get_in_or_equal(array_values($hashes), SQL_PARAMS_NAMED);
+        $DB->set_field_select(
+            self::TABLE,
+            'usedtime',
+            $now ?? time(),
+            "userid = :userid AND courseid = :courseid AND state = :state AND usedtime = 0 AND contenthash $insql",
+            $params + ['userid' => $userid, 'courseid' => $courseid, 'state' => self::STATE_READY]
+        );
     }
 
     /**
@@ -461,9 +596,7 @@ final class upload_session {
                 $transaction = $DB->start_delegated_transaction();
                 try {
                     $DB->update_record(self::TABLE, $row);
-                    $task = new \mod_interactivevideo\task\finalise_upload();
-                    $task->set_custom_data(['uploadid' => (int) $row->id]);
-                    \core\task\manager::queue_adhoc_task($task, true);
+                    \mod_interactivevideo\task\finalise_upload::queue((int) $row->id);
                     $transaction->allow_commit();
                 } catch (\Throwable $e) {
                     $transaction->rollback($e);

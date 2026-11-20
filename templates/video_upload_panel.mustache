@@ -37,6 +37,8 @@
     Context variables required for this template:
     * uniqid - A unique id for the labels.
     * courseid - The course the video is uploaded in.
+    * cmid - The course module whose form the panel is in, 0 for none; start_upload records it for the notification's link.
+    * section - The section number a new activity is added to, -1 for none; recorded likewise.
     * maxbytes - The size limit, in bytes.
     * maxsize - The size limit, for reading.
     * retentiondays - How many days an unfinished upload is kept.
@@ -51,6 +53,8 @@
     {
         "uniqid": "ivup1",
         "courseid": 2,
+        "cmid": 0,
+        "section": 1,
         "maxbytes": 1073741824,
         "maxsize": "1 GB",
         "retentiondays": 3,
@@ -63,6 +67,7 @@
     }
 }}
 <div class="interactivevideo-upload" data-region="interactivevideo-upload" data-courseid="{{courseid}}"
+    data-cmid="{{cmid}}" data-section="{{section}}"
     data-maxbytes="{{maxbytes}}" data-presetsurl="{{presetsurl}}" data-handbrakeurl="{{handbrakeurl}}"
     data-retentiondays="{{retentiondays}}" data-browserconvert="{{#browserconvert}}1{{/browserconvert}}{{^browserconvert}}0{{/browserconvert}}"
     data-rows="{{rowsjson}}">
@@ -381,10 +386,18 @@
         </div>
 
         <div class="interactivevideo-upload-stage" data-stage="processing" hidden aria-busy="true">
-            <div class="interactivevideo-upload-sk" aria-hidden="true">
+            <div class="interactivevideo-upload-sk" aria-hidden="true" data-region="procwait">
                 <span class="interactivevideo-upload-sk-block"></span>
             </div>
-            <p role="status">{{#str}} uploadpanel_processing, mod_interactivevideo {{/str}}</p>
+            <div class="interactivevideo-upload-progress" data-region="procprogress" hidden>
+                <div class="interactivevideo-upload-progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100"
+                    aria-valuenow="0" aria-labelledby="{{uniqid}}-procline" data-region="procbar">
+                    <span class="interactivevideo-upload-progress-fill" data-region="procfill"></span>
+                </div>
+                <span class="interactivevideo-upload-progress-pct" aria-hidden="true" data-region="procpct">0%</span>
+            </div>
+            <p class="interactivevideo-upload-line" id="{{uniqid}}-procline" role="status" data-region="procline"></p>
+            <p class="interactivevideo-upload-hint">{{#str}} uploadpanel_processing, mod_interactivevideo {{/str}}</p>
         </div>
 
         <div class="interactivevideo-upload-stage" data-stage="ready" hidden>

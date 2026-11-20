@@ -243,6 +243,12 @@
         <FIELD NAME="needsack" TYPE="int" LENGTH="1" NOTNULL="true" DEFAULT="0" SEQUENCE="false" COMMENT="Whether the video is ready only after the user acknowledges the verdict."/>
         <FIELD NAME="errorcode" TYPE="char" LENGTH="30" NOTNULL="false" SEQUENCE="false" COMMENT="Why the upload was rejected: toolarge, unreadable or blocked."/>
         <FIELD NAME="converted" TYPE="int" LENGTH="1" NOTNULL="true" DEFAULT="0" SEQUENCE="false" COMMENT="Whether the browser said it converted the file before the upload; copied to the measurements' origin, never trusted for a decision."/>
+        <FIELD NAME="lang" TYPE="char" LENGTH="30" NOTNULL="false" SEQUENCE="false" COMMENT="The language the uploader was using when the upload started or was resumed; the notifications are written in it."/>
+        <FIELD NAME="cmid" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false" COMMENT="The course module whose form the upload started from (an interactive video, or the flexbook whose editor opened the panel); 0 for a new activity or unknown. Checked to be in the session's course."/>
+        <FIELD NAME="section" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="-1" SEQUENCE="false" COMMENT="The section number a new activity's form was opened for; -1 when unknown."/>
+        <FIELD NAME="lastpolled" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false" COMMENT="When the uploader's panel last asked for the session's state, written at most every few seconds; whether someone is watching when it becomes ready."/>
+        <FIELD NAME="usedtime" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false" COMMENT="When an activity or flexbook item was saved with this session's video; 0 while it is not."/>
+        <FIELD NAME="notifiedtime" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false" COMMENT="When the uploader was sent the ready, refused or reminder notification; 0 while nothing was sent. At most one is sent per session."/>
         <FIELD NAME="timecreated" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
         <FIELD NAME="timemodified" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false" COMMENT="The last change, a chunk included; idle time is measured from it."/>
       </FIELDS>

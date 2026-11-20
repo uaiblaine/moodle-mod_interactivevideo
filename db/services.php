@@ -82,8 +82,8 @@ $functions = [
         'type' => 'read',
         'ajax' => true,
         'capabilities' => 'mod/interactivevideo:addinstance',
-        /* Polled while the finalisation runs; it writes nothing, session included, so the polling never holds
-           the lock the user's other tabs wait behind. */
+        /* Polled while the finalisation runs; it never writes the PHP session, so the polling never holds the lock
+           the user's other tabs wait behind. Its one write is the session row's lastpolled, a database column. */
         'readonlysession' => true,
     ],
     'mod_interactivevideo_take_over_upload' => [

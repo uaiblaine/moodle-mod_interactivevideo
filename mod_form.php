@@ -180,7 +180,12 @@ class mod_interactivevideo_mod_form extends moodleform_mod {
             // activity: validation() and lib.php refuse a draft it did not produce.
             $mform->addElement(
                 'html',
-                \mod_interactivevideo\local\video\upload_page::render((int) $this->get_course()->id, true)
+                \mod_interactivevideo\local\video\upload_page::render(
+                    (int) $this->get_course()->id,
+                    true,
+                    $this->_cm ? (int) $this->_cm->id : 0,
+                    $this->_section === null ? -1 : (int) $this->_section
+                )
             );
         }
 

@@ -231,6 +231,31 @@ final class upload_page_test extends \advanced_testcase {
     }
 
     /**
+     * The panel carries the form it is in for start_upload: the course module and the section the page gives it, and
+     * from the flexbook editor's fragment the module of the page's context; a course page's fragment names none.
+     *
+     * @return void
+     */
+    public function test_the_panel_carries_its_origin(): void {
+        $this->resetAfterTest();
+        $generator = $this->getDataGenerator();
+        $course = $generator->create_course();
+        $teacher = $generator->create_and_enrol($course, 'editingteacher');
+        $video = $generator->create_module('interactivevideo', ['course' => $course->id]);
+
+        $html = upload_page::render((int) $course->id, true, 42, 3);
+        $this->assertStringContainsString('data-cmid="42" data-section="3"', $html);
+        $html = upload_page::render((int) $course->id);
+        $this->assertStringContainsString('data-cmid="0" data-section="-1"', $html);
+
+        $this->setUser($teacher);
+        $html = interactivevideo_output_fragment_upload_panel(['context' => \context_module::instance($video->cmid)]);
+        $this->assertStringContainsString('data-cmid="' . $video->cmid . '"', $html);
+        $html = interactivevideo_output_fragment_upload_panel(['context' => \context_course::instance($course->id)]);
+        $this->assertStringContainsString('data-cmid="0"', $html);
+    }
+
+    /**
      * The old upload dialogues are gone: every video goes through the resumable upload, and a dynamic form
      * nothing opens would still accept a video into a draft from any request that names it.
      *

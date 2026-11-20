@@ -55,7 +55,8 @@ final class upload_page {
         'uploadpanel_incompleteprocessing', 'uploadpanel_incompleteready', 'uploadpanel_keepopen',
         'uploadpanel_leaselost', 'uploadpanel_loggedout', 'uploadpanel_nosession', 'uploadpanel_nothinglost',
         'uploadpanel_notsame_content', 'uploadpanel_notsame_name', 'uploadpanel_otherbrowser',
-        'uploadpanel_otherbrowserexpired', 'uploadpanel_othertab', 'uploadpanel_preparing', 'uploadpanel_progress',
+        'uploadpanel_otherbrowserexpired', 'uploadpanel_othertab', 'uploadpanel_preparing', 'uploadpanel_proc_assembling',
+        'uploadpanel_proc_checking', 'uploadpanel_proc_queued', 'uploadpanel_proc_storing', 'uploadpanel_progress',
         'uploadpanel_ready', 'uploadpanel_readyack', 'uploadpanel_rejected', 'uploadpanel_retryin',
         'uploadpanel_retrying', 'uploadpanel_ruleblocks', 'uploadpanel_rulefail', 'uploadpanel_rulepass',
         'uploadpanel_saveack', 'uploadpanel_savedisabled', 'uploadpanel_showdetails', 'uploadpanel_status_blocked',
@@ -71,9 +72,11 @@ final class upload_page {
      * The template's context.
      *
      * @param int $courseid The course the video is uploaded in.
+     * @param int $cmid The course module whose form the panel is in; 0 for none.
+     * @param int $section The section number a new activity is added to; -1 for none.
      * @return array
      */
-    public static function context(int $courseid): array {
+    public static function context(int $courseid, int $cmid = 0, int $section = -1): array {
         $rules = rule_set::load();
         $active = false;
         foreach ($rules->modes as $mode) {
@@ -88,6 +91,8 @@ final class upload_page {
         return [
             'uniqid' => 'ivupload' . random_string(8),
             'courseid' => $courseid,
+            'cmid' => $cmid,
+            'section' => $section,
             'maxbytes' => $maxbytes,
             'maxsize' => display_size($maxbytes),
             'retentiondays' => upload_settings::retention_days(),
@@ -140,12 +145,15 @@ final class upload_page {
      *
      * @param int $courseid The course.
      * @param bool $formrow Whether to lay the panel out as a row of a moodleform.
+     * @param int $cmid The course module whose form the panel is in (the activity being edited, the flexbook whose
+     *     editor opened it); 0 for none. Sent to start_upload, which keeps it only when it is in the course.
+     * @param int $section The section number a new activity is added to; -1 for none.
      * @return string The HTML.
      */
-    public static function render(int $courseid, bool $formrow = false): string {
+    public static function render(int $courseid, bool $formrow = false, int $cmid = 0, int $section = -1): string {
         global $OUTPUT, $PAGE;
         $PAGE->requires->strings_for_js(self::STRINGS, 'mod_interactivevideo');
         $template = $formrow ? 'mod_interactivevideo/video_upload_formrow' : 'mod_interactivevideo/video_upload_panel';
-        return $OUTPUT->render_from_template($template, self::context($courseid));
+        return $OUTPUT->render_from_template($template, self::context($courseid, $cmid, $section));
     }
 }
