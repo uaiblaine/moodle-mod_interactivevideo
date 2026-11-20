@@ -19,9 +19,8 @@
 
     Renders the activity inside the Moodle app by embedding the web player in a web view.
 
-    The web view carries no Moodle session, so the key established by create_embed_key travels in the
-    URL to open one. It is single use, expires after a minute, and is bound to this course module and
-    to the requesting address.
+    The web view carries no Moodle session, so the URL carries a one-time key that view.php trades for
+    one; see \mod_interactivevideo\output\mobile::create_embed_key() for its limits.
 
     The delimiters are switched below because the app renders this template with Angular, which
     claims the default braces for its own bindings.

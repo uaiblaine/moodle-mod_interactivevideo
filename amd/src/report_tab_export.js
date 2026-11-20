@@ -54,11 +54,9 @@ export const MEMORY_WARNING_BYTES = 256 * 1024 * 1024;
 /**
  * The memory one cell costs while the file is built, by format, in bytes.
  *
- * Measured in Node 22 (V8, the engine of Chrome) building files exactly as below from chunks parsed out
- * of JSON, with 15 report-like cells a row: the CSV peaked 139 MB over its baseline at 200,000 rows and
- * 165 MB at 400,000 (29-48 bytes a cell, mostly collectable chunk strings); the XLSX peaked 307 MB at
- * 100,000 rows and 517 MB at 200,000 (181 bytes a cell: the sheet as a Blob, the copy JSZip reads, and
- * its output). Rounded up, so the estimate errs towards warning.
+ * The peak heap cost of building these files in V8 is about 29-48 bytes a cell for the CSV, mostly
+ * collectable chunk strings, and about 181 for the XLSX: the sheet as a Blob, the copy JSZip reads, and
+ * its output. Rounded up, so the estimate errs towards warning.
  *
  * @type {Object}
  */

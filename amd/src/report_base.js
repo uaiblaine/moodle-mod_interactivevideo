@@ -47,8 +47,8 @@ const normalise = (value) => typeof value === 'string'
 let searchTypesFolded = false;
 
 /**
- * Make DataTables compare folded cell data. DataTables 1.13 compares raw strings, so "joao" would miss
- * "Joao" with a tilde; the typed term is folded by the callers with the same function.
+ * Make DataTables compare folded cell data. DataTables 1.13 ignores case but not accents, so "joao" would
+ * miss "Joao" with a tilde; the typed term is folded by the callers with the same function.
  */
 const foldSearchTypes = () => {
     if (searchTypesFolded) {
@@ -174,7 +174,7 @@ export default class ReportBase {
      * Whether a table pages on the server.
      *
      * Read from the table rather than passed in, so that every helper below keeps its client-side
-     * behaviour for a caller that never opted in, mod_flexbook's report among them.
+     * behaviour for a table built without params.serverSide ({@link ReportBase.getDataTableOptions}).
      *
      * @param {Object} tabledata The DataTable instance.
      * @returns {Boolean}
@@ -243,7 +243,7 @@ export default class ReportBase {
      * The filters of the filter region and the column headers, in the shape the report page service takes.
      *
      * The interaction columns' checkboxes are not among them: the server does not filter on an
-     * interaction (docs/report-paging.md, P4), and server mode removes those boxes.
+     * interaction, and server mode removes those boxes.
      *
      * @param {Array} profileFields The filter region's fields: index, name and type.
      * @returns {Array} Filters: name, values, exact, from, to.
@@ -322,7 +322,8 @@ export default class ReportBase {
      * Write a server-side table's footer from the server's figures over the filtered learners.
      *
      * The same cells as the client-side footer, except the interaction columns', which the server does
-     * not count: their completion lives in a JSON column no index serves (docs/report-paging.md, 3.3).
+     * not count: their completion lives in a JSON text column that no index serves and Moodle's DML
+     * cannot query portably.
      *
      * @param {Object} api The DataTables API.
      * @param {Array} columns The column definitions.
@@ -1491,9 +1492,10 @@ export default class ReportBase {
      * Get the default DataTable options.
      *
      * Client-side unless params.serverSide is given, which is opt-in: mod_flexbook's report builds its
-     * table here too and never passes it. In server mode the table asks params.serverSide.ajax for each
-     * page, sorts only the columns params.serverSide.isOrderable accepts, keeps a saved state within the
-     * server's limits, and writes its footer from params.serverSide.getAggregates().
+     * table here too and passes it only in its own server mode. In server mode the table asks
+     * params.serverSide.ajax for each page, sorts only the columns params.serverSide.isOrderable accepts,
+     * keeps a saved state within the server's limits, and writes its footer from
+     * params.serverSide.getAggregates().
      *
      * @param {Object} params Configuration parameters.
      * @param {Object} [params.serverSide] ajax(request, callback, settings), isOrderable(index), getAggregates().

@@ -375,10 +375,8 @@ $providerapis->add(new admin_setting_configtextarea(
 
 $ADMIN->add('modivfolder', $providerapis);
 
-// Uploaded video: the size cap, the retention of incomplete uploads, ffprobe, the conversion in the browser and the
-// acknowledgement text.
-// The defaults must stay in step with \mod_interactivevideo\local\video\upload_settings, which applies them
-// to a site whose settings were never saved.
+// Uploaded video. The defaults are the constants of \mod_interactivevideo\local\video\upload_settings,
+// which also applies them to a site whose settings were never saved.
 $uploadsettings = new admin_settingpage(
     'mod_interactivevideo_uploadedvideo',
     get_string('uploadedvideosettings', 'mod_interactivevideo')

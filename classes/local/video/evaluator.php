@@ -17,7 +17,7 @@
 namespace mod_interactivevideo\local\video;
 
 /**
- * The one evaluator of the uploaded-video rules (docs/video-upload-pipeline.md, 3.3).
+ * The one evaluator of the uploaded-video rules.
  *
  * The browser's measurements reach it through mod_interactivevideo_check_video, and the server's
  * through the finalisation that follows an upload; there is no second evaluator to keep in step.

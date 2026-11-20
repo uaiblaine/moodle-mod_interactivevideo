@@ -50,13 +50,10 @@ $modulecontext = context_module::instance($cm->id);
 
 if ($iframe) {
     /*
-     * Settled before require_login() so that, if it redirects to the login page, $SESSION->wantsurl
-     * holds this page rather than the whole incoming query string: qualified_me() answers from
-     * $PAGE->url once one is set, and this is the one request that can carry a credential. Scoped to
-     * the embedded request on purpose -- doing it unconditionally would truncate the return URL of
-     * every ordinary visitor, dropping t, dm, df, embed, preview and forcetheme, which the page
-     * reads further down. The parameters that shape an embedded render are carried across; the key
-     * is what gets left behind. The page sets its url again below, after the display options.
+     * Set before require_login() so that a redirect to the login page stores this URL, without the
+     * embed key, in $SESSION->wantsurl: qualified_me() answers from $PAGE->url once one is set. Only
+     * for the embedded request: set on every request, it would drop t, dm, df, embed, preview and
+     * forcetheme from an ordinary visitor's return URL. The page sets its URL again further down.
      */
     $embedurl = new moodle_url('/mod/interactivevideo/view.php', ['id' => $cm->id, 'iframe' => 1]);
     if (optional_param('mobileapp', 0, PARAM_INT)) {
@@ -125,20 +122,17 @@ if ($iframe) {
     $PAGE->add_body_class('iframe mobiletheme');
     $getcompletion = false;
     /*
-     * This is the one request that can carry a credential in its query string, and Moodle sends no
-     * Referrer-Policy by default, so every subresource the page loads would put that query string
-     * in a Referer header. Set before any output; core reads it in send_headers().
+     * This request can carry the embed key in its query string, and Moodle sends no Referrer-Policy
+     * by default, so every subresource would receive it in a Referer header. Set before any output:
+     * core reads it in send_headers().
      *
-     * An allowlist rather than a test for "unset", because most of the values core offers still
-     * send the whole URL to a same-origin subresource -- which every asset on this page is. Of the
-     * nine in admin/settings/security.php only these three withhold the path; the other six,
-     * strict-origin-when-cross-origin among them, would look configured and leak anyway. Raising
-     * the policy is per-request and only ever upward, so an admin's choice stands everywhere except
-     * on the one page that can carry a credential.
+     * An allowlist rather than a test for "unset": of the values admin/settings/security.php offers,
+     * only these three withhold the path from a same-origin subresource, which every asset on this
+     * page is. The policy is raised for this request only, and never lowered.
      *
-     * Defence in depth: on most paths the key is already spent by the time anything renders. The
-     * ones where it is not are a session presenting a key that belongs to somebody else, and a
-     * refusal that happens before the key is validated at all -- plain http, or web services off.
+     * Defence in depth: on most paths the key is already spent before anything renders. It is not
+     * when a session presents another user's key, or when the request is refused before the key is
+     * validated (plain http, or web services off).
      */
     if (!in_array($CFG->referrerpolicy ?? '', ['no-referrer', 'origin', 'strict-origin'], true)) {
         $CFG->referrerpolicy = 'strict-origin';
@@ -481,11 +475,10 @@ if (empty($moduleinstance->posterimage) && optional_param('mobileapp', 0, PARAM_
     $moduleinstance->posterimage = $OUTPUT->get_generated_image_for_id($cm->id);
 }
 
-/* The column is a URL and nothing else, but it has been stored through fields typed PARAM_TEXT and
-   PARAM_RAW, and it is frequently filled from a provider's oEmbed thumbnail rather than typed by the
-   author. Normalised once here so both consumers below — the start screen template and the hidden
-   img the player reads its poster from — get the same clean value; anything that is not a URL falls
-   back to the generated image rather than reaching an attribute. */
+/* The column should hold a URL, but older rows may hold anything a PARAM_TEXT or PARAM_RAW field
+   accepted, and it is often filled from a provider's oEmbed thumbnail. Normalised once here so both
+   sinks below, the start screen template and the hidden img the player reads its poster from, get the
+   same value; anything that is not a URL falls back to the generated image. */
 $moduleinstance->posterimage = clean_param($moduleinstance->posterimage ?? '', PARAM_URL);
 
 if (!isset($moduleinstance->displayoptions['beforecompletion'])) {
@@ -631,14 +624,10 @@ $PAGE->requires->js_call_amd('mod_interactivevideo/viewannotation', 'init', [
     $datafortemplate['completed'] ?? false, // Completed status.
     has_capability('mod/interactivevideo:edit', $modulecontext) ? true : false, // Is editor.
 ]);
-/* The player used to ask for these three the moment it started, in parallel, which they are not:
-   every ajax.php call is a full Moodle bootstrap, and they queue on this user's session besides. All
-   three are known here, in the request that is already running — the interactions and the content
-   types were being computed above and thrown away, and the progress is one cached read. Embedding
-   them turns four dynamic requests per page view into one.
-
-   The ajax actions stay, because the player still runs where this page did not render it: the mobile
-   web view and the embedded iframes. viewannotation.js falls back to them when a block is absent.
+/* The interactions, the viewer's progress and the content types are printed into the page so the
+   player does not fetch them through ajax.php at start: each such call is a full Moodle bootstrap,
+   and they queue on the user's session. viewannotation.js falls back to those ajax actions when a
+   block is absent.
 
    Encoded with the HEX flags so no value can close the textarea it sits in, whatever an author put
    in an interaction's content. */

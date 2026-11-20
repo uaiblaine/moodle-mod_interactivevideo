@@ -32,9 +32,8 @@ use PHPUnit\Framework\Attributes\CoversClass;
  * What the privacy provider declares and exports.
  *
  * Core's compliance check works at table level: it never compares the declared columns with the
- * schema, and it never looks at an export. Both gaps here passed it — seven columns of the log and
- * the learner's last playback position were undeclared, and an export carried the log's text with
- * links to files it did not include.
+ * schema, and it never looks at an export. These tests do both, so an undeclared column or an export
+ * whose text links to files it does not include fails here.
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
@@ -45,7 +44,7 @@ final class privacy_export_test extends \core_privacy\tests\provider_testcase {
     /**
      * The plugin counts as compliant with core's privacy API.
      *
-     * Core's own sweep is not in the plugin's test suite, which is all a plugin's CI runs.
+     * Core's own compliance test is not in the plugin's test suite, which is all a plugin's CI runs.
      *
      * @return void
      */

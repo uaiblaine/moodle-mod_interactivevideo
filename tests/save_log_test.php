@@ -170,13 +170,9 @@ final class save_log_test extends \advanced_testcase {
     /**
      * A completion record belonging to somebody else is never the one the row is keyed to.
      *
-     * The payload's completionid is not validated and then refused, it is not read at all:
-     * save_log resolves the row from (cmid, userid) inside the completion lock and overwrites
-     * whatever the client sent. That is the stronger property, because it also covers the ordinary
-     * case the rejection never saw -- a stale id of the caller's own, which a teacher's delete or
-     * a reconciler merge leaves in the page the learner still has open. Asserting the stored value
-     * rather than an exception is therefore what pins the behaviour; asserting a throw would pin
-     * an implementation this one does not have.
+     * save_log never reads the payload's completionid: it resolves the caller's own completion row
+     * from (cmid, userid) under the completion lock, which also covers a stale id of the caller's own.
+     * So the test asserts the stored value, not an exception. See \interactivevideo_util::save_log().
      */
     public function test_foreign_completionid_never_reaches_the_row(): void {
         global $DB;

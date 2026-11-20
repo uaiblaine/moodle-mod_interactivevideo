@@ -45,11 +45,11 @@ define([
         subvideo; // For multiple videos.
 
     /**
-     * Upstream's preventdevtools option: block the context menu and the devtools shortcuts, then
+     * The preventdevtools display option: block the context menu and the devtools shortcuts, then
      * remove the player once devtools look open.
      *
      * A deterrent, not protection: the media URL is still reachable and JavaScript can be turned
-     * off. Kept apart from init() so the option does not add to its branch count.
+     * off. Kept out of init() to keep that function under eslint's complexity limit.
      *
      * @param {jQuery} $body The page body.
      * @param {Function} stopAnimation Cancels the player's progress animation frame.
@@ -587,9 +587,7 @@ define([
             /**
              * Read one of the payloads view.php embeds in the page.
              *
-             * Absent on the surfaces the player runs on without that page having rendered it —
-             * the mobile web view and the embedded iframes — where the ajax path below still
-             * answers.
+             * When a block is missing, empty or not valid JSON, fetchInitialData() falls back to ajax.php.
              *
              * @param {string} id - The element id holding the JSON.
              * @returns {*} The parsed payload, or null when it is not there.
@@ -733,7 +731,7 @@ define([
                         callPrefetch(Type, context);
                         resolve();
                     }, function() {
-                        // The require after the player is ready meets the same failure, where it always did.
+                        // A preload failure is ignored: initializeContentTypeRenderers() meets the same one later.
                         resolve();
                     });
                 })));
@@ -750,8 +748,8 @@ define([
                 if (data.inline) {
                     return applied;
                 }
-                // The ajax path never waited for the set-up: $.when().done() handed back the requests, not the
-                // callback's promise. Kept, so onReady goes on as it always did on the mobile web view.
+                // On the ajax path onReady does not wait for the set-up, as it never has there; a failure is
+                // logged instead of rethrown.
                 applied.catch((e) => window.console.error(e));
                 return true;
 
@@ -1110,21 +1108,14 @@ define([
                 if (!Number.isFinite(duration) || duration <= 0) {
                     return {start, end};
                 }
-                /* Only ask the server to store a window it does not already have. A start of zero is
-                   the default and is exactly what is already stored, so counting it as a change put
-                   a full Moodle bootstrap on every view of every activity nobody had trimmed — a
-                   request whose only outcome server-side is to read the row and write nothing. What
-                   is worth persisting is an end that was never resolved, which happens once per
-                   activity because providers do not always report a duration at creation time, and a
-                   start that cannot belong to this video. */
+                /* Only ask the server to store a window it does not have: an end never resolved (providers
+                   do not always report a duration when the activity is created) or a start outside this
+                   video. A start of zero is the stored default, so it is not a change and costs no request. */
                 const toUpdatetime = !end || start < 0 || start >= duration;
                 start = start > duration ? 0 : start;
                 if (toUpdatetime) {
-                    /* Deliberately not awaited. Everything below is computed here rather than read
-                       from the response, so waiting for the round trip only held the player back by
-                       it. Nothing later in the load depends on the row having been written either:
-                       the completion denominator treats an unresolved window as "not trimmed", so it
-                       is already right before this lands. */
+                    /* Not awaited: nothing below reads the response, and the completion denominator already
+                       treats an unresolved window as "not trimmed" before this lands. */
                     $.ajax({
                         url: M.cfg.wwwroot + '/mod/interactivevideo/ajax.php',
                         method: "POST",
@@ -1442,13 +1433,11 @@ define([
                     || watchedpoint < start + 5)) {
                     return false;
                 }
-                // A guest or a preview has no completion row, and the server only returns early for
-                // an id of 0. A leave that repeats the point already stored has nothing to say either:
-                // that is the second of the two unload events on one close, and every hide of a tab
-                // whose head did not move. It is also what lets a tab that kept playing while hidden
-                // (pauseonblur off: most players keep ticking there) record where it got to when it is
-                // closed without ever coming back — a once-only latch, which upstream used for the
-                // same de-duplication, kept that position from being sent.
+                // A guest or a preview has no completion row (id 0, which the server answers without a write).
+                // A forced save that repeats the stored point is skipped: that is the second unload event of
+                // one close, or a hide with no progress. Compare values, never latch after the first leave:
+                // with pauseonblur off most players keep playing in a hidden tab, and a close from there
+                // must still record how far it got.
                 if (!Number(completionid) || (force && watchedpoint === lastSaved)) {
                     return false;
                 }
@@ -1475,8 +1464,8 @@ define([
                     return;
                 }
                 $('#playpause').find('i').removeClass('bi-pause-fill').addClass('bi-play-fill');
-                // Not awaited, as upstream 2.0.2 wrote it: the label is cosmetic and a save on unload
-                // must not wait for it. A string that fails to load is not worth a rejection either.
+                // Not awaited: the label is cosmetic and a save on unload must not wait for it. A string
+                // that fails to load is absorbed rather than left as an unhandled rejection.
                 getString('playtooltip', 'mod_interactivevideo')
                     .then((label) => $('#playpause').attr('data-original-title', label))
                     .catch(() => null);
@@ -2638,7 +2627,7 @@ define([
 
             /**
              * Before the first play, seeks to the resume point and autoplays when the conditions hold.
-             * Kept out of the annotationitemsrendered handler, which it pushed over the complexity cap.
+             * Kept out of the annotationitemsrendered handler to keep it under eslint's complexity limit.
              */
             const resumeOnFirstRender = () => {
                 if (isPreviewMode || firstPlay) {

@@ -36,11 +36,9 @@ class bulk_upload_form extends \core_form\dynamic_form {
     /**
      * Resolve the interactive video this import writes into, from its own course module id.
      *
-     * The form used to authorise against a contextid the caller sent and then insert rows under an
-     * annotationid the caller also sent, so an editing teacher could plant interactions — with their
-     * own HTML, their own completion and their own xp — inside any activity on the site, and create
-     * a content bank item in any course. The course module id is now the only value carrying
-     * authority; the instance, the course and the file areas are derived from it.
+     * The posted course module id is the only value carrying authority: the instance, the course,
+     * the content bank's course and the file areas are derived from it, never from the contextid,
+     * annotationid or courseid the browser also posts back.
      *
      * @return \stdClass The course module record.
      */

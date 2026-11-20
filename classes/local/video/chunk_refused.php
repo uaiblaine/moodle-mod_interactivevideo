@@ -19,10 +19,11 @@ namespace mod_interactivevideo\local\video;
 /**
  * A chunk the server will not write, with the HTTP status and the short code the chunk route answers.
  *
- * The browser's retry logic reads the status (docs/video-upload-pipeline.md, 4.2): 400 a bad range, 403 not
- * the caller's, 404 no such session, 409 the lease or the state, 413 a chunk larger than allowed, 422 a hash
- * that does not match, 503 the session's lock is busy. The code tells cases of one status apart, and the
- * details carry what the browser needs to go on (the received bytes after a bad range, the last renewal of
+ * The browser's retry logic reads the status: 400 a malformed request, range or length, 403 a guest, a bad
+ * sesskey, a course the user cannot enter or a missing capability, 404 no such session (or one that belongs
+ * to another user), 409 the lease or the state, 413 a chunk larger than allowed, 422 a hash that does not
+ * match, 500 a write that failed, 503 the session's lock is busy. The code tells cases of one status apart, and
+ * the details carry what the browser needs to go on (the received bytes after a bad range, the last renewal of
  * another holder's lease).
  *
  * @package    mod_interactivevideo

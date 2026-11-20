@@ -49,9 +49,9 @@ final class quick_edit_field_test extends \advanced_testcase {
      */
     private function create_video(): \stdClass {
         global $DB;
-        /* A fresh site's enablecontenttypes holds no bundled type, and since 2.0 the reachability
-           rule drops interactions whose type is not enabled, so enable them the way upstream's own
-           generator does or every richtext fixture is unreachable. */
+        /* A fresh site's enablecontenttypes holds no bundled type, and the reachability rule drops
+           interactions whose type is not enabled, so enable them as the plugin's generator does or
+           every richtext fixture is unreachable. */
         $this->getDataGenerator()->get_plugin_generator('mod_interactivevideo')->enable_bundled_contenttypes();
 
         $course = $this->getDataGenerator()->create_course();
@@ -157,9 +157,9 @@ final class quick_edit_field_test extends \advanced_testcase {
     /**
      * A statement fragment as the field name is refused and writes nothing.
      *
-     * The payload is the one that made the endpoint readable: it closes the assignment, adds a
-     * subquery of its own and reopens an assignment for the bound value, so a driver that
-     * interpolated it would return another table's contents in the row this call echoes back.
+     * The payload closes the assignment, adds a subquery of its own and reopens an assignment for the
+     * bound value, so a driver that interpolated it would return another table's contents in the row
+     * this call echoes back.
      *
      * @return void
      */

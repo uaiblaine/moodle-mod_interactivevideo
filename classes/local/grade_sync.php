@@ -27,9 +27,9 @@ namespace mod_interactivevideo\local;
  * - The grade maximum changes. Existing grades are rescaled to keep each learner's
  *   percentage, rather than recomputed from XP. Recomputing would fold in any interaction
  *   added since the grade was awarded, which must not affect a learner until they next
- *   attempt the activity. Core's rescale_grades_keep_percentage() rescales every grade of a
- *   module grade item, a teacher's manual override included (only category items keep
- *   overrides at their absolute value); a recomputation would have discarded such an
+ *   attempt the activity. Core's rescale_grades_keep_percentage() rescales the raw grade but
+ *   leaves a teacher's manual override at its absolute value, because update_raw_grade() does
+ *   not recompute an overridden final grade; a recomputation would have discarded such an
  *   override altogether.
  *
  * A change to the interactions themselves is deliberately not handled here at all: those

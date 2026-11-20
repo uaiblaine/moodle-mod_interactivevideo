@@ -24,10 +24,6 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
-/* No use statement for moodle_exception: the global name resolves on every supported branch,
-   natively before 4.5 and through class_alias from 4.5 onwards, while core\exception\ only
-   exists from 4.5, so importing it made every throw below a fatal "class not found". */
-
 use mod_interactivevideo\local\remote_fetcher;
 
 define('INTERACTIVEVIDEO_DISPLAY_INLINE', 1);
@@ -313,10 +309,9 @@ function interactivevideo_update_instance($moduleinstance, $mform = null) {
     $moduleinstance->id = $moduleinstance->instance;
     // Before we do anything, we need to check if the module instance has any video file, so we can delete it later.
     $oldvideo = $DB->get_field('interactivevideo', 'video', ['id' => $moduleinstance->id]);
-    // A new draft becomes the video only when the resumable upload vouches for it, or it is the video the activity
-    // already holds, and, replacing a video under interactions, when it keeps its duration (save_guard's duration
-    // rule); the draft item the activity already names moves nothing, so it is not checked. The same
-    // predicates as the move below: anything but a URL source, and a changed draft item.
+    // A changed draft item (any source but a URL) becomes the video only when the resumable upload vouches for it
+    // or it is the video already held, and, when the activity has interactions, only if it keeps the duration
+    // (see save_guard). The move below runs on the same predicate; an unchanged draft item moves nothing.
     $videocontext = context_module::instance($moduleinstance->coursemodule);
     $heldvideo = \mod_interactivevideo\local\video\save_guard::held_hashes($videocontext, 'mod_interactivevideo', 'video', 0);
     $movevideo = ($moduleinstance->source ?? null) != 'url' && $oldvideo != $moduleinstance->video;
@@ -641,11 +636,9 @@ function interactivevideo_can_access_log_file($logid, $context, $instanceid = 0)
  * @param array $options Additional options affecting the file serving.
  */
 function interactivevideo_pluginfile($course, $cm, $context, $filearea, $args, $forcedownload, $options = []) {
-    /* The areas this activity writes, grouped by what the item id means, because that decides who may
-       read them. Core resolves the course module from the URL before calling this, so the context
-       already confines every lookup to one activity; what it cannot know is that some of these areas
-       hold one learner's work rather than the activity's own content. Anything not listed is not
-       ours to serve. */
+    /* The areas this activity writes; anything else is refused. Core has resolved the course module
+       from the URL, so $context already confines every lookup to this activity, but the log areas
+       hold one learner's work rather than the activity's content and are checked further below. */
     $itemareas = ['content', 'itext1', 'itext2', 'itext3', 'asset', 'unpacked'];
     $logareas = ['attachments', 'text1', 'text2', 'text3'];
     $instanceareas = ['video', 'endscreentext'];
@@ -669,10 +662,8 @@ function interactivevideo_pluginfile($course, $cm, $context, $filearea, $args, $
         $filepath = '/' . implode('/', $args) . '/';
     }
 
-    /* A log row is one learner's submitted answer, and its files are their upload. Serving them on
-       the strength of viewing the activity let any classmate read them, which contradicts the
-       authorisation the log endpoints in ajax.php already apply. The instance id also confines the
-       log to this activity, so one activity's URL cannot serve another's log file. */
+    // A log row's files are one learner's upload, so viewing the activity is not enough to read them. The
+    // instance id stops one activity's URL serving another activity's log file.
     if (
         interactivevideo_is_user_owned_filearea($filearea)
         && !interactivevideo_can_access_log_file($itemid, $context, $cm->instance)
@@ -936,22 +927,15 @@ function interactivevideo_cm_info_view(cm_info $cm) {
 /**
  * The learner's stored progress, as the inline activity card needs it.
  *
- * Its own function because the shape of this read is the point of it. The column list used to be
- * passed as the third argument of get_records(), which is $sort and not $fields, so every render of
- * a course page ordered the result by completeditems — a TEXT column — and then fetched every column
- * of the row anyway, completiondetails included. That is the hottest page on the site, once per
- * inline activity on it.
+ * Runs once per inline activity on every course page render, so it reads only the columns the card uses.
  *
- * Still get_records() rather than get_record(): there is no unique index on (cmid, userid), which is
- * why the completion reconciler has a dedupe pass at all, and get_record() throws on a second row.
- * Thrown from here it would take down the whole course page rather than one card. Ordering by id
- * picks the same duplicate the reconciler keeps, so the card and the dedupe agree on which row is
- * the learner's.
+ * get_records() with a limit rather than get_record(): (cmid, userid) has no unique index, and on a
+ * duplicate get_record() raises a debugging notice and returns an arbitrary row. Ordering by id picks the
+ * row the completion reconciler keeps when it merges duplicates.
  *
- * Not interactivevideo_util::get_progress(), which is cache-first and looks like the better answer:
- * on a cache miss it takes the completion lock and creates the row, so a course listing would mint a
- * completion record for every enrolled student who merely loaded the page, and it never returns
- * false, which is what tells the card it is showing an activity nobody has opened.
+ * Not interactivevideo_util::get_progress(): on a cache miss it creates the completion row, so a course
+ * page would create one for every learner who loads it, and it never returns false, which is what tells
+ * the card that the learner has not opened the activity.
  *
  * @param int $interactivevideo The interactive video instance id, which is completion.cmid here.
  * @param int $userid The learner.
@@ -988,10 +972,8 @@ function interactivevideo_card_progress($interactivevideo, $userid, $withdetails
  */
 function interactivevideo_displayinline(cm_info $cm) {
     global $DB, $USER, $CFG, $OUTPUT, $PAGE;
-    // The interactivevideo_util class lives in locallib.php and is not autoloaded. This function is
-    // reached through course_get_format()-driven rendering (e.g. format_mtube's async section HTML
-    // web service), which never passes through view.php or another entry point that already
-    // require_once()s it.
+    // The interactivevideo_util class lives in locallib.php, which is not autoloaded, and this runs wherever a
+    // course format renders the activity, including a format's web service that loads no page of this plugin.
     require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
     $customdata = $cm->customdata;
     if (!isset($customdata['type'])) { // Fall back in case the customdata is not fully built.
@@ -1535,8 +1517,7 @@ function interactivevideo_reset_userdata($data) {
             ['courseid' => $courseid]
         );
 
-        // Invalidation must follow the delete: purging first leaves a window in which a concurrent read
-        // repopulates the cache from rows that are about to disappear.
+        // After the delete, for the reason given in interactivevideo_delete_instance().
         foreach ($cachekeys as $cachekey) {
             interactivevideo_util::invalidate_userprogress_cache($cachekey[0], $cachekey[1]);
         }
@@ -1608,16 +1589,16 @@ function interactivevideo_reset_userdata($data) {
 /**
  * Get content of the interaction.
  *
- * Reached through core's get_fragment web service, which calls validate_context() on the context the
- * CALLER supplied and then hands the arguments over untouched. So nothing upstream of here has looked
- * at the interaction being asked for: a learner can present a module they may legitimately view while
- * naming an item that lives somewhere else. Everything this function acts on is therefore re-read
- * from the row, and the authorisation is checked against the module that row belongs to.
+ * Reached through core's get_fragment web service, which validates only the context the caller supplied
+ * and passes the arguments through, so a caller can name an item of an activity other than that context.
+ * The item is therefore re-read from its row and the access check made against the module it belongs to.
  *
  * @param array $arg Fragment arguments. Only id is read; the rest is rebuilt from the database.
  * @return string The rendered content.
  * @throws moodle_exception When no interaction id was supplied.
  * @throws dml_missing_record_exception When the interaction does not exist.
+ * @throws require_login_exception When the caller may not enter the course or the activity; without
+ *     mod/interactivevideo:view the activity is not user-visible, so the refusal usually arrives here.
  * @throws required_capability_exception When the caller may not view the interaction's activity.
  */
 function interactivevideo_output_fragment_getcontent($arg) {
@@ -1638,9 +1619,8 @@ function interactivevideo_output_fragment_getcontent($arg) {
  * The video upload panel, for a page that opens it in a dialogue (the flexbook editor's video upload).
  *
  * Reached through core's get_fragment web service, which has validated the context the caller supplied
- * and nothing else. The course is that context's own course, and the panel is offered only to who may add
- * an interactive video there, which is what every upload service checks again on each call. No argument
- * is read.
+ * and nothing else. The course is that context's own course, and the panel is offered only to whoever may
+ * add an interactive video there, which every upload service checks again on each call. No argument is read.
  *
  * @param array $arg Fragment arguments; context is the validated context.
  * @return string The rendered panel.
@@ -2335,11 +2315,7 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
     $behaviorsettings = get_config('mod_interactivevideo', 'defaultbehavior');
     $behaviorsettings = explode(',', $behaviorsettings);
 
-    /* The default settings specific to the course, cache-first with the DB fallback inside the
-       helper. The inline version this replaces carried two stacked bugs, each hiding the other: it
-       cast the cache answer to an object before testing it, so a miss never reached the fallback —
-       and the fallback queried a column this table does not have, so it would have thrown had it
-       ever run. On a cold cache the course defaults were silently not applied. */
+    // The course's own defaults, cache-first with the database fallback inside the helper.
     require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
     $defaultsettings = interactivevideo_util::get_course_settings($uploadinfo->course->id);
 
@@ -3348,10 +3324,8 @@ function interactivevideo_user_complete($course, $user, $mod, $iv) {
         return;
     }
 
-    /* The column is nullable and has no default, and one creation path stores an empty string, so a
-       row whose details never decode is ordinary rather than exotic. array_map() over the null that
-       came back was a fatal on the teacher's report page — the rest of the table is readable without
-       the details, so an undecodable value renders as no details instead of as no page. */
+    // Completiondetails is nullable and may be an empty string, so a value that does not decode renders as
+    // no details rather than breaking the outline report.
     $details = json_decode($completion->completiondetails ?? '', true);
     if (!is_array($details)) {
         $details = [];

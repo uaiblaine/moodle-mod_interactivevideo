@@ -90,7 +90,7 @@ class development_site {
     }
 
     /**
-     * Whether an IP address is a loopback or private (RFC 1918 / RFC 4193) address.
+     * Whether an IP address is a loopback, private (RFC 1918 / RFC 4193) or other reserved address.
      *
      * @param string $ip A valid IPv4 or IPv6 address.
      * @return bool

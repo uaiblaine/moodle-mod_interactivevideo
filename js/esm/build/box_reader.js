@@ -1,10 +1,10 @@
 /**
  * Whether an MP4 file carries its index (moov) before its media data (mdat).
  *
- * Mediabunny does not report it (docs/video-upload-pipeline.md, section 5), so the top-level box headers
- * are read here, 16 bytes at a time through a reader the caller supplies (File.slice() in the page, an
- * array in the tests). The server's classes/local/video/mp4_box_reader.php reads the same boxes after
- * the upload, and its answer is the one that counts.
+ * Mediabunny does not report it, so the top-level box headers are read here, 16 bytes at a time through a
+ * reader the caller supplies (File.slice() in the page, an array in the tests). The server's
+ * classes/local/video/mp4_box_reader.php reads the same boxes after the upload, and its answer is the one
+ * that counts.
  *
  * @module     mod_interactivevideo/box_reader
  * @copyright  2026 Anderson Blaine

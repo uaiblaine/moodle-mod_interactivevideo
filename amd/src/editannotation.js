@@ -246,8 +246,8 @@ export default {
             window.console.error(error);
         };
 
-        // Resolved at the end of onReady, where the editor used to start loading its data. By then the player and
-        // the start, end and totaltime it settled are known, and every renderer is constructed with them.
+        // Resolved at the end of onReady. By then the player and the start, end and totaltime it settled are known,
+        // and every renderer is constructed with them.
         let resolvePlayerReady;
         const playerReadyPromise = new Promise((resolve) => {
             resolvePlayerReady = resolve;
@@ -278,9 +278,9 @@ export default {
         /**
          * The renderer of a content type, required and constructed on first use.
          *
-         * Every ctRenderer access goes through here or through withRenderer(). The arguments are the ones the
-         * editor always constructed every type with, the player among them, so construction waits for the
-         * player however early the module arrived; init() runs once, right after.
+         * Every ctRenderer access goes through here or through withRenderer(). The constructor takes the player
+         * among its arguments, so construction waits for the player however early the module arrived; init()
+         * runs once, right after.
          *
          * @param {String} name Content type name.
          * @returns {Promise} Resolves to the renderer.
@@ -306,8 +306,8 @@ export default {
         };
 
         /**
-         * Call into a content type's renderer: at once when it is constructed, so a handler keeps the timing it
-         * always had, else once getRenderer() has it.
+         * Call into a content type's renderer: synchronously when it is already constructed, so a handler runs
+         * without an extra tick, else once getRenderer() has it.
          * @param {String} name Content type name.
          * @param {Function} action Receives the renderer.
          * @returns {Promise} Resolves to what the action returned.
@@ -426,8 +426,8 @@ export default {
          * Handle rendering of annotation items on the list and the timeline.
          *
          * Constructs the renderers of the types the list holds first. When they all exist already, which is
-         * every call but the first and an import of a new type, it renders at once, as it always did: the
-         * callers mark rows active right after.
+         * every call but the first and an import of a new type, it renders synchronously, because the callers
+         * mark rows active right after.
          *
          * @param {Array} annotations array of annotation objects
          * @returns {Promise}
@@ -444,7 +444,7 @@ export default {
         /**
          * Read a payload interactions.php embeds in the page.
          *
-         * Absent when the page did not print it; the ajax actions then answer, as they always did.
+         * Absent when the page did not print it; the ajax actions then answer instead.
          *
          * @param {String} id The element id holding the JSON.
          * @returns {*} The parsed payload, or null when it is not there.
@@ -579,7 +579,7 @@ export default {
             try {
                 await earlyLoad;
             } catch (e) {
-                // Logged at init. The list keeps its loader, as it did when the ajax calls failed.
+                // Already logged at init. The list keeps its loader.
                 return;
             }
             if (player.live) {
@@ -716,17 +716,14 @@ export default {
          */
         const updateTime = async(duration) => {
             duration = Number(duration);
-            /* The same rule the player applies, and for a sharper reason. A start of zero is the
-               default and is already what is stored, so counting it as a change sent this on every
-               load of the authoring page — and the author reloads that page constantly. Unlike the
-               player's request this one is not a no-op server-side: an editor holds the capability
-               that skips the read-and-return branch, so it writes both columns back unchanged and
-               then purges the course module cache, which drops cacherev and rebuilds the cache for
-               every module in the course on the next course-page render.
+            /* The same rule the player applies: a start of zero is the default and already stored, so
+               only a missing end or a start outside the video counts as a change. Here a needless
+               request is not a no-op server-side: an editor skips update_videotime's read-and-return
+               branch, so it rewrites both columns and purges this module from the course modinfo
+               cache.
 
-               Still awaited here, unlike in the player: with the guard fixed this fires once per
-               activity, when the duration is first resolved, and the editor goes straight on to read
-               and write the row it stores. */
+               Awaited, unlike in the player: it fires once per activity, when the duration is first
+               resolved, and the editor goes straight on to read and write the row it stores. */
             const toUpdatetime = !end || start < 0 || start >= duration;
             start = start > duration ? 0 : start;
             if (toUpdatetime) {

@@ -28,8 +28,8 @@ $tasks = [
     [
         'classname' => 'mod_interactivevideo\task\reconcile_completion',
         'blocking' => 0,
-        // Once a night, at a minute of the site's own choosing so that a fleet of sites sharing a
-        // database server does not start the scan together.
+        // Once a night, at a minute of the site's own choosing so that many sites sharing a database
+        // server do not start the scan together.
         'minute' => 'R',
         'hour' => '3',
         'day' => '*',

@@ -31,10 +31,9 @@ require_once($CFG->dirroot . '/contentbank/tests/fixtures/testable_content.php')
  * A restore places what it can of an interactive video and never stops on what it cannot.
  *
  * Each case is a state a real course reaches: a completion row listing an item with no detail for
- * it (rows written before the completion lock), an interaction whose content bank item was deleted,
- * one whose item lives in a category's bank, one pointing at another course's item, and a backup
- * taken without users. Before the fix the first three of those aborted the whole course restore and
- * the last two restored silently wrong.
+ * it, an interaction whose content bank item was deleted, one whose item lives in a category's bank,
+ * one pointing at another course's item, and a backup taken without users. None of them may abort
+ * the course restore or restore silently wrong.
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
@@ -284,7 +283,7 @@ final class restore_robustness_test extends \advanced_testcase {
     /**
      * Without users in the backup, a rebuilt item keeps its author on the same site.
      *
-     * Core's own content bank restore does the same; before, the author was written as 0.
+     * Mirrors core's content bank restore, rather than writing an author id of 0.
      *
      * @return void
      */
@@ -323,7 +322,7 @@ final class restore_robustness_test extends \advanced_testcase {
      *
      * Scope says the target course can reach the item; the restoring user's own access to it is a
      * separate question. A manager with the access prohibited in that category gets the link
-     * cleared, and the same manager keeps a link to an item in a category that is not prohibited.
+     * cleared, and the admin restoring the same course keeps it.
      *
      * @return void
      */

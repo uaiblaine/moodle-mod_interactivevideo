@@ -19,9 +19,9 @@ namespace mod_interactivevideo\local\video;
 /**
  * The uploaded-video settings, read with their defaults (the "Uploaded video" settings page).
  *
- * The defaults here and in settings.php must stay in step: settings.php declares them for the admin
- * pages, and these apply on a site whose settings were never saved (a fresh install before the admin
- * tree has been visited, a PHPUnit site).
+ * The DEFAULT_ constants are the single source of the defaults: settings.php declares the admin settings
+ * with them, and the getters apply them on a site whose settings were never saved (a fresh install before
+ * the admin tree has been visited, a PHPUnit site).
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine
@@ -71,7 +71,7 @@ final class upload_settings {
     }
 
     /**
-     * Whether the upload panel may offer to convert a video in the browser (docs/video-upload-pipeline.md, P4).
+     * Whether the upload panel may offer to convert a video in the browser (docs/video-upload-pipeline.md, 4.10).
      *
      * A default-on checkbox: only an explicit '0' turns it off, so a site that never saved the setting, or lost
      * the row, keeps the offer as installed.

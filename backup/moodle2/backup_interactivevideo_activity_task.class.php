@@ -40,32 +40,23 @@ class backup_interactivevideo_activity_task extends backup_activity_task {
         $this->add_step(new backup_interactivevideo_activity_structure_step('interactivevideo_structure', 'interactivevideo.xml'));
 
         // The course settings belong to the course, not to an activity, so only a course backup
-        // carries them. Read from the plan rather than re-queried from backup_controllers: it is the
-        // same value, in memory, and the query ran once per activity in the course.
+        // carries them. The plan holds the controller type in memory; no backup_controllers query.
         if ($this->plan->get_type() !== backup::TYPE_1COURSE) {
             return;
         }
 
-        /* An activity deselected in the backup form still has its plan built — base_plan::execute()
-           calls build() then execute() on every task it holds, and backup_activity_task::execute()
-           is what skips a deselected one — so without this it would claim the slot below and the
-           course settings would be dropped from a backup that does contain other interactive videos.
-           That failure needs one operation, not two.
-
-           The setting is readable here because a task's steps are defined at execute time, not when
-           the controller is constructed: load_plan() only builds the plan, which adds the tasks
-           (backup_plan_builder does nothing but add_task), and each task builds itself inside
-           base_plan::execute(), by which point the user has chosen. */
+        /* A task deselected in the backup form still defines its steps (base_plan::execute() builds
+           every task; backup_activity_task::execute() skips the deselected one), so without this it
+           would claim the slot below and the course settings would be missing from a backup that
+           contains other interactive videos. The setting already holds the user's choice here,
+           because steps are defined inside base_plan::execute(), not when the plan is loaded. */
         if (!$this->get_setting_value('included')) {
             return;
         }
 
-        /* The settings step hangs off a per-activity task, so a course with two interactive videos
-           would otherwise write interactivevideo_settings.xml twice; the flag is what stops that, and
-           it is wanted. What was wrong is that a plain function static outlives the controller: cron
-           runs many adhoc backup tasks in one unforked PHP process, so the first course carried its
-           settings and every course after it in that process silently did not. Keyed by the backup,
-           which is core's own idiom for the same problem (restore_step::apply_date_offset). */
+        /* One settings file per backup, however many interactive videos the course has. Keyed by
+           backup id because a function static outlives the controller: cron runs many adhoc backups
+           in one PHP process. Core uses the same idiom in restore_step::apply_date_offset(). */
         static $emitted = [];
 
         $backupid = $this->get_backupid();

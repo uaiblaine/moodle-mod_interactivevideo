@@ -5,10 +5,10 @@ import{fetchOne as f}from"@moodle/lms/core/ajax";import m from"@moodle/lms/core/
  * largest chunk come from start_upload or take_over_upload, never built here. The session key and the
  * chunk's SHA-256 travel in the query, because the router drops undeclared parameters and never parses the
  * body. A logged-out chunk is answered by a redirect to the login page, so every chunk is posted with
- * redirect: 'manual' and an opaque redirect read as a lost session (docs/video-upload-pipeline.md, 4.7).
+ * redirect: 'manual' and an opaque redirect read as a lost session.
  *
  * One writer: the Web Locks API lets one tab of a browser send a session's chunks; the others follow its
- * progress on a BroadcastChannel. Across browsers the server's lease decides (section 4.3).
+ * progress on a BroadcastChannel. Across browsers the server's lease decides.
  *
  * @module     mod_interactivevideo/upload_transport
  * @copyright  2026 Anderson Blaine

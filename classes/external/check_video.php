@@ -36,11 +36,11 @@ use mod_interactivevideo\local\video\upload_settings;
 /**
  * The verdict of the uploaded-video rules on what the browser measured, before the first byte is uploaded.
  *
- * docs/video-upload-pipeline.md, 3.3. The upload happens on the activity's edit page, where a new
- * activity has no course module yet, so the course is the authority: its context is validated and
- * mod/interactivevideo:addinstance required there, and the bypass is mod/interactivevideo:bypassvideorules
- * in the same context. The measurements are the caller's and are never trusted beyond this answer: the
- * verdict that counts is computed again from the server's own ffprobe run after the upload.
+ * The upload happens on the activity's edit page, where a new activity has no course module yet, so the
+ * course is the authority: its context is validated and mod/interactivevideo:addinstance required there,
+ * and the bypass is mod/interactivevideo:bypassvideorules in the same context. The measurements are the
+ * caller's and are never trusted beyond this answer: the verdict that counts is computed again from the
+ * server's own ffprobe run after the upload.
  *
  * It writes nothing, session included, so it is declared readonlysession and emits no event.
  *

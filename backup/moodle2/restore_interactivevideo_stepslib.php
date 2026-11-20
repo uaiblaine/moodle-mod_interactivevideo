@@ -231,9 +231,8 @@ class restore_interactivevideo_activity_structure_step extends restore_activity_
      * The completion details of one completion row, each re-keyed to its restored interaction.
      *
      * A detail that does not decode, has no id, or names an interaction this restore did not bring is
-     * left out. The two columns are not kept in step everywhere — rows written before the completion
-     * lock existed can list an item as completed with no detail for it — so a completed item without
-     * a detail is ordinary, and the player reads it as earning nothing; it must not abort the restore.
+     * left out. The two columns are not always in step: older rows can list an item as completed with
+     * no detail for it, so a completed item without a detail is ordinary and must not abort the restore.
      *
      * @param string|null $json The completiondetails column from the backup.
      * @return array The details as JSON strings, the shape save_progress() stores.

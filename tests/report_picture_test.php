@@ -28,10 +28,10 @@ require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
 /**
  * The report rows carry their pictures' fields, and the browser draws core's markup from them.
  *
- * Rendering core's user_picture twice per learner was most of the report request at scale. The rows now
- * carry what the picture is made of, and amd/src/report_picture.js draws the markup. The last two tests
- * hold the two halves together: core's markup is checked against the template the client hard-codes,
- * so a core release that changes it reddens here rather than in a browser.
+ * Rendering core's user_picture for every learner is costly on a large report, so the rows carry what the
+ * picture is made of and amd/src/report_picture.js draws the markup. The last two tests hold the two
+ * halves together: core's markup is checked against the template the client hard-codes, so a core
+ * release that changes it fails here rather than in a browser.
  *
  * @package    mod_interactivevideo
  * @category   test

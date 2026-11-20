@@ -148,7 +148,7 @@ final class upload_page_test extends \advanced_testcase {
     }
 
     /**
-     * The conversion in the browser (P4) is on unless the site setting is an explicit '0', as a default-on checkbox
+     * The conversion in the browser is on unless the site setting is an explicit '0', as a default-on checkbox
      * reads, and the page carries it.
      *
      * @return void
@@ -231,7 +231,7 @@ final class upload_page_test extends \advanced_testcase {
     }
 
     /**
-     * Nothing opens the old video_upload_form any more: every video goes through the resumable upload (V7). The
+     * Nothing opens the old video_upload_form any more: every video goes through the resumable upload. The
      * class stays, for anything outside the plugin that names it.
      *
      * @return void

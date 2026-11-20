@@ -38,7 +38,7 @@ const KEYBOARD = 'iv-keyboard';
 /**
  * The element the browser has in fullscreen, prefixed or not.
  *
- * Any element counts, as it always has here: an interaction's iframe that goes fullscreen from inside
+ * Any element counts: an interaction's iframe that goes fullscreen from inside
  * the wrapper must not take the wrapper out of its fullscreen layout underneath it.
  *
  * @returns {Element|null}
@@ -103,7 +103,6 @@ export const create = (wrapper, onChange) => {
 
     const isActive = () => simulated || !!nativeElement();
 
-    // Safari fires both the prefixed and the unprefixed event for one change, so report changes only.
     const viewport = window.visualViewport;
 
     /**
@@ -143,6 +142,7 @@ export const create = (wrapper, onChange) => {
             locked = false;
             unlockOrientation();
         }
+        // Safari fires both the prefixed and the unprefixed event for one change, so report changes only.
         if (active !== reported) {
             reported = active;
             fitToKeyboard();

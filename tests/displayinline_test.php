@@ -39,8 +39,7 @@ final class displayinline_test extends \advanced_testcase {
      * Insert a completion row directly.
      *
      * The function under test reads interactivevideo_completion by (cmid, userid) and nothing else,
-     * so a whole activity would only be scenery — and building one is the thing that makes it hard
-     * to have two rows for the same pair, which is exactly the state worth testing.
+     * so no activity is built, and two rows for one pair can be inserted directly.
      *
      * @param int $instanceid The interactive video instance id, stored in the cmid column.
      * @param int $userid The learner.
@@ -67,10 +66,8 @@ final class displayinline_test extends \advanced_testcase {
     /**
      * The card asks for the columns it reads, and not for the row.
      *
-     * The column list was landing in get_records()'s third parameter, which is $sort: the query
-     * ordered by a TEXT column and then selected everything anyway, dragging completiondetails
-     * through every course page render. Asserting the property set of the returned record is what
-     * distinguishes the two parameters — a list in the wrong slot comes back with every column.
+     * The property set of the returned record tells get_records()'s $fields from its $sort: a column
+     * list passed as the sort comes back with every column, completiondetails (TEXT) included.
      *
      * @return void
      */
@@ -103,9 +100,8 @@ final class displayinline_test extends \advanced_testcase {
     /**
      * A learner with no row gets false, which is what marks the card as never opened.
      *
-     * Worth its own assertion because the tempting alternative — reading through
-     * interactivevideo_util::get_progress(), which is cache-first — never returns false, and would
-     * retire the "New" badge across every course page with nothing failing anywhere.
+     * Reading through {@see \interactivevideo_util::get_progress()} instead would never return false,
+     * and the "New" badge would disappear from every course page.
      *
      * @return void
      */
@@ -123,10 +119,8 @@ final class displayinline_test extends \advanced_testcase {
     /**
      * With duplicate rows the card shows the one the reconciler keeps.
      *
-     * Nothing stops a second row for a pair — there is no unique index, which is why the reconciler
-     * has a dedupe pass — and the ordering decides which of them a learner sees. It used to be
-     * whichever had the lowest xp, because the column list had landed in the sort parameter; the
-     * reconciler merges into the lowest id, so the two disagreed about which row was the learner's.
+     * There is no unique index on (cmid, userid), so a pair can have two rows until the reconciler
+     * merges them into the lowest id; ordering by id makes the card show that same row.
      *
      * @return void
      */

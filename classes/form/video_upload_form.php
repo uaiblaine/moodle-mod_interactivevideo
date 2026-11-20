@@ -68,11 +68,9 @@ class video_upload_form extends \core_form\dynamic_form {
 
         $fromform = $this->get_data();
 
-        /* The draft area belongs to whoever is uploading, so there is exactly one correct value and
-           it is not the one the browser posted. Harmless today only by accident — core validates the
-           required filemanager element against the caller's own user context before this method
-           runs, so a foreign id finds no files — and that is a property of the element, not of this
-           form. The same idiom the other upload forms here already use. */
+        /* The draft area is the uploader's own, so the posted value is never read. Core's filemanager
+           validation already looks only in the caller's user context, but that is the element's
+           behaviour, not a guarantee of this form. */
         $fromform->usercontextid = \context_user::instance($USER->id)->id;
 
         // Save files.

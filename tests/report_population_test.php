@@ -211,7 +211,7 @@ final class report_population_test extends \advanced_testcase {
     }
 
     /**
-     * Interaction columns sort in the browser up to interaction_sort_max(), which is the report's limit for now.
+     * Interaction columns sort in the browser up to interaction_sort_max(), which reads the report's own limit.
      *
      * @return void
      */
@@ -246,7 +246,7 @@ final class report_population_test extends \advanced_testcase {
             "'maxlearners' => " . '\mod_interactivevideo\local\report_population::max_learners(),',
             $source
         );
-        // Phase 1 hid "All participants" and redirected to a group; server mode makes it usable.
+        // Above the limit the page pages on the server, so the menu keeps "All participants" and nothing redirects to a group.
         $this->assertStringNotContainsString('groups_print_activity_menu($cm, $PAGE->url, true, true)', $source);
         $this->assertStringNotContainsString('first_allowed_group', $source);
 

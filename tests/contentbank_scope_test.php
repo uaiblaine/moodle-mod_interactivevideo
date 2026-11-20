@@ -34,9 +34,9 @@ use PHPUnit\Framework\Attributes\CoversMethod;
 /**
  * A content bank interaction points only at content its course can reach, and the picker escapes.
  *
- * The content id is a hidden field. The picker lists the course's own bank, but the form saved
- * whatever id was posted, and the playback path renders the stored id without asking where the
- * item lives — so an author could bind an interaction to a category's or another course's item.
+ * The content id is a hidden field the author can edit, and the playback path renders the stored id
+ * without asking where the item lives, so saving must refuse an item outside the course's own bank
+ * and the banks above it.
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>

@@ -24,12 +24,11 @@ global $CFG;
 require_once($CFG->dirroot . '/course/lib.php');
 
 /**
- * Tests for the events the destructive actions emit.
+ * Tests for the events emitted when interactions or learner progress are created, changed or deleted.
  *
- * The point of these is that a malformed event class is not a quiet problem: core validates on
- * create(), so a missing required value or an unset relateduserid turns a working delete into a
- * coding_exception. Each class is created, triggered and read back here, which is what the ajax
- * endpoints do at runtime.
+ * Core validates on create(), so a missing required value or an unset relateduserid turns a working
+ * delete into a coding_exception. Each class is created, triggered and read back here, as its callers
+ * in ajax.php, locallib.php and the add_skip web service do at runtime.
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
@@ -49,9 +48,8 @@ final class event_test extends \advanced_testcase {
      */
     private function create_video(): \stdClass {
         global $DB;
-        /* A fresh site's enablecontenttypes holds no bundled type, and since 2.0 the reachability
-           rule drops interactions whose type is not enabled, so enable them the way upstream's own
-           generator does or every richtext fixture is unreachable. */
+        /* A fresh site's enablecontenttypes holds no bundled type, and the reachability rule drops
+           interactions whose type is not enabled, so enable them as a real installation has them. */
         $this->getDataGenerator()->get_plugin_generator('mod_interactivevideo')->enable_bundled_contenttypes();
 
         $course = $this->getDataGenerator()->create_course();
@@ -196,8 +194,8 @@ final class event_test extends \advanced_testcase {
     /**
      * The required values each event declares are actually enforced.
      *
-     * Without this the validate_data() overrides would be decoration: an endpoint could omit a value
-     * and the log entry would render with a hole in the sentence instead of failing loudly.
+     * Pins the validate_data() overrides: without them an endpoint could omit a value and the log
+     * entry would render with a hole in the sentence instead of failing.
      *
      * @return void
      */

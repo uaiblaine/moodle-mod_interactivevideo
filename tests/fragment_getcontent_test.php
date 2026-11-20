@@ -31,9 +31,8 @@ require_once($CFG->dirroot . '/mod/interactivevideo/tests/fixtures/servergraded_
  *
  * The callback is reached through core's get_fragment web service, which validates the context the
  * caller supplied and then passes the arguments through untouched. Everything the callback acts on
- * therefore has to come from the stored row: these tests pin that a learner still renders their own
- * interactions, and that the two values the request used to control -- the handler class and the
- * content bank id -- no longer have any effect.
+ * therefore has to come from the stored row: these tests pin that a learner renders their own
+ * interactions, and that a handler class or content bank id in the request has no effect.
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
@@ -53,9 +52,9 @@ final class fragment_getcontent_test extends \advanced_testcase {
      */
     private function create_video(?\stdClass $course = null): \stdClass {
         global $DB;
-        /* A fresh site's enablecontenttypes holds no bundled type, and since 2.0 the reachability
-           rule drops interactions whose type is not enabled, so enable them the way upstream's own
-           generator does or every richtext fixture is unreachable. */
+        /* A fresh site's enablecontenttypes holds no bundled type, and the reachability rule drops
+           interactions whose type is not enabled, so enable them or every richtext fixture is
+           unreachable. */
         $this->getDataGenerator()->get_plugin_generator('mod_interactivevideo')->enable_bundled_contenttypes();
 
         $course = $course ?? $this->getDataGenerator()->create_course();
@@ -106,7 +105,7 @@ final class fragment_getcontent_test extends \advanced_testcase {
     /**
      * Insert an interaction belonging to an activity.
      *
-     * annotationid is the interactivevideo INSTANCE id, not course_modules.id.
+     * annotationid is the interactivevideo instance id, not course_modules.id.
      *
      * @param \stdClass $video The activity as returned by create_video().
      * @param string $type The interaction type, which selects the handler class.
@@ -172,8 +171,7 @@ final class fragment_getcontent_test extends \advanced_testcase {
     /**
      * The handler class comes from the row's type, not from a posted prop blob.
      *
-     * prop is a decoration the editor attaches client-side, never a stored column. Naming a
-     * different class in it used to decide what got instantiated.
+     * prop is a decoration the editor attaches client-side, never a stored column.
      *
      * @return void
      */
@@ -197,10 +195,10 @@ final class fragment_getcontent_test extends \advanced_testcase {
     /**
      * Values posted alongside the id are discarded in favour of the stored row.
      *
-     * contentid is the one that mattered: contentbank's handler fetches whatever id it is handed,
-     * with no regard for which course owns it, so a learner could read any item on the site by
-     * naming it next to an interaction they could legitimately see. The fixture type echoes the
-     * arguments, which is what makes them assertable; a learner gets nothing for an unmapped type.
+     * contentid matters most: contentbank's handler fetches whatever id it is handed, whichever
+     * course owns it, so a posted id would let a learner read any content bank item on the site.
+     * The fixture type echoes the arguments, which makes them assertable; it is enabled because a
+     * learner gets nothing for an unmapped type.
      *
      * @return void
      */
@@ -229,8 +227,8 @@ final class fragment_getcontent_test extends \advanced_testcase {
     /**
      * A learner enrolled elsewhere cannot render an interaction from another course.
      *
-     * The web service validated whatever context the caller passed, so this is the check that was
-     * missing entirely.
+     * get_fragment validates only the context the caller passed, so the callback has to check access
+     * to the activity the row belongs to.
      *
      * @return void
      */
@@ -267,9 +265,8 @@ final class fragment_getcontent_test extends \advanced_testcase {
     /**
      * A prop that cannot be decoded is ignored rather than fatal.
      *
-     * The callback stopped reading prop, so nothing in it can select a handler any more. What is
-     * left to pin is that a value the editor happens to attach -- or a mangled one -- does not
-     * abort the render of a row that is otherwise perfectly valid.
+     * The callback does not read prop; this pins that a value the editor attaches, or a mangled one,
+     * does not abort the render of an otherwise valid row.
      *
      * @return void
      */

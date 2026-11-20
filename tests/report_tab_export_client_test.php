@@ -19,8 +19,8 @@ namespace mod_interactivevideo;
 use PHPUnit\Framework\Attributes\CoversNothing;
 
 /**
- * The export buttons keep the owner's promises: feedback at once, one export at a time, a file built in
- * the tab above the limit, and nothing left behind.
+ * The export buttons give feedback at once, run one export at a time, build the file in the tab above the
+ * limit, and leave nothing behind.
  *
  * Structural, because the plugin has no JavaScript harness: each test reads amd/src/report_tab_export.js
  * for the line that keeps one promise, and the source map for proof that the bundle Moodle serves was

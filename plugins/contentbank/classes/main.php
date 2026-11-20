@@ -126,14 +126,10 @@ class main extends \ivplugin_richtext\main {
         $id = $arg["contentid"];
         $contextid = $arg["contextid"];
 
-        /* The pass/fail feedback rides along, already formatted. The player used to ask for it in a
-           request of its own the moment the learner answered, which is a whole Moodle bootstrap for a
-           string that was decided when the interaction was authored.
-
-           Concatenated out here rather than inside get_contentbank_content(), because that method
-           runs str_replace('component', …) over everything it returns and would rewrite the carrier
-           along with the H5P markup. And gated on the plugin, because mod_flexbook's own fragment
-           resolves this same class and its player never reads the carrier. */
+        /* The pass/fail feedback travels with the fragment, already formatted, so the player needs no
+           request of its own when the learner answers. It is appended here rather than inside
+           get_contentbank_content(), whose str_replace('component', …) would rewrite it along with the
+           H5P markup. mod_flexbook's fragment resolves this same class and its player never reads it. */
         $carrier = '';
         if (($arg['plugin'] ?? 'interactivevideo') === 'interactivevideo') {
             require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
@@ -151,21 +147,15 @@ class main extends \ivplugin_richtext\main {
     }
 
     /**
-     * Resolve a content bank item and the context it actually lives in.
+     * Resolve a content bank item and the context it lives in.
      *
-     * The endpoints here take the item id and the context as two independent parameters, and core's
-     * get_content_from_id() resolves an item by primary key with no context predicate at all. So a
-     * capability proven against the context the caller named said nothing about the item they then
-     * read: any content bank on the site answered, including the system and category ones.
+     * Core's get_content_from_id() resolves an item by primary key with no context predicate, so a
+     * capability checked in a context the caller names says nothing about the item. Authorise in the
+     * context returned here instead, as core's contentbank/view.php does; require_view_access() is the
+     * second half, kept separate so a web service can call validate_context() between the two.
      *
-     * Deriving the context from the record is the first half of the shape core uses for the same
-     * object in contentbank/view.php; require_view_access() below is the second. They are separate
-     * so that a web service can put validate_context() between them, which is the order the plugin's
-     * other endpoints follow.
-     *
-     * New methods rather than a guard inside get_contentbank_content(): that one is also the learner
-     * playback path, where the context it is passed is the interactive video's module context rather
-     * than the item's, and content types outside this repository call it.
+     * get_contentbank_content() carries no such guard because it is also the learner playback path,
+     * where it is given the interactive video's module context rather than the item's.
      *
      * @param int $id The contentbank_content id.
      * @return array [\core_contentbank\content $content, \context $context] The item and its own context.
@@ -179,9 +169,9 @@ class main extends \ivplugin_richtext\main {
     /**
      * Require that the caller may view one content bank item.
      *
-     * is_view_allowed() is the check that hides an unlisted item from everyone but its author, and
-     * the reason the sibling getitems endpoint was never vulnerable: search_contents() applies it,
-     * while get_content_from_id() does not.
+     * is_view_allowed() hides an unlisted item from everyone but its author and holders of
+     * moodle/contentbank:viewunlistedcontent. Core's search_contents(), behind the getitems endpoint,
+     * applies it; get_content_from_id() does not.
      *
      * @param \core_contentbank\content $content The item, as returned by get_item_context().
      * @return void
@@ -197,9 +187,8 @@ class main extends \ivplugin_richtext\main {
     /**
      * Whether a content bank item lives where an interaction in a course may use it.
      *
-     * The rule core's content bank follows for what a course can reach: the course's own bank or a
-     * bank above it, the category's or the site's. An item of another course, or of a category the
-     * course is not in, is never one, whatever its id says.
+     * The item must live in the course's own content bank or in one above it (a parent category's or
+     * the site's). An item of another course, or of a category the course is not in, is refused.
      *
      * @param int $contentid The contentbank_content id.
      * @param int $courseid The course the interaction belongs to.
@@ -221,7 +210,7 @@ class main extends \ivplugin_richtext\main {
      *
      * content_in_course_scope() plus the two checks core's contentbank/view.php makes before it shows
      * the item to this user: moodle/contentbank:access in the item's own context, and
-     * is_view_allowed(), which hides an unlisted item from everyone but its author.
+     * is_view_allowed() ({@see self::require_view_access()}).
      *
      * @param int $contentid The contentbank_content id.
      * @param int $courseid The course the interaction belongs to.
@@ -241,9 +230,10 @@ class main extends \ivplugin_richtext\main {
     /**
      * Whether the current user may add this file to the course's content bank.
      *
-     * The two things create_content_from_file() leaves to its caller, and that the use check in
-     * create_instance() would otherwise only reach after the item exists: moodle/contentbank:access
-     * in the course context, and the upload capability of the content type that handles the file.
+     * Core's create_content_from_file() never checks moodle/contentbank:access, and when no content
+     * type the user may upload takes the file's extension it fails on an empty class name rather
+     * than refusing. Checking both here refuses before an item exists, which the use check in
+     * create_instance() cannot undo.
      *
      * @param contentbank $cb The content bank.
      * @param \context $context The course context the item would be created in.
@@ -402,8 +392,7 @@ class main extends \ivplugin_richtext\main {
      */
     public function create_instance($data) {
         global $CFG, $DB, $USER;
-        // The interactivevideo_util class lives in locallib.php and is not autoloaded. Nothing in
-        // this class guarantees another method has required it first when this is called directly.
+        // The interactivevideo_util class lives in locallib.php and is not autoloaded.
         require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
         $draftitemid = isset($data['draftitemid']) ? (int) $data['draftitemid'] : 0;
         unset($data['draftitemid']);

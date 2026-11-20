@@ -32,7 +32,7 @@ use PHPUnit\Framework\Attributes\CoversClass;
  * Both writers are covered: main::create_instance(), reached from mod_flexbook's create action and its
  * drag-and-drop, and fbform::process_dynamic_submission(), the item's edit form. The course is the course of the
  * item's flexbook context. Skipped where mod_flexbook is not installed, which is the case in this repository's own
- * CI; the stacks mount it.
+ * CI.
  *
  * @package    mod_interactivevideo
  * @category   test

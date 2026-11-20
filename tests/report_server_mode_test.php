@@ -19,11 +19,11 @@ namespace mod_interactivevideo;
 use PHPUnit\Framework\Attributes\CoversNothing;
 
 /**
- * The report's JavaScript in server mode keeps the promises docs/report-paging.md makes for it.
+ * The report's JavaScript in server mode keeps its contract with the paged table and the content types.
  *
  * Structural, because the plugin has no JavaScript harness: each test reads the source for the line
  * that keeps one promise, and the source map for proof that the bundle Moodle serves was built from it.
- * What it pins: a content type is never handed one page as if it were its population (section 5); the
+ * What it pins: a content type is never handed one page as if it were its population; the
  * selection survives a draw and stays capped at 20; a write reloads the page rather than patching it;
  * the filters reach the server, not ext.search; a saved state stays within the server's limits; copy
  * exists in client mode only; and an interaction column sorts by a number, in the browser only.

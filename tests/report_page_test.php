@@ -444,7 +444,8 @@ final class report_page_test extends \advanced_testcase {
     /**
      * A page past the middle runs backwards and reads the same rows as walking forwards.
      *
-     * Seven learners in pages of two and three: the pages starting at 4 and 6 (or 6) are past the middle.
+     * A page starting past half the filtered rows runs backwards: of seven learners, the pages of two
+     * starting at 4 and 6 and the page of three starting at 6.
      *
      * @return void
      */
