@@ -32,7 +32,7 @@
      {{#position}} style="background: rgba(0, 0, 0, 0.3);"{{/position}}
      role="alert"
      aria-live="assertive"
-     aria-label="Content is loading">
+     aria-label="{{#str}}contentloading, mod_interactivevideo{{/str}}">
 
     <div class="d-flex h-100 align-items-center justify-content-center">
         <div class="spinner-border text-danger"
@@ -40,6 +40,6 @@
              role="status"
              aria-hidden="true">
         </div>
-        <span class="visually-hidden">Loading, please wait...</span>
+        <span class="visually-hidden">{{#str}}loadingpleasewait, mod_interactivevideo{{/str}}</span>
     </div>
 </div>

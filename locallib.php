@@ -4084,7 +4084,7 @@ class interactivevideo_util {
 
         $record = $DB->get_record('interactivevideo_completion', ['id' => $id]);
         if (!$record) {
-            return json_encode(['error' => 'Completion record not found']);
+            return json_encode(['error' => get_string('completionrecordnotfound', 'mod_interactivevideo')]);
         }
         $userid = $record->userid;
         $cmid = $record->cmid;
@@ -4128,7 +4128,7 @@ class interactivevideo_util {
             }
 
             if (!isset($itemmaxmap[(string)$itemid])) {
-                return json_encode(['error' => 'Interaction not found or not gradable']);
+                return json_encode(['error' => get_string('interactionnotgradable', 'mod_interactivevideo')]);
             }
             $itemmax = $itemmaxmap[(string)$itemid];
 
@@ -4143,7 +4143,7 @@ class interactivevideo_util {
                 $completeditems = [];
             }
             if (!in_array((string)$itemid, array_map('strval', $completeditems), true)) {
-                return json_encode(['error' => 'Interaction not completed']);
+                return json_encode(['error' => get_string('interactionnotcompleted', 'mod_interactivevideo')]);
             }
 
             $rawdetails = json_decode($record->completiondetails);
@@ -4197,7 +4197,7 @@ class interactivevideo_util {
             }, $rawdetails);
 
             if (!$found) {
-                return json_encode(['error' => 'Interaction completion not found']);
+                return json_encode(['error' => get_string('interactioncompletionnotfound', 'mod_interactivevideo')]);
             }
 
             $record->completiondetails = json_encode(array_values($rawdetails));

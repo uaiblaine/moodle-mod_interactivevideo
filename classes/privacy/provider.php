@@ -142,6 +142,26 @@ class provider implements
             'component' => 'privacy:metadata:licenseserver:component',
         ], 'privacy:metadata:licenseserver');
 
+        /* The player loads two script libraries from a CDN into the viewer's browser: Embedly's player.js
+           for the Bunny Stream and Viostream players (the player and editor templates, mod_form.php),
+           and jsDelivr's copies of the Mux and Gumlet players (amd/src/player/mux.js, gumlet.js). The
+           request carries what any browser request does. */
+        $collection->add_external_location_link('embedly', [
+            'ipaddress' => 'privacy:metadata:embedly:ipaddress',
+            'useragent' => 'privacy:metadata:embedly:useragent',
+        ], 'privacy:metadata:embedly');
+        $collection->add_external_location_link('jsdelivr', [
+            'ipaddress' => 'privacy:metadata:jsdelivr:ipaddress',
+            'useragent' => 'privacy:metadata:jsdelivr:useragent',
+        ], 'privacy:metadata:jsdelivr');
+
+        /* The server looks up a video's title, poster and duration from its provider (oEmbed and the
+           provider's pages, through remote_fetcher): the request carries the video's address and no
+           detail of the user who asked. */
+        $collection->add_external_location_link('oembed', [
+            'url' => 'privacy:metadata:oembed:url',
+        ], 'privacy:metadata:oembed');
+
         return $collection;
     }
 
