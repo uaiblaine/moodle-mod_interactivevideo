@@ -618,7 +618,7 @@ $PAGE->requires->js_call_amd('mod_interactivevideo/viewannotation', 'init', [
         ? true : false, // Prevent skipping, applicable to student only.
     $moment, // Current time in seconds.
     null, // Display options array set in mod_form.
-    $token ?? '', // Token for mobile app.
+    '', // Token: no longer issued; the slot keeps the player's positional arguments.
     $moduleinstance->extendedcompletion, // Extended completion settings.
     $preview, // Preview mode.
     $datafortemplate['completed'] ?? false, // Completed status.

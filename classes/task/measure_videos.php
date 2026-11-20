@@ -25,8 +25,9 @@ use mod_interactivevideo\local\video\video_measurer;
  * Queued from the report of the videos outside the standard ("measure the videos not measured"), with the time
  * of that request as retrybefore: error rows written before it are tried again, and a file that fails again in
  * this sequence gets a newer error row, so it is not picked up a second time. A run whose batch was full queues
- * the next one. Runs are serialised under a core lock, on any node; a run that finds the lock held returns at
- * once, since the run holding it queues the rest itself. A batch that stopped for lack of free disk space ends the
+ * the next one. Runs are serialised under a core lock, on any node, which the scheduled
+ * {@see measure_unmeasured_videos} shares; a run that finds the lock held queues itself again a minute later, since
+ * that task never queues a follow-up. A batch that stopped for lack of free disk space ends the
  * sequence: the report's button starts it again. ffprobe must be installed where cron runs; without it the run fails
  * and core retries it later.
  *
@@ -35,6 +36,9 @@ use mod_interactivevideo\local\video\video_measurer;
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 class measure_videos extends \core\task\adhoc_task {
+    /** @var int Seconds a run that found the lock held waits before it is tried again. */
+    const LOCKED_RETRY_SECONDS = 60;
+
     /**
      * The task's name.
      *
@@ -65,6 +69,11 @@ class measure_videos extends \core\task\adhoc_task {
         $retrybefore = (int) ($this->get_custom_data()->retrybefore ?? 0);
         $lock = \core\lock\lock_config::get_lock_factory('mod_interactivevideo_measure')->get_lock('videos', 0);
         if (!$lock) {
+            $again = new self();
+            $again->set_custom_data(['retrybefore' => $retrybefore]);
+            $again->set_next_run_time(time() + self::LOCKED_RETRY_SECONDS);
+            // Not deduplicated: this run's own row is still queued and would match.
+            \core\task\manager::queue_adhoc_task($again);
             return;
         }
         try {

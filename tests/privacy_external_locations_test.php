@@ -123,6 +123,24 @@ final class privacy_external_locations_test extends \core_privacy\tests\provider
     }
 
     /**
+     * The two script CDNs the player loads in the viewer's browser, and the provider lookups the server
+     * makes for a video's metadata, are declared with what each request carries.
+     *
+     * @return void
+     */
+    public function test_the_cdns_and_the_metadata_lookups_are_declared(): void {
+        $locations = $this->external_locations();
+        foreach (['embedly', 'jsdelivr'] as $name) {
+            $this->assertArrayHasKey($name, $locations);
+            $this->assertEqualsCanonicalizing(['ipaddress', 'useragent'], array_keys($locations[$name]->get_privacy_fields()));
+            $this->assert_strings_exist($locations[$name]);
+        }
+        $this->assertArrayHasKey('oembed', $locations);
+        $this->assertSame(['url'], array_keys($locations['oembed']->get_privacy_fields()));
+        $this->assert_strings_exist($locations['oembed']);
+    }
+
+    /**
      * Give a learner a completion row and a log row in an activity.
      *
      * @param \stdClass $user The learner.

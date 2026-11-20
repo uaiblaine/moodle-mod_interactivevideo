@@ -31,7 +31,7 @@
     src="{{wwwroot}}/mod/interactivevideo/view.php?id={{id}}&embed=1{{#autostart}}&autostart=1{{/autostart}}"
     class="w-100 position-absolute h-100 border-0"
     allow="autoplay"
-    title="{{{title}}}">
+    title="{{title}}">
 </iframe>
 
 <button type="button"
@@ -54,7 +54,7 @@
                 <i class="dir-rtl-hide fa fa-arrow-left text-white m-0 fa-2x" aria-hidden="true"></i>
                 <i class="dir-ltr-hide fa fa-arrow-right text-white m-0 fa-2x" aria-hidden="true"></i>
             </button>
-            <button data-action="hide" class="btn-close d-none" aria-label="Close"></button>
+            <button data-action="hide" class="btn-close d-none" aria-label="{{#str}}closebuttontitle{{/str}}"></button>
         </span>
     </span>
 

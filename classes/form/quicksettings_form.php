@@ -137,15 +137,12 @@ class quicksettings_form extends \core_form\dynamic_form {
 
         $action = $this->optional_param('action', null, PARAM_ALPHA);
         if ($action == 'reset') {
-            $cache = \cache::make('mod_interactivevideo', 'interactivevideo_settings');
-            $settings = $cache->get($course);
-            if (empty($settings) || !get_config('mod_interactivevideo', 'enablecoursesettings')) {
+            // Through the helper, which reads the database on a cache miss.
+            $settings = \interactivevideo_util::get_course_settings($course);
+            if (empty($settings->displayoptions) || !get_config('mod_interactivevideo', 'enablecoursesettings')) {
                 $this->set_data($data);
                 return;
             }
-            /* The entry is the settings record (an empty array, caught above, when the course has
-               none), so it is read as an object, as every other reader of this cache does. */
-            $settings = (object) $settings;
             $data['displayoptions'] = $settings->displayoptions;
         }
 

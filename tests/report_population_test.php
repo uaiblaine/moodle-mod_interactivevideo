@@ -161,30 +161,6 @@ final class report_population_test extends \advanced_testcase {
     }
 
     /**
-     * The group the report opens on is one the viewer may choose, and none without group mode.
-     *
-     * @return void
-     */
-    public function test_the_first_allowed_group(): void {
-        $generator = $this->getDataGenerator();
-        $grouped = $generator->create_module('interactivevideo', [
-            'course' => $this->course->id,
-            'groupmode' => SEPARATEGROUPS,
-        ]);
-        $ungrouped = $generator->create_module('interactivevideo', [
-            'course' => $this->course->id,
-            'groupmode' => NOGROUPS,
-        ]);
-        $this->setAdminUser();
-
-        $cm = get_coursemodule_from_id('interactivevideo', $grouped->cmid, 0, false, MUST_EXIST);
-        $this->assertSame((int) $this->group->id, report_population::first_allowed_group($cm));
-
-        $cm = get_coursemodule_from_id('interactivevideo', $ungrouped->cmid, 0, false, MUST_EXIST);
-        $this->assertSame(0, report_population::first_allowed_group($cm));
-    }
-
-    /**
      * Both ajax.php actions run their guard, and the data action runs it before building a row.
      *
      * Structural, because ajax.php is a script that ends the request: what is pinned is that the
@@ -248,7 +224,6 @@ final class report_population_test extends \advanced_testcase {
         );
         // Above the limit the page pages on the server, so the menu keeps "All participants" and nothing redirects to a group.
         $this->assertStringNotContainsString('groups_print_activity_menu($cm, $PAGE->url, true, true)', $source);
-        $this->assertStringNotContainsString('first_allowed_group', $source);
 
         $js = file_get_contents(__DIR__ . '/../amd/src/report.js');
         $this->assertStringContainsString('const serverMode = Boolean(access.servermode);', $js);

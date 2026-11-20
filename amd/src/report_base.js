@@ -2069,56 +2069,59 @@ export default class ReportBase {
 
             const performReset = async() => {
                 $this.prop('disabled', true);
-                // The button goes with its row once the reset lands; after an error it is pressable again.
-                setTimeout(() => $this.prop('disabled', false), 3000);
-                if (config.wsMethod) {
-                    const res = await Ajax.call([{
-                        methodname: config.wsMethod,
-                        args: {
-                            contextid: M.cfg.contextid,
-                            cmid: config.cmid,
-                            recordids: recordid.toString(),
-                            courseid: config.courseid,
-                        }
-                    }])[0];
-
-                    if (res.status == 'success') {
-                        clearRow();
-                        addToast(M.util.get_string('completionresetsuccess', 'mod_interactivevideo'), {
-                            type: 'success'
-                        });
-                    } else {
-                        addToast(M.util.get_string('completionreseterror', 'mod_interactivevideo'), {
-                            type: 'error'
-                        });
-                    }
-                } else if (config.ajaxUrl) {
-                    await $.ajax({
-                        url: config.ajaxUrl,
-                        method: 'POST',
-                        dataType: "text",
-                        data: {
-                            action: config.ajaxAction || 'delete_progress_by_id',
-                            recordid,
-                            courseid: config.courseid,
-                            cmid: config.cmid,
-                            contextid: M.cfg.contextid,
-                            sesskey: M.cfg.sesskey,
-                        },
-                        success: function(response) {
-                            if (response == 'deleted') {
-                                clearRow();
-                                addToast(M.util.get_string('completionresetsuccess', 'mod_interactivevideo'), {
-                                    type: 'success'
-                                });
+                try {
+                    if (config.wsMethod) {
+                        const res = await Ajax.call([{
+                            methodname: config.wsMethod,
+                            args: {
+                                contextid: M.cfg.contextid,
+                                cmid: config.cmid,
+                                recordids: recordid.toString(),
+                                courseid: config.courseid,
                             }
-                        },
-                        error: function() {
+                        }])[0];
+
+                        if (res.status == 'success') {
+                            clearRow();
+                            addToast(M.util.get_string('completionresetsuccess', 'mod_interactivevideo'), {
+                                type: 'success'
+                            });
+                        } else {
                             addToast(M.util.get_string('completionreseterror', 'mod_interactivevideo'), {
                                 type: 'error'
                             });
                         }
-                    });
+                    } else if (config.ajaxUrl) {
+                        await $.ajax({
+                            url: config.ajaxUrl,
+                            method: 'POST',
+                            dataType: "text",
+                            data: {
+                                action: config.ajaxAction || 'delete_progress_by_id',
+                                recordid,
+                                courseid: config.courseid,
+                                cmid: config.cmid,
+                                contextid: M.cfg.contextid,
+                                sesskey: M.cfg.sesskey,
+                            },
+                            success: function(response) {
+                                if (response == 'deleted') {
+                                    clearRow();
+                                    addToast(M.util.get_string('completionresetsuccess', 'mod_interactivevideo'), {
+                                        type: 'success'
+                                    });
+                                }
+                            },
+                            error: function() {
+                                addToast(M.util.get_string('completionreseterror', 'mod_interactivevideo'), {
+                                    type: 'error'
+                                });
+                            }
+                        });
+                    }
+                } finally {
+                    // The button goes with its row once the reset lands; after an error it is pressable again.
+                    $this.prop('disabled', false);
                 }
             };
 

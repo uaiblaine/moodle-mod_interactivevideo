@@ -20,6 +20,7 @@ defined('MOODLE_INTERNAL') || die();
 
 require_once(__DIR__ . '/../fixtures/fake_ffprobe.php');
 require_once(__DIR__ . '/../fixtures/measure_videos_with_probe.php');
+require_once(__DIR__ . '/../fixtures/unavailable_lock_factory.php');
 
 use mod_interactivevideo\local\video\ffprobe;
 use mod_interactivevideo\local\video\probe_store;
@@ -30,6 +31,7 @@ use mod_interactivevideo\local\video\verdict;
 use mod_interactivevideo\local\video\video_measurer;
 use mod_interactivevideo\tests\fixtures\fake_ffprobe;
 use mod_interactivevideo\tests\fixtures\measure_videos_with_probe;
+use mod_interactivevideo\tests\fixtures\unavailable_lock_factory;
 use PHPUnit\Framework\Attributes\CoversClass;
 
 /**
@@ -150,6 +152,25 @@ final class measure_videos_test extends \advanced_testcase {
         $verdict = json_decode(self::probe_row('not a video')->verdict, true);
         $this->assertSame(verdict::REJECT, $verdict['outcome']);
         $this->assertSame(verdict::REASON_UNREADABLE, $verdict['reason']);
+    }
+
+    /**
+     * The measuring reads the cap from the database, past a config cache a long-running cron process holds stale.
+     *
+     * @return void
+     */
+    public function test_the_measuring_reads_the_cap_past_a_stale_config_cache(): void {
+        global $DB;
+        set_config('videomaxbytes', 1073741824, 'mod_interactivevideo');
+        $this->assertSame('1073741824', get_config('mod_interactivevideo', 'videomaxbytes'));
+        $DB->set_field('config_plugins', 'value', '5', ['plugin' => 'mod_interactivevideo', 'name' => 'videomaxbytes']);
+        $this->assertSame('1073741824', get_config('mod_interactivevideo', 'videomaxbytes'), 'the precondition: a stale cache');
+        $this->activity_video('larger than five bytes');
+
+        $counts = (new video_measurer(new fake_ffprobe(fake_ffprobe::measurement())))->measure_batch(0);
+
+        $this->assertSame(1, $counts['toolarge']);
+        $this->assertSame(0, $counts['measured']);
     }
 
     /**
@@ -275,6 +296,41 @@ final class measure_videos_test extends \advanced_testcase {
         ob_end_clean();
         $this->assertSame(0, video_measurer::count_unmeasured(time()));
         $this->assertCount(1, \core\task\manager::get_adhoc_tasks(measure_videos::class), 'a short batch queues nothing');
+    }
+
+    /**
+     * A run that finds the measuring lock held, as the scheduled task holds it, queues itself again for later.
+     *
+     * The control makes the lock available: the same run then measures and queues nothing.
+     *
+     * @return void
+     */
+    public function test_a_run_finding_the_lock_held_queues_itself_again(): void {
+        global $CFG;
+        $this->activity_video('old bytes');
+        measure_videos_with_probe::$probe = new fake_ffprobe(fake_ffprobe::measurement());
+        $retrybefore = time();
+        $task = new measure_videos_with_probe();
+        $task->set_custom_data(['retrybefore' => $retrybefore]);
+
+        $CFG->lock_factory = '\\' . unavailable_lock_factory::class;
+        ob_start();
+        $task->execute();
+        ob_end_clean();
+        unset($CFG->lock_factory);
+
+        $this->assertFalse(self::probe_row('old bytes'), 'the run measured without the lock');
+        $queued = \core\task\manager::get_adhoc_tasks(measure_videos::class);
+        $this->assertCount(1, $queued, 'the run that found the lock held was dropped');
+        $again = reset($queued);
+        $this->assertSame($retrybefore, (int) $again->get_custom_data()->retrybefore);
+        $this->assertGreaterThan(time(), (int) $again->get_next_run_time());
+
+        ob_start();
+        $task->execute();
+        ob_end_clean();
+        $this->assertNotFalse(self::probe_row('old bytes'));
+        $this->assertCount(1, \core\task\manager::get_adhoc_tasks(measure_videos::class));
     }
 
     /**

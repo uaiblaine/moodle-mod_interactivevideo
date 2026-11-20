@@ -165,7 +165,9 @@ final class editor_initial_data_test extends \advanced_testcase {
 
         $this->assertSame(2, substr_count($html, '</textarea>'), 'only the two textareas close');
         $this->assertStringNotContainsString('<script', $html);
-        $this->assertStringNotContainsString('&', str_replace('&', '', $html));
+        // A raw '&' or apostrophe would be read back through the textarea's entity decoding.
+        $this->assertStringNotContainsString('&', $html);
+        $this->assertStringNotContainsString("'q'", $html);
         $printed = $this->payload($html, editor_initial_data::ITEMS_ID);
         $this->assertContains($hostile, array_column($printed, 'title'));
         $this->assertContains($hostile, array_column($printed, 'content'));

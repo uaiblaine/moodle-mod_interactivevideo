@@ -93,6 +93,8 @@ final class report_page_test extends \advanced_testcase {
             'name' => 'Born',
         ]);
         set_config('reportfields', 'email,idnumber,profile_field_colour,profile_field_born', 'mod_interactivevideo');
+        // A report field reaches a viewer only as an identity field core shows them (report_field_visibility).
+        set_config('showuseridentity', 'email,idnumber');
 
         $this->course = $generator->create_course(['groupmode' => SEPARATEGROUPS, 'groupmodeforce' => 1]);
         $this->instance = $generator->create_module('interactivevideo', [

@@ -46,7 +46,7 @@ use PHPUnit\Framework\Attributes\CoversMethod;
  * export calls first, fail on modinfo.
  *
  * @package    mod_interactivevideo
- * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
+ * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 #[CoversMethod(\mod_interactivevideo\privacy\provider::class, 'delete_data_for_all_users_in_context')]

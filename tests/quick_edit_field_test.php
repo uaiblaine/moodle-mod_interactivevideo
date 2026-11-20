@@ -33,7 +33,7 @@ require_once($CFG->dirroot . '/course/lib.php');
  * columns cannot be reached even though they are perfectly valid column names.
  *
  * @package    mod_interactivevideo
- * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
+ * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 #[CoversMethod(\interactivevideo_util::class, 'quick_edit_field')]

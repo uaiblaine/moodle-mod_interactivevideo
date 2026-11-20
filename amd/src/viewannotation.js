@@ -976,6 +976,10 @@ define([
                                     url
                                 });
                                 resolve();
+                            }, function(error) {
+                                // A type whose module fails to load is left out rather than holding the player load.
+                                window.console.error(error);
+                                resolve();
                             });
                         });
                     }));
@@ -1112,7 +1116,7 @@ define([
                    do not always report a duration when the activity is created) or a start outside this
                    video. A start of zero is the stored default, so it is not a change and costs no request. */
                 const toUpdatetime = !end || start < 0 || start >= duration;
-                start = start > duration ? 0 : start;
+                start = start < 0 || start >= duration ? 0 : start;
                 if (toUpdatetime) {
                     /* Not awaited: nothing below reads the response, and the completion denominator already
                        treats an unresolved window as "not trimmed" before this lands. */

@@ -127,7 +127,9 @@ class upload_finaliser {
                 return $this->reject($row, verdict::REASON_UNREADABLE, $user, $context);
             }
             $measurement = measurement::from_array(array_merge($measured->to_array(), ['size' => $held]));
-            $verdict = evaluator::evaluate($measurement, rule_set::load(), upload_settings::max_bytes());
+            // From the database, as reevaluation reads them: a long-running cron process can hold a stale config cache,
+            // and the session keeps this verdict for the save guard.
+            $verdict = evaluator::evaluate($measurement, rule_set::load(true), reevaluation::effective_max_bytes());
             $this->record_probe($contenthash, $measurement, $verdict);
             if (!empty($row->converted)) {
                 probe_store::record_origin($contenthash, probe_store::ORIGIN_BROWSER);
@@ -326,7 +328,7 @@ class upload_finaliser {
             verdict::REASON_TOO_LARGE => get_string(
                 'videouploadreason_toolarge',
                 'mod_interactivevideo',
-                display_size(upload_settings::max_bytes())
+                display_size(reevaluation::effective_max_bytes())
             ),
             verdict::REASON_UNREADABLE => get_string('videouploadreason_unreadable', 'mod_interactivevideo'),
             default => get_string('videouploadreason_blocked', 'mod_interactivevideo'),

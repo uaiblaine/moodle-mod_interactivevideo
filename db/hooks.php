@@ -31,11 +31,6 @@ $callbacks = [
         'priority' => 0,
     ],
     [
-        'hook' => \core\hook\output\before_http_headers::class,
-        'callback' => \mod_interactivevideo\hook_callbacks::class . '::mark_bootstrap_version',
-        'priority' => 0,
-    ],
-    [
         'hook' => \core\hook\output\after_standard_main_region_html_generation::class,
         'callback' => \mod_interactivevideo\hook_callbacks::class . '::launch_player_modal',
         'priority' => 0,

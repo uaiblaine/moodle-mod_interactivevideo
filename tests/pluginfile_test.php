@@ -31,15 +31,14 @@ require_once($CFG->dirroot . '/course/lib.php');
  * may read, and the files a learner attached to an answer, keyed by log id, which only that learner
  * and report readers may read.
  *
- * The success path cannot be asserted directly, because send_stored_file() writes to the output stream
- * and ends the request, so the tests read which exception comes back. For the content areas a refusal
- * is require_login()'s exception, so filenotfound means the request passed authorisation. For the log
- * areas it does not: a refused log file is reported through send_file_not_found(), the same filenotfound
- * a missing file raises, and no fixture stores a file, so these tests cannot tell a refused log request
- * from an allowed one.
+ * For the content areas a refusal is require_login()'s exception, so filenotfound for a missing file
+ * means the request passed authorisation. A refused log file is reported through send_file_not_found(),
+ * the same filenotfound a missing file raises, so the log-area tests store the file: an allowed request
+ * returns from send_stored_file() (dontdie, answered as a 304 so nothing is written to the output) and a
+ * refused one still raises filenotfound.
  *
  * @package    mod_interactivevideo
- * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
+ * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 #[CoversFunction('interactivevideo_pluginfile')]
@@ -125,14 +124,32 @@ final class pluginfile_test extends \advanced_testcase {
     }
 
     /**
+     * Store a learner's attachment in an activity's log area.
+     *
+     * @param \stdClass $video The activity whose context holds the file.
+     * @param int $logid The log row the file belongs to.
+     * @return void
+     */
+    private function store_upload(\stdClass $video, int $logid): void {
+        get_file_storage()->create_file_from_string([
+            'contextid' => \context_module::instance($video->cmid)->id,
+            'component' => 'mod_interactivevideo',
+            'filearea' => 'attachments',
+            'itemid' => $logid,
+            'filepath' => '/',
+            'filename' => 'answer.pdf',
+        ], 'answer of log ' . $logid);
+    }
+
+    /**
      * Ask for a file the way core would after resolving the module from the URL.
      *
      * @param \stdClass $video The activity as returned by create_video().
      * @param string $filearea The area being requested.
      * @param int $itemid The item id in that area.
-     * @return void
+     * @return bool True when the request reached the file; a refusal throws.
      */
-    private function request(\stdClass $video, string $filearea, int $itemid): void {
+    private function request(\stdClass $video, string $filearea, int $itemid): bool {
         global $DB;
 
         $course = $DB->get_record('course', ['id' => $video->courseid], '*', MUST_EXIST);
@@ -142,14 +159,19 @@ final class pluginfile_test extends \advanced_testcase {
         /* Suppressed because send_file_not_found() sets a 404 header and PHPUnit has already written
            to the output stream; the exception it raises still propagates, which is what these tests
            read. CI runs phpunit with --fail-on-warning, so leaving it would fail the build. */
-        @interactivevideo_pluginfile($course, $cm, $context, $filearea, [$itemid, 'answer.pdf'], false);
+        // An ETag match makes the served file a 304, which returns before any output or buffer handling.
+        $file = get_file_storage()->get_file($context->id, 'mod_interactivevideo', $filearea, $itemid, '/', 'answer.pdf');
+        $_SERVER['HTTP_IF_NONE_MATCH'] = $file ? '"' . $file->get_contenthash() . '"' : '';
+        try {
+            @interactivevideo_pluginfile($course, $cm, $context, $filearea, [$itemid, 'answer.pdf'], false, ['dontdie' => true]);
+        } finally {
+            unset($_SERVER['HTTP_IF_NONE_MATCH']);
+        }
+        return true;
     }
 
     /**
-     * A learner reaches their own attachment.
-     *
-     * Meant as the control for the refusals below, but a refused log file also ends in filenotfound, so
-     * it passes whether or not the owner is authorised until the fixture stores the file.
+     * A learner reaches their own attachment: the control for the refusals below.
      *
      * @return void
      */
@@ -161,13 +183,9 @@ final class pluginfile_test extends \advanced_testcase {
         $this->getDataGenerator()->enrol_user($student->id, $video->courseid, 'student');
         $this->setUser($student);
         $logid = $this->create_log($video, (int) $student->id);
+        $this->store_upload($video, $logid);
 
-        try {
-            $this->request($video, 'attachments', $logid);
-            $this->fail('Expected the missing file to be reported.');
-        } catch (\moodle_exception $e) {
-            $this->assertSame('filenotfound', $e->errorcode, 'Authorisation refused the owner');
-        }
+        $this->assertTrue($this->request($video, 'attachments', $logid), 'Authorisation refused the owner');
     }
 
     /**
@@ -184,12 +202,16 @@ final class pluginfile_test extends \advanced_testcase {
         $this->getDataGenerator()->enrol_user($owner->id, $video->courseid, 'student');
         $this->getDataGenerator()->enrol_user($classmate->id, $video->courseid, 'student');
         $logid = $this->create_log($video, (int) $owner->id);
+        $this->store_upload($video, $logid);
 
         $this->setUser($classmate);
         // Refused as "not found": a classmate is told nothing about whether the upload exists.
-        $this->expectException(\moodle_exception::class);
-        $this->expectExceptionMessageMatches('/could not be found/');
-        $this->request($video, 'attachments', $logid);
+        try {
+            $this->request($video, 'attachments', $logid);
+            $this->fail('A classmate was served another learner\'s upload.');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('filenotfound', $e->errorcode);
+        }
     }
 
     /**
@@ -206,14 +228,10 @@ final class pluginfile_test extends \advanced_testcase {
         $this->getDataGenerator()->enrol_user($owner->id, $video->courseid, 'student');
         $this->getDataGenerator()->enrol_user($teacher->id, $video->courseid, 'editingteacher');
         $logid = $this->create_log($video, (int) $owner->id);
+        $this->store_upload($video, $logid);
 
         $this->setUser($teacher);
-        try {
-            $this->request($video, 'attachments', $logid);
-            $this->fail('Expected the missing file to be reported.');
-        } catch (\moodle_exception $e) {
-            $this->assertSame('filenotfound', $e->errorcode, 'Authorisation refused a report reader');
-        }
+        $this->assertTrue($this->request($video, 'attachments', $logid), 'Authorisation refused a report reader');
     }
 
     /**
@@ -235,11 +253,30 @@ final class pluginfile_test extends \advanced_testcase {
         $this->getDataGenerator()->enrol_user($student->id, $other->courseid, 'student');
         $this->setUser($student);
 
-        // The row belongs to the other activity, but the request names this one.
+        // The row belongs to the other activity, but the request names this one, whose context holds the file.
         $logid = $this->create_log($other, (int) $student->id);
+        $this->store_upload($video, $logid);
 
-        $this->expectException(\moodle_exception::class);
-        $this->request($video, 'attachments', $logid);
+        try {
+            $this->request($video, 'attachments', $logid);
+            $this->fail('A log row of another activity was served through this one.');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('filenotfound', $e->errorcode);
+        }
+    }
+
+    /**
+     * The areas checked per learner are the ones whose files the privacy and deletion paths enumerate.
+     *
+     * @return void
+     */
+    public function test_the_log_areas_are_the_ones_the_plugin_deletes(): void {
+        global $CFG;
+        require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
+        foreach (\interactivevideo_util::LOG_FILE_AREAS as $area) {
+            $this->assertTrue(interactivevideo_is_user_owned_filearea($area), $area);
+        }
+        $this->assertFalse(interactivevideo_is_user_owned_filearea('content'));
     }
 
     /**

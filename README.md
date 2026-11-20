@@ -126,8 +126,8 @@ A development, staging or intranet site needs no activation (see below).
 
 Server-side metadata requests go only to the provider hosts the plugin knows, plus the extra hosts an
 administrator lists in _Allowed metadata hosts_, and through Moodle's HTTP client, so the site's
-proxy and blocked-hosts settings apply. VdoCipher and the licence server are declared as external
-locations in the privacy provider.
+proxy and blocked-hosts settings apply. VdoCipher, the licence server, Embedly, jsDelivr and the video
+metadata lookups are declared as external locations in the privacy provider.
 
 ## Development, staging and intranet sites ##
 
@@ -154,7 +154,7 @@ personal data.
 | `interactivevideo_settings` | Course defaults for new activities. No user data | As long as the row | Replaced when the course defaults are saved or reset |
 | `interactivevideo_defaults` | Course defaults for new interactions, per content type. No user data | As long as the row | Replaced when the defaults of that content type are saved again |
 | `interactivevideo_videoprobe` | One row per uploaded video file, keyed by its content hash: what the server measured (container, codecs, size, frame rate, bitrate, duration and the rest, as JSON), the verdict of the video rules on it, its outcome and the rules revision it was computed under, and its origin (`browser` when the uploading browser said it converted the file, else empty; the first origin recorded stays); or, for a file that could not be read for measuring, an error row with no measurement. No user data | As long as any file of the site (an activity's video, a draft, a flexbook item, a backup) has that content hash, and at least a day after the row was last written; it outlives the uploader | The daily _Delete video measurements no file uses_ task |
-| `interactivevideo_videoack` | One row per acknowledged upload of a video outside the standard: the user, the context (the course for a new activity, else the activity), the video's content hash, the rules it failed with the mode each had, the acknowledgement text shown, the time | Until removed | Deleting the user account; a privacy deletion |
+| `interactivevideo_videoack` | One row per acknowledged upload of a video outside the standard: the user, the course context the upload belonged to (an acknowledgement serves every activity of that course), the video's content hash, the rules it failed with the mode each had, the acknowledgement text shown, the time | Until removed | Deleting the user account or the course; a privacy deletion |
 | `interactivevideo_upload` | One row per video being uploaded in chunks: the user, the course, a fingerprint of the file computed by the browser, the file name and size, the bytes received, the state, the lease that lets one browser window write it, the content hash, the verdict of the video rules and the draft item once checked, whether an acknowledgement is pending, why it was refused, whether the browser said it converted the file before the upload (`converted`, a report column only), the times. While the upload is not finished, the bytes received so far are kept in a part file under `$CFG->dataroot/mod_interactivevideo/uploads/`. A user has at most three unfinished uploads at a time | An unfinished upload, until it has been idle for _Keep incomplete uploads for_ (3 days by default): it is then expired and its part file deleted. A finished one (ready, refused, discarded, expired) for that long plus four days, core's lifetime of an unused draft area | The cleanup task; the user discarding it; deleting the user account or the course; a privacy deletion |
 
 **A converted copy is kept in the uploader's browser, not on the site.** With `browserconvert` on, a video
@@ -184,8 +184,8 @@ session rows, not the part file of an unfinished upload, which is the user's own
 one learner or for the whole activity, removes the completion and log rows and those files; a deletion
 for a user or a context removes the acknowledgements and the upload sessions there, with their part
 files. The provider declares the four tables column by column, the gradebook and messaging links, and
-VdoCipher and the licence server as external locations. The video measurements hold no user and are
-not declared.
+VdoCipher, the licence server, Embedly, jsDelivr and the video metadata lookups as external locations.
+The video measurements hold no user and are not declared.
 
 **Caches** (all application caches; see "Running this plugin on a cluster"): `userprogress` (a
 learner's progress, one hour), `iv_items_by_cmid` (an activity's interactions), `oembed_by_url` (video
@@ -233,10 +233,16 @@ stores nothing.
 by default, email permitted) tells the uploader that a video is ready, ready but waiting for an
 acknowledgement, or refused and why.
 
-**Report fields.** The report shows the user fields chosen in _Report fields_ (username, ID number,
-email, phones, department, institution, city, country and custom profile fields) to everyone who holds
-`mod/interactivevideo:viewreport`, whatever the site's _Show user identity_ setting says. Choose them
-with that in mind.
+**Report fields.** _Report fields_ (username, ID number, email, phones, department, institution, city,
+country and custom profile fields) is a cap on the columns the report and its export may show, not a
+grant: holding `mod/interactivevideo:viewreport` shows a viewer only the chosen fields core would show
+them on its own pages. Username, ID number, email, phones, department and institution appear when the
+site's _Show user identity_ lists them and the viewer holds `moodle/site:viewuseridentity` in the course.
+City and country appear unless _Hide user fields_ hides them, in which case the viewer needs
+`moodle/course:viewhiddenuserfields`. A custom profile field follows its own visibility: everyone for
+_Visible to everyone_, `moodle/site:viewuseridentity` for _Visible to user, teachers and admins_,
+`moodle/user:viewalldetails` for _Visible to user_ and _Not visible_. A column a viewer may not see is
+left out of their table, its rows, its sorts and filters, and the CSV or Excel export.
 
 ## Settings ##
 
@@ -251,8 +257,9 @@ Site administration > Plugins > Activity modules > Interactive video. Every sett
 - **Appearance:** `defaulttheme`, `allowcustomtheme`, `defaultappearance`, `cardsize`.
 - **Behaviour:** `defaultbehavior` (autoplay, pause on blur, letting learners delete their progress,
   preventing skipping and seeking, interaction clicks).
-- **Report:** `reportfields` (user fields shown in the report), `reportmaxlearners` (the largest
-  population loaded in one request), `reportexportsyncmax` (the largest export built on the server).
+- **Report:** `reportfields` (the user fields the report may show, see _Report fields_ above),
+  `reportmaxlearners` (the largest population loaded in one request), `reportexportsyncmax` (the largest
+  export built on the server).
 - **Provider APIs:** `enableembedly` (load the Embedly library), `auth_vdocipher` (the VdoCipher API
   secret), `vdocipher_annotate` (the VdoCipher watermark statement).
 - **Uploaded video:** `videomaxbytes` (the largest video an upload may assemble, 1 GB by default; no
@@ -378,7 +385,10 @@ special treatment: it routes each of its decisive reads to the primary and runs 
 
 2024 Sokunthearith Makara <sokunthearithmakara@gmail.com>; fork changes 2026 Anderson Blaine.
 The full licence text is in `LICENSE` (the same text as `COPYING.txt`). Third-party libraries are
-listed with their licences in `thirdpartylibs.xml`.
+listed with their licences in `thirdpartylibs.xml`; all of them are compatible with the GPL v3. One is
+not under a permissive licence: `amd/src/libraries/peertube.js` is the PeerTube embed API
+(`@peertube/embed-api` 0.2.0, the PeerTube project's client for its player iframe), under the GNU Affero
+General Public License v3, which the GPL v3 may be combined with (section 13 of each licence).
 
 This program is free software: you can redistribute it and/or modify it under
 the terms of the GNU General Public License as published by the Free Software

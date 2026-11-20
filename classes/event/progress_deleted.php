@@ -27,7 +27,7 @@ namespace mod_interactivevideo\event;
  * log it is report management; a self-deletion is visible as relateduserid matching userid.
  *
  * @package    mod_interactivevideo
- * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
+ * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 class progress_deleted extends \core\event\base {

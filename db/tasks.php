@@ -18,7 +18,7 @@
  * Scheduled tasks for mod_interactivevideo.
  *
  * @package    mod_interactivevideo
- * @copyright  2026 Anderson Blaine
+ * @copyright  2026 Sokunthearith Makara <sokunthearithmakara@gmail.com>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
