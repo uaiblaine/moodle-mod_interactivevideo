@@ -154,6 +154,11 @@ const validateVideoOptions = (videoOptions) => {
         throw new TypeError('options.video.hardwareAcceleration, when provided, must be \'no-preference\', \'prefer-hardware\' or'
             + ' \'prefer-software\'.');
     }
+    // mod_interactivevideo patch (readme_moodle.txt): a full codec string for the encoder, which needs options.video.codec.
+    if (videoOptions?.fullCodecString !== undefined
+        && (typeof videoOptions.fullCodecString !== 'string' || videoOptions.codec === undefined)) {
+        throw new TypeError('options.video.fullCodecString, when provided, must be a string, and needs options.video.codec.');
+    }
     if (videoOptions?.group !== undefined
         && !(videoOptions.group instanceof OutputTrackGroup
             || (Array.isArray(videoOptions.group) && videoOptions.group.every(x => x instanceof OutputTrackGroup)))) {
@@ -1089,6 +1094,8 @@ export class Conversion {
                     ? trackOptions.processedHeight
                     : height,
                 quality,
+                // mod_interactivevideo patch (readme_moodle.txt): probe the string the encoder will be given.
+                fullCodecString: trackOptions.fullCodecString,
             });
             if (!encodableCodec) {
                 this.discardedTracks.push({
@@ -1105,6 +1112,8 @@ export class Conversion {
                 sizeChangeBehavior: trackOptions.fit ?? 'passThrough',
                 alpha,
                 hardwareAcceleration: trackOptions.hardwareAcceleration,
+                // mod_interactivevideo patch (readme_moodle.txt): the codec string the probe chose, not the High one.
+                fullCodecString: trackOptions.fullCodecString,
                 transform: {},
             };
             assert(encodingConfig.transform);

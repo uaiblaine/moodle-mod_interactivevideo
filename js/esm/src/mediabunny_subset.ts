@@ -21,10 +21,11 @@
  * @moodle/lms/mod_interactivevideo/mediabunny/bundle and declared in thirdpartylibs.xml with the vendored code.
  * Only MP4 and QuickTime are read here; the track methods used (computeDuration, getPrimaryVideoTrack,
  * getCodecParameterString, computePacketStats, canDecode and the size and rotation getters) come with the
- * classes. The conversion adds an MP4 output to a stream target, the Conversion that drives it, and the
- * encoder probes; it stays in this one bundle because the bundler takes one entry, and the whole is loaded
- * only once a file is chosen. The per-file output core's build also writes for this file is never loaded: it would
- * import the vendored sources by a path the import map does not serve.
+ * classes. The conversion adds an MP4 output to a stream target, the Conversion that drives it, the encoder
+ * probes, the H.264 codec string Mediabunny would build (whose level the profile fallback keeps) and the packet
+ * source class that tells a copied audio track from an encoded one; it stays in this one bundle because the bundler
+ * takes one entry, and the whole is loaded only once a file is chosen. The per-file output core's build also writes
+ * for this file is never loaded: it would import the vendored sources by a path the import map does not serve.
  *
  * @module     mod_interactivevideo/mediabunny_subset
  * @copyright  2026 Anderson Blaine
@@ -40,3 +41,5 @@ export {Mp4OutputFormat} from '../vendor/mediabunny/src/output-format.js';
 export {StreamTarget} from '../vendor/mediabunny/src/target.js';
 export {Conversion, ConversionCanceledError} from '../vendor/mediabunny/src/conversion.js';
 export {canEncodeAudio, canEncodeVideo, Quality} from '../vendor/mediabunny/src/encode.js';
+export {buildVideoCodecString} from '../vendor/mediabunny/src/codec.js';
+export {EncodedAudioPacketSource} from '../vendor/mediabunny/src/media-source.js';

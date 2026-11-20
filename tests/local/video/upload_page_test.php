@@ -171,7 +171,7 @@ final class upload_page_test extends \advanced_testcase {
 
     /**
      * The page carries the accepted-format rows the conversion plans with, in the rule set's order and with its
-     * indexes, as js/esm/src/upload_logic.ts reads them.
+     * indexes, as js/esm/src/upload_logic.ts reads them, the H.264 profiles included.
      *
      * @return void
      */
@@ -180,6 +180,7 @@ final class upload_page_test extends \advanced_testcase {
         $values = rule_set::defaults()->to_array();
         $values['rows'][1]['name'] = 'HD & fast';
         $values['rows'][1]['videocodecs'] = ['h264', 'hevc'];
+        $values['rows'][2]['videoprofiles'] = ['main'];
         rule_set::from_array($values)->save();
 
         $context = upload_page::context(7);
@@ -198,10 +199,12 @@ final class upload_page_test extends \advanced_testcase {
             'containers' => ['mp4'],
             'videocodecs' => ['h264'],
             'audiocodecs' => ['aac-lc'],
+            'videoprofiles' => ['baseline', 'main', 'high'],
         ], $rows[0]);
         $this->assertSame('HD & fast', $rows[1]['name'], 'the stored name, which the preset address takes');
         $this->assertSame(['h264', 'hevc'], $rows[1]['videocodecs']);
         $this->assertSame(6200, $rows[3]['maxbitrate']);
+        $this->assertSame(['main'], $rows[2]['videoprofiles'], 'the profiles the encoder may be asked for');
 
         $html = upload_page::render(7);
         $this->assertStringContainsString('data-rows="' . s($context['rowsjson']) . '"', $html);
