@@ -243,7 +243,7 @@ the course page when none is known.
 country and custom profile fields) is a cap on the columns the report and its export may show, not a
 grant: holding `mod/interactivevideo:viewreport` shows a viewer only the chosen fields core would show
 them on its own pages. Username, ID number, email, phones, department and institution appear when the
-site's _Show user identity_ lists them and the viewer holds `moodle/site:viewuseridentity` in the course.
+site's _Show user identity_ lists them and the viewer holds `moodle/site:viewuseridentity` in the activity.
 City and country appear unless _Hide user fields_ hides them, in which case the viewer needs
 `moodle/course:viewhiddenuserfields`. A custom profile field follows its own visibility: everyone for
 _Visible to everyone_, `moodle/site:viewuseridentity` for _Visible to user, teachers and admins_,

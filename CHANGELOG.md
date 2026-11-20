@@ -3,6 +3,17 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Fixed (version `2026112004`, the report's user fields in one context)
+- **An override on the activity now reaches every report column.** The report decided which identity fields a viewer
+  may see in the course context, but selected the identity columns in the module context (the client-side rows) or the
+  course context (the paged rows and the export), and decided email in whichever context it was handed. A prohibit of
+  moodle/site:viewuseridentity on the activity alone therefore still showed phone1, ID number and the other identity
+  fields, and on the paged table the email address, in the header, rows and export. Every arm (the report fields,
+  email, the selected identity columns, the sorts and the search) is now decided in the activity's module context, the
+  one mod/interactivevideo:viewreport is checked in, and `report_field_visibility` refuses any other context.
+  `report_rows::user_fields()` no longer takes a context: it selects in the one the builder decided in. mod_flexbook's
+  client-side report hands these calls its module context already and needs no change.
+
 ### Changed (version `2026112003`, the processing stage and the upload notifications)
 - **The processing stage shows where the server is.** It says "Checking and storing the video on the server. Save
   becomes available when it is done.", without promising a time or inviting the teacher to leave an unsaved activity,
