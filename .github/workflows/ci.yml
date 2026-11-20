@@ -35,9 +35,12 @@ jobs:
   # thirdpartylibs.xml.
   #
   # Inputs, and why (inherited from the upstream fork):
-  # - grunt-max-lint-warnings: 27 is the exact eslint count `mdl ci --only grunt`
-  #   measures on MOODLE_503_STABLE: the warnings inherited from upstream's
-  #   amd/src. Raise it never; lower it as they are fixed.
+  # - grunt-max-lint-warnings: 15 is the exact eslint count `mdl ci --only grunt`
+  #   measures on MOODLE_503_STABLE, and every one is a "File ignored because of
+  #   a matching ignore pattern" notice: one per amd/src file thirdpartylibs.xml
+  #   declares, which core's grunt still hands eslint by name. The code itself
+  #   lints clean. Declaring another amd/src library adds one; raise it only for
+  #   that, never for a code warning.
   # - codebase-check-languagepacks false: the repository still carries lang/km and lang/pt_br
   #   (export-ignored from the package).
   ci-503:
@@ -46,5 +49,5 @@ jobs:
     with:
       runner: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || '' }}
       moodle-core-branch: MOODLE_503_STABLE
-      grunt-max-lint-warnings: 27
+      grunt-max-lint-warnings: 15
       codebase-check-languagepacks: false
