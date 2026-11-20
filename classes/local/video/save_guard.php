@@ -47,7 +47,9 @@ namespace mod_interactivevideo\local\video;
  * written, so a form can show the reason; {@see self::save_draft()} decides again, moves the draft, and then
  * verifies what landed in the area, because the move re-reads the draft area and the user could have changed it
  * in between: a file whose hash was not accepted is deleted with the rest of the area and the save refused. A
- * non-positive draft item id moves nothing.
+ * non-positive draft item id moves nothing. Once a save has put the files in the target area, the uploader's ready
+ * sessions of those content hashes in that course are recorded as used ({@see upload_session::mark_used()}), the fact
+ * the upload reminder reads.
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine
@@ -205,12 +207,16 @@ class save_guard {
 
         // The move read the draft area again; what it wrote is checked against what was decided.
         $fs = get_file_storage();
+        $landed = [];
         foreach ($fs->get_area_files($context->id, $component, $filearea, $itemid, 'id', false) as $file) {
             if (!isset($accepted[$file->get_contenthash()])) {
                 $fs->delete_area_files($context->id, $component, $filearea, $itemid);
                 throw new \moodle_exception(self::NOT_UPLOADED, 'mod_interactivevideo');
             }
+            $landed[$file->get_contenthash()] = $file->get_contenthash();
         }
+        // The upload sessions of these files are used now: no reminder about them is sent.
+        upload_session::mark_used($userid, $courseid, $landed);
         return $result;
     }
 

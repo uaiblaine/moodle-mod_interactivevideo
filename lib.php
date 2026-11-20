@@ -1628,6 +1628,8 @@ function interactivevideo_output_fragment_getcontent($arg) {
  * Reached through core's get_fragment web service, which has validated the context the caller supplied
  * and nothing else. The course is that context's own course, and the panel is offered only to whoever may
  * add an interactive video there, which every upload service checks again on each call. No argument is read.
+ * When the context is a course module's (the flexbook editor's page), that module is the panel's origin, which
+ * start_upload records for the notification's link to the editor.
  *
  * @param array $arg Fragment arguments; context is the validated context.
  * @return string The rendered panel.
@@ -1641,7 +1643,8 @@ function interactivevideo_output_fragment_upload_panel($arg) {
     }
     $coursecontext = $arg['context']->get_course_context();
     require_capability('mod/interactivevideo:addinstance', $coursecontext);
-    return \mod_interactivevideo\local\video\upload_page::render((int) $coursecontext->instanceid);
+    $cmid = $arg['context']->contextlevel == CONTEXT_MODULE ? (int) $arg['context']->instanceid : 0;
+    return \mod_interactivevideo\local\video\upload_page::render((int) $coursecontext->instanceid, false, $cmid);
 }
 
 /**

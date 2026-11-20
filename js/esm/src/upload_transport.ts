@@ -80,6 +80,10 @@ export interface DraftFields {
 
 /** Upload_status's answer. */
 export interface StatusSession extends Session, DraftFields {
+    /** While received or processing: queued, assembling, checking or storing; empty otherwise. */
+    progressstage?: string;
+    /** While assembling, the share of the file read, 0 to 100; -1 otherwise. */
+    progresspercent?: number;
     hasverdict: boolean;
     verdict?: Verdict;
 }
@@ -105,8 +109,30 @@ const call = <T>(name: string, args: Record<string, unknown>): Promise<T> =>
 export const checkVideo = (courseid: number, measurement: Measurement): Promise<Verdict> =>
     call<Verdict>('check_video', {courseid, ...measurement});
 
-export const startUpload = (courseid: number, file: File, fingerprint: string, converted = false): Promise<WriterSession> =>
-    call<WriterSession>('start_upload', {courseid, filename: file.name, filesize: file.size, fingerprint, converted});
+/** The form the panel is in, recorded with the session for the notification's link. */
+export interface UploadOrigin {
+    /** The course module whose form it is; 0 for none. */
+    cmid: number;
+    /** The section a new activity is added to; -1 for none. */
+    section: number;
+}
+
+export const startUpload = (
+    courseid: number,
+    file: File,
+    fingerprint: string,
+    converted = false,
+    origin: UploadOrigin = {cmid: 0, section: -1},
+): Promise<WriterSession> =>
+    call<WriterSession>('start_upload', {
+        courseid,
+        filename: file.name,
+        filesize: file.size,
+        fingerprint,
+        converted,
+        cmid: origin.cmid,
+        section: origin.section,
+    });
 
 export const uploadStatus = (uploadid: number, lease = ''): Promise<StatusSession> =>
     call<StatusSession>('upload_status', {uploadid, lease});

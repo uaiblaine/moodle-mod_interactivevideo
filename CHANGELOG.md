@@ -3,6 +3,24 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Changed (version `2026112003`, the processing stage and the upload notifications)
+- **The processing stage shows where the server is.** It says "Checking and storing the video on the server. Save
+  becomes available when it is done.", without promising a time or inviting the teacher to leave an unsaved activity,
+  and a line under it reads "Waiting in the queue", "Reading the uploaded file" with a progress bar, "Checking the
+  video" or "Storing the video". The finalisation task keeps core's stored progress, which `upload_status` now returns.
+- **The "ready" notification goes only to someone who left.** When the upload panel was being watched as the video
+  became ready, nothing is sent then, and a reminder follows fifteen minutes later only if no activity was saved with
+  the video ("... was uploaded but is not saved in any activity yet. It is kept for 4 days."). A refusal is still sent
+  at once.
+- **Notifications are written in the language the uploader was using** when the upload started, and link to the form
+  the upload came from (the activity's edit form, the new activity's form in its section, or the flexbook editor)
+  instead of the course page.
+
+### Added (version `2026112003`)
+- `interactivevideo_upload` gains `lang`, `cmid`, `section`, `lastpolled`, `usedtime` and `notifiedtime`, declared and
+  exported by the privacy provider; `start_upload` takes optional `cmid` and `section`; the ad hoc task _Remind the
+  uploader of an unused video_.
+
 ### Fixed (version `2026112002`, from the comment audit and the plugins directory review)
 - **The report's user columns follow core's visibility rules.** _Report fields_ is now a cap on what the report and
   its CSV or Excel export may show, not a grant: username, ID number, email, phones, department and institution appear
