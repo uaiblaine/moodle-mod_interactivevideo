@@ -364,6 +364,10 @@ final class upload_session {
     /**
      * Record that the owner's panel asked for the session's state, at most once every {@see self::POLL_STAMP_SECONDS}.
      *
+     * The throttle does not apply to the first poll that returns an outcome (ready or rejected), the one whose
+     * lastpolled is older than the moment the session reached it (timemodified): that poll is the recorded fact "the
+     * panel saw the outcome", which the confirm phase of {@see \mod_interactivevideo\task\remind_upload} reads.
+     *
      * Only lastpolled is written, never the whole row: this runs outside the session's lock, beside a finalisation that
      * may be writing the row, and it is not activity on the upload, so timemodified and the retention are untouched.
      *
@@ -374,7 +378,9 @@ final class upload_session {
     public static function mark_polled(\stdClass $row, ?int $now = null): bool {
         global $DB;
         $now ??= time();
-        if ($now - (int) $row->lastpolled < self::POLL_STAMP_SECONDS) {
+        $sawoutcome = in_array($row->state, [self::STATE_READY, self::STATE_REJECTED], true)
+            && (int) $row->lastpolled < (int) $row->timemodified;
+        if (!$sawoutcome && $now - (int) $row->lastpolled < self::POLL_STAMP_SECONDS) {
             return false;
         }
         $DB->set_field(self::TABLE, 'lastpolled', $now, ['id' => $row->id]);

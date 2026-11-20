@@ -122,8 +122,21 @@ final class upload_notification_test extends \advanced_testcase {
     }
 
     /**
-     * Someone who left: the ready notification at once, no reminder. Someone watching: nothing now, a reminder
-     * queued fifteen minutes on. The boundary is the recorded poll's age.
+     * Run the confirm phase for a session, as the finalisation queued it.
+     *
+     * @param int $uploadid The session.
+     * @param int $readyat When it became ready.
+     * @return void
+     */
+    private static function confirm(int $uploadid, int $readyat): void {
+        $task = new remind_upload();
+        $task->set_custom_data(['uploadid' => $uploadid, 'phase' => remind_upload::PHASE_CONFIRM, 'readyat' => $readyat]);
+        $task->execute();
+    }
+
+    /**
+     * Someone who left: the ready notification at once, no task. Someone watching: nothing now, the confirm phase
+     * queued a minute on. The boundary is the recorded poll's age.
      *
      * @return void
      */
@@ -146,7 +159,9 @@ final class upload_notification_test extends \advanced_testcase {
         $this->assertCount(0, $sink->get_messages(), 'the panel polled two seconds ago: nothing sent now');
         $reminders = self::reminders((int) $watched->id);
         $this->assertCount(1, $reminders);
-        $this->assertGreaterThanOrEqual($before + remind_upload::DELAY, (int) $reminders[0]->nextruntime);
+        $this->assertSame(remind_upload::PHASE_CONFIRM, json_decode($reminders[0]->customdata)->phase);
+        $this->assertGreaterThanOrEqual($before + remind_upload::CONFIRM_DELAY, (int) $reminders[0]->nextruntime);
+        $this->assertLessThan($before + remind_upload::DELAY, (int) $reminders[0]->nextruntime);
         $this->assertSame(0, (int) $DB->get_field(upload_session::TABLE, 'notifiedtime', ['id' => $watched->id]));
     }
 
@@ -219,6 +234,75 @@ final class upload_notification_test extends \advanced_testcase {
 
         self::remind((int) $row->id);
         $this->assertCount(1, $sink->get_messages(), 'already notified: the second run sends nothing');
+    }
+
+    /**
+     * The confirm phase of a watched, ready session: a poll at or after the ready time means the panel showed it, so
+     * the reminder is requeued for fifteen minutes after ready and nothing is sent; no such poll means the person left
+     * first, so the ready notice is sent once and stamped.
+     *
+     * @return void
+     */
+    public function test_the_confirm_phase_requeues_or_sends(): void {
+        global $DB;
+        $sink = $this->redirectMessages();
+
+        $seen = $this->received(1, 'seen bytes');
+        $this->assertSame('ready', self::finalise($seen));
+        $readyat = (int) upload_session::get((int) $seen->id)->timemodified;
+        $DB->set_field(upload_session::TABLE, 'lastpolled', $readyat, ['id' => $seen->id]);
+        self::confirm((int) $seen->id, $readyat);
+        $this->assertCount(0, $sink->get_messages(), 'the panel saw ready: nothing sent');
+        $this->assertSame(0, (int) upload_session::get((int) $seen->id)->notifiedtime);
+        $tasks = array_values(array_filter(
+            self::reminders((int) $seen->id),
+            fn(\stdClass $task): bool => json_decode($task->customdata)->phase === remind_upload::PHASE_REMIND
+        ));
+        $this->assertCount(1, $tasks);
+        $this->assertSame($readyat + remind_upload::DELAY, (int) $tasks[0]->nextruntime);
+
+        $left = $this->received(1, 'left bytes');
+        $this->assertSame('ready', self::finalise($left));
+        $readyat = (int) upload_session::get((int) $left->id)->timemodified;
+        $DB->set_field(upload_session::TABLE, 'lastpolled', $readyat - 1, ['id' => $left->id]);
+        self::confirm((int) $left->id, $readyat);
+        $messages = $sink->get_messages();
+        $this->assertCount(1, $messages, 'no poll since ready: the person left');
+        $this->assertSame(get_string('videouploadready_subject', 'mod_interactivevideo', 'lesson.mp4'), $messages[0]->subject);
+        $this->assertGreaterThan(0, (int) upload_session::get((int) $left->id)->notifiedtime);
+        $remind = array_filter(
+            self::reminders((int) $left->id),
+            fn(\stdClass $task): bool => json_decode($task->customdata)->phase === remind_upload::PHASE_REMIND
+        );
+        $this->assertSame([], array_values($remind), 'no reminder after the notice');
+
+        self::confirm((int) $left->id, $readyat);
+        $this->assertCount(1, $sink->get_messages(), 'a second run sends nothing');
+    }
+
+    /**
+     * Both phases do nothing for a video a save used, each starting from a session that would otherwise send.
+     *
+     * @return void
+     */
+    public function test_both_phases_skip_a_used_video(): void {
+        global $DB;
+        $sink = $this->redirectMessages();
+        $row = $this->received(1, 'used bytes');
+        $this->assertSame('ready', self::finalise($row));
+        $readyat = (int) upload_session::get((int) $row->id)->timemodified;
+        $DB->set_field(upload_session::TABLE, 'lastpolled', $readyat - 1, ['id' => $row->id]);
+        $DB->set_field(upload_session::TABLE, 'usedtime', time(), ['id' => $row->id]);
+
+        self::confirm((int) $row->id, $readyat);
+        self::remind((int) $row->id);
+
+        $this->assertCount(0, $sink->get_messages());
+        $this->assertSame(0, (int) upload_session::get((int) $row->id)->notifiedtime);
+        $this->assertSame([], array_filter(
+            self::reminders((int) $row->id),
+            fn(\stdClass $task): bool => json_decode($task->customdata)->phase === remind_upload::PHASE_REMIND
+        ));
     }
 
     /**

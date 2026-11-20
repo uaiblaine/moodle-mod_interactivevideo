@@ -187,6 +187,36 @@ final class upload_origin_progress_test extends \advanced_testcase {
     }
 
     /**
+     * The first poll that returns an outcome is written even inside the throttle window, since it is the recorded fact
+     * "the panel saw it"; the next poll, and any poll of a session still processing, stay throttled.
+     *
+     * @return void
+     */
+    public function test_upload_status_records_the_first_poll_of_the_outcome(): void {
+        global $DB;
+        $row = $this->start_session($this->teacher, $this->course, 100);
+        $polled = fn(): int => (int) $DB->get_field(upload_session::TABLE, 'lastpolled', ['id' => $row->id]);
+        $now = time();
+
+        $recent = $now - 3;
+        $DB->set_field(upload_session::TABLE, 'lastpolled', $recent, ['id' => $row->id]);
+        $this->call('upload_status', ['uploadid' => (int) $row->id]);
+        $this->assertSame($recent, $polled(), 'still uploading: throttled');
+
+        $DB->set_field(upload_session::TABLE, 'state', upload_session::STATE_READY, ['id' => $row->id]);
+        $DB->set_field(upload_session::TABLE, 'timemodified', $now - 1, ['id' => $row->id]);
+        $this->call('upload_status', ['uploadid' => (int) $row->id]);
+        $this->assertGreaterThan($recent, $polled(), 'ready and not yet seen: written inside the window');
+
+        $seen = $polled();
+        $DB->set_field(upload_session::TABLE, 'lastpolled', $now - 1, ['id' => $row->id]);
+        $DB->set_field(upload_session::TABLE, 'timemodified', $now - 5, ['id' => $row->id]);
+        $this->call('upload_status', ['uploadid' => (int) $row->id]);
+        $this->assertSame($now - 1, $polled(), 'ready and already seen: throttled again');
+        $this->assertGreaterThanOrEqual($now - 1, $seen);
+    }
+
+    /**
      * The progress upload_status returns: queued from the moment the last chunk queues the task, the stage and the
      * percentage the running task stores, and nothing once the session has left processing.
      *

@@ -36,7 +36,8 @@ use mod_interactivevideo\local\video\verdict;
  * While the finalisation is queued or running, it also returns the stage and percentage of its stored progress
  * ({@see \mod_interactivevideo\task\finalise_upload::progress()}), from the database, so any node answers the same.
  * It writes one thing, never the PHP session: lastpolled, at most every few seconds
- * ({@see upload_session::mark_polled()}), the fact the finalisation reads to decide whether someone is watching.
+ * ({@see upload_session::mark_polled()}), the fact the finalisation reads to decide whether someone is watching; the
+ * first poll that returns the outcome (ready or rejected) is always written, which the confirm phase of the notice reads.
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine

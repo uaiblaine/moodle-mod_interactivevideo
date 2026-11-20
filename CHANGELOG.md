@@ -9,9 +9,10 @@ All notable changes to this project will be documented in this file.
   and a line under it reads "Waiting in the queue", "Reading the uploaded file" with a progress bar, "Checking the
   video" or "Storing the video". The finalisation task keeps core's stored progress, which `upload_status` now returns.
 - **The "ready" notification goes only to someone who left.** When the upload panel was being watched as the video
-  became ready, nothing is sent then, and a reminder follows fifteen minutes later only if no activity was saved with
-  the video ("... was uploaded but is not saved in any activity yet. It is kept for 4 days."). A refusal is still sent
-  at once.
+  became ready, nothing is sent then. A minute later the task checks that the panel showed the outcome; if the person
+  left first, the "ready" notification is sent then, and otherwise a reminder follows fifteen minutes after the video
+  became ready, only if no activity was saved with the video ("... was uploaded but is not saved in any activity yet.
+  It is kept for 4 days."). A refusal is still sent at once.
 - **Notifications are written in the language the uploader was using** when the upload started, and link to the form
   the upload came from (the activity's edit form, the new activity's form in its section, or the flexbook editor)
   instead of the course page.
