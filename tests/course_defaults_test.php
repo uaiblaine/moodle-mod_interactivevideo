@@ -128,4 +128,122 @@ final class course_defaults_test extends \advanced_testcase {
             'the dnd handler queries the settings table directly again, around the tested helper'
         );
     }
+
+    /**
+     * Cold cache, settings row: a new activity's form starts from the course defaults, not the site's.
+     *
+     * Two readers decide it, and both must reach the row: the mod form applies the course values
+     * (completionpercentage), and interactivevideo_appearanceandbehavior_form() skips the site defaults
+     * when the course has any (the site theme). Changes that must make it fail: either reader going back
+     * to the cache alone, which misses on a fresh node, after a purge or an eviction.
+     *
+     * @return void
+     */
+    public function test_new_activity_form_takes_the_course_defaults_on_a_cold_cache(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        $course = $this->getDataGenerator()->create_course(['numsections' => 1]);
+        $this->insert_course_settings((int) $course->id);
+        set_config('enablecoursesettings', 1, 'mod_interactivevideo');
+        set_config('defaulttheme', 'sitetheme', 'mod_interactivevideo');
+
+        $defaults = $this->new_activity_form_defaults($course);
+
+        $this->assertEquals(75, $defaults['completionpercentage'] ?? null, 'the course completion default was missed');
+        $this->assertArrayNotHasKey('theme', $defaults, 'the site defaults were applied over a course that has its own');
+    }
+
+    /**
+     * Control: with course settings off, the same course and cold cache give the site defaults.
+     *
+     * @return void
+     */
+    public function test_new_activity_form_takes_the_site_defaults_when_course_settings_are_off(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        $course = $this->getDataGenerator()->create_course(['numsections' => 1]);
+        $this->insert_course_settings((int) $course->id);
+        set_config('enablecoursesettings', 0, 'mod_interactivevideo');
+        set_config('defaulttheme', 'sitetheme', 'mod_interactivevideo');
+
+        $defaults = $this->new_activity_form_defaults($course);
+
+        $this->assertNotEquals(75, $defaults['completionpercentage'] ?? null);
+        $this->assertSame('sitetheme', $defaults['theme'] ?? null);
+    }
+
+    /**
+     * Only the helper and the settings form, which writes the entry, touch the course settings cache.
+     *
+     * The form test above cannot tell its two readers apart: interactivevideo_appearanceandbehavior_form()
+     * reads first and fills the cache, so a second reader going back to the cache alone still finds a warm
+     * entry there. A reader that does not go through get_course_settings() is the defect either way, so the
+     * production files are scanned for it.
+     *
+     * @return void
+     */
+    public function test_course_settings_cache_is_read_only_through_the_helper(): void {
+        global $CFG;
+        $root = $CFG->dirroot . '/mod/interactivevideo';
+        $allowed = ['locallib.php', 'classes/form/settings_form.php'];
+        $offenders = [];
+        $iterator = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($root, \FilesystemIterator::SKIP_DOTS));
+        foreach ($iterator as $file) {
+            $relative = ltrim(substr($file->getPathname(), strlen($root)), '/');
+            if ($file->getExtension() !== 'php' || preg_match('~^(tests|lang|db|vendor|plugins)/~', $relative)) {
+                continue;
+            }
+            if (in_array($relative, $allowed, true)) {
+                continue;
+            }
+            $source = file_get_contents($file->getPathname());
+            if (preg_match("~cache::make\(\s*'mod_interactivevideo',\s*'interactivevideo_settings'~", $source)) {
+                $offenders[] = $relative;
+            }
+        }
+        $this->assertSame([], $offenders, 'these files read the course settings cache without the database fallback');
+    }
+
+    /**
+     * Writes a course settings row straight to the table, leaving the cache cold.
+     *
+     * @param int $courseid The course.
+     * @return void
+     */
+    private function insert_course_settings(int $courseid): void {
+        global $DB;
+        $DB->insert_record('interactivevideo_settings', (object) [
+            'courseid' => $courseid,
+            'timecreated' => time(),
+            'timemodified' => time(),
+            'completion' => 1,
+            'completionpercentage' => 75,
+            'displayoptions' => json_encode(['showdescription' => 1, 'usecustomposterimage' => 0, 'grade' => 100]),
+            'extendedcompletion' => '[]',
+            'displayasstartscreen' => 0,
+            'endscreentext' => '',
+        ]);
+        $cache = \cache::make('mod_interactivevideo', 'interactivevideo_settings');
+        $this->assertFalse($cache->get($courseid), 'the cache is meant to be cold');
+    }
+
+    /**
+     * Builds the form for a new activity in the course's first section and returns its default values.
+     *
+     * @param \stdClass $course The course.
+     * @return array The form's defaults, by element name.
+     */
+    private function new_activity_form_defaults(\stdClass $course): array {
+        global $CFG, $PAGE;
+        require_once($CFG->dirroot . '/course/modlib.php');
+        require_once($CFG->dirroot . '/mod/interactivevideo/mod_form.php');
+
+        [, , , , $data] = prepare_new_moduleinfo_data($course, 'interactivevideo', 1);
+        // The form reads the section's visibility through the global course, which set_course() sets.
+        $PAGE->set_course($course);
+        $PAGE->set_url('/course/modedit.php', ['add' => 'interactivevideo', 'course' => $course->id, 'section' => 1]);
+        $form = new \mod_interactivevideo_mod_form($data, 1, null, $course);
+        $quickform = (new \ReflectionProperty(\moodleform::class, '_form'))->getValue($form);
+        return $quickform->_defaultValues;
+    }
 }

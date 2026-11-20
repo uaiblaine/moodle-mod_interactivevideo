@@ -39,16 +39,35 @@ class fake_ffprobe extends ffprobe {
     /** @var array The paths probe() was called with. */
     public array $paths = [];
 
+    /** @var array The timeout each probe() call ran with, in seconds. */
+    public array $timeouts = [];
+
+    /** @var int How many first calls fail with the error code before the answer is given. */
+    protected int $failfirst;
+
     /**
      * A fake.
      *
      * @param measurement|null $answer What to answer; null to fail.
      * @param string $errorcode The mod_interactivevideo error code to fail with: ffprobefailed, ffprobemissing...
+     * @param int $failfirst With an answer, how many first calls fail with the error code before it is given.
      */
-    public function __construct(?measurement $answer, string $errorcode = 'ffprobefailed') {
+    public function __construct(?measurement $answer, string $errorcode = 'ffprobefailed', int $failfirst = 0) {
         parent::__construct('/nonexistent/ffprobe');
         $this->answer = $answer;
         $this->errorcode = $errorcode;
+        $this->failfirst = $failfirst;
+    }
+
+    /**
+     * The fake itself with the new timeout, so its record of calls stays in one place.
+     *
+     * @param float $timeout Seconds before the process would be killed.
+     * @return static
+     */
+    public function with_timeout(float $timeout): static {
+        $this->timeout = $timeout;
+        return $this;
     }
 
     /**
@@ -69,7 +88,8 @@ class fake_ffprobe extends ffprobe {
      */
     public function probe(string $path): measurement {
         $this->paths[] = $path;
-        if ($this->answer === null) {
+        $this->timeouts[] = $this->timeout;
+        if ($this->answer === null || count($this->paths) <= $this->failfirst) {
             throw new \moodle_exception($this->errorcode, 'mod_interactivevideo', '', '/nonexistent/ffprobe');
         }
         return $this->answer;

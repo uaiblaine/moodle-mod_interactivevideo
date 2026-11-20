@@ -415,12 +415,13 @@ class mod_interactivevideo_mod_form extends moodleform_mod {
         $this->standard_coursemodule_elements();
         $this->add_outcome_screen_elements();
 
-        // Set default from course settings.
+        // Set default from course settings. Read through the database on a cold cache, as
+        // interactivevideo_appearanceandbehavior_form() does, so both agree on whether the course has any.
         if (!$current->instance && get_config('mod_interactivevideo', 'enablecoursesettings')) {
-            $cache = \cache::make('mod_interactivevideo', 'interactivevideo_settings');
-            $settings = $cache->get($current->course);
+            require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
+            $settings = \interactivevideo_util::get_course_settings((int) $current->course);
             $coursecontext = \context_course::instance($current->course);
-            if ($settings) {
+            if (!empty((array) $settings)) {
                 $mform->setDefault('completionpercentage', $settings->completionpercentage);
                 $extendedcompletion = json_decode($settings->extendedcompletion, true);
                 if ($extendedcompletion) {

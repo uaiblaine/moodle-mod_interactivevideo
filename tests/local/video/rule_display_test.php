@@ -65,10 +65,14 @@ final class rule_display_test extends \advanced_testcase {
             'audio codec' => ['audiocodec', 'aac-lc', false, 'AAC-LC', 'AAC-LC'],
             'audio codec list' => ['audiocodec', 'aac-lc,aac-he,mp3', true, 'AAC-LC, HE-AAC, MP3', 'AAC-LC, HE-AAC, MP3'],
             'format read' => ['videoformat', 'high 8-bit 4:2:0', false, 'High 8-bit 4:2:0', 'High 8 bits 4:2:0'],
-            'format unknown' => [
-                'videoformat', 'unknown unknown unknown', false,
-                'Unknown Unknown Unknown', 'Desconhecido Desconhecido Desconhecido',
+            'format unknown' => ['videoformat', 'unknown unknown unknown', false, 'Unknown', 'Desconhecido'],
+            'format of a two-word profile, depth not read' => [
+                'videoformat', 'high 4:2:2 unknown 4:2:2', false, 'High 4:2:2', 'High 4:2:2',
             ],
+            'format of a two-word profile, depth read' => [
+                'videoformat', 'high 10 10-bit 4:2:0', false, 'High 10 10-bit 4:2:0', 'High 10 10 bits 4:2:0',
+            ],
+            'format with only the depth unknown' => ['videoformat', 'main unknown 4:2:0', false, 'Main 4:2:0', 'Main 4:2:0'],
             'format expected' => [
                 'videoformat', 'baseline,main,high up to 8-bit 4:2:0,4:2:2', true,
                 'Baseline, Main, High up to 8-bit 4:2:0, 4:2:2', 'Baseline, Main, High até 8 bits 4:2:0, 4:2:2',

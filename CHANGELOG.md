@@ -3,6 +3,20 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Fixed (version `2026112005`, course defaults on a cold cache and a slow probe)
+- **A new activity starts from the course defaults even when the cache is cold.** The activity form and its appearance
+  and behaviour section read the course's saved defaults from the application cache only, so on a fresh web node,
+  after a cache purge or an eviction, a new activity got the site defaults although the course had its own. Both now
+  read through `interactivevideo_util::get_course_settings()`, which falls back to the database and fills the cache.
+- **A slow probe no longer refuses a good video.** The finalisation took an ffprobe timeout for an unreadable file and
+  refused the upload, which a loaded node or a cold cron container could cause (seen on the mini cluster: a 163 MB
+  MP4 refused after exactly the 30 s timeout, accepted in 3 s on the next run). A timeout is now tried once more with
+  three times as long; a second timeout still refuses the file, so a file that hangs ffprobe cannot keep the uploader
+  waiting.
+- **The video format of a High 4:2:2 or High 10 file reads as a format.** The panel's block box showed the raw
+  "high 4:2:2 unknown 4:2:2", untranslated, because the formatter expected a one-word profile. It now shows "High
+  4:2:2", leaves out a bit depth the browser could not read, and shows "Unknown" once for a format nothing was read of.
+
 ### Fixed (version `2026112004`, the report's user fields in one context)
 - **An override on the activity now reaches every report column.** The report decided which identity fields a viewer
   may see in the course context, but selected the identity columns in the module context (the client-side rows) or the
