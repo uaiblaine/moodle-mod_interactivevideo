@@ -172,7 +172,7 @@ final class check_video_test extends \advanced_testcase {
         $manager = $this->call($this->manager, $this->args(9800));
         $this->assertSame('block', $manager['data']['outcome']);
         $this->assertTrue($manager['data']['canbypass']);
-        $this->assertStringContainsString('video standard', $manager['data']['acktext']);
+        $this->assertStringContainsString('choose to upload it as it is', $manager['data']['acktext']);
     }
 
     /**

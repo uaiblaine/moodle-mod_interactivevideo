@@ -124,6 +124,13 @@ final class upload_page_test extends \advanced_testcase {
         $this->assertSame(display_size(52428800), $context['maxsize']);
         $this->assertSame(5, $context['retentiondays']);
         $this->assertFalse($context['rulesactive'], 'every rule ships off');
+        $this->assertSame((new \moodle_url('/mod/interactivevideo/videopresets.php'))->out(false), $context['presetsurl']);
+        $this->assertSame('https://handbrake.fr/downloads.php', $context['handbrakeurl']);
+        $this->assertStringNotContainsString(
+            get_string('uploadpanel_handbrakehelp', 'mod_interactivevideo'),
+            upload_page::render(7),
+            'the HandBrake line is for a site with a rule on'
+        );
 
         self::set_rule_mode('bitrate', rule_set::MODE_INFORMATIVE);
         $context = upload_page::context(7);
@@ -135,6 +142,8 @@ final class upload_page_test extends \advanced_testcase {
         $size = get_string('uploadpanel_factsize', 'mod_interactivevideo', display_size(52428800));
         $this->assertStringContainsString($size, $html);
         $this->assertStringContainsString(get_string('uploadpanel_factretention', 'mod_interactivevideo', 5), $html);
+        $this->assertStringContainsString('data-presetsurl="' . s($context['presetsurl']) . '"', $html);
+        $this->assertStringContainsString(get_string('uploadpanel_handbrakehelp', 'mod_interactivevideo'), $html);
     }
 
     /**

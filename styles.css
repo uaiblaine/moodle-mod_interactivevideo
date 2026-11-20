@@ -5178,6 +5178,13 @@ body.mod-interactivevideo-bs4 .visually-hidden {
     --interactivevideo-upload-radius-sm: var(--dimensions-radius-sm, 6px);
     --interactivevideo-upload-radius-md: var(--dimensions-radius-md, 8px);
     --interactivevideo-upload-radius-lg: var(--dimensions-radius-lg, 12px);
+    --interactivevideo-upload-radius-xl: var(--dimensions-radius-xl, 16px);
+    --interactivevideo-upload-elevation-md: var(--dimensions-elevation-md, 0 4px 12px rgba(7, 0, 147, .10));
+    --interactivevideo-upload-elevation-lg: var(--dimensions-elevation-lg, 0 12px 32px rgba(7, 0, 147, .14));
+    --interactivevideo-upload-scrim: var(--dimensions-scrim, rgba(var(--bs-body-bg-rgb, 255, 255, 255), .72));
+    --interactivevideo-upload-success-fill: var(--dimensions-success-fill, var(--bs-success, #198754));
+    --interactivevideo-upload-warning-fill: var(--dimensions-warning-fill, var(--bs-warning, #ffc107));
+    position: relative;
     margin: 0 0 1rem;
     color: var(--interactivevideo-upload-ink);
 }
@@ -5208,10 +5215,29 @@ body.mod-interactivevideo-bs4 .visually-hidden {
     font-size: 1.25rem;
 }
 
+/* "How the upload works": a quiet control at the end of the header, from the check stage on. */
+.interactivevideo-upload .interactivevideo-upload-how {
+    display: inline-flex;
+    align-items: center;
+    gap: .25rem;
+    margin-left: auto;
+    padding: .25rem .375rem;
+    color: var(--interactivevideo-upload-ink-muted);
+    font-size: .875rem;
+    text-decoration: none;
+}
+
+.interactivevideo-upload .interactivevideo-upload-how:hover,
+.interactivevideo-upload .interactivevideo-upload-how[aria-expanded="true"] {
+    color: var(--interactivevideo-upload-ink);
+}
+
+.interactivevideo-upload .interactivevideo-upload-how .icon {
+    margin: 0;
+}
+
 .interactivevideo-upload .interactivevideo-upload-intro,
 .interactivevideo-upload .interactivevideo-upload-hint,
-.interactivevideo-upload .interactivevideo-upload-cost,
-.interactivevideo-upload .interactivevideo-upload-rule-expected,
 .interactivevideo-upload .interactivevideo-upload-facts {
     color: var(--interactivevideo-upload-ink-muted);
     font-size: .875rem;
@@ -5282,42 +5308,505 @@ body.mod-interactivevideo-bs4 .visually-hidden {
     outline-offset: 2px;
 }
 
-.interactivevideo-upload .interactivevideo-upload-rules {
-    margin: 0 0 1rem;
-    padding: 0;
-    list-style: none;
+.interactivevideo-upload .interactivevideo-upload-about[hidden],
+.interactivevideo-upload .interactivevideo-upload-filerow[hidden],
+.interactivevideo-upload .interactivevideo-upload-stop[hidden],
+.interactivevideo-upload .interactivevideo-upload-impact[hidden],
+.interactivevideo-upload .interactivevideo-upload-compact[hidden],
+.interactivevideo-upload .interactivevideo-upload-checks[hidden],
+.interactivevideo-upload .interactivevideo-upload-ack[hidden],
+.interactivevideo-upload .interactivevideo-upload-pop[hidden],
+.interactivevideo-upload .interactivevideo-upload-scrim[hidden] {
+    display: none;
 }
 
-.interactivevideo-upload .interactivevideo-upload-rule {
+/* The chosen file: its icon, name and measured properties, and "Choose another video" at the end. */
+.interactivevideo-upload .interactivevideo-upload-filerow {
     display: flex;
+    align-items: center;
     gap: .75rem;
-    align-items: baseline;
-    padding: .5rem 0;
-    border-bottom: 1px solid var(--interactivevideo-upload-line);
+    margin: 0 0 1rem;
+    padding: .75rem;
+    border: 1px solid var(--interactivevideo-upload-line);
+    border-radius: var(--interactivevideo-upload-radius-md);
 }
 
-.interactivevideo-upload .interactivevideo-upload-rule-body {
+.interactivevideo-upload .interactivevideo-upload-fileicon {
+    display: inline-flex;
+    flex: 0 0 auto;
+    color: var(--interactivevideo-upload-ink-muted);
+}
+
+.interactivevideo-upload .interactivevideo-upload-filetext {
     display: flex;
-    flex-wrap: wrap;
-    gap: .25rem .5rem;
+    flex: 1 1 auto;
+    flex-direction: column;
     min-width: 0;
 }
 
-.interactivevideo-upload .interactivevideo-upload-rule-name {
+.interactivevideo-upload .interactivevideo-upload-filename {
+    overflow: hidden;
     font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
-.interactivevideo-upload .interactivevideo-upload-rule-value {
+.interactivevideo-upload .interactivevideo-upload-filemeta {
+    color: var(--interactivevideo-upload-ink-muted);
+    font-size: .875rem;
     font-variant-numeric: tabular-nums;
 }
 
-.interactivevideo-upload .interactivevideo-upload-rule-fix {
-    flex: 1 1 100%;
+.interactivevideo-upload .interactivevideo-upload-fileother {
+    flex: 0 0 auto;
+    padding: .25rem .375rem;
+}
+
+/* The data-plan block of a video outside the standard: two bars beside the sentence that says the same. */
+.interactivevideo-upload .interactivevideo-upload-impact {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1rem;
+    margin: 0 0 1rem;
+    padding: 1rem;
+    border: 1px solid var(--interactivevideo-upload-warning-edge);
+    border-radius: var(--interactivevideo-upload-radius-md);
+    background: var(--interactivevideo-upload-warning-tint);
+}
+
+.interactivevideo-upload .interactivevideo-upload-impact-bars,
+.interactivevideo-upload .interactivevideo-upload-impact-text {
+    flex: 1 1 45%;
+    min-width: 14rem;
+}
+
+.interactivevideo-upload .interactivevideo-upload-bar {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: .25rem .5rem;
+    margin: 0 0 .75rem;
     font-size: .875rem;
 }
 
+.interactivevideo-upload .interactivevideo-upload-bar-value {
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+}
+
+.interactivevideo-upload .interactivevideo-upload-bar-track {
+    display: block;
+    flex: 1 0 100%;
+    height: .5rem;
+    overflow: hidden;
+    border-radius: var(--interactivevideo-upload-radius-sm);
+    background: var(--interactivevideo-upload-surface);
+}
+
+.interactivevideo-upload .interactivevideo-upload-bar-fill {
+    display: block;
+    width: 100%;
+    height: 100%;
+    border-radius: inherit;
+}
+
+.interactivevideo-upload .interactivevideo-upload-bar-fill--video {
+    background: var(--interactivevideo-upload-warning-fill);
+}
+
+.interactivevideo-upload .interactivevideo-upload-bar-fill--standard {
+    background: var(--interactivevideo-upload-success-fill);
+}
+
+.interactivevideo-upload .interactivevideo-upload-impact-lead {
+    margin: 0 0 .5rem;
+    font-size: 1rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.interactivevideo-upload .interactivevideo-upload-impact-note {
+    margin: 0;
+    color: var(--interactivevideo-upload-ink-muted);
+    font-size: .875rem;
+}
+
+/* Beside a stop block the data plan is a quiet single row: the sentence alone, on the inset ground. */
+.interactivevideo-upload .interactivevideo-upload-impact--quiet {
+    padding: .75rem 1rem;
+    border-color: var(--interactivevideo-upload-line);
+    background: var(--interactivevideo-upload-surface-inset);
+}
+
+.interactivevideo-upload .interactivevideo-upload-impact--quiet .interactivevideo-upload-impact-bars,
+.interactivevideo-upload .interactivevideo-upload-impact--quiet .interactivevideo-upload-impact-why {
+    display: none;
+}
+
+.interactivevideo-upload .interactivevideo-upload-impact--quiet .interactivevideo-upload-impact-lead {
+    margin: 0;
+    font-size: .875rem;
+}
+
+/* A required rule fails and nothing lets the person go past it. */
+.interactivevideo-upload .interactivevideo-upload-stop {
+    display: flex;
+    gap: .75rem;
+    margin: 0 0 1rem;
+    padding: 1rem;
+    border: 1px solid var(--interactivevideo-upload-danger-edge);
+    border-radius: var(--interactivevideo-upload-radius-md);
+    background: var(--interactivevideo-upload-danger-tint);
+    color: var(--interactivevideo-upload-danger-ink);
+}
+
+.interactivevideo-upload .interactivevideo-upload-stop-icon {
+    flex: 0 0 auto;
+}
+
+.interactivevideo-upload .interactivevideo-upload-stop-body {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.interactivevideo-upload .interactivevideo-upload-stop-title {
+    margin: 0 0 .25rem;
+    font-size: 1rem;
+    font-weight: 600;
+}
+
+.interactivevideo-upload .interactivevideo-upload-stop-text {
+    margin: 0 0 .75rem;
+}
+
+/* This video against the standard: two cells side by side. */
+.interactivevideo-upload .interactivevideo-upload-compare {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .5rem;
+    margin: 0 0 .75rem;
+}
+
+.interactivevideo-upload .interactivevideo-upload-compare-cell {
+    display: flex;
+    flex: 1 1 45%;
+    flex-direction: column;
+    min-width: 8rem;
+    padding: .5rem .75rem;
+    border: 1px solid var(--interactivevideo-upload-line);
+    border-radius: var(--interactivevideo-upload-radius-md);
+    background: var(--interactivevideo-upload-surface);
+    color: var(--interactivevideo-upload-ink);
+}
+
+.interactivevideo-upload .interactivevideo-upload-compare-cell[hidden] {
+    display: none;
+}
+
+.interactivevideo-upload .interactivevideo-upload-compare-label {
+    color: var(--interactivevideo-upload-ink-muted);
+    font-size: .75rem;
+}
+
+.interactivevideo-upload .interactivevideo-upload-compare-value {
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+}
+
+.interactivevideo-upload .interactivevideo-upload-fix {
+    margin: 0;
+    font-size: .875rem;
+}
+
+.interactivevideo-upload .interactivevideo-upload-fix:empty {
+    display: none;
+}
+
+/* HandBrake and the platform's presets, under the bitrate's fix and in "How the upload works". */
+.interactivevideo-upload .interactivevideo-upload-handbrake {
+    margin: 0 0 .25rem;
+    color: var(--interactivevideo-upload-ink-muted);
+    font-size: .875rem;
+}
+
+.interactivevideo-upload .interactivevideo-upload-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .25rem 1rem;
+    margin: .5rem 0 0;
+    font-size: .875rem;
+}
+
+.interactivevideo-upload .interactivevideo-upload-links[hidden] {
+    display: none;
+}
+
+.interactivevideo-upload .interactivevideo-upload-link {
+    display: inline-flex;
+    align-items: center;
+    gap: .25rem;
+    color: inherit;
+    text-decoration: underline;
+}
+
+.interactivevideo-upload .interactivevideo-upload-link .icon {
+    margin: 0;
+    font-size: .75rem;
+}
+
+/* The browser check: a heading with its counts, then one chip per rule that is on. */
+.interactivevideo-upload .interactivevideo-upload-checks {
+    margin: 0 0 1rem;
+}
+
+.interactivevideo-upload .interactivevideo-upload-checks-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: .25rem .75rem;
+    margin: 0 0 .5rem;
+}
+
+.interactivevideo-upload .interactivevideo-upload-checks-title {
+    margin: 0;
+    font-size: 1rem;
+    font-weight: 600;
+}
+
+.interactivevideo-upload .interactivevideo-upload-checks-summary {
+    color: var(--interactivevideo-upload-ink-muted);
+    font-size: .875rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.interactivevideo-upload .interactivevideo-upload-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .375rem;
+}
+
+.interactivevideo-upload .interactivevideo-upload-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: .375rem;
+    min-height: 1.75rem;
+    padding: 0 .5rem;
+    border: 1px solid var(--interactivevideo-upload-line);
+    border-radius: var(--interactivevideo-upload-radius-sm);
+    background: var(--interactivevideo-upload-surface);
+    color: var(--interactivevideo-upload-ink);
+    font-size: .8125rem;
+    font-weight: 500;
+}
+
+.interactivevideo-upload .interactivevideo-upload-chip--differs {
+    border-color: var(--interactivevideo-upload-warning-edge);
+    background: var(--interactivevideo-upload-warning-tint);
+}
+
+.interactivevideo-upload .interactivevideo-upload-chip--blocks {
+    border-color: var(--interactivevideo-upload-danger-edge);
+    background: var(--interactivevideo-upload-danger-tint);
+}
+
+.interactivevideo-upload .interactivevideo-upload-chip-icon {
+    display: inline-flex;
+}
+
+.interactivevideo-upload .interactivevideo-upload-chip-icon .icon {
+    width: 1em;
+    height: 1em;
+    margin: 0;
+    font-size: .875rem;
+}
+
+.interactivevideo-upload .interactivevideo-upload-chip--meets .interactivevideo-upload-chip-icon,
+.interactivevideo-upload .interactivevideo-upload-iconbtn .interactivevideo-upload-chip-icon {
+    color: var(--interactivevideo-upload-success-ink);
+}
+
+.interactivevideo-upload .interactivevideo-upload-chip--differs .interactivevideo-upload-chip-icon {
+    color: var(--interactivevideo-upload-warning-ink);
+}
+
+.interactivevideo-upload .interactivevideo-upload-chip--blocks .interactivevideo-upload-chip-icon {
+    color: var(--interactivevideo-upload-danger-ink);
+}
+
+.interactivevideo-upload .interactivevideo-upload-chip-value {
+    color: var(--interactivevideo-upload-ink-muted);
+    font-variant-numeric: tabular-nums;
+}
+
+.interactivevideo-upload .interactivevideo-upload-chip-value:empty {
+    display: none;
+}
+
+.interactivevideo-upload .interactivevideo-upload-chip[aria-expanded="true"],
+.interactivevideo-upload .interactivevideo-upload-iconbtn[aria-expanded="true"] {
+    border-color: var(--interactivevideo-upload-ink-muted);
+}
+
+.interactivevideo-upload .interactivevideo-upload-chip:focus-visible,
+.interactivevideo-upload .interactivevideo-upload-iconbtn:focus-visible,
+.interactivevideo-upload .interactivevideo-upload-pop-close:focus-visible {
+    outline: var(--interactivevideo-upload-focus-width) solid var(--interactivevideo-upload-focus-ring);
+    outline-offset: 2px;
+}
+
+/* An in-standard video: one icon per rule checked, the sentence, and "Show details". */
+.interactivevideo-upload .interactivevideo-upload-compact {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .5rem;
+    margin: 0 0 1rem;
+}
+
+.interactivevideo-upload .interactivevideo-upload-compact-icons {
+    display: inline-flex;
+    gap: .125rem;
+}
+
+.interactivevideo-upload .interactivevideo-upload-iconbtn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.75rem;
+    height: 1.75rem;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: var(--interactivevideo-upload-radius-sm);
+    background: none;
+}
+
+.interactivevideo-upload .interactivevideo-upload-details {
+    padding: .25rem .375rem;
+}
+
+/* The acknowledgement: an inset box with the commitment sentence beside its box. */
 .interactivevideo-upload .interactivevideo-upload-ack {
     margin: 0 0 1rem;
+    padding: .75rem 1rem;
+    border: 1px solid var(--interactivevideo-upload-line);
+    border-radius: var(--interactivevideo-upload-radius-md);
+    background: var(--interactivevideo-upload-surface-inset);
+}
+
+.interactivevideo-upload .interactivevideo-upload-ack .form-check {
+    margin: 0;
+}
+
+/* The one popover of the panel (a rule's detail, or how the upload works), under the control that opened it. */
+.interactivevideo-upload .interactivevideo-upload-pop {
+    position: absolute;
+    z-index: 1040;
+    width: 22rem;
+    max-width: calc(100% - 1rem);
+    padding: 1rem;
+    border: 1px solid var(--interactivevideo-upload-line);
+    border-radius: var(--interactivevideo-upload-radius-lg);
+    background: var(--interactivevideo-upload-surface);
+    box-shadow: var(--interactivevideo-upload-elevation-md);
+    color: var(--interactivevideo-upload-ink);
+}
+
+.interactivevideo-upload .interactivevideo-upload-pop-head {
+    display: flex;
+    align-items: flex-start;
+    gap: .5rem;
+    margin: 0 0 .75rem;
+}
+
+.interactivevideo-upload .interactivevideo-upload-pop-title {
+    display: flex;
+    flex: 1 1 auto;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .25rem .5rem;
+    margin: 0;
+    font-size: 1rem;
+    font-weight: 600;
+}
+
+.interactivevideo-upload .interactivevideo-upload-pop-title:focus {
+    outline: 0;
+}
+
+.interactivevideo-upload .interactivevideo-upload-pop-title:focus-visible {
+    outline: var(--interactivevideo-upload-focus-width) solid var(--interactivevideo-upload-focus-ring);
+    outline-offset: 2px;
+}
+
+.interactivevideo-upload .interactivevideo-upload-pop-close {
+    flex: 0 0 auto;
+    padding: .25rem;
+    color: var(--interactivevideo-upload-ink-muted);
+}
+
+.interactivevideo-upload .interactivevideo-upload-pop-close .icon {
+    margin: 0;
+}
+
+.interactivevideo-upload .interactivevideo-upload-pop-body[hidden],
+.interactivevideo-upload .interactivevideo-upload-pop-back[hidden] {
+    display: none;
+}
+
+.interactivevideo-upload .interactivevideo-upload-pop .interactivevideo-upload-about .interactivevideo-upload-facts {
+    margin: 0;
+}
+
+.interactivevideo-upload .interactivevideo-upload-pop-back {
+    display: none;
+}
+
+.interactivevideo-upload .interactivevideo-upload-scrim {
+    position: fixed;
+    /* One above the activity form's sticky footer (core's .stickyfooter, fixed at 1050), which comes later in the
+       page and would win a tie; still below a core modal (1055). */
+    z-index: 1051;
+    inset: 0;
+    background: var(--interactivevideo-upload-scrim);
+}
+
+/* On a narrow screen the popover is a bottom sheet over the scrim, with "Back to the check" at its foot. */
+.interactivevideo-upload .interactivevideo-upload-pop--sheet {
+    position: fixed;
+    z-index: 1052;
+    inset: auto 0 0 0;
+    width: auto;
+    max-width: none;
+    max-height: 80vh;
+    overflow-y: auto;
+    border-width: 1px 0 0;
+    border-radius: var(--interactivevideo-upload-radius-xl) var(--interactivevideo-upload-radius-xl) 0 0;
+    box-shadow: var(--interactivevideo-upload-elevation-lg);
+}
+
+.interactivevideo-upload .interactivevideo-upload-pop--sheet .interactivevideo-upload-pop-back {
+    display: block;
+    width: 100%;
+    margin-top: 1rem;
+}
+
+.interactivevideo-upload .interactivevideo-upload-pop--sheet .interactivevideo-upload-pop-back[hidden] {
+    display: none;
+}
+
+@media (max-width: 575.98px) {
+    .interactivevideo-upload .interactivevideo-upload-chip,
+    .interactivevideo-upload .interactivevideo-upload-iconbtn,
+    .interactivevideo-upload .interactivevideo-upload-how,
+    .interactivevideo-upload .interactivevideo-upload-fileother,
+    .interactivevideo-upload .interactivevideo-upload-details,
+    .interactivevideo-upload .interactivevideo-upload-pop-close {
+        min-width: 2.75rem;
+        min-height: 2.75rem;
+    }
+
+    .interactivevideo-upload .interactivevideo-upload-filerow {
+        flex-wrap: wrap;
+    }
 }
 
 .interactivevideo-upload .interactivevideo-upload-actions {
