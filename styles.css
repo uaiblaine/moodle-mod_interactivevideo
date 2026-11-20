@@ -5873,12 +5873,15 @@ body:has(.interactivevideo-card) #format_tiles_overlay {
 }
 
 /* "Bring it to the standard before uploading": the format select over two equal cards, converting in this browser
-   and in HandBrake, then "or upload it as it is" before the acknowledgement. */
+   and in HandBrake, or in their place the remux's one button, then "or upload it as it is" before the acknowledgement. */
 .interactivevideo-upload .interactivevideo-upload-convert {
     margin: 0 0 1rem;
 }
 
 .interactivevideo-upload .interactivevideo-upload-convert[hidden],
+.interactivevideo-upload .interactivevideo-upload-convert-target[hidden],
+.interactivevideo-upload .interactivevideo-upload-opts[hidden],
+.interactivevideo-upload .interactivevideo-upload-actions[hidden],
 .interactivevideo-upload .interactivevideo-upload-or[hidden],
 .interactivevideo-upload .interactivevideo-upload-opt[hidden],
 .interactivevideo-upload .interactivevideo-upload-opt-facts[hidden],

@@ -10,6 +10,11 @@ var __name = (target, value) => __defProp(target, "name", { value, configurable:
  * StreamTarget's positioned writes, which a FileSystemWritableFileStream accepts as they are. That mode needs an upper
  * bound of each track's packets, which a Conversion never sets, so the Output's two track adders are wrapped to add it.
  *
+ * A file whose only faults are its container and the index's place is remuxed instead: the same Conversion in forced copy
+ * mode (options.copy.mode 'forced', js/esm/vendor/mediabunny/src/conversion.js, where a track that would need a transcode
+ * is discarded as 'cannot_copy' rather than transcoded), into the same store with the same index-first layout. It needs
+ * no encoder and keeps every packet as it was.
+ *
  * The copies live in one directory of their own and are named as the upload will name them, so an unfinished upload of
  * a copy finds it again by name and size after a reload. They exist only in the person's browser; the server never
  * knows of them, and nothing on it depends on them.
@@ -18,7 +23,19 @@ var __name = (target, value) => __defProp(target, "name", { value, configurable:
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
-import { copyExpired, enoughSpace, packetBounds, SPACE_MARGIN } from "./upload_logic";
+import {
+  AUDIO_SAMPLE_RATE,
+  audioAsPlanned,
+  avcCodecStrings,
+  copyExpired,
+  enoughSpace,
+  firstSupported,
+  packetBounds,
+  remuxComplete,
+  REMUX_SPACE_MARGIN,
+  rowAvcProfiles,
+  SPACE_MARGIN
+} from "./upload_logic";
 import { loadSubset } from "./video_measure";
 const COPY_DIRECTORY = "mod_interactivevideo-converted";
 const storageSupported = /* @__PURE__ */ __name(() => typeof navigator.storage?.getDirectory === "function" && typeof FileSystemFileHandle === "function" && typeof FileSystemFileHandle.prototype.createWritable === "function", "storageSupported");
@@ -64,20 +81,16 @@ const probeConversion = /* @__PURE__ */ __name(async (file, plan) => {
   } catch {
     return { ok: false, reason: "noencoder", needed };
   }
-  const video = await mb.canEncodeVideo("avc", {
-    width: plan.width,
-    height: plan.height,
-    quality: new mb.Quality({ bitrate: plan.videoKbps * 1e3 })
-  }).catch(() => false);
-  const audio = plan.audio === null || await mb.canEncodeAudio("aac", {
+  const codec = await encodableCodec(mb, plan);
+  const audio = plan.audio === null || plan.audio.copy || await mb.canEncodeAudio("aac", {
     numberOfChannels: plan.audio.channels,
     sampleRate: plan.audio.sampleRate,
     quality: new mb.Quality({ bitrate: plan.audio.kbps * 1e3 })
   }).catch(() => false);
-  if (!video || !audio) {
+  if (codec === null || !audio) {
     return { ok: false, reason: "noencoder", needed };
   }
-  if (!await decodable(mb, file)) {
+  if (!await decodable(mb, file, plan.audio !== null && !plan.audio.copy)) {
     return { ok: false, reason: "nodecoder", needed };
   }
   if (!storageSupported()) {
@@ -87,13 +100,35 @@ const probeConversion = /* @__PURE__ */ __name(async (file, plan) => {
   if (!enoughSpace(estimate.quota, estimate.usage, plan.estimatedBytes)) {
     return { ok: false, reason: "nospace", needed };
   }
-  return { ok: true };
+  return { ok: true, codec };
 }, "probeConversion");
-const decodable = /* @__PURE__ */ __name(async (mb, file) => {
+const encodableCodec = /* @__PURE__ */ __name(async (mb, plan) => {
+  const bitrate = plan.videoKbps * 1e3;
+  const high = mb.buildVideoCodecString("avc", plan.width, plan.height, bitrate, false);
+  return firstSupported(avcCodecStrings(high, rowAvcProfiles(plan.row)), (codec) => mb.canEncodeVideo("avc", {
+    width: plan.width,
+    height: plan.height,
+    frameRate: plan.outputFps,
+    quality: new mb.Quality({ bitrate }),
+    fullCodecString: codec
+  }));
+}, "encodableCodec");
+const probeRemux = /* @__PURE__ */ __name(async (file) => {
+  const needed = Math.ceil(file.size * REMUX_SPACE_MARGIN);
+  if (!storageSupported()) {
+    return { ok: false, reason: "nostorage", needed };
+  }
+  const estimate = await navigator.storage.estimate().catch(() => ({}));
+  if (!enoughSpace(estimate.quota, estimate.usage, file.size, REMUX_SPACE_MARGIN)) {
+    return { ok: false, reason: "nospace", needed };
+  }
+  return { ok: true, codec: null };
+}, "probeRemux");
+const decodable = /* @__PURE__ */ __name(async (mb, file, withAudio) => {
   const input = new mb.Input({ formats: [mb.MP4, mb.QTFF], source: new mb.BlobSource(file) });
   try {
     const video = await input.getPrimaryVideoTrack();
-    const audio = await input.getPrimaryAudioTrack();
+    const audio = withAudio ? await input.getPrimaryAudioTrack() : null;
     return video !== null && await video.canDecode() && (audio === null || await audio.canDecode());
   } catch {
     return false;
@@ -101,31 +136,36 @@ const decodable = /* @__PURE__ */ __name(async (mb, file) => {
     input.dispose();
   }
 }, "decodable");
-const withPacketBounds = /* @__PURE__ */ __name((output, bounds) => {
+const withPacketBounds = /* @__PURE__ */ __name((mb, output, bounds) => {
+  const seen = { copied: null };
   const addVideo = output.addVideoTrack.bind(output);
   const addAudio = output.addAudioTrack.bind(output);
   output.addVideoTrack = (...[source, metadata]) => addVideo(source, { ...metadata ?? {}, maximumPacketCount: bounds.video });
-  output.addAudioTrack = (...[source, metadata]) => addAudio(source, { ...metadata ?? {}, maximumPacketCount: bounds.audio });
+  output.addAudioTrack = (...[source, metadata]) => {
+    seen.copied = source instanceof mb.EncodedAudioPacketSource;
+    return addAudio(source, { ...metadata ?? {}, maximumPacketCount: bounds.audio });
+  };
+  return seen;
 }, "withPacketBounds");
 class ConversionRun {
   static {
     __name(this, "ConversionRun");
   }
   file;
-  plan;
+  job;
   name;
   events;
   conversion = null;
   canceled = false;
   /**
    * @param file The source.
-   * @param plan What to aim for.
-   * @param name The copy's name ({@link copyName}).
+   * @param job What to make.
+   * @param name The copy's name ({@link copyName} or {@link remuxName}).
    * @param events Where progress goes.
    */
-  constructor(file, plan, name, events) {
+  constructor(file, job, name, events) {
     this.file = file;
-    this.plan = plan;
+    this.job = job;
     this.name = name;
     this.events = events;
   }
@@ -133,7 +173,7 @@ class ConversionRun {
    * Convert. A failure or a cancellation deletes the copy.
    *
    * @returns The copy, or null when it was cancelled.
-   * @throws Error When the conversion cannot be set up or fails.
+   * @throws Error When the conversion cannot be set up or fails, a remux included that would drop or transcode a track.
    */
   async run() {
     const mb = await loadSubset();
@@ -141,40 +181,13 @@ class ConversionRun {
     const handle = await directory.getFileHandle(this.name, { create: true });
     const writable = await handle.createWritable();
     const input = new mb.Input({ formats: [mb.MP4, mb.QTFF], source: new mb.BlobSource(this.file) });
-    const plan = this.plan;
     let started = false;
     try {
       const output = new mb.Output({
         format: new mb.Mp4OutputFormat({ fastStart: "reserve" }),
         target: new mb.StreamTarget(writable, { chunked: true })
       });
-      withPacketBounds(output, packetBounds(plan.duration, plan.outputFps, plan.audio?.sampleRate));
-      const conversion = await mb.Conversion.init({
-        input,
-        output,
-        tracks: "primary",
-        showWarnings: false,
-        video: {
-          codec: "avc",
-          width: plan.width,
-          height: plan.height,
-          fit: "contain",
-          frameRate: plan.frameRate ?? void 0,
-          keyFrameInterval: plan.keyFrameInterval,
-          quality: new mb.Quality({ bitrate: plan.videoKbps * 1e3, bitrateMode: "variable" }),
-          forceTranscode: true
-        },
-        audio: plan.audio === null ? { discard: true } : {
-          codec: "aac",
-          numberOfChannels: plan.audio.channels,
-          sampleRate: plan.audio.sampleRate,
-          quality: new mb.Quality({ bitrate: plan.audio.kbps * 1e3 }),
-          forceTranscode: true
-        }
-      });
-      if (!conversion.isValid) {
-        throw new Error("The conversion cannot be set up in this browser.");
-      }
+      const conversion = this.job.kind === "remux" ? await this.initRemux(mb, input, output, this.job) : await this.initEncode(mb, input, output, this.job.plan, this.job.codec);
       conversion.onProgress = (share, seconds) => this.events.progress(share, seconds);
       this.conversion = conversion;
       if (this.canceled) {
@@ -198,6 +211,85 @@ class ConversionRun {
     return handle.getFile();
   }
   /**
+   * Set up the re-encode to a plan: the video always encoded, with the codec string the probe chose; the audio encoded,
+   * or copied when the plan says so, and then refused unless Mediabunny really copies it.
+   *
+   * @param mb The bundle.
+   * @param input The source.
+   * @param output The copy.
+   * @param plan What to aim for.
+   * @param codec The H.264 codec string from {@link encodableCodec}.
+   * @returns The Conversion, ready to execute.
+   * @throws Error When this browser cannot set it up, or would drop the audio or treat it otherwise than planned.
+   */
+  async initEncode(mb, input, output, plan, codec) {
+    const audioRate = plan.audio?.copy ? (await input.getPrimaryAudioTrack())?.sampleRate ?? AUDIO_SAMPLE_RATE : plan.audio?.sampleRate;
+    const seen = withPacketBounds(mb, output, packetBounds(plan.duration, plan.outputFps, audioRate));
+    let audio = { discard: true };
+    if (plan.audio?.copy) {
+      audio = {};
+    } else if (plan.audio) {
+      audio = {
+        codec: "aac",
+        numberOfChannels: plan.audio.channels,
+        sampleRate: plan.audio.sampleRate,
+        quality: new mb.Quality({ bitrate: plan.audio.kbps * 1e3 }),
+        forceTranscode: true
+      };
+    }
+    const conversion = await mb.Conversion.init({
+      input,
+      output,
+      tracks: "primary",
+      showWarnings: false,
+      video: {
+        codec: "avc",
+        fullCodecString: codec,
+        width: plan.width,
+        height: plan.height,
+        fit: "contain",
+        frameRate: plan.frameRate ?? void 0,
+        keyFrameInterval: plan.keyFrameInterval,
+        quality: new mb.Quality({ bitrate: plan.videoKbps * 1e3, bitrateMode: "variable" }),
+        forceTranscode: true
+      },
+      audio
+    });
+    if (!conversion.isValid) {
+      throw new Error("The conversion cannot be set up in this browser.");
+    }
+    if (plan.audio !== null && (seen.copied === null || !audioAsPlanned(plan.audio.copy, seen.copied))) {
+      throw new Error("The audio would not be converted as planned.");
+    }
+    return conversion;
+  }
+  /**
+   * Set up the remux: the primary tracks copied packet by packet, never transcoded. The audio's packet bound is counted
+   * at its own sample rate, since a copy keeps it.
+   *
+   * @param mb The bundle.
+   * @param input The source.
+   * @param output The copy.
+   * @param job The file's duration and frame rate.
+   * @returns The Conversion, ready to execute.
+   * @throws Error When a track cannot be copied as it is.
+   */
+  async initRemux(mb, input, output, job) {
+    const audio = await input.getPrimaryAudioTrack();
+    withPacketBounds(mb, output, packetBounds(job.duration, job.fps, audio?.sampleRate ?? AUDIO_SAMPLE_RATE));
+    const conversion = await mb.Conversion.init({
+      input,
+      output,
+      tracks: "primary",
+      showWarnings: false,
+      copy: { mode: "forced" }
+    });
+    if (!remuxComplete(conversion.isValid, conversion.discardedTracks.map((track) => track.reason))) {
+      throw new Error("The file cannot be remuxed without re-encoding.");
+    }
+    return conversion;
+  }
+  /**
    * Stop the conversion; {@link run} then resolves with null.
    *
    * @returns Nothing.
@@ -211,7 +303,9 @@ export {
   COPY_DIRECTORY,
   ConversionRun,
   deleteCopy,
+  encodableCodec,
   probeConversion,
+  probeRemux,
   pruneCopies,
   storageSupported,
   storedCopies
