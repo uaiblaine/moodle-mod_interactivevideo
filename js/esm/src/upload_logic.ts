@@ -961,6 +961,8 @@ export interface StandardRow {
     containers: string[];
     videocodecs: string[];
     audiocodecs: string[];
+    /** The H.264 profiles the row accepts (rule_set::PROFILES tokens): baseline, main, high. */
+    videoprofiles: string[];
 }
 
 /**
@@ -990,6 +992,39 @@ export const MIN_VIDEO_KBPS = 300;
 /** The output's audio sample rate, as the HandBrake presets set it. */
 export const AUDIO_SAMPLE_RATE = 48000;
 
+/**
+ * The rules a copy of the packets into an MP4 with its index first fixes on its own, without re-encoding: the container
+ * and the index's place. Both are in {@link CONVERTIBLE_RULES}.
+ */
+export const REMUX_RULES: readonly string[] = ['container', 'indexfirst'];
+
+/** The audio codecs a remuxed copy may carry, by the server's names: AAC-LC, or none (an empty name). */
+export const REMUX_AUDIO_CODECS: readonly string[] = ['', 'aac-lc'];
+
+/** The free space a remux needs, as a multiple of the file's size: the copy holds the same packets. */
+export const REMUX_SPACE_MARGIN = 1.05;
+
+/** The highest bitrate, in kbps, of an AAC-LC source track the conversion copies instead of encoding. */
+export const AUDIO_COPY_MAX_KBPS = 160;
+
+/** An H.264 profile the encoder may be asked for, by the row's token. */
+export type AvcProfile = 'high' | 'main' | 'baseline';
+
+/** The order the profiles are tried in: the best compression first. */
+export const AVC_PROFILE_ORDER: readonly AvcProfile[] = ['high', 'main', 'baseline'];
+
+/**
+ * The profile_idc and constraint bytes of each profile's codec strings, in the order tried. Main sets constraint_set1
+ * (decodable by a Main decoder); Baseline is tried plain, then as Constrained Baseline (constraint_set0 to 2), the two
+ * spellings browsers' encoders accept. Measured on Chrome 133 for Android: avc1.4d401f and avc1.42001f supported at 720p30
+ * where avc1.64001f was not.
+ */
+const AVC_PROFILE_BYTES: Record<AvcProfile, readonly string[]> = {
+    high: ['6400'],
+    main: ['4d40'],
+    baseline: ['4200', '42e0'],
+};
+
 /** The share of a row's bitrate ceiling the first conversion aims for. */
 export const FIRST_TRY_SHARE = 0.75;
 
@@ -1006,7 +1041,16 @@ export const RATE_AFTER_MS = 5000;
 export const LONG_ON_PHONE_SECONDS = 1200;
 
 /**
- * Whether the browser's output (H.264, AAC-LC, MP4) can fit a row at all.
+ * The H.264 profiles a row accepts that the encoder may be asked for, in {@link AVC_PROFILE_ORDER}.
+ *
+ * @param row The row.
+ * @returns The profiles; none when the row accepts none of the three.
+ */
+export const rowAvcProfiles = (row: StandardRow): AvcProfile[] =>
+    AVC_PROFILE_ORDER.filter((profile) => row.videoprofiles.includes(profile));
+
+/**
+ * Whether the browser's output (H.264 in a profile the row accepts, AAC-LC, MP4) can fit a row at all.
  *
  * @param row The row.
  * @param hasAudio Whether the source has an audio track; without one the audio codecs do not matter.
@@ -1015,7 +1059,90 @@ export const LONG_ON_PHONE_SECONDS = 1200;
 export const rowProducible = (row: StandardRow, hasAudio: boolean): boolean =>
     row.containers.includes('mp4')
     && row.videocodecs.includes('h264')
+    && rowAvcProfiles(row).length > 0
     && (!hasAudio || row.audiocodecs.includes('aac-lc'));
+
+/**
+ * The codec strings to try for the profiles given, in their order: Mediabunny's own string for the size and bitrate
+ * (buildVideoCodecString() in js/esm/vendor/mediabunny/src/codec.js, always High) with its level byte kept and its profile
+ * and constraint bytes replaced.
+ *
+ * @param mediabunny Mediabunny's string, "avc1.64001f".
+ * @param profiles The profiles, from {@link rowAvcProfiles}.
+ * @returns The strings, lower case; none when Mediabunny's is not an H.264 string.
+ */
+export const avcCodecStrings = (mediabunny: string, profiles: AvcProfile[]): string[] => {
+    const match = /^avc1\.[0-9a-f]{4}([0-9a-f]{2})$/i.exec(mediabunny);
+    if (!match) {
+        return [];
+    }
+    const level = match[1].toLowerCase();
+    return profiles.flatMap((profile) => AVC_PROFILE_BYTES[profile].map((bytes) => `avc1.${bytes}${level}`));
+};
+
+/**
+ * The first candidate the check accepts, trying them in order and stopping there.
+ *
+ * @param candidates What to try.
+ * @param isSupported The check; a rejection counts as no.
+ * @returns The candidate, or null when none is.
+ */
+export const firstSupported = async<T>(
+    candidates: readonly T[],
+    isSupported: (candidate: T) => Promise<boolean>,
+): Promise<T | null> => {
+    for (const candidate of candidates) {
+        if (await isSupported(candidate).catch(() => false)) {
+            return candidate;
+        }
+    }
+    return null;
+};
+
+/**
+ * The rows below the one selected that a device unable to encode it may still manage: reachable rows asking for no more
+ * picture and no higher frame rate, the selected one excluded, the heaviest first (picture area times frame rate, then the
+ * bitrate ceiling), so the search stops at the closest that works.
+ *
+ * @param reachable The rows the select offers, from {@link reachableRows}.
+ * @param selected The row selected.
+ * @returns The rows, in the order to try them.
+ */
+export const smallerRows = (reachable: StandardRow[], selected: StandardRow): StandardRow[] => {
+    const load = (row: StandardRow): number => row.maxlongside * row.maxshortside * row.maxfps;
+    return reachable
+        .filter((row) => row.index !== selected.index
+            && row.maxshortside <= selected.maxshortside
+            && row.maxlongside <= selected.maxlongside
+            && row.maxfps <= selected.maxfps)
+        .sort((a, b) => load(b) - load(a) || b.maxbitrate - a.maxbitrate);
+};
+
+/**
+ * Whether the source's audio is copied into the converted copy instead of encoded: it is AAC-LC, has no more channels
+ * than the row allows, and its measured average bitrate (computePacketStats() in video_measure) is known and at most
+ * {@link AUDIO_COPY_MAX_KBPS}. A browser without an AAC encoder (Firefox) can then still convert most phone recordings.
+ *
+ * @param measurement What the browser measured.
+ * @param row The row aimed at.
+ * @returns Whether to copy it.
+ */
+export const audioCopied = (measurement: Measurement, row: StandardRow): boolean =>
+    measurement.audiocodec === 'aac-lc'
+    && measurement.audiochannels >= 1
+    && measurement.audiochannels <= row.maxaudiochannels
+    && measurement.audiobitrate > 0
+    && measurement.audiobitrate <= AUDIO_COPY_MAX_KBPS * 1000;
+
+/**
+ * Whether the Conversion set up what the plan asked of the audio: copied when the plan copies it, encoded otherwise.
+ * Mediabunny transcodes a track it cannot copy without saying so, at a bitrate of its own choosing.
+ *
+ * @param planned Whether the plan copies the audio.
+ * @param copied Whether the Conversion's audio track is a packet copy.
+ * @returns Whether it is as planned.
+ */
+export const audioAsPlanned = (planned: boolean, copied: boolean): boolean => planned === copied;
 
 /**
  * The rows the format select offers for a file: the verdict's closest row, and the rows that ask for no more
@@ -1093,7 +1220,10 @@ export const scaledSize = (
 export interface AudioTarget {
     channels: number;
     kbps: number;
+    /** The sample rate encoded to; 0 for a copy, which keeps the source's. */
     sampleRate: number;
+    /** Whether the source's track is copied ({@link audioCopied}) rather than encoded. */
+    copy: boolean;
 }
 
 /**
@@ -1108,7 +1238,7 @@ export const audioTarget = (sourceChannels: number, rowChannels: number): AudioT
         return null;
     }
     const channels = Math.max(1, Math.min(2, sourceChannels, rowChannels));
-    return {channels, kbps: channels >= 2 ? AUDIO_KBPS_STEREO : AUDIO_KBPS_MONO, sampleRate: AUDIO_SAMPLE_RATE};
+    return {channels, kbps: channels >= 2 ? AUDIO_KBPS_STEREO : AUDIO_KBPS_MONO, sampleRate: AUDIO_SAMPLE_RATE, copy: false};
 };
 
 /**
@@ -1156,7 +1286,8 @@ export interface ConversionPlan {
 }
 
 /**
- * Plan one try of a conversion of a file to a row: mirror of the HandBrake presets where they apply.
+ * Plan one try of a conversion of a file to a row: mirror of the HandBrake presets where they apply. The audio is copied
+ * when {@link audioCopied} allows, at its measured bitrate, which the video's target then leaves room for.
  *
  * @param measurement What the browser measured.
  * @param row The row aimed at.
@@ -1166,7 +1297,14 @@ export interface ConversionPlan {
 export const conversionPlan = (measurement: Measurement, row: StandardRow, share: number): ConversionPlan => {
     const size = scaledSize(measurement.displaywidth, measurement.displayheight, row.maxlongside, row.maxshortside);
     const k = frameRateDivisor(measurement.fps, row.maxfps);
-    const audio = audioTarget(measurement.audiocodec === '' ? 0 : measurement.audiochannels || 2, row.maxaudiochannels);
+    const audio: AudioTarget | null = audioCopied(measurement, row)
+        ? {
+            channels: measurement.audiochannels,
+            kbps: Math.ceil(measurement.audiobitrate / 1000),
+            sampleRate: 0,
+            copy: true,
+        }
+        : audioTarget(measurement.audiocodec === '' ? 0 : measurement.audiochannels || 2, row.maxaudiochannels);
     const video = videoKbps(row.maxbitrate, audio?.kbps ?? 0, share);
     return {
         row,
@@ -1241,6 +1379,54 @@ export const conversionOffered = (
 };
 
 /**
+ * Whether the check stage offers to fix the file by copying its packets into an MP4 with the index first, instead of
+ * re-encoding it: the conversion is offered at all; the verdict is a warning or a block whose every failure is in
+ * {@link REMUX_RULES}; the video is H.264 and the audio AAC-LC or absent, so the copy needs neither an encoder nor any
+ * rule a copy cannot fix (the verdict would name those, but the codecs are checked here as well); and the duration and
+ * frame rate are known, which the index's reserved room is sized from ({@link packetBounds}).
+ *
+ * @param enabled The site's browserconvert setting.
+ * @param verdict The browser's verdict.
+ * @param measurement What the browser measured.
+ * @param rows The accepted-format rows.
+ * @returns Whether to offer the remux.
+ */
+export const remuxOffered = (
+    enabled: boolean,
+    verdict: Verdict,
+    measurement: Measurement,
+    rows: StandardRow[],
+): boolean => {
+    const failed = violations(verdict);
+    return conversionOffered(enabled, verdict, measurement, rows)
+        && (verdict.outcome === 'warn' || verdict.outcome === 'block')
+        && failed.length > 0
+        && failed.every((rule) => REMUX_RULES.includes(rule))
+        && measurement.videocodec === 'h264'
+        && REMUX_AUDIO_CODECS.includes(measurement.audiocodec)
+        && measurement.fps > 0;
+};
+
+/**
+ * Whether a remux set up in forced copy mode copies the whole source: the Conversion is valid and dropped no track.
+ * Forced copy mode discards a track it cannot copy ('cannot_copy') and still calls the rest valid, so a video whose sound
+ * cannot be copied would come out silent; any discarded track therefore fails the remux.
+ *
+ * @param valid The Conversion's isValid.
+ * @param discarded The reasons of its discardedTracks.
+ * @returns Whether to go on with the copy.
+ */
+export const remuxComplete = (valid: boolean, discarded: string[]): boolean => valid && discarded.length === 0;
+
+/**
+ * Whether a remuxed copy's server verdict still holds anything against it, so the re-encode is offered instead.
+ *
+ * @param verdict The copy's verdict.
+ * @returns Whether it does.
+ */
+export const remuxStillFails = (verdict: Verdict): boolean => verdict.outcome !== 'pass' || violations(verdict).length > 0;
+
+/**
  * Whether "Convert here" is the stage's main action: when the file cannot go as it is (a block, or over the limit), not
  * beside a warning the person may accept.
  *
@@ -1276,6 +1462,20 @@ export const cleanFileName = (name: string): string =>
     }).join('');
 
 /**
+ * A copy's name: the original's without its extension, cleaned, then the suffix, at most 255 characters.
+ *
+ * @param original The chosen file's name.
+ * @param suffix What follows the base, the extension included.
+ * @returns The name.
+ */
+const namedCopy = (original: string, suffix: string): string => {
+    const dot = original.lastIndexOf('.');
+    const base = cleanFileName(dot > 0 ? original.slice(0, dot) : original).trim() || 'video';
+    // Cut by code point, as the server counts: a cut between a surrogate pair leaves a half the server strips.
+    return Array.from(base).slice(0, Math.max(1, 255 - Array.from(suffix).length)).join('') + suffix;
+};
+
+/**
  * The converted copy's name: the original's without its extension, a dash and the row's name, as MP4. Cleaned as Moodle
  * cleans a file name, so the upload session's name is this same one and a resume finds the copy by it.
  *
@@ -1283,13 +1483,17 @@ export const cleanFileName = (name: string): string =>
  * @param rowName The row's name.
  * @returns The name, at most 255 characters.
  */
-export const copyName = (original: string, rowName: string): string => {
-    const dot = original.lastIndexOf('.');
-    const base = cleanFileName(dot > 0 ? original.slice(0, dot) : original).trim() || 'video';
-    const suffix = `-${cleanFileName(rowName).trim().replace(/\s+/g, '-')}.mp4`;
-    // Cut by code point, as the server counts: a cut between a surrogate pair leaves a half the server strips.
-    return Array.from(base).slice(0, Math.max(1, 255 - Array.from(suffix).length)).join('') + suffix;
-};
+export const copyName = (original: string, rowName: string): string =>
+    namedCopy(original, `-${cleanFileName(rowName).trim().replace(/\s+/g, '-')}.mp4`);
+
+/**
+ * The remuxed copy's name: the original's without its extension, as MP4, with no row, since the copy keeps the video's own
+ * format. Cleaned as {@link copyName} cleans.
+ *
+ * @param original The chosen file's name.
+ * @returns The name, at most 255 characters.
+ */
+export const remuxName = (original: string): string => namedCopy(original, '.mp4');
 
 /**
  * The time left of a conversion from the rate it has kept so far, once it has run long enough to say.
@@ -1327,15 +1531,22 @@ export const savedPercent = (original: number, converted: number): number =>
     original > 0 ? Math.max(0, Math.min(100, Math.round((1 - converted / original) * 100))) : 0;
 
 /**
- * Whether the device's storage holds the copy with room to spare: {@link SPACE_MARGIN} times its estimate.
+ * Whether the device's storage holds the copy with room to spare: {@link SPACE_MARGIN} times its estimate, or
+ * {@link REMUX_SPACE_MARGIN} times the file's size for a remux.
  *
  * @param quota StorageManager.estimate()'s quota; undefined when unknown.
  * @param usage Its usage.
  * @param needed The copy's estimated size.
+ * @param margin The multiple of it that must be free.
  * @returns Whether there is room; true when the browser does not say.
  */
-export const enoughSpace = (quota: number | undefined, usage: number | undefined, needed: number): boolean =>
-    quota === undefined || quota - (usage ?? 0) >= needed * SPACE_MARGIN;
+export const enoughSpace = (
+    quota: number | undefined,
+    usage: number | undefined,
+    needed: number,
+    margin = SPACE_MARGIN,
+): boolean =>
+    quota === undefined || quota - (usage ?? 0) >= needed * margin;
 
 /**
  * Whether the panel is on a phone: a touch screen whose shorter side is a phone's, in either orientation. A tablet and a
@@ -1372,7 +1583,7 @@ const isStandardRow = (value: unknown): value is StandardRow => {
     }
     const row = value as Record<string, unknown>;
     const numbers = ['index', 'maxlongside', 'maxshortside', 'maxfps', 'maxbitrate', 'maxaudiochannels'];
-    const lists = ['containers', 'videocodecs', 'audiocodecs'];
+    const lists = ['containers', 'videocodecs', 'audiocodecs', 'videoprofiles'];
     return typeof row.name === 'string' && typeof row.label === 'string'
         && numbers.every((key) => typeof row[key] === 'number')
         && lists.every((key) => Array.isArray(row[key]));

@@ -584,8 +584,70 @@ Written when P4 was built (version 2026112000). It is offered beside HandBrake, 
   layout, the copy's server measurement (index first, bitrate against the target), the preview, the download, the
   resume of a copy after a reload, the phone layout and the wake lock all need a real Chrome, Safari and Firefox, and
   two or three real lessons converted in both ways (P4-3).
-- **Left as a follow-up:** a file that fails only "index first" or "container" with a video already in the standard
-  could be remuxed by copying its packets, losslessly and in seconds; the approved design always re-encodes.
+- **The remux (version 2026112006, the owner's follow-up to the approved design).** A file that fails only
+  "container" or "index first" with a video already in the standard is fixed by copying its packets, losslessly and in
+  seconds, instead of being re-encoded:
+  - *When* (`remuxOffered()` in `upload_logic.ts`): the conversion is offered at all (`conversionOffered()`, so the
+    setting, the duration and a reachable MP4/H.264 row); the verdict is a warning or a block; every rule it fails is
+    in `REMUX_RULES` (`container`, `indexfirst`, both in `CONVERTIBLE_RULES`); the measured video is `h264` and the
+    audio `aac-lc` or absent, checked explicitly though other codecs would fail other rules anyway; and the frame
+    rate is known. A file over the size limit never is: the same packets do not shrink.
+  - *The card*: in place of the intro, the format select and the two cards (browser and HandBrake), one explanation
+    and "Fix the file without re-encoding", styled as "Convert here" is (`conversionPrimary()`). No row: the copy keeps
+    the video's own format. No encoder or decoder probe: `probeRemux()` asks only for OPFS writable streams and
+    `navigator.storage.estimate()` leaving 1.05 times the file (`REMUX_SPACE_MARGIN`). When that fails the re-encode
+    card is shown instead, whose own probe then names the reason or finds a smaller copy fits.
+  - *How* (`ConversionRun` with a `{kind: 'remux'}` job, `video_convert.ts`): the same `Conversion`, with
+    `copy: {mode: 'forced'}` (`vendor/mediabunny/src/conversion.js`, `_copyMode`: a video or audio track that would
+    need a transcode is pushed to `discardedTracks` as `cannot_copy` instead, around lines 982 and 1360) and no video
+    or audio options, which would themselves force a transcode. Forced mode still calls a conversion valid when it
+    dropped a track, so a video whose sound cannot be copied would come out silent: `remuxComplete()` fails the remux
+    on any discarded track. The output is the conversion's: an MP4 with `fastStart: 'reserve'` through `StreamTarget`
+    to the same OPFS directory, with `withPacketBounds()` from `packetBounds(duration, fps, sampleRate)`, the audio
+    counted at the source's own sample rate since the copy keeps it. The name is `remuxName()`: the original's without
+    its extension plus `.mp4`, no row, cleaned as `copyName()` cleans.
+  - *After it*: "Reorganising the file" as the status, the same progress bar; then the same measuring and
+    `check_video`, and the converted stage with "Adjusted, no re-encoding" as its tag and the copy's bar label, the
+    two bars, preview, download and the three actions; the data-plan sentence is left out, since the copy is about
+    the original's size. `start_upload` gets `converted=true` as for any copy, so the origin is `browser`. A setup or
+    copy error, a failed measurement, or a server verdict that still holds anything against the copy
+    (`remuxStillFails()`) deletes the copy and shows the original's check again with the re-encode card and "This
+    file could not be adjusted without re-encoding. Convert it instead."; the re-encode starts from the original,
+    whose packets the copy only repeated, so the row select and both tries work as for any file.
+  - *Not measured yet:* anything in a browser, as for the rest of P4: a real MOV and an MP4 with its index at the end
+    remuxed in Chrome, Safari and Firefox, on a phone, and the server's measurement of the copy.
+- **The H.264 profile (version 2026112006).** Mediabunny's `buildVideoCodecString()` (`vendor/mediabunny/src/codec.js`)
+  always asks for High (`avc1.64xxxx`). Measured by the owner with `VideoEncoder.isConfigSupported` on Chrome 133 for
+  Android: `avc1.640028` refused at 720p30, 1080p30 and 1080p60; `avc1.4d401f` and `avc1.42001f` accepted at 720p30;
+  neither Main nor Baseline at 1080. So `encodableCodec()` (`video_convert.ts`) takes Mediabunny's string for the plan's
+  size and bitrate, keeps its level byte, and tries the profiles the row's `videoprofiles` list (sent by
+  `upload_page::client_rows()`) in the order High (`6400`), Main (`4d40`), Baseline (`4200`, then `42e0`)
+  (`rowAvcProfiles()`, `avcCodecStrings()`, `firstSupported()` in `upload_logic.ts`), each through `canEncodeVideo()`
+  with `fullCodecString` and the output frame rate. The string that worked is handed to the run, which gives it to the
+  Conversion as `video.fullCodecString`. **Upstream's Conversion dropped that option** (its encoder config at
+  `conversion.js` ~1101 names only codec, quality, keyframes, fit, alpha and acceleration, and its codec choice
+  ~1084 probes High), so the vendored `conversion.js` and `conversion.d.ts` carry a three-line patch, recorded in
+  `readme_moodle.txt`; `canEncodeVideo()` and the encoder (`buildVideoEncoderConfigs()`) already read it. A row none
+  of whose profiles is one of the three is not offered (`rowProducible()`). The level byte is Mediabunny's, from
+  macroblocks and bitrate only; it does not account for the frame rate (1080p60 needs level 4.2 where Mediabunny
+  writes 4.0), which a device may also refuse, and was not measured.
+- **A smaller row (version 2026112006).** When the selected row's probe fails on the encoder, the rows below it that
+  the select offers (`smallerRows()`: no larger long or short side, no higher frame rate, heaviest pixel rate first)
+  are probed in turn and the first that works is named: "This device cannot convert to {row}. It can convert to
+  {other}." with "Use {other}", which selects it. The encoder's own reason no longer names browsers ("This device
+  cannot produce the H.264 video and AAC audio the standard asks for. Use HandBrake on a computer."), nor do the
+  decoder's and the storage's, which can show in Chrome or Safari themselves.
+- **The audio copy (version 2026112006).** Measured by the owner on Firefox 160 for macOS: no AAC encoder
+  (`mp4a.40.2` refused at 48 kHz stereo 96 kbps), every H.264 profile accepted. The source's audio is therefore copied
+  when `audioCopied()` holds: AAC-LC, 1 to the row's channels, a measured average bitrate (`computePacketStats()`) known
+  and at most 160 kbps. The plan then records `copy`, the video aims at the share of the ceiling less that bitrate
+  (rounded up to whole kbps), and the estimate uses it; the probe skips `canEncodeAudio()` and the audio decoder. The
+  run passes the audio with no codec, quality, channels or rate, any of which makes Mediabunny transcode
+  (`conversion.js` ~1280); since a track it cannot copy is transcoded at a bitrate of its own without a word,
+  `withPacketBounds()` records whether the Output got an `EncodedAudioPacketSource` (a copy) and the run stops when the
+  audio was dropped or handled otherwise than planned (`audioAsPlanned()`). The AAC packet bound is then counted at the
+  track's own sample rate. Audio that does not qualify is encoded as before, or makes the card unavailable when the
+  browser has no AAC encoder.
 
 ### 4.11 Processing progress and the notifications (version 2026112003)
 
@@ -677,6 +739,9 @@ core maps every `@moodle/lms/<component>/<path>` to that component's `js/esm/bui
   gzipped** (`gzip -9`), measured on the committed build. It stays one bundle because the fleet's bundler
   (`ci/esm-bundle.mjs`, `js/esm/bundle.json`) takes one entry, and a second, conversion-only bundle would carry the
   demuxer and the shared code again; the whole is still loaded only when a file is chosen, never with the form.
+- **Version 2026112006** adds `buildVideoCodecString` and `EncodedAudioPacketSource` to the entry (the profile
+  fallback and the audio copy, section 4.10) and the patched `conversion.js`: **396,234 bytes minified, 102,199
+  gzipped** (`gzip -9`). Measured the same way, the build before it was 395,735 and 102,056.
 - **The vendored sources live in `js/esm/vendor/mediabunny`, outside `js/esm/src`.** Core's ESM build compiles
   every `.ts` under `js/esm/src` one by one, `.d.ts` included: inside `src` the 71 declaration files became
   212 empty build outputs. Core's tsconfig also includes all of `js/esm/src`, where the package's

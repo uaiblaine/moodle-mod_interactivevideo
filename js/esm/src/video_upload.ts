@@ -19,7 +19,8 @@
  * The upload goes through five stages: (1) the check, measured in the browser and judged by the server; (2) the
  * transfer of the chunks; (3) no connection, retried; (4) the server's processing; (5) the ready video, handed to the
  * caller. A video outside the standard that a conversion can fix is offered one beside HandBrake: the convert and
- * converted stages drive video_convert, and the copy then goes through the same check and upload as a chosen file.
+ * converted stages drive video_convert, and the copy then goes through the same check and upload as a chosen file. A
+ * video whose only faults are the container and the index's place is offered a remux instead, which copies its packets.
  *
  * The panel is templates/video_upload_panel.mustache, rendered by the server with every word as a lang
  * string; this module shows one stage at a time and writes the values with textContent. The verdict is drawn as one
@@ -69,6 +70,11 @@ import {
     presetLink,
     processingView,
     reachableRows,
+    smallerRows,
+    firstSupported,
+    remuxName,
+    remuxOffered,
+    remuxStillFails,
     savedPercent,
     SECOND_TRY_SHARE,
     stageForState,
@@ -78,6 +84,7 @@ import {
 import type {
     ChipState,
     ChunkAction,
+    ConversionPlan,
     Measurement,
     RuleResult,
     Stage,
@@ -102,9 +109,9 @@ import {
     UploadRun,
 } from './upload_transport';
 import type {ListedSession, Progress, Session, StatusSession, UploadOrigin, WriterSession} from './upload_transport';
-import {ConversionRun, deleteCopy, probeConversion, pruneCopies, storedCopies} from './video_convert';
-import type {Availability, Unavailable} from './video_convert';
-import {measure} from './video_measure';
+import {ConversionRun, deleteCopy, encodableCodec, probeConversion, probeRemux, pruneCopies, storedCopies} from './video_convert';
+import type {Availability, ConversionJob, Unavailable} from './video_convert';
+import {loadSubset, measure} from './video_measure';
 
 declare const M: {
     util: {
@@ -153,6 +160,8 @@ interface Copy {
     file: File;
     original: Checked | null;
     row: StandardRow | null;
+    /** Whether it is a remux, its packets copied without re-encoding. */
+    remuxed: boolean;
 }
 
 /** What a rule's popover shows: the rule, and the closest row of the standard for its HandBrake preset. */
@@ -238,6 +247,12 @@ export class Panel {
     private conversion: ConversionRun | null = null;
     /** The wake lock and the leave warning while a conversion runs. */
     private readonly guard = new PageGuard();
+    /** The checked file whose remux failed, or whose remuxed copy the server still faulted: it is offered the re-encode. */
+    private remuxrefused: Checked | null = null;
+    /** The row the last probe found encodable and the H.264 codec string its encoder accepted, for the conversion. */
+    private probed: {row: StandardRow; codec: string} | null = null;
+    /** The smaller row offered when the one selected cannot be encoded here, or null. */
+    private smaller: StandardRow | null = null;
     /** Counts the availability probes, so an older one's answer is dropped. */
     private probeseq = 0;
     /** The object URL of the copy's preview and download, revoked when the converted stage is left. */
@@ -1098,6 +1113,13 @@ export class Panel {
     private wireConversion(): void {
         this.region<HTMLSelectElement>('convertrow').addEventListener('change', () => this.updateOffer());
         this.action('convert').addEventListener('click', () => this.convert(1));
+        this.action('remux').addEventListener('click', () => this.remux());
+        this.action('convertuse').addEventListener('click', () => {
+            if (this.smaller) {
+                this.region<HTMLSelectElement>('convertrow').value = String(this.smaller.index);
+                this.updateOffer();
+            }
+        });
         this.action('choosehandbrake').addEventListener('click', () => this.region<HTMLInputElement>('file').click());
         this.action('cancelconvert').addEventListener('click', () => this.cancelConversion());
         this.action('uploadconverted').addEventListener('click', () => this.begin());
@@ -1133,7 +1155,8 @@ export class Panel {
     }
 
     /**
-     * "Bring it to the standard before uploading", when a conversion can fix what the verdict holds against the file.
+     * "Bring it to the standard before uploading", when a conversion can fix what the verdict holds against the file: the
+     * remux when it fixes everything ({@link remuxOffered}) and has not failed for this file, else the re-encode.
      *
      * @param verdict The browser's verdict.
      * @param start Whether the file may also go as it is, after the acknowledgement: then "or upload it as it is"
@@ -1150,6 +1173,41 @@ export class Panel {
             return;
         }
         this.applyDevice();
+        const primary = conversionPrimary(verdict);
+        for (const name of ['convert', 'remux']) {
+            const button = this.action(name);
+            button.classList.toggle('btn-primary', primary);
+            button.classList.toggle('btn-outline-primary', !primary);
+        }
+        if (this.remuxrefused !== this.checked && remuxOffered(this.browserconvert, verdict, measurement, this.rows)) {
+            this.setOfferMode(true);
+            this.updateRemux();
+            return;
+        }
+        this.renderEncodeOffer(verdict, measurement);
+    }
+
+    /**
+     * Show the remux's part of the offer, or the re-encode's: the format select and the two cards.
+     *
+     * @param remux Whether the remux is offered.
+     */
+    private setOfferMode(remux: boolean): void {
+        this.region('convertintro').hidden = remux;
+        this.region('remuxlead').hidden = !remux;
+        this.region('converttarget').hidden = remux;
+        this.region('convertopts').hidden = remux;
+        this.region('remuxfoot').hidden = !remux;
+    }
+
+    /**
+     * The re-encode's offer: the format select, starting on the row kept or the verdict's own, then its cards.
+     *
+     * @param verdict The browser's verdict.
+     * @param measurement What the browser measured.
+     */
+    private renderEncodeOffer(verdict: Verdict, measurement: Measurement): void {
+        this.setOfferMode(false);
         const reachable = reachableRows(measurement, this.rows, verdict.rowindex);
         const select = this.region<HTMLSelectElement>('convertrow');
         // A cancelled conversion comes back here: the row the person chose stays chosen.
@@ -1162,11 +1220,29 @@ export class Panel {
         }));
         const fallback = String(defaultRow(reachable, verdict.rowindex)?.index);
         select.value = reachable.some((row) => String(row.index) === kept) ? kept : fallback;
-        const primary = conversionPrimary(verdict);
-        const convert = this.action('convert');
-        convert.classList.toggle('btn-primary', primary);
-        convert.classList.toggle('btn-outline-primary', !primary);
         this.updateOffer();
+    }
+
+    /**
+     * Ask whether this browser can remux the checked file; when it cannot, the re-encode is offered instead, whose own
+     * probe then says why it cannot either, or converts to a smaller copy that fits.
+     */
+    private async updateRemux(): Promise<void> {
+        const checked = this.checked;
+        if (!checked) {
+            return;
+        }
+        this.action('remux').disabled = true;
+        const seq = ++this.probeseq;
+        const availability = await probeRemux(checked.file);
+        if (seq !== this.probeseq || this.checked !== checked) {
+            return;
+        }
+        if (availability.ok) {
+            this.action('remux').disabled = false;
+            return;
+        }
+        this.renderEncodeOffer(checked.verdict, checked.measurement);
     }
 
     /**
@@ -1195,20 +1271,39 @@ export class Panel {
         }
         this.region('convertlong').hidden = !(this.isPhone() && checked.measurement.duration > LONG_ON_PHONE_SECONDS);
         this.action('convert').disabled = true;
+        this.probed = null;
+        this.smaller = null;
+        this.region('convertusewrap').hidden = true;
         const seq = ++this.probeseq;
         const availability = await probeConversion(checked.file, plan);
         if (seq !== this.probeseq || this.checked !== checked) {
             return;
         }
-        this.setAvailability(availability);
+        let smaller: StandardRow | null = null;
+        if (!availability.ok && availability.reason === 'noencoder') {
+            // A phone's encoder may manage a smaller row: try the rows below, the closest first, and stop at the first.
+            const below = smallerRows(reachableRows(checked.measurement, this.rows, checked.verdict.rowindex), row);
+            smaller = await firstSupported(below, async(other) =>
+                (await probeConversion(checked.file, conversionPlan(checked.measurement, other, FIRST_TRY_SHARE))).ok);
+            if (seq !== this.probeseq || this.checked !== checked) {
+                return;
+            }
+        }
+        if (availability.ok && availability.codec !== null) {
+            this.probed = {row, codec: availability.codec};
+        }
+        this.setAvailability(availability, row, smaller);
     }
 
     /**
-     * The browser card as the probe found it: ready to convert, or "Not available here" with the reason.
+     * The browser card as the probe found it: ready to convert, or "Not available here" with the reason, and, when only
+     * the encoder failed and a smaller row works, that row and the button that selects it.
      *
      * @param availability The probe's answer.
+     * @param row The row selected.
+     * @param smaller The closest smaller row this device can convert to, or null.
      */
-    private setAvailability(availability: Availability): void {
+    private setAvailability(availability: Availability, row: StandardRow, smaller: StandardRow | null): void {
         const ok = availability.ok;
         const device = this.isPhone() ? 'phone' : 'computer';
         this.region('optbrowser').classList.toggle('interactivevideo-upload-opt--off', !ok);
@@ -1224,6 +1319,12 @@ export class Panel {
         const reason = this.region('convertreason');
         reason.hidden = ok;
         reason.textContent = availability.ok ? '' : this.unavailableReason(availability.reason, availability.needed);
+        this.smaller = ok ? null : smaller;
+        this.region('convertusewrap').hidden = this.smaller === null;
+        if (this.smaller) {
+            reason.textContent = str('uploadpanel_convert_reason_smaller', {row: row.label, other: this.smaller.label});
+            this.action('convertuse').textContent = str('uploadpanel_convert_use', this.smaller.label);
+        }
         this.action('convert').disabled = !ok;
     }
 
@@ -1262,6 +1363,10 @@ export class Panel {
         const original = checked.file;
         const duration = checked.measurement.duration;
         const plan = conversionPlan(checked.measurement, row, attempt === 1 ? FIRST_TRY_SHARE : SECOND_TRY_SHARE);
+        const codec = await this.codecFor(plan, checked);
+        if (codec === null) {
+            return;
+        }
         const name = copyName(original.name, row.name);
         this.block(str('uploadpanel_savedisabled'));
         this.show('convert', 'info', str('uploadpanel_status_converting'));
@@ -1274,25 +1379,7 @@ export class Panel {
         this.region('convertretry').hidden = attempt === 1;
         const expected = formatBytes(plan.estimatedBytes, this.lang);
         this.region('convertexpected').textContent = str('uploadpanel_convert_expected', expected);
-        this.convertProgress(0, 0, duration, 0);
-        const started = Date.now();
-        const run = new ConversionRun(original, plan, name, {
-            progress: (share, seconds) => this.convertProgress(share, seconds, duration, Date.now() - started),
-        });
-        this.conversion = run;
-        this.guard.hold();
-        let copy: File | null = null;
-        let failed = false;
-        try {
-            copy = await run.run();
-        } catch {
-            failed = true;
-        } finally {
-            this.guard.release();
-            if (this.conversion === run) {
-                this.conversion = null;
-            }
-        }
+        const {copy, failed} = await this.execute(original, {kind: 'encode', plan, codec}, name, duration);
         if (this.checked !== checked || this.stage !== 'convert') {
             // The person went elsewhere meanwhile.
             if (copy) {
@@ -1322,7 +1409,124 @@ export class Panel {
             await this.convert(2);
             return;
         }
-        this.showConverted({file: copy, original: checked, row}, result, needsLowerTry(result.verdict));
+        this.showConverted({file: copy, original: checked, row, remuxed: false}, result, needsLowerTry(result.verdict));
+    }
+
+    /**
+     * Run one conversion with the page held awake and guarded against leaving, its progress on the convert stage.
+     *
+     * @param original The source.
+     * @param job What to make.
+     * @param name The copy's name.
+     * @param duration The source's duration, for the progress line.
+     * @returns The copy, or null when cancelled or failed; and whether it failed.
+     */
+    private async execute(
+        original: File,
+        job: ConversionJob,
+        name: string,
+        duration: number,
+    ): Promise<{copy: File | null; failed: boolean}> {
+        this.convertProgress(0, 0, duration, 0);
+        const started = Date.now();
+        const run = new ConversionRun(original, job, name, {
+            progress: (share, seconds) => this.convertProgress(share, seconds, duration, Date.now() - started),
+        });
+        this.conversion = run;
+        this.guard.hold();
+        let copy: File | null = null;
+        let failed = false;
+        try {
+            copy = await run.run();
+        } catch {
+            failed = true;
+        } finally {
+            this.guard.release();
+            if (this.conversion === run) {
+                this.conversion = null;
+            }
+        }
+        return {copy, failed};
+    }
+
+    /**
+     * Remux the checked file: copy its packets into an MP4 with the index first, then check the copy as a chosen file is
+     * checked. When the copy cannot be made, or the server still faults it, the original's check comes back with the
+     * re-encode offered and a notice; the re-encode starts from the original, whose packets the copy only repeated.
+     */
+    private async remux(): Promise<void> {
+        const checked = this.checked;
+        if (!checked || this.conversion) {
+            return;
+        }
+        const original = checked.file;
+        const duration = checked.measurement.duration;
+        const name = remuxName(original.name);
+        this.block(str('uploadpanel_savedisabled'));
+        this.show('convert', 'info', str('uploadpanel_status_remuxing'));
+        this.applyDevice();
+        this.region('convertfilename').textContent = original.name;
+        this.region('convertfilemeta').textContent = formatBytes(original.size, this.lang);
+        this.region('convertretry').hidden = true;
+        this.region('convertexpected').textContent = '';
+        const job: ConversionJob = {kind: 'remux', duration, fps: checked.measurement.fps};
+        const {copy, failed} = await this.execute(original, job, name, duration);
+        if (this.checked !== checked || this.stage !== 'convert') {
+            if (copy) {
+                await deleteCopy(name);
+            }
+            return;
+        }
+        if (failed) {
+            this.remuxFailed(checked);
+            return;
+        }
+        if (!copy) {
+            this.showVerdict(checked.verdict);
+            return;
+        }
+        this.region('convertleft').textContent = str('uploadpanel_convert_checking');
+        const result = await this.checkCopy(copy);
+        if (this.checked !== checked || this.stage !== 'convert') {
+            await deleteCopy(name);
+            return;
+        }
+        if (!result || remuxStillFails(result.verdict)) {
+            await deleteCopy(name);
+            this.remuxFailed(checked);
+            return;
+        }
+        this.showConverted({file: copy, original: checked, row: null, remuxed: true}, result, false);
+    }
+
+    /**
+     * The remux failed or did not bring the file to the standard: the check stage again, with the re-encode and a notice.
+     *
+     * @param checked The original as checked.
+     */
+    private remuxFailed(checked: Checked): void {
+        this.remuxrefused = checked;
+        this.showVerdict(checked.verdict);
+        const failed = this.region('convertfailed');
+        failed.textContent = str('uploadpanel_remux_failed');
+        failed.hidden = false;
+    }
+
+    /**
+     * The H.264 codec string to encode a plan with: the one the probe found for its row, or a fresh probe's. The lower
+     * try's bitrate cannot raise the level the string carries, so the first try's string serves both.
+     *
+     * @param plan The plan.
+     * @param checked The file it is for.
+     * @returns The string; null when no profile the row accepts is encodable here, or when, after a fresh probe, the
+     *     file is no longer the one checked or another conversion has started.
+     */
+    private async codecFor(plan: ConversionPlan, checked: Checked): Promise<string | null> {
+        if (this.probed?.row === plan.row) {
+            return this.probed.codec;
+        }
+        const codec = await loadSubset().then((mb) => encodableCodec(mb, plan)).catch(() => null);
+        return this.checked === checked && this.conversion === null ? codec : null;
     }
 
     /**
@@ -1398,6 +1602,12 @@ export class Panel {
         this.show('converted', badge.tone, this.badgeLabel(badge.state));
 
         this.region('convertedname').textContent = copy.file.name;
+        for (const name of ['convertedtag', 'convertedbarlabel']) {
+            this.region(name).hidden = copy.remuxed;
+        }
+        for (const name of ['remuxedtag', 'remuxedbarlabel']) {
+            this.region(name).hidden = !copy.remuxed;
+        }
         this.region('convertedmeta').textContent = this.metaLine(copy.file, result.measurement);
         const originalsize = copy.original?.file.size ?? 0;
         this.region('convertedoriginalsize').textContent = formatBytes(originalsize, this.lang);
@@ -1407,6 +1617,8 @@ export class Panel {
         const saved = new Intl.NumberFormat(this.lang, {style: 'percent'}).format(savedPercent(originalsize, copy.file.size) / 100);
         const lead = str('uploadpanel_converted_lead', {size: `${VALUE_MARK}0${VALUE_MARK}`, saved: `${VALUE_MARK}1${VALUE_MARK}`});
         this.region('convertedlead').replaceChildren(...this.markedNodes(lead, [size, saved]));
+        // A remux keeps the packets, so the copy is about the original's size and there is no saving to state.
+        this.region('convertedlead').hidden = copy.remuxed;
 
         this.releasePreview();
         this.previewurl = URL.createObjectURL(copy.file);
@@ -2068,7 +2280,7 @@ export class Panel {
             }
             this.resumeof = upload;
             this.open();
-            this.chosen(copy, {file: copy, original: null, row: null});
+            this.chosen(copy, {file: copy, original: null, row: null, remuxed: false});
         });
         resume.addEventListener('click', () => {
             this.resumeof = upload;

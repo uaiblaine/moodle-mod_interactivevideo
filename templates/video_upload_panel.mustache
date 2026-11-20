@@ -26,8 +26,9 @@
     the activity form it sits in.
 
     A video outside the standard that a conversion can fix gets "Bring it to the standard before uploading" in the
-    check stage: the format select and two equal cards, converting in this browser and in HandBrake. The convert
-    and converted stages follow the first. Words that differ between a computer and a phone are rendered twice, each
+    check stage: the format select and two equal cards, converting in this browser and in HandBrake. A video whose only
+    faults are its container and the index's place gets, in their place, the remux: one button that copies its packets
+    into a reorganised file. The convert and converted stages follow either. Words that differ between a computer and a phone are rendered twice, each
     marked with data-device, and the module shows the one that fits.
 
     The intro and the facts sit in the panel at the choose stage; from the check stage on the module moves
@@ -63,7 +64,7 @@
         "presetsurl": "https://example.com/mod/interactivevideo/videopresets.php",
         "handbrakeurl": "https://handbrake.fr/downloads.php",
         "browserconvert": true,
-        "rowsjson": "[{\"index\":0,\"name\":\"720p30\",\"label\":\"720p30\",\"maxlongside\":1280,\"maxshortside\":720,\"maxfps\":30,\"maxbitrate\":2700,\"maxaudiochannels\":2,\"containers\":[\"mp4\"],\"videocodecs\":[\"h264\"],\"audiocodecs\":[\"aac-lc\"]}]"
+        "rowsjson": "[{\"index\":0,\"name\":\"720p30\",\"label\":\"720p30\",\"maxlongside\":1280,\"maxshortside\":720,\"maxfps\":30,\"maxbitrate\":2700,\"maxaudiochannels\":2,\"containers\":[\"mp4\"],\"videocodecs\":[\"h264\"],\"audiocodecs\":[\"aac-lc\"],\"videoprofiles\":[\"baseline\",\"main\",\"high\"]}]"
     }
 }}
 <div class="interactivevideo-upload" data-region="interactivevideo-upload" data-courseid="{{courseid}}"
@@ -191,14 +192,18 @@
                 <div class="interactivevideo-upload-convert-head">
                     <div class="interactivevideo-upload-convert-intro">
                         <h5 class="interactivevideo-upload-convert-title">{{#str}} uploadpanel_convert_title, mod_interactivevideo {{/str}}</h5>
-                        <p class="interactivevideo-upload-convert-lead">{{#str}} uploadpanel_convert_intro, mod_interactivevideo {{/str}}</p>
+                        <p class="interactivevideo-upload-convert-lead" data-region="convertintro">{{#str}} uploadpanel_convert_intro, mod_interactivevideo {{/str}}</p>
+                        <p class="interactivevideo-upload-convert-lead" data-region="remuxlead" hidden>{{#str}} uploadpanel_remux_text, mod_interactivevideo {{/str}}</p>
                     </div>
-                    <div class="interactivevideo-upload-convert-target">
+                    <div class="interactivevideo-upload-convert-target" data-region="converttarget">
                         <label class="interactivevideo-upload-convert-label" for="{{uniqid}}-row">{{#str}} uploadpanel_convert_format, mod_interactivevideo {{/str}}</label>
                         <select class="form-select form-select-sm interactivevideo-upload-convert-select" id="{{uniqid}}-row" data-region="convertrow"></select>
                     </div>
                 </div>
-                <div class="interactivevideo-upload-opts">
+                <div class="interactivevideo-upload-actions" data-region="remuxfoot" hidden>
+                    <button type="button" class="btn btn-outline-primary" data-action="remux" disabled>{{#str}} uploadpanel_remux_action, mod_interactivevideo {{/str}}</button>
+                </div>
+                <div class="interactivevideo-upload-opts" data-region="convertopts">
                     <div class="interactivevideo-upload-opt" data-region="optbrowser">
                         <div class="interactivevideo-upload-opt-head">
                             <span class="interactivevideo-upload-opt-icon">{{#pix}} i/reload, core {{/pix}}</span>
@@ -208,6 +213,9 @@
                         <p class="interactivevideo-upload-opt-text" data-region="optbrowsertext" data-device="computer">{{#str}} uploadpanel_convert_browsertext_computer, mod_interactivevideo {{/str}}</p>
                         <p class="interactivevideo-upload-opt-text" data-region="optbrowsertextphone" data-device="phone" hidden>{{#str}} uploadpanel_convert_browsertext_phone, mod_interactivevideo {{/str}}</p>
                         <p class="interactivevideo-upload-opt-text" data-region="convertreason" hidden></p>
+                        <div data-region="convertusewrap" hidden>
+                            <button type="button" class="btn btn-outline-secondary btn-sm" data-action="convertuse"></button>
+                        </div>
                         <dl class="interactivevideo-upload-opt-facts" data-region="optbrowserfacts">
                             <dt>{{#str}} uploadpanel_convert_estimate, mod_interactivevideo {{/str}}</dt>
                             <dd data-region="convertestimate"></dd>
@@ -304,7 +312,8 @@
                 <span class="interactivevideo-upload-fileicon">{{#pix}} e/insert_edit_video, core {{/pix}}</span>
                 <span class="interactivevideo-upload-filetext">
                     <span class="interactivevideo-upload-filename"><span data-region="convertedname"></span>
-                        <span class="interactivevideo-upload-status interactivevideo-upload-status--info">{{#str}} uploadpanel_converted_tag, mod_interactivevideo {{/str}}</span></span>
+                        <span class="interactivevideo-upload-status interactivevideo-upload-status--info" data-region="convertedtag">{{#str}} uploadpanel_converted_tag, mod_interactivevideo {{/str}}</span>
+                        <span class="interactivevideo-upload-status interactivevideo-upload-status--info" data-region="remuxedtag" hidden>{{#str}} uploadpanel_remux_tag, mod_interactivevideo {{/str}}</span></span>
                     <span class="interactivevideo-upload-filemeta" data-region="convertedmeta"></span>
                 </span>
             </div>
@@ -318,7 +327,8 @@
                         </span>
                     </div>
                     <div class="interactivevideo-upload-bar" aria-hidden="true">
-                        <span class="interactivevideo-upload-bar-label">{{#str}} uploadpanel_converted_tag, mod_interactivevideo {{/str}}</span>
+                        <span class="interactivevideo-upload-bar-label" data-region="convertedbarlabel">{{#str}} uploadpanel_converted_tag, mod_interactivevideo {{/str}}</span>
+                        <span class="interactivevideo-upload-bar-label" data-region="remuxedbarlabel" hidden>{{#str}} uploadpanel_remux_tag, mod_interactivevideo {{/str}}</span>
                         <span class="interactivevideo-upload-bar-value" data-region="convertedsize"></span>
                         <span class="interactivevideo-upload-bar-track">
                             <span class="interactivevideo-upload-bar-fill interactivevideo-upload-bar-fill--standard" data-region="convertedfill"></span>

@@ -3,6 +3,33 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Added (version `2026112006`, a lossless fix in the browser)
+- **A video that fails only the container or "index first" is fixed without re-encoding.** When the check finds an
+  H.264 video, with AAC-LC audio or none, whose only faults are being a MOV or having its index at the end, the
+  conversion card offers "Fix the file without re-encoding" in place of the format select and the two cards: the video
+  and audio packets are copied as they are into an MP4 with its index first, in the browser's private storage, in
+  seconds and with no loss of quality. It needs no encoder, so it works on phones and in Firefox, and only room for
+  about 1.05 times the file. The copy is named after the original, as MP4, and goes through the same check and
+  converted stage as a converted copy, tagged "Adjusted, no re-encoding". When a track cannot be copied as it is, or
+  the server still finds a fault in the copy, the card falls back to the re-encode with a one-line notice.
+
+### Fixed (version `2026112006`, the conversion on phones and in Firefox)
+- **A phone whose encoder refuses H.264 High converts in Main or Baseline.** Mediabunny always asked the encoder for
+  High, which Chrome on Android refuses even at 720p30, so the card said "Not available here" for every format. The
+  browser now tries the profiles the format accepts (its _Video profiles_), High, then Main, then Baseline, and
+  converts with the one the encoder accepted. The vendored Mediabunny's Conversion is patched to pass that codec
+  string to its encoder (`js/esm/vendor/mediabunny/readme_moodle.txt`).
+- **A format the device cannot encode points to one it can.** When the selected format cannot be converted here at any
+  allowed profile but a smaller one can, the card says "This device cannot convert to 1080p30. It can convert to
+  720p30." with a button that selects it.
+- **The "not available" sentences no longer name the browser in use.** The encoder's reason now reads "This device
+  cannot produce the H.264 video and AAC audio the standard asks for. Use HandBrake on a computer."; the decoder's and
+  the storage's no longer suggest Chrome, Edge or Safari to someone already in one of them.
+- **The source's AAC-LC audio is copied instead of encoded** when it has no more channels than the format allows and
+  is at most 160 kbps. The video then aims at the format's ceiling less that audio's real bitrate, the estimate uses
+  it, and no AAC encoder is needed: Firefox, which has none, can convert most phone recordings. A conversion whose
+  audio Mediabunny would drop, or handle otherwise than planned, stops instead of running.
+
 ### Fixed (version `2026112005`, course defaults on a cold cache and a slow probe)
 - **A new activity starts from the course defaults even when the cache is cold.** The activity form and its appearance
   and behaviour section read the course's saved defaults from the application cache only, so on a fresh web node,

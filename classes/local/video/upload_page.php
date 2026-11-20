@@ -40,8 +40,9 @@ final class upload_page {
         'uploadpanel_convert_expected', 'uploadpanel_convert_failed', 'uploadpanel_convert_measuring',
         'uploadpanel_convert_min', 'uploadpanel_convert_minsec', 'uploadpanel_convert_noinstall',
         'uploadpanel_convert_progress', 'uploadpanel_convert_reason_nodecoder', 'uploadpanel_convert_reason_noencoder',
-        'uploadpanel_convert_reason_nospace', 'uploadpanel_convert_reason_nostorage', 'uploadpanel_convert_rowsame',
-        'uploadpanel_convert_to', 'uploadpanel_convert_unavailable', 'uploadpanel_converted_allmeet',
+        'uploadpanel_convert_reason_nospace', 'uploadpanel_convert_reason_nostorage', 'uploadpanel_convert_reason_smaller',
+        'uploadpanel_convert_rowsame', 'uploadpanel_convert_to', 'uploadpanel_convert_unavailable', 'uploadpanel_convert_use',
+        'uploadpanel_converted_allmeet',
         'uploadpanel_converted_lead', 'uploadpanel_countblocks', 'uploadpanel_countblocksone',
         'uploadpanel_countdiffers', 'uploadpanel_countdiffersone', 'uploadpanel_countmeets',
         'uploadpanel_countmeetsone', 'uploadpanel_draftgone', 'uploadpanel_failed', 'uploadpanel_failreason_access',
@@ -57,13 +58,14 @@ final class upload_page {
         'uploadpanel_notsame_content', 'uploadpanel_notsame_name', 'uploadpanel_otherbrowser',
         'uploadpanel_otherbrowserexpired', 'uploadpanel_othertab', 'uploadpanel_preparing', 'uploadpanel_proc_assembling',
         'uploadpanel_proc_checking', 'uploadpanel_proc_queued', 'uploadpanel_proc_storing', 'uploadpanel_progress',
-        'uploadpanel_ready', 'uploadpanel_readyack', 'uploadpanel_rejected', 'uploadpanel_retryin',
-        'uploadpanel_retrying', 'uploadpanel_ruleblocks', 'uploadpanel_rulefail', 'uploadpanel_rulepass',
+        'uploadpanel_ready', 'uploadpanel_readyack', 'uploadpanel_rejected', 'uploadpanel_remux_failed',
+        'uploadpanel_retryin', 'uploadpanel_retrying', 'uploadpanel_ruleblocks', 'uploadpanel_rulefail', 'uploadpanel_rulepass',
         'uploadpanel_saveack', 'uploadpanel_savedisabled', 'uploadpanel_showdetails', 'uploadpanel_status_blocked',
         'uploadpanel_status_checking', 'uploadpanel_status_converting', 'uploadpanel_status_elsewhere',
         'uploadpanel_status_instandard', 'uploadpanel_status_notaccepted', 'uploadpanel_status_notchecked',
         'uploadpanel_status_offline', 'uploadpanel_status_outside', 'uploadpanel_status_processing',
-        'uploadpanel_status_ready', 'uploadpanel_status_stopped', 'uploadpanel_status_uploading',
+        'uploadpanel_status_ready', 'uploadpanel_status_remuxing', 'uploadpanel_status_stopped',
+        'uploadpanel_status_uploading',
         'uploadpanel_stopblock', 'uploadpanel_timeleft', 'uploadpanel_toolarge', 'uploadpanel_upto', 'videobitratekbps',
         'videouploadreason_blocked', 'videouploadreason_toolarge', 'videouploadreason_unreadable',
     ];
@@ -109,8 +111,8 @@ final class upload_page {
      * The accepted-format rows as the client plans a conversion with them (js/esm/src/upload_logic.ts, StandardRow).
      *
      * Only what the conversion targets reads: the limits it scales and paces to, and the lists that say whether the
-     * browser's output (H.264, AAC-LC, MP4) can fit the row at all. The index is the row's place in the rule set, the
-     * one a verdict's rowindex names.
+     * browser's output (H.264, AAC-LC, MP4) can fit the row at all, and the H.264 profiles it accepts, which the
+     * encoder is asked for in turn. The index is the row's place in the rule set, the one a verdict's rowindex names.
      *
      * @param rule_set $rules The rules in force.
      * @param array $names The rows' names for reading, by row index.
@@ -131,6 +133,7 @@ final class upload_page {
                 'containers' => array_values(array_map('strval', $row['containers'])),
                 'videocodecs' => array_values(array_map('strval', $row['videocodecs'])),
                 'audiocodecs' => array_values(array_map('strval', $row['audiocodecs'])),
+                'videoprofiles' => array_values(array_map('strval', $row['videoprofiles'])),
             ];
         }
         return $rows;
