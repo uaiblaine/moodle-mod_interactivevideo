@@ -26,8 +26,7 @@ use PHPUnit\Framework\Attributes\CoversNothing;
  * the line that keeps one promise, and the source map for proof that the bundle Moodle serves was built
  * from it. What it pins: the same NFD folding of the cell data (both DataTables search types) and of the
  * typed term; the two-character minimum; the 300 ms debounce with the loading state shown at once in
- * server mode; the column text filters folded too. The behaviour itself (typing "joao" finds "Joao" with
- * a tilde) was not run in a browser by this change.
+ * server mode; the column text filters folded too. The folding itself is not executed here.
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine
@@ -102,8 +101,8 @@ final class report_search_client_test extends \basic_testcase {
             '/waiting = true;\s*ReportBase\.setProcessing\(api, true\);\s*timer = setTimeout\(apply, SEARCH_DEBOUNCE\);/',
             $source
         );
-        // The bundled DataTables is 1.13, which has no processing() API: calling it threw before the search was
-        // scheduled, so typing in a server-side table searched nothing. Only the helper may call it, behind a check.
+        // The bundled DataTables 1.13 has no processing() API and calling it throws, which would stop the search
+        // being scheduled: only the helper calls it, behind a check.
         $this->assertSame(1, preg_match_all('/\bapi\.processing\(/', $source));
         // Without an "r" in the dom string DataTables 1.13 never creates the processing element to show.
         $this->assertStringContainsString("options.dom = options.dom.replace('>t<', '>rt<');", $source);

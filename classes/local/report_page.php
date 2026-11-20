@@ -40,10 +40,9 @@ namespace mod_interactivevideo\local;
  * COALESCE rather than NULLS FIRST, which also makes both database families agree on where learners who
  * have not started go.
  *
- * The page is one get_records_sql() statement with limits, never a recordset: on PostgreSQL a recordset
- * is a cursor WITH HOLD whose whole result is materialised at commit, and under pgbouncer in transaction
- * mode it is the whole result in libpq memory. A page past half the filtered population runs in reverse
- * order, so the last page costs what the first does (docs/report-paging.md, section 4.3).
+ * The page is one get_records_sql() statement with limits, never a recordset ({@see report_export} says
+ * why). The pager can jump to any page, so the page is an OFFSET rather than a keyset; a page past half
+ * the filtered population runs in reverse order, so the last page costs what the first does.
  *
  * The caller has authorised the viewer and resolved the group through
  * {@see \interactivevideo_util::resolve_report_group()}; nothing here checks either. The module whose
@@ -64,7 +63,7 @@ class report_page {
     /** @var int The most options a select filter offers; a field with more becomes a text filter. */
     const MAX_OPTIONS = 100;
 
-    /** @var int The most values one filter may carry, and the longest a value or the search may be. */
+    /** @var int The most values one filter may carry. */
     const MAX_VALUES = 100;
 
     /** @var int The longest search term or filter value, in characters. */
@@ -222,7 +221,7 @@ class report_page {
     /**
      * The global search: first name, last name, full name and email, case- and accent-insensitive, anywhere in them.
      *
-     * Email only when the rows carry it ({@see report_rows::email_shown()}): a match counted in recordsFiltered
+     * Email only when the rows carry it ({@see report_rows::shows_email()}): a match counted in recordsFiltered
      * would confirm an address the viewer may not read, one guessed character at a time.
      *
      * @param string $search The search.
@@ -599,7 +598,7 @@ class report_page {
     }
 
     /**
-     * recordsTotal: the population, from role_assignments alone (18-44 ms at 200,000 learners).
+     * recordsTotal: the population, counted from role_assignments alone.
      *
      * @return int
      */
@@ -728,7 +727,7 @@ class report_page {
     }
 
     /**
-     * The footer's figures over the filtered population, in one statement (102-127 ms at 200,000).
+     * The footer's figures over the filtered population, in one statement.
      *
      * A learner who has not started counts as 0 % and 0 XP, as the client-side footer counts an empty
      * cell. With outcomes, the outcome column's count of rated learners and the summary's count of

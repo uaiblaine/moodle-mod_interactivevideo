@@ -43,9 +43,8 @@ define([
             let endassistinput = $('input[name=endassist]');
             let totaltimeinput = $('input[name=totaltime]');
             let videourlinput = $('input[name=videourl]');
-            // The source is a select when more than one source is enabled and a hidden input otherwise;
-            // reading only the input made every check below see no value, which held the upload button
-            // behind its five-second delay.
+            // The source is a select when more than one source is enabled and a hidden input otherwise, and
+            // the checks below (the upload rows' reveal delay among them) need its value in both cases.
             let sourceinput = $('[name="source"]');
             let videoinput = $('input[name=video]');
             let uploadfield = $("#fitem_id_upload");
@@ -647,8 +646,8 @@ define([
             });
 
             // The resumable upload panel (js/esm/src/video_upload.ts) is the only way a video file enters the
-            // activity; the old upload dialogue is no longer opened. It fills the same two fields that dialogue's
-            // FORM_SUBMITTED handler did, and holds the save buttons while an upload is under way.
+            // activity. It fills the video fields (video takes the draft item id), and disables the save buttons
+            // while an upload is under way.
             const uploadroot = document.querySelector('[data-region="interactivevideo-upload"]');
             let uploadpanel = null;
             let savewait = null;

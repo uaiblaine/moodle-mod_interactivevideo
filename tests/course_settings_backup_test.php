@@ -28,16 +28,12 @@ require_once($CFG->dirroot . '/course/lib.php');
 /**
  * Tests that the course-level settings survive a second backup in the same process.
  *
- * The course settings hang off a per-activity task, so the plugin dedups them: a course with two
- * interactive videos would otherwise write interactivevideo_settings.xml once per activity. The
- * dedup was a plain function static, which lives for the whole PHP process rather than the
- * operation — and cron runs many adhoc backup, restore and copy tasks in one unforked process. The
- * first course carried its settings; every course after it in that process silently did not.
- *
- * Nothing observes that: no warning, no log line, just a copied course whose interaction defaults
- * reverted to the site ones. These are the first tests in this repository to build a backup at all,
- * so each does its two operations in a single test method, which is the only way the defect is
- * reachable.
+ * The course settings hang off a per-activity task, so the plugin emits them once per operation:
+ * a course with two interactive videos would otherwise write interactivevideo_settings.xml twice.
+ * That state must be scoped to the operation, not the PHP process, because cron runs many adhoc
+ * backup, restore and copy tasks in one process; a leak fails silently, leaving a copied course with
+ * the site's interaction defaults. Each test runs its two operations in one method, the only way a
+ * process-lifetime leak is reachable.
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
@@ -119,10 +115,9 @@ final class course_settings_backup_test extends \advanced_testcase {
             'timemodified' => time(),
         ]);
 
-        /* Two per-type defaults as well as the settings row. The step guards the two with separate
-           state, so a fixture carrying only the settings row leaves the defaults half of the restore
-           unreached -- and that is the half a course author notices, since it is what makes a copied
-           course open its interaction forms with the wrong values. */
+        /* Two per-type defaults as well as the settings row. The restore step guards the two with
+           separate state, so a fixture carrying only the settings row would leave the defaults half
+           unreached. */
         foreach (['richtext', 'chapter'] as $type) {
             $DB->insert_record('interactivevideo_defaults', (object) [
                 'courseid' => $course->id,
@@ -182,8 +177,7 @@ final class course_settings_backup_test extends \advanced_testcase {
     /**
      * The second course backed up in the same process still carries its settings.
      *
-     * The first backup is the control: it passed before the fix as well, which is exactly why the
-     * defect went unnoticed.
+     * The first backup is the control: a process-lifetime flag lets it through and fails only the second.
      *
      * @return void
      */
@@ -204,10 +198,9 @@ final class course_settings_backup_test extends \advanced_testcase {
     /**
      * An activity backup does not stop a later course backup from carrying the settings.
      *
-     * A separate test because the memoised controller type failed differently from the flag: it
-     * latched on whichever controller came first, so a process that started with an activity backup
-     * skipped the step for every course afterwards without ever setting the flag. The first test
-     * cannot see it, because there the flag short-circuits before the type is consulted.
+     * Changes that must make it fail: memoising the controller type across the process, so that a
+     * process starting with an activity backup skips the step for every later course backup. The
+     * previous test cannot see that: it runs course backups only.
      *
      * @return void
      */

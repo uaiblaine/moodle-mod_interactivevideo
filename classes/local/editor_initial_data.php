@@ -19,9 +19,9 @@ namespace mod_interactivevideo\local;
 /**
  * The two payloads the interaction editor would otherwise ask ajax.php for, embedded in its page.
  *
- * The editor used to send get_items and get_all_contenttypes only once the video player was ready,
- * seconds after the page had arrived. interactions.php already runs in a request that knows both, so
- * it prints them and editannotation.js reads them at init; the ajax actions stay as the fallback.
+ * Fetched through ajax.php, each would cost an extra round trip after the page has arrived.
+ * interactions.php already runs in a request that knows both, so it prints them and editannotation.js
+ * reads them at init; the ajax actions stay as the fallback.
  *
  * Each payload is what the matching ajax action returns to the same user, behind the same capability
  * check, and nothing more: {@see build()} must stay in step with the 'get_items' and

@@ -65,8 +65,9 @@ final class privacy_external_locations_test extends \core_privacy\tests\provider
     /**
      * VdoCipher is declared with one field per viewer detail the watermark can carry.
      *
-     * The force: a statement naming every placeholder really puts each of those details into the
-     * payload sent to VdoCipher, so a declaration without them would understate what leaves the site.
+     * The payload check comes first: a statement naming every placeholder really puts each of those
+     * details into the request to VdoCipher, so a declaration without them would understate what leaves
+     * the site.
      *
      * @return void
      */

@@ -137,7 +137,7 @@ final class finalise_upload_test extends \advanced_testcase {
     }
 
     /**
-     * The origin of the bytes on the measurements row (P4): "browser" for a session the browser said it converted,
+     * The origin of the bytes on the measurements row: "browser" for a session the browser said it converted,
      * nothing for one it did not, and an origin already recorded is left as it is.
      *
      * @return void

@@ -32,18 +32,11 @@ let ModalFactory;
 /**
  * Return main formatted content of the annotation
  *
- * This used to go through core/fragment. That service is declared without 'readonlysession', so it
- * held this user's session write lock for the whole render and every other player request queued
- * behind it; it is also the one player request that never passed through ajax.php, so the write_close
- * there could not reach it. The plugin's own web service does both.
- *
- * Only the id and the edit-mode flag are sent. The server never read anything else off this object
- * anyway: it rebuilds the content type's arguments from the row, because the fragment API hands a
- * callback whatever the caller posted. The response carries html and nothing else — core's fragment
- * also returned the JavaScript it collected while rendering, but Fragment.loadFragment resolved its
- * promise with two values and awaiting it only ever took the first, so no content type has ever
- * received it. Anything a content type registers through $PAGE->requires is now discarded with the
- * request instead, which is where it effectively went before.
+ * Renders through the plugin's own web service rather than core/fragment, which would hold the
+ * session write lock for the whole render (see \mod_interactivevideo\external\get_interaction_content).
+ * Only the id and the edit-mode flag are sent: the server rebuilds the content type's arguments from
+ * the stored row. The response carries html only, so JavaScript a content type registers through
+ * $PAGE->requires while rendering never reaches the browser.
  *
  * @param {Object} annotation - The annotation object
  * @param {String} [format='html'] - The format of the content, either 'html' or 'json'

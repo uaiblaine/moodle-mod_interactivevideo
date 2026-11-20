@@ -25,8 +25,8 @@ use mod_interactivevideo\local\video\video_report;
  * The rows and their meaning are {@see video_report}'s; this class only lays them out, pages them through
  * sql_table and downloads them through \core\dataformat (sql_table's dataformat export). In a download every
  * cell is text, escaped when the dataformat writes HTML (html, pdf), as core's flexible_table escapes email and
- * idnumber; on the page the course and the activity link to themselves and the status is a status label of the
- * fleet Design System. Candidates whose current verdict does not match are dropped from each page
+ * idnumber; on the page the course and the activity link to themselves and the status is a status label
+ * (templates/video_report_status.mustache). Candidates whose current verdict does not match are dropped from each page
  * ({@see video_report::matches()}), so a page may hold fewer rows than its size while the re-evaluation runs.
  *
  * @package    mod_interactivevideo

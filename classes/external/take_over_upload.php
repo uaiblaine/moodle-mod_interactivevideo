@@ -24,9 +24,9 @@ use mod_interactivevideo\local\video\upload_session;
 /**
  * Take over one of the caller's video uploads in this tab or browser, once the current lease has expired.
  *
- * docs/video-upload-pipeline.md, 4.3. A live lease is never taken: the writer that holds it is still sending,
- * and this call answers uploadleaseheld until it has been quiet for the lease's length. The old writer's next
- * chunk then gets a 409.
+ * A live lease is never taken: the writer that holds it may still be sending, so this call answers
+ * uploadleaseheld until the lease expires. The old writer's next chunk then gets a 409
+ * (docs/video-upload-pipeline.md, 4.3).
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine

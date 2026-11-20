@@ -30,7 +30,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 #[CoversClass(handbrake_preset::class)]
 final class handbrake_preset_test extends \advanced_testcase {
     /**
-     * The default rows, one per class of the standard, with the settings section 2 of the design names.
+     * The default rows, one per class of the standard, with the settings of docs/video-upload-pipeline.md, section 2.
      *
      * @return array
      */

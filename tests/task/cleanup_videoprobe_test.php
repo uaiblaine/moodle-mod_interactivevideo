@@ -28,7 +28,7 @@ use mod_interactivevideo\tests\fixtures\fake_ffprobe;
 use PHPUnit\Framework\Attributes\CoversClass;
 
 /**
- * The deletion of video measurements no file uses (docs/video-upload-pipeline.md, 3.4 and 4.9).
+ * The deletion of video measurements no file uses, and the catch-up of a lost re-evaluation.
  *
  * @package    mod_interactivevideo
  * @category   test

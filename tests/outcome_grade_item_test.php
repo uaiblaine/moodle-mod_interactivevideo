@@ -32,12 +32,10 @@ use PHPUnit\Framework\Attributes\CoversClass;
  * Ticking an outcome on the activity's settings form makes core add a second grade_items row for
  * the same instance (itemtype 'mod', same itemmodule and iteminstance, itemnumber 1000 and up,
  * see edit_module_post_actions() in course/modlib.php). grade_item::fetch() throws
- * morethanonerecordinfetch on more than one match, so a lookup that omits itemnumber used to fail
- * outright on every XP-driven grade write from the moment an outcome was attached: the learner's
- * save, the teacher's override and the rescale on a changed maximum. Upstream 2.0.1 pins each of
- * the three lookups to itemnumber 0; these tests keep them pinned.
+ * morethanonerecordinfetch on more than one match, so every XP-driven grade write (the learner's
+ * save, the teacher's override, the rescale on a changed maximum) must pin itemnumber 0.
  *
- * Each scenario first proves the collision is really there — two grade items on the instance — so
+ * Each scenario first proves the collision is really there (two grade items on the instance), so
  * that it cannot pass by never having created the sibling row.
  *
  * @package    mod_interactivevideo
@@ -259,10 +257,9 @@ final class outcome_grade_item_test extends \advanced_testcase {
     /**
      * Every grade item lookup in production code names the item number.
      *
-     * The three tests above prove the fix on the sites upstream 2.0.1 touched; this one keeps a
-     * fourth site (view.php, pinned before the bug was found) and any site added later from
-     * reintroducing the collision, which the unit tests cannot see because only the paths they call
-     * would throw. Structural because a page script has no test reaching it.
+     * The tests above cover the three write paths; this scan also covers view.php, which no test
+     * reaches, and any lookup added later. Changes that must make it fail: dropping 'itemnumber' from
+     * any grade_item::fetch() call, or adding or moving a call without updating the list below.
      *
      * @return void
      */

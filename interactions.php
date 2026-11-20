@@ -281,8 +281,7 @@ $PAGE->requires->js_call_amd(
 );
 
 echo '<textarea id="doptions" style="display: none;">' . json_encode($moduleinstance->displayoptions) . '</textarea>';
-// The interactions and the content types, so the editor need not ask ajax.php for them once the player is
-// ready. Exactly what get_items and get_all_contenttypes return to this user, behind their capability check.
+// What the editor would otherwise fetch from ajax.php once the player is ready; see editor_initial_data.
 echo \mod_interactivevideo\local\editor_initial_data::html(
     \mod_interactivevideo\local\editor_initial_data::build((int) $cm->instance, $modulecontext)
 );

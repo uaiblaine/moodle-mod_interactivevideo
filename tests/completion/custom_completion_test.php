@@ -27,13 +27,9 @@ require_once($CFG->libdir . '/completionlib.php');
 /**
  * Tests for the custom completion rules, and for how their reads are routed.
  *
- * The derivation runs whenever core re-derives activity completion — on save, on view, on grade
- * change, on a bulk recalculation — and its answer decides what core stores in
- * course_modules_completion. That is why get_state() routes the whole derivation through
- * read_from_primary(): on a site with a read replica, a stale copy of the completion row would
- * revoke a completion the learner earned. The routing itself needs a replica to be observable, so
- * it is asserted structurally here, the same way tests/save_progress_test.php guards the six
- * routed reads in locallib.php.
+ * get_state() routes the whole derivation through read_from_primary(), for the reason its docblock
+ * gives. The routing needs a read replica to be observable, so it is asserted structurally here, the
+ * same way tests/save_progress_test.php counts the routed reads in locallib.php.
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
@@ -44,9 +40,9 @@ final class custom_completion_test extends \advanced_testcase {
     /**
      * Create an interactivevideo activity with automatic completion tracking.
      *
-     * Mirrors the helper in tests/save_progress_test.php (there is no mod_interactivevideo test
-     * generator), with the completion pieces this file needs: the course tracks completion and the
-     * course module is COMPLETION_TRACKING_AUTOMATIC, so the custom rules report as available and
+     * Mirrors the helper in tests/save_progress_test.php, with the completion pieces this file
+     * needs: the course tracks completion and the course module is COMPLETION_TRACKING_AUTOMATIC,
+     * so the custom rules report as available and
      * cm_info carries the customcompletionrules/startendtime customdata get_state() reads.
      *
      * @param array $overrides Field values to override on the {interactivevideo} record.
@@ -54,9 +50,9 @@ final class custom_completion_test extends \advanced_testcase {
      */
     private function create_video(array $overrides = []): \stdClass {
         global $DB;
-        /* A fresh site's enablecontenttypes holds no bundled type, and since 2.0 the reachability
-           rule drops interactions whose type is not enabled, so enable them the way upstream's own
-           generator does or every richtext fixture is unreachable. */
+        /* A fresh site's enablecontenttypes holds no bundled type, and the reachability rule drops
+           interactions whose type is not enabled, so without this every richtext fixture is
+           unreachable. */
         $this->getDataGenerator()->get_plugin_generator('mod_interactivevideo')->enable_bundled_contenttypes();
 
         $course = $this->getDataGenerator()->create_course(['enablecompletion' => 1]);
@@ -107,7 +103,7 @@ final class custom_completion_test extends \advanced_testcase {
     /**
      * Insert a gradable interaction belonging to an activity.
      *
-     * annotationid is the interactivevideo INSTANCE id, not course_modules.id.
+     * annotationid is the interactivevideo instance id, not course_modules.id.
      *
      * @param \stdClass $video The activity as returned by create_video().
      * @param float $timestamp Position in the video, in seconds.
@@ -208,9 +204,9 @@ final class custom_completion_test extends \advanced_testcase {
      *
      * The behaviour needs a replica to be visible and this suite has one connection, so the wiring
      * is asserted structurally, like the count in save_progress_test: get_state() must hand its
-     * body to read_from_primary() naming all three tables — the subplugin classes it dispatches to
-     * read interactivevideo_log and interactivevideo_items directly — and the body must stay
-     * private so no caller can take the unrouted path.
+     * body to read_from_primary() naming interactivevideo_completion, interactivevideo_log and
+     * interactivevideo_items — the subplugin classes it dispatches to read the last two directly —
+     * and the body must stay private so no caller can take the unrouted path.
      *
      * @return void
      */
@@ -241,9 +237,8 @@ final class custom_completion_test extends \advanced_testcase {
             'derive_state() must stay private: a public derivation is an unrouted path around get_state()'
         );
 
-        /* A 5.2 pin lasts only the configured replica latency, so the entry mark alone is not
-           enough — each decisive read re-arms it: one per rule branch, one before the subplugin
-           dispatch. The pre-5.2 transaction wrap needs none of this, it covers the whole body. */
+        /* A mark_tables_for_primary() pin lasts only the configured replica latency, so each
+           decisive read re-arms it: one per rule branch, one before the subplugin dispatch. */
         $derivestart = strpos($source, 'function derive_state(');
         $this->assertNotFalse($derivestart, 'derive_state() has been renamed; this test needs updating');
         $this->assertSame(

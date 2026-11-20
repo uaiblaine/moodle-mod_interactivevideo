@@ -86,7 +86,7 @@ final class video_upload_services_test extends \advanced_testcase {
     }
 
     /**
-     * resetAfterTest() does not restore superglobals: drop the sesskey the calls plant in $_POST.
+     * Drops the sesskey the calls plant in $_POST; the core reset after each test clears it as well.
      *
      * @return void
      */
@@ -207,7 +207,7 @@ final class video_upload_services_test extends \advanced_testcase {
      */
     public function test_start_upload_creates_a_session(): void {
         global $CFG;
-        // The router's base path is decided once per container; the stacks' config.php sets routerconfigured.
+        // The router's base path is decided once per DI container, and a site's config.php may set routerconfigured.
         $CFG->routerconfigured = false;
         \core\di::reset_container();
         $data = $this->data($this->call($this->teacher, 'start_upload', [
@@ -275,7 +275,7 @@ final class video_upload_services_test extends \advanced_testcase {
     }
 
     /**
-     * start_upload stores whether the browser says it converted the file, off unless it says so (P4).
+     * start_upload stores whether the browser says it converted the file, off unless it says so.
      *
      * @return void
      */

@@ -17,15 +17,15 @@ Check the discardedTracks field for more info.`)}return e}async execute(e={}){if
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 /**
- * The subset of Mediabunny the upload page measures and converts with (docs/video-upload-pipeline.md, section 5 and P4).
+ * The subset of Mediabunny the upload page measures and converts with.
  *
- * The entry of js/esm/bundle.json: moodle-dev's ci/esm-bundle.mjs bundles this file and what it imports,
- * tree-shaken and minified, into js/esm/build/mediabunny/bundle.js, served as
+ * The entry of js/esm/bundle.json: an esbuild step outside core's grunt (js/esm/vendor/mediabunny/readme_moodle.txt)
+ * bundles this file and what it imports, tree-shaken and minified, into js/esm/build/mediabunny/bundle.js, served as
  * @moodle/lms/mod_interactivevideo/mediabunny/bundle and declared in thirdpartylibs.xml with the vendored code.
  * Only MP4 and QuickTime are read here; the track methods used (computeDuration, getPrimaryVideoTrack,
  * getCodecParameterString, computePacketStats, canDecode and the size and rotation getters) come with the
- * classes. The conversion (P4) adds an MP4 output to a stream target, the Conversion that drives it, and the
- * encoder probes; it stays in this one bundle because the fleet's bundler takes one entry, and the whole is loaded
+ * classes. The conversion adds an MP4 output to a stream target, the Conversion that drives it, and the
+ * encoder probes; it stays in this one bundle because the bundler takes one entry, and the whole is loaded
  * only once a file is chosen. The per-file output core's build also writes for this file is never loaded: it would
  * import the vendored sources by a path the import map does not serve.
  *

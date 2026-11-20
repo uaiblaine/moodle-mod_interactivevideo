@@ -30,21 +30,20 @@ use PHPUnit\Framework\Attributes\CoversMethod;
 /**
  * Tests for the privacy provider's deletion paths.
  *
- * Two defects, both of them about what the erasure reaches. Core hands
- * delete_data_for_all_users_in_context every context it is asked to erase, for every component and
- * with no filtering by level, so a method that trusts the context it is given will act on whatever
- * activity the join happens to land on. And every deletion path here removed the log rows while
- * leaving the files those rows own, which nothing else will ever collect.
+ * Both concern what an erasure reaches. Core hands delete_data_for_all_users_in_context every
+ * context it is asked to erase, for every component and with no filtering by level, so a method that
+ * trusts the context it is given acts on whatever activity the join lands on. And every deletion path
+ * must remove the files a log row owns along with the row, since nothing else ever collects them.
  *
  * The negative tests build their collisions by hand, because a collision between id sequences is
  * ordinary in production and unreproducible in a fixture: ids there are assigned in one order and
  * the test cannot choose them. What is built is the shape, not the odds.
  *
- * export_user_data received the same two restrictions and is deliberately not tested here. Its
+ * export_user_data applies the same two restrictions and is deliberately not tested here. Its
  * contexts can only come from this provider's own get_contexts_for_userid(), so the state a test
- * would have to build is one production cannot reach — and building it breaks core before the query
+ * would have to build is one production cannot reach, and building it breaks core before the query
  * runs: pointing a course module at a foreign instance makes helper::get_context_data(), which the
- * export calls first, fail on modinfo. That change is asserted by reading it, not by running it.
+ * export calls first, fail on modinfo.
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
@@ -89,9 +88,9 @@ final class privacy_provider_test extends \advanced_testcase {
      */
     private function create_video(?\stdClass $course = null): \stdClass {
         global $DB;
-        /* A fresh site's enablecontenttypes holds no bundled type, and since 2.0 the reachability
-           rule drops interactions whose type is not enabled, so enable them the way upstream's own
-           generator does or every richtext fixture is unreachable. */
+        /* A fresh site's enablecontenttypes holds no bundled type, and the reachability rule drops
+           interactions whose type is not enabled, so enable them as the plugin's generator does or
+           every richtext fixture is unreachable. */
         $this->getDataGenerator()->get_plugin_generator('mod_interactivevideo')->enable_bundled_contenttypes();
 
         $course = $course ?? $this->getDataGenerator()->create_course();
@@ -250,10 +249,10 @@ final class privacy_provider_test extends \advanced_testcase {
     /**
      * A module context of another activity type does not erase an interactive video.
      *
-     * The join went {course_modules} cm ON cm.instance = iv.id with no restriction on the module
-     * type, so any activity whose instance id happened to equal an interactivevideo id resolved to
-     * that video and deleted every learner's progress and answers in it. The collision is forced
-     * here; in production it is what two independent id sequences do.
+     * A join on {course_modules} cm ON cm.instance = iv.id with no restriction on the module type
+     * would resolve any activity whose instance id equals an interactivevideo id to that video and
+     * delete every learner's progress and answers in it. The collision is forced here; in production
+     * it is what two independent id sequences do.
      *
      * @return void
      */
@@ -294,8 +293,8 @@ final class privacy_provider_test extends \advanced_testcase {
      *
      * tool_dataprivacy drives this method with course contexts, with a user context and with every
      * child of one, so the level has to be checked rather than assumed. The course context's
-     * instanceid is pointed at the activity's course module here, which is the collision the missing
-     * check turned into a deletion.
+     * instanceid is pointed at the activity's course module here, the collision a missing level check
+     * would turn into a deletion.
      *
      * @return void
      */
@@ -372,9 +371,8 @@ final class privacy_provider_test extends \advanced_testcase {
     /**
      * Un-marking an interaction takes the learner's files with the log row it drops.
      *
-     * The deletion site a learner reaches on their own, several times a session, and the one the
-     * original sweep missed: it is not a privacy path at all, so nothing in the audit pointed at it,
-     * but it drops a log row and the files keyed by it accumulate far faster here than anywhere else.
+     * Not a privacy path, but the deletion a learner triggers most often: it drops a log row, so the
+     * files keyed by it would accumulate faster here than anywhere else.
      *
      * @return void
      */
@@ -407,7 +405,7 @@ final class privacy_provider_test extends \advanced_testcase {
         ]);
 
         /* hasDetails is what makes save_progress touch the log table at all, and the detail has to
-           carry the interaction's own id -- validate_parameters refuses anything else. */
+           name a reachable gradable interaction of the activity, or save_progress refuses it. */
         $detail = json_encode(['id' => $itemid, 'hasDetails' => true]);
 
         // Mark it done, which writes the log row the learner's upload hangs off.
@@ -446,8 +444,8 @@ final class privacy_provider_test extends \advanced_testcase {
     /**
      * Erasing one learner takes their files and nobody else's.
      *
-     * The user-scoped paths share delete_user_data_for_instance(), which had the same omission. The
-     * second learner is the control: their file has a different log id in the same area of the same
+     * The user-scoped paths share delete_user_data_for_instance(). The second learner is the
+     * control: their file has a different log id in the same area of the same
      * context, so a deletion that swept the area rather than the itemid would take it too.
      *
      * @return void
@@ -594,7 +592,7 @@ final class privacy_provider_test extends \advanced_testcase {
     }
 
     /**
-     * Deleting the account deletes the user's acknowledgements everywhere (owner's decision), and nobody else's.
+     * Deleting the account deletes the user's acknowledgements everywhere, and nobody else's.
      *
      * @return void
      */

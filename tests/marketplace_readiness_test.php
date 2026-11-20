@@ -23,9 +23,9 @@ use PHPUnit\Framework\Attributes\CoversNothing;
  *
  * Each test is one rule of the plugin submission guidelines (Licensing,
  * Strings, Settings storage, CSS styles, Boilerplate, Privacy) or one finding
- * a directory reviewer raised on this fleet. They read files only, so they run
- * wherever the PHPUnit suite runs. The class is meant to be copied between
- * plugins: only COMPONENT and the core write map change.
+ * a directory reviewer raised. They read files only, so they run wherever the
+ * PHPUnit suite runs. The class is shared between plugins; this copy also
+ * adapts the stylesheet scoping to an activity module and its subplugins.
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine
@@ -88,7 +88,7 @@ final class marketplace_readiness_test extends \basic_testcase {
      * The paths thirdpartylibs.xml declares, relative to the root.
      *
      * Declared third-party code ships as its authors wrote it, without this plugin's boilerplate, which
-     * the directory's guidelines accept; the template this file was copied from did not skip it yet.
+     * the directory's guidelines accept.
      *
      * @return array List of paths, files or directories, without a trailing slash.
      */
@@ -377,8 +377,8 @@ final class marketplace_readiness_test extends \basic_testcase {
      * The unscoped selectors upstream's stylesheet carries, which this fork has not scoped yet.
      *
      * Scoping them means renaming classes and ids that mod_flexbook and the local_iv* content types
-     * share with this sheet (.iv-*, #playermodal, the flexbook report page), so it is the owner's
-     * decision and needs a browser on every page that loads the sheet. Until then the list is a
+     * share with this sheet (.iv-*, #playermodal, the flexbook report page), so it needs a browser
+     * check of every page that loads the sheet. Until then the list is a
      * ratchet, the way grunt's warning cap is: a new unscoped selector fails, and so does a listed
      * one that has been scoped and not removed from the list, so the list can only shrink.
      *

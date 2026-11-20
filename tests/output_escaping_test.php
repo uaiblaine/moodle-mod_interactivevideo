@@ -22,10 +22,8 @@ use PHPUnit\Framework\Attributes\CoversNothing;
  * Tests the two output-encoding rules nothing else in the pipeline enforces.
  *
  * phpcs, phpdoc, the mustache lint and stylelint never read an interpolation out of a JavaScript
- * file, and no gate renders a template with a hostile value in it. Both defects below therefore
- * shipped with a fully green matrix, and the reportView one is duplicated across every content type,
- * so it is the kind that comes back. Prose has already failed to hold this class of rule in this
- * fleet; a test is what holds it.
+ * file, and no lint renders a template with a hostile value in it, so only a test holds these rules.
+ * The reportView rendering is copied in every content type, which makes it easy to reintroduce.
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
@@ -81,10 +79,10 @@ final class output_escaping_test extends \advanced_testcase {
             }
         }
 
-        /* Without this the test passes on a tree where every renderer has been deleted, or where a
-           refactor renamed the variables it looks for. Eight is what the three files carry today:
-           one whole-string body in report.js, three segments plus one whole-string body in base.js,
-           and five segments in the content bank renderer, less the two that share an interpolation. */
+        /* Without this floor the test passes on a tree where every renderer has been deleted, or where
+           a refactor renamed the variables it looks for. The three files carry more than eight such
+           interpolations: whole-value bodies in report.js and base.js, segments in base.js and the
+           content bank renderer. */
         $this->assertGreaterThanOrEqual(8, $checked, 'The scan matched too few interpolations to be meaningful');
     }
 
@@ -113,10 +111,9 @@ final class output_escaping_test extends \advanced_testcase {
     /**
      * The player start screen escapes the poster image into both of its attributes.
      *
-     * The value was interpolated with a triple stash into a style attribute and a data attribute. It
-     * is only ever a URL, but it has been stored through fields typed PARAM_TEXT and PARAM_RAW and is
-     * frequently filled from a provider's oEmbed thumbnail rather than typed, so a quote in it closed
-     * the attribute and the rest became markup — no angle bracket required.
+     * The value lands in a style attribute and a data attribute. It is meant to be a URL but is often
+     * filled from a provider's oEmbed thumbnail rather than typed, and a quote in it would close the
+     * attribute and turn the rest into markup, with no angle bracket required.
      *
      * @return void
      */
@@ -146,10 +143,9 @@ final class output_escaping_test extends \advanced_testcase {
     /**
      * The hidden img the player reads its poster back from is escaped too.
      *
-     * A source check rather than a render, because this one is echoed by view.php, which is a page
-     * script and cannot be invoked from a unit test. It is the stronger of the two sinks: it fires in
-     * both template branches, and an injected handler on an img whose src will not load runs with no
-     * interaction at all.
+     * A source check rather than a render, because view.php is a page script no unit test can invoke.
+     * This is the more dangerous sink: it is printed whatever the start screen template shows, and an injected
+     * handler on an img whose src fails to load runs with no user interaction.
      *
      * @return void
      */

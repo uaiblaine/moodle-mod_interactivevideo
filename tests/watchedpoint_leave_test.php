@@ -21,14 +21,12 @@ use PHPUnit\Framework\Attributes\CoversClass;
 /**
  * The player records the resume position on every leave that moved it.
  *
- * Upstream 2.0.2 saves the watched point synchronously when the tab is hidden or the page unloads,
- * behind a once-only latch meant to stop pagehide and beforeunload from sending it twice — a latch
- * it never cleared, so after the first hidden tab every later leave was skipped, including the close
- * of a tab that kept playing while hidden. The fork drops the latch: a forced save is skipped only
- * when it repeats the point already stored (which is what the second unload event does) or when
- * there is no completion row to store it in. There is no JavaScript test harness in this repository
- * and upstream keeps editing that region, so these assertions read the source and the bundle built
- * from it: they are what stops the next sync from merging the latch back in cleanly.
+ * saveWatchedPoint() sends the watched point synchronously when the tab is hidden or the page
+ * unloads. A forced save is skipped only when it repeats the point already stored (the second unload
+ * event of one close) or when there is no completion row to store it in. A once-only latch in its
+ * place, as upstream's code has, skips every leave after the first hidden tab, including the close of
+ * a tab that kept playing while hidden. With no JavaScript test harness here, these assertions read
+ * the source and the bundle's source map, so an upstream merge cannot bring the latch back unnoticed.
  *
  * @package    mod_interactivevideo
  * @category   test
@@ -96,7 +94,7 @@ final class watchedpoint_leave_test extends \basic_testcase {
      * A leave that moved the position is sent, whether or not the tab ever came back.
      *
      * The value guard above is only correct because nothing else gates a forced save: the
-     * throttle stays behind a force check, so a leave of five seconds' progress still counts.
+     * throttle stays behind a force check, so a leave of under five seconds' progress still counts.
      *
      * @return void
      */

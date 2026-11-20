@@ -1,8 +1,7 @@
 var __defProp = Object.defineProperty;
 var __name = (target, value) => __defProp(target, "name", { value, configurable: true });
 /**
- * Convert a chosen video to the standard in the browser, and keep the copy in the origin's private storage (P4 of
- * docs/video-upload-pipeline.md).
+ * Convert a chosen video to the standard in the browser, and keep the copy in the origin's private storage.
  *
  * The conversion is Mediabunny's, from the same bundle the measuring loads, on the main thread: the decoding and the
  * encoding run in the browser's WebCodecs, off the page's thread, and what is left here is the muxing. The output is an
@@ -12,8 +11,8 @@ var __name = (target, value) => __defProp(target, "name", { value, configurable:
  * bound of each track's packets, which a Conversion never sets, so the Output's two track adders are wrapped to add it.
  *
  * The copies live in one directory of their own and are named as the upload will name them, so an unfinished upload of
- * a copy finds it again by name and size after a reload. They are node-local to the person's browser by nature; the
- * server never knows of them, and nothing on it depends on them.
+ * a copy finds it again by name and size after a reload. They exist only in the person's browser; the server never
+ * knows of them, and nothing on it depends on them.
  *
  * @module     mod_interactivevideo/video_convert
  * @copyright  2026 Anderson Blaine

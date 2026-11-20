@@ -1,17 +1,18 @@
 import{ackCovers as I,barRatio as L,checkCounts as j,summaryParts as W,checkLayout as E,chipRules as y,chipState as S,chipTone as Y,chunkFailure as G,conversionOffered as K,conversionPlan as T,conversionPrimary as Q,conversionSecondsLeft as J,copyName as X,defaultRow as Z,fileMeta as P,FIRST_TRY_SHARE as H,firstBlocking as ee,formatBytes as l,formatDuration as f,formatRelative as R,formatSpeed as te,isPhoneLike as ie,isUploadId as A,LONG_ON_PHONE_SECONDS as ne,markedParts as se,minutesSeconds as $,needsLowerTry as B,parseRows as oe,percent as V,popoverLeft as ae,presetLink as x,reachableRows as re,savedPercent as le,SECOND_TRY_SHARE as de,stageForState as ce,VALUE_MARK as v,verdictBadge as z}from"./upload_logic";import{acknowledgeUpload as he,CHANNEL as pe,checkVideo as F,discardUpload as N,fingerprint as O,heldInAnotherTab as U,listUploads as ue,PageGuard as ge,startUpload as ve,takeOverUpload as me,uploadStatus as C,UploadRun as fe}from"./upload_transport";import{ConversionRun as we,deleteCopy as w,probeConversion as _e,pruneCopies as be,storedCopies as ke}from"./video_convert";import{measure as q}from"./video_measure";/**
- * The video upload panel: the five stages of docs/video-upload-pipeline.md, section 4.4, and the banners of
- * unfinished uploads.
+ * The video upload panel and the banners of unfinished uploads.
+ *
+ * The upload goes through five stages: (1) the check, measured in the browser and judged by the server; (2) the
+ * transfer of the chunks; (3) no connection, retried; (4) the server's processing; (5) the ready video, handed to the
+ * caller. A video outside the standard that a conversion can fix is offered one beside HandBrake: the convert and
+ * converted stages drive video_convert, and the copy then goes through the same check and upload as a chosen file.
  *
  * The panel is templates/video_upload_panel.mustache, rendered by the server with every word as a lang
  * string; this module shows one stage at a time and writes the values with textContent. The verdict is drawn as one
  * chip per rule that is on; a chip, an in-standard rule's icon and "How the upload works" share one popover, a
- * bottom sheet on a narrow screen. The strings it
- * formats with values are sent with the page by \mod_interactivevideo\local\video\upload_page::STRINGS, so
- * {@link str} reads them from M.str without a request. A video outside the standard that a conversion can fix is
- * offered one beside HandBrake (P4): the convert and converted stages drive video_convert, and the copy then goes through
- * the same check and upload as a chosen file. Callers are amd/src/mod_form.js and amd/src/fbmain.js,
- * through core/esm!; they receive the ready video through onReady and keep their save buttons in step
- * with onBlocking.
+ * bottom sheet on a narrow screen. The strings it formats with values are sent with the page by
+ * \mod_interactivevideo\local\video\upload_page::STRINGS, so {@link str} reads them from M.str without a request.
+ * Callers are amd/src/mod_form.js and amd/src/fbmain.js, through core/esm!; they receive the ready video through
+ * onReady and keep their save buttons in step with onBlocking.
  *
  * @module     mod_interactivevideo/video_upload
  * @copyright  2026 Anderson Blaine

@@ -45,8 +45,9 @@ class main {
      * The interaction as it may be sent to a viewer who cannot edit the activity.
      *
      * The modules call this on a copy of the row, on every path that sends interaction rows to such a
-     * viewer, including the $arg handed to get_content(); the result is sent and never cached. Keep id
-     * and type, and strip what a learner must not read, such as an answer key.
+     * viewer, including the $arg handed to get_content(); the result is sent and never cached. Strip
+     * what a learner must not read, such as an answer key; the module restores id, type, annotationid,
+     * cmid and contextid afterwards ({@see \interactivevideo_util::project_items_for_viewer()}).
      *
      * @param \stdClass $item A copy of the interaction row.
      * @param \context $context The module context the interaction belongs to.

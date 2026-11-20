@@ -29,17 +29,14 @@ require_once($CFG->dirroot . '/mod/interactivevideo/tests/fixtures/servergraded_
 /**
  * Tests for the web service that renders one interaction for the player.
  *
- * It replaces core's get_fragment on that path. The reason is the session write lock, which that
- * service holds for the whole render, but the move also narrows what a caller may say: the fragment
- * API hands a callback whatever was posted, so the callback had to rebuild everything from the row,
- * whereas here the request is an id and a flag and the context that authorises it is derived.
+ * It is used instead of core's get_fragment, which holds the session write lock for the whole render.
+ * It also narrows the request: the fragment API hands its callback whatever was posted, whereas here
+ * the request is an id and a flag and the context that authorises it is derived from the row.
  *
- * The tests below pin both halves. The session work is the part no behavioural test can reach --
- * PHPUnit runs with no active session, so write_close() has nothing observable to do there -- and
- * the two mechanisms are disjoint, so both are pinned by reading the source rather than one standing
+ * The session half is pinned by reading the source, since PHPUnit runs with no active session and
+ * write_close() has nothing observable to do there. Both mechanisms are pinned because neither stands
  * in for the other: the 'readonlysession' declaration is inert unless a site sets
- * $CFG->enable_read_only_sessions, and write_close() is what releases the lock on every site that
- * does not.
+ * $CFG->enable_read_only_sessions, and write_close() releases the lock on every site that does not.
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
@@ -60,9 +57,9 @@ final class interaction_content_ws_test extends \advanced_testcase {
      */
     private function create_video(int $courseid): \stdClass {
         global $DB;
-        /* A fresh site's enablecontenttypes holds no bundled type, and since 2.0 the reachability
-           rule drops interactions whose type is not enabled, so enable them the way upstream's own
-           generator does or every richtext fixture is unreachable. */
+        /* A fresh site's enablecontenttypes holds no bundled type, and the reachability rule drops
+           interactions whose type is not enabled, so enable them or every richtext fixture is
+           unreachable. */
         $this->getDataGenerator()->get_plugin_generator('mod_interactivevideo')->enable_bundled_contenttypes();
 
         $moduleid = $DB->get_field('modules', 'id', ['name' => 'interactivevideo'], MUST_EXIST);
@@ -111,7 +108,7 @@ final class interaction_content_ws_test extends \advanced_testcase {
     /**
      * Insert an interaction belonging to an activity.
      *
-     * annotationid is the interactivevideo INSTANCE id, not course_modules.id.
+     * annotationid is the interactivevideo instance id, not course_modules.id.
      *
      * @param \stdClass $video The activity as returned by create_video().
      * @param string $type The interaction type, which selects the handler class.
@@ -141,7 +138,8 @@ final class interaction_content_ws_test extends \advanced_testcase {
     }
 
     /**
-     * Call the endpoint the way lib/ajax/service.php does.
+     * Call the endpoint through call_external_function(), as lib/ajax/service.php does, but without its
+     * AJAX-only check (the third argument is false).
      *
      * call_external_function() rather than execute(), so the parameter cleaning, the return
      * validation and the exception handling of the real request are all in the picture.
@@ -232,12 +230,11 @@ final class interaction_content_ws_test extends \advanced_testcase {
     /**
      * A learner enrolled in the course cannot render an interaction from a hidden activity.
      *
-     * This is the test that holds validate_context() in place, and the only one that can: every other
-     * refusal here uses an actor with no role in the target course, so require_capability() would
-     * turn them away on its own. Hiding an activity changes no capability -- a student enrolled in
-     * the course still holds mod/interactivevideo:view at the module context -- so what refuses is
-     * cm_info::uservisible, which only require_login() consults, and which validate_context() is the
-     * only call here that reaches. Availability, date and group restrictions arrive the same way.
+     * The only test that pins validate_context(): every other refusal here uses an actor with no role
+     * in the target course, whom require_capability() would turn away on its own. Hiding an activity
+     * changes no capability, so what refuses is cm_info::uservisible, which only require_login()
+     * consults, reached here only through validate_context(). Availability, date and group
+     * restrictions arrive the same way.
      *
      * @return void
      */
@@ -266,8 +263,8 @@ final class interaction_content_ws_test extends \advanced_testcase {
      * The content type receives the stored row, not anything the caller can influence.
      *
      * The fixture type echoes its arguments, which is what makes them assertable; a learner gets
-     * nothing for an unmapped type. contentid is the one that mattered: contentbank's handler fetches
-     * whatever id it is handed, with no regard for which course owns it.
+     * nothing for an unmapped type. contentid matters most: contentbank's handler fetches whatever id
+     * it is handed, whichever course owns it.
      *
      * @return void
      */
@@ -413,8 +410,7 @@ final class interaction_content_ws_test extends \advanced_testcase {
      * The endpoint still closes the session before it renders.
      *
      * A source scan, because there is nothing to observe: PHPUnit runs with no active session, so
-     * write_close() is a no-op there and deleting it leaves every other test in this file green. That
-     * one line is the reason the class exists, so it gets the only control available to it.
+     * write_close() is a no-op there and removing it fails no other test in this file.
      *
      * @return void
      */
@@ -425,9 +421,8 @@ final class interaction_content_ws_test extends \advanced_testcase {
             $CFG->dirroot . '/mod/interactivevideo/classes/external/get_interaction_content.php'
         );
 
-        /* Anchored at the start of a line so that commenting the call out -- the likeliest way it
-           ever gets disabled, while chasing a content type that mutates $SESSION -- fails here
-           instead of passing as a substring match. */
+        /* Anchored at the start of a line so that a commented-out call fails here instead of
+           passing as a substring match. */
         $found = preg_match(
             '/^[ \t]*\\\\core\\\\session\\\\manager::write_close\(\);$/m',
             $source,
@@ -491,13 +486,11 @@ final class interaction_content_ws_test extends \advanced_testcase {
         // The lax arm of user_not_fully_set_up is the one that does not memoise itself into $SESSION.
         $this->assertStringContainsString('require_login(null, true, null, false, $hassession);', $source);
 
-        /* Scanning ajax.php for $SESSION would prove nothing: it is a dispatcher and holds no session
-           code by construction. Every write this plugin makes is in the two locallib functions the
-           exempt actions call, so that is where the count belongs. The subscript form is the one that
-           matters -- two of the three writes take it, and a regex that only matched a bare property
-           would have been blind to them. A fourth write means somebody added session state, and it
-           has to be reachable only from get_progress or save_progress or it is lost on a read-only
-           site. */
+        /* Every $SESSION write this plugin makes is in the two locallib functions the exempt actions
+           call (get_progress() and save_progress()), so that is where the count belongs. The regex
+           also matches the subscript form, which two of the three writes take. A fourth write is new
+           session state, and it must be reachable only from those two actions or it is lost on a
+           read-only site. */
         $writes = [];
         foreach (['/locallib.php', '/lib.php', '/ajax.php', '/view.php'] as $file) {
             $writes[$file] = preg_match_all('/\$SESSION->\w+(\[[^\]]*\])*\s*=[^=]/', file_get_contents($root . $file));
@@ -512,10 +505,11 @@ final class interaction_content_ws_test extends \advanced_testcase {
     /**
      * Both entry points render the same interaction the same way.
      *
-     * The fragment callback stays registered because other components may still reach it, and it now
-     * shares its whole body with the endpoint. This is what would fail if the two drifted apart.
+     * The fragment callback stays registered because other components may still reach it, and it
+     * shares resolve_interaction_for_render() and render_interaction() with the endpoint. This is what
+     * would fail if the two drifted apart.
      *
-     * The actor may edit, the type is unmapped, and BOTH sides ask for edit mode -- all three are
+     * The actor may edit, the type is unmapped, and both sides ask for edit mode: all three are
      * needed for the comparison to see anything. With a learner or a rendering type the compared
      * value carries no flag at all; and with neither side asking, both compute false and an endpoint
      * that had stopped forwarding the parameter would compare equal.

@@ -17,7 +17,7 @@
 namespace mod_interactivevideo\local\video;
 
 /**
- * Measures a video file on the server with ffprobe (docs/video-upload-pipeline.md, 4.5).
+ * Measures a video file on the server with ffprobe.
  *
  * The binary is started with proc_open() and an argument array, so no shell ever parses the path. It
  * reads headers and the index only, which takes milliseconds; the timeout is for a binary or a file
@@ -26,8 +26,8 @@ namespace mod_interactivevideo\local\video;
  * the network.
  *
  * {@see self::parse()} turns ffprobe's JSON, already decoded, into a {@see measurement}; it takes no
- * binary, so the tests feed it recorded output. ffprobe is needed where the finalisation runs (the cron
- * image), not on the web nodes.
+ * binary, so the tests feed it recorded output. Only the finalise and measure tasks run it, so ffprobe is
+ * needed where cron runs, not on the web nodes.
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine

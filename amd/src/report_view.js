@@ -22,17 +22,16 @@
  */
 
 /**
- * Escape a reportView value for insertion into markup.
+ * Escape a reportView value for insertion into markup, quotes included.
  *
- * A reportView is written by the learner's own browser and stored verbatim: ajax.php reads
- * completiondetails as PARAM_RAW and save_progress validates only the interaction id and the xp,
- * so no field of it is server-derived and a learner need not use the plugin's JavaScript at all.
- * The report then renders it for a teacher, whose capability carries no XSS risk — so anything
- * unescaped here is a student-to-teacher escalation.
+ * A reportView is written by the learner's browser and stored verbatim: ajax.php reads
+ * completiondetails as PARAM_RAW and save_progress checks only the interaction id and the XP, so a
+ * learner, whose mod/interactivevideo:view carries no RISK_XSS, can store anything, with or without the
+ * plugin's JavaScript. The report renders it for a teacher, so anything unescaped here is
+ * student-to-teacher XSS.
  *
- * Quotes are escaped as well as angle brackets, which the textContent round trip alone does not do.
- * That is the part that matters: the segments land inside a single-quoted tooltip title and inside
- * a double-quoted class attribute, where one quote is enough to get out without any tag at all.
+ * The textContent round trip alone leaves quotes as they are, and the segments land inside a
+ * single-quoted tooltip title and a double-quoted class attribute, where one quote breaks out.
  *
  * @param {string} text
  * @returns {string}
@@ -316,9 +315,9 @@ const cleanChildren = (parent) => {
  * Reduce the markup a content type returns for a report cell to what a report cell needs.
  *
  * The report hands each completion detail to the content type's renderReportView() and writes what
- * comes back into the teacher's page. The detail's reportView is written by the learner's browser
- * and stored verbatim, and only three of the renderers that reach this page live in this
- * repository; the others interpolate it as they see fit, several of them raw. So the markup is
+ * comes back into the teacher's page. The detail's reportView is the learner's (see escapeHtml()),
+ * and only three of the renderers that reach this page live in this plugin; the others, in the
+ * content type plugins, interpolate it as they see fit, several of them raw. So the markup is
  * cleaned here, once, for every content type, rather than trusted to each.
  *
  * Parsed in a document with no browsing context, where nothing loads or runs, and serialised back.

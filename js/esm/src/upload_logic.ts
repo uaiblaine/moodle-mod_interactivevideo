@@ -16,8 +16,8 @@
 /**
  * The pure decisions of the resumable video upload: no DOM, no network, no clock read here.
  *
- * Kept apart from the page and the transport so js/esm/tests can cover them
- * (docs/video-upload-pipeline.md, section 4).
+ * Kept apart from the page and the transport so js/esm/tests can cover them. The design is in
+ * docs/video-upload-pipeline.md.
  *
  * @module     mod_interactivevideo/upload_logic
  * @copyright  2026 Anderson Blaine
@@ -27,7 +27,7 @@
 /** One mebibyte. */
 export const MIB = 1048576;
 
-/** The smallest chunk the browser plans: 1 MiB, the lower end of section 4.2's range. */
+/** The smallest chunk the browser plans, in bytes, unless the server's maximum is smaller. */
 export const MIN_CHUNK = MIB;
 
 /** How long one chunk should take to send, in milliseconds: far below any gateway timeout. */
@@ -63,8 +63,8 @@ export const fingerprintRanges = (size: number): {head: ByteRange; tail: ByteRan
 });
 
 /**
- * The text whose SHA-256 is the file's fingerprint (section 4.1): name, size, last modification, and the
- * SHA-256 of the head and of the tail, one per line.
+ * The text whose SHA-256 is the file's fingerprint: name, size, last modification, and the SHA-256 of the
+ * head and of the tail, one per line.
  *
  * @param name The file name.
  * @param size The size in bytes.
@@ -136,7 +136,7 @@ export const adaptChunkSize = (current: number, elapsedMs: number, serverMax: nu
 };
 
 /**
- * The first chunk size: the server's maximum when it is small, else a quarter of it, never below the floor.
+ * The first chunk size: 4 MiB, or the server's maximum when that is smaller.
  *
  * @param serverMax The server's maxchunkbytes.
  * @returns Bytes.
@@ -145,11 +145,11 @@ export const initialChunkSize = (serverMax: number): number =>
     Math.floor(Math.max(Math.min(MIN_CHUNK, serverMax), Math.min(serverMax, 4 * MIB)));
 
 /**
- * How long to wait before retry number attempt (1 for the first), with full jitter.
+ * How long to wait before retry number attempt (1 for the first), with jitter.
  *
  * Exponential from {@link BACKOFF_BASE_MS}, capped at {@link BACKOFF_CAP_MS}; the wait is drawn between half
  * the step and the step, so many tabs that lost the same connection do not come back in step. There is no
- * last attempt: the page retries for as long as it is open (section 4.4).
+ * last attempt: the page retries for as long as it is open.
  *
  * @param attempt The retry number, from 1.
  * @param random A number in [0, 1); Math.random() in the page.
@@ -186,10 +186,10 @@ export interface ChunkAnswer {
 }
 
 /**
- * Map a chunk answer to what the page does (section 4.7 lists the server's codes).
+ * Map a chunk answer to what the page does; \mod_interactivevideo\local\video\chunk_refused lists the server's codes.
  *
  * A redirect is the login page: the account's session ended, or the concurrent-login limit ended it because
- * the user logged in elsewhere. A 5xx other than a JSON error, and a network failure, are retried for ever.
+ * the user logged in elsewhere. Every 5xx, whatever its body, and a network failure are retried for ever.
  *
  * @param answer The answer.
  * @returns The action.
@@ -225,7 +225,7 @@ export const chunkAction = (answer: ChunkAnswer): ChunkAction => {
     return answer.status >= 500 ? 'retry' : 'fatal';
 };
 
-/** The stages of the panel (section 4.4), plus where it rests before and after, and the conversion's two (P4). */
+/** The panel's stages, with where it rests before and after an upload and the two of a conversion in the browser. */
 export type Stage = 'choose' | 'check' | 'convert' | 'converted' | 'transfer' | 'processing' | 'ready' | 'message';
 
 /** The tone of the panel's status label for each state the page can be in. */
@@ -493,7 +493,7 @@ export const ackCovers = (shown: Verdict | null, server: Verdict): boolean => {
 export type VerdictStep = 'go' | 'ack' | 'stop';
 
 /**
- * What a verdict lets the person do (section 3.2): go on, go on after the acknowledgement, or stop.
+ * What a verdict lets the person do: go on, go on after the acknowledgement, or stop.
  *
  * @param verdict The verdict.
  * @returns The step.
@@ -786,8 +786,8 @@ export const chunkFailure = (code: string): ChunkFailure => {
 };
 
 /**
- * Whether the cost line of section 3.2 is worth showing: the video is larger than it would be in the
- * standard by more than a tenth.
+ * Whether the cost line (the data the video costs beyond the standard) is worth showing: the video is
+ * larger than it would be in the standard by more than a tenth.
  *
  * @param verdict The verdict.
  * @returns Whether to show it.
@@ -926,7 +926,7 @@ export interface StandardRow {
 }
 
 /**
- * The rules a conversion in the browser can bring a file within (P4): everything the encoder chooses. The duration and
+ * The rules a conversion in the browser can bring a file within: everything the encoder chooses. The duration and
  * an unreadable file are never among them, and resolution and frame rate only ever go down.
  */
 export const CONVERTIBLE_RULES: readonly string[] = [
@@ -952,7 +952,7 @@ export const MIN_VIDEO_KBPS = 300;
 /** The output's audio sample rate, as the HandBrake presets set it. */
 export const AUDIO_SAMPLE_RATE = 48000;
 
-/** The share of a row's bitrate ceiling the first conversion aims for (P4-3). */
+/** The share of a row's bitrate ceiling the first conversion aims for. */
 export const FIRST_TRY_SHARE = 0.75;
 
 /** The share the second, automatic try aims for when the first copy still fails the bitrate rule. */
@@ -964,7 +964,7 @@ export const SPACE_MARGIN = 1.2;
 /** After this long the conversion's measured rate gives the time left, in milliseconds. */
 export const RATE_AFTER_MS = 5000;
 
-/** Above this duration, in seconds, a phone is told a computer converts better (P4-4). */
+/** Above this duration, in seconds, a phone is told a computer converts better. */
 export const LONG_ON_PHONE_SECONDS = 1200;
 
 /**
@@ -980,7 +980,7 @@ export const rowProducible = (row: StandardRow, hasAudio: boolean): boolean =>
     && (!hasAudio || row.audiocodecs.includes('aac-lc'));
 
 /**
- * The rows the format select offers for a file (P4-2): the verdict's closest row, and the rows that ask for no more
+ * The rows the format select offers for a file: the verdict's closest row, and the rows that ask for no more
  * than the file has, so none would need the picture or the frame rate raised; only rows the browser's output can fit.
  *
  * @param measurement What the browser measured.
@@ -1105,7 +1105,7 @@ export interface ConversionPlan {
     /**
      * The output frame rate, or null when the file's rate is unknown. Set even when k is 1: the track's frame rate is
      * the only rate WebCodecs' encoder is told, and without it Chromium's rate control assumes 30, so a 60 fps copy
-     * came out at twice its bitrate target (measured on m503, 2026-11-20).
+     * comes out at about twice its bitrate target.
      */
     frameRate: number | null;
     /** The frame rate the output will have, for the packet bound: the source's, or the row's when unknown. */
@@ -1172,7 +1172,7 @@ export const onlyConvertibleFailures = (verdict: Verdict): boolean =>
     violations(verdict).every((rule) => CONVERTIBLE_RULES.includes(rule));
 
 /**
- * Whether the check stage offers to bring the file to the standard (P4): the site allows it; the verdict is a warning or
+ * Whether the check stage offers to bring the file to the standard: the site allows it; the verdict is a warning or
  * a block every one of whose failures a conversion fixes, or a file over the size limit only, whose copy would fit under
  * it; and a row is offered. An unreadable file never is.
  *
@@ -1222,11 +1222,11 @@ export const needsLowerTry = (verdict: Verdict): boolean =>
     (verdict.outcome === 'reject' && verdict.reason === 'toolarge')
     || verdict.rules.some((rule) => rule.rule === 'bitrate' && !rule.passed && rule.mode !== 'off');
 
-/** Characters a file name loses when Moodle cleans it (PARAM_FILE), and that a storage name may not hold. */
+/** Characters a file name loses when Moodle cleans it (PARAM_FILE), plus ; * and ?, which a storage name may not hold. */
 const UNSAFE_CHARS = '&<>"`|\':;*?\\/';
 
 /**
- * A name without the characters Moodle's PARAM_FILE drops: control characters and {@link UNSAFE_CHARS}.
+ * A name without control characters and {@link UNSAFE_CHARS}: what PARAM_FILE drops, and a little more.
  *
  * @param name The name.
  * @returns The cleaned name.

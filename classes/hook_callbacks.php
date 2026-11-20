@@ -80,8 +80,8 @@ class hook_callbacks {
     /**
      * Delete a user's uploaded-video acknowledgements when the account is deleted.
      *
-     * The owner's decision (docs/video-upload-pipeline.md, 3.4): the rows go, they are not anonymised, and
-     * the measurements, which hold no user, stay. Core's delete_user() calls no privacy provider, so without
+     * The rows are deleted, not anonymised; the measurements, which hold no user, stay
+     * (docs/video-upload-pipeline.md, 3.4). Core's delete_user() calls no privacy provider, so without
      * this the rows would outlive the account until a data request reached them.
      *
      * @param \core_user\hook\before_user_deleted $hook The hook carrying the user being deleted.

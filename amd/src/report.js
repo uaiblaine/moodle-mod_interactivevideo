@@ -139,8 +139,8 @@ const init = async(cmid, groupid, grademax, itemids, completionpercentage, video
 
     require(['theme_boost/bootstrap/tooltip']);
 
-    /* Above reportmaxlearners the table pages on the server (docs/report-paging.md, P1): ajax.php refuses the
-       whole population, which is all the client-side table can load. */
+    /* Above reportmaxlearners the table pages on the server: ajax.php refuses the whole population, which is
+       all the client-side table can load. */
     const serverMode = Boolean(access.servermode);
 
     $('#background-loading').show();
@@ -403,7 +403,7 @@ const init = async(cmid, groupid, grademax, itemids, completionpercentage, video
                     column.orderable = false;
                 }
             });
-            // Interaction columns do not filter on the server (docs/report-paging.md, P4).
+            // Interaction columns do not filter on the server.
             $('#reporttable th.rotate input.controls').remove();
 
             serverSide = {
@@ -488,7 +488,7 @@ const init = async(cmid, groupid, grademax, itemids, completionpercentage, video
             "deferRender": true,
             "rowId": "id",
             "pageLength": 25,
-            // On the server, by name: a page costs 1-5 ms that way, and 0.1 s by start time (docs/report-paging.md, 4.4).
+            // On the server, by name: a page costs a few ms that way, and about 0.1 s by start time, which no index serves.
             "order": serverMode
                 ? [[columns.findIndex(c => c.data == 'picture'), 'asc']]
                 : [[columns.findIndex(c => c.data == 'timecreated'), 'desc'], [1, 'asc']],
@@ -516,7 +516,7 @@ const init = async(cmid, groupid, grademax, itemids, completionpercentage, video
             datatableOptions.columns.push({
                 data: null,
                 itemid: itemid,
-                // Never on the server (docs/report-paging.md, P4); in the browser up to the size report.php allows.
+                // Never on the server; in the browser up to report_population::interaction_sort_max() learners.
                 orderable: !serverMode && Boolean(access.interactionsort),
                 className: "text-center exportable data-cell iv-report-cell",
                 render: function(data, rtype, row) {
@@ -662,7 +662,7 @@ const init = async(cmid, groupid, grademax, itemids, completionpercentage, video
             let title = $this.closest('table').find('th').eq(cellIndex).text();
 
             const deleteCompletionData = async() => {
-                // A confirmed delete runs once, however often the button is pressed while it does.
+                // Presses within one second of a confirmed delete are ignored; the timer does not wait for the request.
                 if (deletingCell) {
                     return;
                 }
@@ -754,10 +754,10 @@ const init = async(cmid, groupid, grademax, itemids, completionpercentage, video
         /**
          * The rows a content type's displayReportView() is handed, or null when it must not be called.
          *
-         * docs/report-paging.md, section 5: never more than reportmaxlearners, and never fewer rows than the
-         * population. A population within the limit is loaded whole, through the guarded data request; above
-         * it only a type declaring reportScope 'server', which derives its population on the server, gets the
-         * page's rows.
+         * A type is handed never more than reportmaxlearners rows, and never fewer rows than its population.
+         * A population within the limit is loaded whole, through the guarded data request; above it only a
+         * type declaring reportScope 'server' (see Base.reportScope), which derives its population on the
+         * server, gets the page's rows.
          *
          * @param {Object} instance The content type's module instance
          * @returns {Promise<Array|null>}

@@ -257,8 +257,8 @@ class contenttype_activation {
             return true;
         }
 
-        // A development, staging or intranet site uses paid content types without activating them,
-        // the way a site builder's licence is not consumed by the local copy it is developed on.
+        // A development, staging or intranet site uses paid content types without activating them;
+        // see development_site for which sites count.
         if (development_site::is_development_site()) {
             return true;
         }

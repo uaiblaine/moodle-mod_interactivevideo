@@ -24,10 +24,10 @@ global $CFG;
 require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
 
 /**
- * Tests for the two authorisation gaps that had logic worth pinning.
+ * Tests that a value the server established wins over the one the caller supplied.
  *
- * Both are cases where a value the caller supplied was used in place of one the server had already
- * established: the course a default is written to, and the video an OTP is minted for.
+ * Two cases with logic of their own: the course a default is written to, and the video a VdoCipher
+ * OTP is minted for.
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
@@ -39,9 +39,8 @@ final class authorisation_gaps_test extends \advanced_testcase {
     /**
      * A default is written to the authorised course, whatever the payload says.
      *
-     * ajax.php checks mod/interactivevideo:manage against the courseid parameter and then used to
-     * pass only the decoded payload on, so a teacher could name someone else's course in the JSON
-     * and overwrite that course's defaults from their own.
+     * ajax.php checks mod/interactivevideo:manage against the courseid parameter only, so a courseid
+     * inside the JSON payload must not let a teacher overwrite another course's defaults.
      *
      * @return void
      */
@@ -111,9 +110,9 @@ final class authorisation_gaps_test extends \advanced_testcase {
     /**
      * The VdoCipher id is matched whole, not as a substring.
      *
-     * Minting an OTP hands out playback rights. The check used to be strpos() against the stored
-     * url, which any prefix of the real id satisfied, and which an empty id satisfied too because
-     * strpos returns 0 for an empty needle and 0 is not identical to false.
+     * Minting an OTP hands out playback rights, so get_vdocipher in ajax.php compares the requested id
+     * with the whole id of the activity's video: a prefix of the real id, or an empty one, must not
+     * match.
      *
      * @return void
      */
@@ -123,7 +122,7 @@ final class authorisation_gaps_test extends \advanced_testcase {
         $url = 'https://www.vdocipher.com/dashboard/video/embed/abc123def456';
         $this->assertSame('abc123def456', \interactivevideo_util::extract_vdocipher_videoid($url));
 
-        // The form without embed/, and the pipe suffix the player strips before matching.
+        // The form without embed/, and a url with a pipe suffix, which is stripped before matching.
         $this->assertSame(
             'abc123def456',
             \interactivevideo_util::extract_vdocipher_videoid('https://www.vdocipher.com/dashboard/video/abc123def456')
@@ -133,7 +132,7 @@ final class authorisation_gaps_test extends \advanced_testcase {
             \interactivevideo_util::extract_vdocipher_videoid($url . '|something')
         );
 
-        // A prefix of the real id is a different id, which is what the substring test could not see.
+        // A prefix of the real id is a different id.
         $this->assertNotSame('abc123', \interactivevideo_util::extract_vdocipher_videoid($url));
 
         // Nothing to match against when the activity's video is not on VdoCipher, or there is none.

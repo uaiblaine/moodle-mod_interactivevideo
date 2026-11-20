@@ -203,7 +203,7 @@ final class reevaluation {
     }
 
     /**
-     * The condition that keeps rows holding a measurement: not an error row, outcome present.
+     * The condition that keeps rows holding a measurement: every row but an error row.
      *
      * @return string SQL with the :error placeholder.
      */

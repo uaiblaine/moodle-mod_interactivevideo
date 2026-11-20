@@ -2,9 +2,8 @@ import{blobReader as f,indexFirst as b}from"./box_reader";import{audioCodecName 
  * Measure a chosen video file in the browser, for mod_interactivevideo_check_video.
  *
  * The Mediabunny subset is imported only here, and only when a file has been chosen, so the form page never
- * downloads it otherwise. It reads the container's index, never the media: a 1 GB file is measured in
- * seconds. What it cannot read it reports as unknown, and the server measures again after the upload
- * (docs/video-upload-pipeline.md, 3.3).
+ * downloads it otherwise. It reads the container's index, never the media, so even a large file is measured
+ * quickly. What it cannot read it reports as unknown, and the server measures again after the upload.
  *
  * @module     mod_interactivevideo/video_measure
  * @copyright  2026 Anderson Blaine

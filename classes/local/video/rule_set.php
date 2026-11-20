@@ -22,7 +22,7 @@ namespace mod_interactivevideo\local\video;
  * Stored as one JSON value in the plugin's config, mod_interactivevideo/videorules, so every node reads it
  * through the config cache; the revision changes on every save, and a measurement row records the
  * revision its verdict was computed under. Until an administrator saves the rules, the defaults apply:
- * the four classes of section 2 and every rule off.
+ * the four classes of the video standard ({@see self::defaults()}) and every rule off.
  *
  * A row holds: name; containers, video codecs and audio codecs (lists in the vocabulary of
  * {@see measurement}); the allowed video profiles and chroma subsamplings (the tokens of

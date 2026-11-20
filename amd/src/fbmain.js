@@ -497,9 +497,9 @@ export default class InteractiveVideo extends Base {
             }
         });
 
-        // The resumable upload panel (js/esm/src/video_upload.ts), the same one the activity form uses; the core
-        // file picker this button used to open let a video skip the video rules. The panel's course is the
-        // course of the page's context, which the upload_panel fragment derives and checks.
+        // The resumable upload panel (js/esm/src/video_upload.ts), the same one the activity form uses: a core
+        // file picker would let a video skip the upload rules. The upload_panel fragment derives the course from
+        // the page's context and checks mod/interactivevideo:addinstance there.
         $(document).off('click', '.upload-video').on('click', '.upload-video', async function(e) {
             e.preventDefault();
             const VideoUpload = await import('core/esm!@moodle/lms/mod_interactivevideo/video_upload');

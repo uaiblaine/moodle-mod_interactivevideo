@@ -27,13 +27,13 @@ use mod_interactivevideo\local\video\verdict;
 /**
  * Record the caller's acknowledgement of a ready upload outside the video standard.
  *
- * docs/video-upload-pipeline.md, 3.4. The acknowledgement binds to the server's verdict: the violations and
- * their modes are read from the verdict the finalisation recorded on the session's own row, never from the
- * caller, who sends nothing but the session id, nor from the shared interactivevideo_videoprobe row, which
- * another upload of the same bytes under other rules may have replaced; the text is the
- * site's acknowledgement text, formatted as it was shown. It is recorded in the course context, where the
- * upload was authorised. A block is acknowledged only by a holder of mod/interactivevideo:bypassvideorules
- * there now. Calling it again for the same video returns the row already recorded.
+ * The acknowledgement binds to the server's verdict: the violations and their modes come from the verdict the
+ * finalisation recorded on the session's own row. The caller sends only the session id, and the shared
+ * interactivevideo_videoprobe row is not read, because another upload of the same bytes under other rules may
+ * have replaced it. The text recorded is the site's acknowledgement text, formatted as it was shown. The row is
+ * recorded in the course context, where the upload was authorised, and a block is acknowledged only by a
+ * current holder of mod/interactivevideo:bypassvideorules there. Calling it again for the same video returns
+ * the row already recorded.
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine

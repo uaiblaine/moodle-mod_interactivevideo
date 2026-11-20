@@ -17,7 +17,10 @@
 {{!
     @template mod_interactivevideo/blocksettingshack
 
-    Hidden settings-block markup that lets classic-based themes find the administration tree.
+    Hidden copy of the markup the settings block's script (block_settings/settingsblock) looks up on
+    classic-based themes: the .block_settings .block_tree root and the site administration node's link.
+    The editor and report pages, and the player in distraction-free mode or the mobile app, use the
+    embedded layout, which prints no blocks.
 
     Example context (json):
     {

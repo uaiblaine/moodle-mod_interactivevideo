@@ -33,8 +33,8 @@ require_login();
 
 /* Neither action reads a plugin record, so there is no object to derive a context from. Constrain
    the level of the supplied one instead and require a capability that fits it, the way the main
-   ajax.php does for get_from_url. Both actions are reached only from onEditFormLoaded(), so an
-   authoring capability is right here and costs no learner anything. */
+   ajax.php does for get_from_url. Both actions are called only from the edit form
+   (utils.js setupEditForm()), so an authoring capability is right here. */
 if (!in_array($context->contextlevel, [CONTEXT_MODULE, CONTEXT_COURSE, CONTEXT_COURSECAT], true)) {
     throw new moodle_exception('invalidcontext');
 }
@@ -45,16 +45,15 @@ switch ($action) {
         $url = required_param('url', PARAM_URL);
         // Only the oEmbed endpoints named in providers.json may be fetched, through Moodle's curl
         // wrapper, so $CFG->curlsecurityblockedhosts and the allowed-port list apply on top of the
-        // allowlist. The file_get_contents and ignoresecurity pair this replaces let any editing
-        // teacher aim the server at an internal address and read the response back.
+        // allowlist.
         echo \mod_interactivevideo\local\remote_fetcher::fetch(
             $url,
             \mod_interactivevideo\local\remote_fetcher::get_oembed_provider_hosts()
         );
         break;
     case 'getproviders':
-        // Absolute path: the relative one resolved against the process working directory, which is
-        // not guaranteed to be this one.
+        // Absolute path: a relative one resolves against the process working directory, which need not
+        // be this script's directory.
         echo file_get_contents($CFG->dirroot . '/mod/interactivevideo/plugins/iframe/providers.json');
         break;
     default:

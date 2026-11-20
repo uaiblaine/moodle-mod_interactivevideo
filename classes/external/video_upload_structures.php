@@ -28,7 +28,7 @@ use mod_interactivevideo\local\video\verdict;
  * The return structures the video upload services share, each beside the builder that fills it.
  *
  * A structure and its builder change together: the returns are an allowlist, and a key a builder adds
- * without its structure is dropped by core, one the structure adds without its builder fails the call.
+ * without its structure is dropped by core, a required one the builder does not fill fails the call.
  * Not a web service itself.
  *
  * @package    mod_interactivevideo

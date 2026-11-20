@@ -33,11 +33,8 @@ class settings_form extends \core_form\dynamic_form {
     /**
      * Returns form context
      *
-     * Derived from the course whose defaults are being edited. The form used to authorise against a
-     * contextid the caller sent and then update the settings row named by an id the caller also
-     * sent, attributing it to a courseid from the same payload, so a teacher could rewrite another
-     * course's defaults — including the end screen HTML new activities inherit — and poison the
-     * shared cache under that course's key.
+     * Derived from the posted courseid, the only value carrying authority: the settings row, its file
+     * areas and the cache key all follow from that course, never from the posted id or contextid.
      *
      * @return \context
      */
@@ -298,10 +295,8 @@ class settings_form extends \core_form\dynamic_form {
         }
         $data->extendedcompletion = $extendedcompletion;
 
-        /* db/install.xml declares courseid unique, so the course identifies the row on its own and
-           the id in the payload was never needed — only useful to a caller naming somebody else's
-           row. Looking it up also repairs the reset action, which sends id 0 and so took the insert
-           branch against a course that already had a row, failing on that unique index. */
+        /* courseid is a unique index, so the course identifies the row. Looked up rather than taken
+           from the payload: the reset action posts id 0 for a course that may already have a row. */
         $data->id = (int) $DB->get_field(
             'interactivevideo_settings',
             'id',
@@ -337,7 +332,7 @@ class settings_form extends \core_form\dynamic_form {
         $mform->setAttributes($attributes);
 
         /* courseid is the only id read back; contextid follows from it, and id is kept for the JS
-           round trip but no longer decides which row is written. */
+           round trip but never decides which row is written. */
         $context = $this->get_context_for_dynamic_submission();
         $mform->addElement('hidden', 'courseid', $context->instanceid);
         $mform->setType('courseid', PARAM_INT);
