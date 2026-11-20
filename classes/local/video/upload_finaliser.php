@@ -36,7 +36,8 @@ namespace mod_interactivevideo\local\video;
  * 6. The verdict of the rules in force is recorded with the measurement in interactivevideo_videoprobe,
  *    one row per content hash, replaced when the same file is finalised again, and on the session row
  *    itself: another upload of the same bytes under other rules replaces the shared row, and this
- *    session's status and acknowledgement must keep the verdict this file was judged with.
+ *    session's status and acknowledgement must keep the verdict this file was judged with. A session the
+ *    browser said it converted marks the row's origin, when the row has none yet, for the report alone.
  * 7. A reject, or a block for an uploader without mod/interactivevideo:bypassvideorules in the course, is
  *    refused: nothing is kept. Anything else is registered in the uploader's draft area under a new item
  *    id and the session is ready, needing an acknowledgement for a warning or a bypassed block. A failure
@@ -128,6 +129,9 @@ class upload_finaliser {
             $measurement = measurement::from_array(array_merge($measured->to_array(), ['size' => $held]));
             $verdict = evaluator::evaluate($measurement, rule_set::load(), upload_settings::max_bytes());
             $this->record_probe($contenthash, $measurement, $verdict);
+            if (!empty($row->converted)) {
+                probe_store::record_origin($contenthash, probe_store::ORIGIN_BROWSER);
+            }
             $row->contenthash = $contenthash;
             $row->verdict = json_encode($verdict->to_array());
 

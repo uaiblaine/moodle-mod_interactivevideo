@@ -543,6 +543,23 @@ function xmldb_interactivevideo_upgrade($oldversion) {
         upgrade_mod_savepoint(true, 2026111907, 'interactivevideo');
     }
 
+    if ($oldversion < 2026112000) {
+        // Uploaded video, P4: whether the browser converted the file, on the upload session and, as an origin, on the
+        // measurements of its bytes. Existing rows were never converted: 0 on the session, no origin on the probe.
+        $table = new xmldb_table('interactivevideo_upload');
+        $field = new xmldb_field('converted', XMLDB_TYPE_INTEGER, '1', null, XMLDB_NOTNULL, null, '0', 'errorcode');
+        if (!$dbman->field_exists($table, $field)) {
+            $dbman->add_field($table, $field);
+        }
+        $table = new xmldb_table('interactivevideo_videoprobe');
+        $field = new xmldb_field('origin', XMLDB_TYPE_CHAR, '10', null, null, null, null, 'rulesrevision');
+        if (!$dbman->field_exists($table, $field)) {
+            $dbman->add_field($table, $field);
+        }
+
+        upgrade_mod_savepoint(true, 2026112000, 'interactivevideo');
+    }
+
     // Enforcement is otherwise silent: an unactivated content type simply stops appearing. Say so
     // while the administrator is looking at the upgrade output.
     interactivevideo_report_unactivated_contenttypes($OUTPUT);

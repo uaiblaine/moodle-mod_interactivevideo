@@ -24,6 +24,11 @@
     with textContent. The panel carries no form control with a name, so nothing in it is submitted with
     the activity form it sits in.
 
+    A video outside the standard that a conversion can fix gets "Bring it to the standard before uploading" in the
+    check stage (P4): the format select and two equal cards, converting in this browser and in HandBrake. The convert
+    and converted stages follow the first. Words that differ between a computer and a phone are rendered twice, each
+    marked with data-device, and the module shows the one that fits.
+
     The intro and the facts sit in the panel at the choose stage; from the check stage on the module moves
     them into the popover, which the header's "How the upload works" opens. On a narrow screen the popover
     is a bottom sheet over a scrim.
@@ -38,6 +43,8 @@
     * formats - The accepted formats' names, joined, when rules are on.
     * presetsurl - The page that sends the HandBrake presets of the rules in force (videopresets.php).
     * handbrakeurl - HandBrake's download page.
+    * browserconvert - Whether the site lets the panel offer the conversion in the browser.
+    * rowsjson - The accepted-format rows the conversion plans with, as JSON (upload_page::client_rows()).
 
     Example context (json):
     {
@@ -49,11 +56,15 @@
         "rulesactive": true,
         "formats": "720p30, 720p60, 1080p30, 1080p60",
         "presetsurl": "https://example.com/mod/interactivevideo/videopresets.php",
-        "handbrakeurl": "https://handbrake.fr/downloads.php"
+        "handbrakeurl": "https://handbrake.fr/downloads.php",
+        "browserconvert": true,
+        "rowsjson": "[{\"index\":0,\"name\":\"720p30\",\"label\":\"720p30\",\"maxlongside\":1280,\"maxshortside\":720,\"maxfps\":30,\"maxbitrate\":2700,\"maxaudiochannels\":2,\"containers\":[\"mp4\"],\"videocodecs\":[\"h264\"],\"audiocodecs\":[\"aac-lc\"]}]"
     }
 }}
 <div class="interactivevideo-upload" data-region="interactivevideo-upload" data-courseid="{{courseid}}"
-    data-maxbytes="{{maxbytes}}" data-presetsurl="{{presetsurl}}" data-handbrakeurl="{{handbrakeurl}}">
+    data-maxbytes="{{maxbytes}}" data-presetsurl="{{presetsurl}}" data-handbrakeurl="{{handbrakeurl}}"
+    data-retentiondays="{{retentiondays}}" data-browserconvert="{{#browserconvert}}1{{/browserconvert}}{{^browserconvert}}0{{/browserconvert}}"
+    data-rows="{{rowsjson}}">
     <div class="interactivevideo-upload-banners" data-region="banners"></div>
     <section class="interactivevideo-upload-panel" data-region="panel" aria-labelledby="{{uniqid}}-title" hidden>
         <div class="interactivevideo-upload-head">
@@ -169,6 +180,77 @@
                 <div class="interactivevideo-upload-chips" data-region="checkchips"></div>
             </div>
 
+            <div class="interactivevideo-upload-convert" data-region="convertoffer" hidden>
+                <p class="interactivevideo-upload-note interactivevideo-upload-note--danger" data-region="convertfailed" role="alert" hidden></p>
+                <div class="interactivevideo-upload-convert-head">
+                    <div class="interactivevideo-upload-convert-intro">
+                        <h5 class="interactivevideo-upload-convert-title">{{#str}} uploadpanel_convert_title, mod_interactivevideo {{/str}}</h5>
+                        <p class="interactivevideo-upload-convert-lead">{{#str}} uploadpanel_convert_intro, mod_interactivevideo {{/str}}</p>
+                    </div>
+                    <div class="interactivevideo-upload-convert-target">
+                        <label class="interactivevideo-upload-convert-label" for="{{uniqid}}-row">{{#str}} uploadpanel_convert_format, mod_interactivevideo {{/str}}</label>
+                        <select class="form-select form-select-sm interactivevideo-upload-convert-select" id="{{uniqid}}-row" data-region="convertrow"></select>
+                    </div>
+                </div>
+                <div class="interactivevideo-upload-opts">
+                    <div class="interactivevideo-upload-opt" data-region="optbrowser">
+                        <div class="interactivevideo-upload-opt-head">
+                            <span class="interactivevideo-upload-opt-icon">{{#pix}} i/reload, core {{/pix}}</span>
+                            <h6 class="interactivevideo-upload-opt-title">{{#str}} uploadpanel_convert_browser, mod_interactivevideo {{/str}}</h6>
+                            <span class="interactivevideo-upload-status interactivevideo-upload-status--neutral" data-region="optbrowserstate">{{#str}} uploadpanel_convert_noinstall, mod_interactivevideo {{/str}}</span>
+                        </div>
+                        <p class="interactivevideo-upload-opt-text" data-region="optbrowsertext" data-device="computer">{{#str}} uploadpanel_convert_browsertext_computer, mod_interactivevideo {{/str}}</p>
+                        <p class="interactivevideo-upload-opt-text" data-region="optbrowsertextphone" data-device="phone" hidden>{{#str}} uploadpanel_convert_browsertext_phone, mod_interactivevideo {{/str}}</p>
+                        <p class="interactivevideo-upload-opt-text" data-region="convertreason" hidden></p>
+                        <dl class="interactivevideo-upload-opt-facts" data-region="optbrowserfacts">
+                            <dt>{{#str}} uploadpanel_convert_estimate, mod_interactivevideo {{/str}}</dt>
+                            <dd data-region="convertestimate"></dd>
+                            <dt>{{#str}} uploadpanel_convert_time, mod_interactivevideo {{/str}}</dt>
+                            <dd>{{#str}} uploadpanel_convert_timedevice, mod_interactivevideo {{/str}}</dd>
+                            <dt>{{#str}} uploadpanel_convert_quality, mod_interactivevideo {{/str}}</dt>
+                            <dd>{{#str}} uploadpanel_convert_qualitygood, mod_interactivevideo {{/str}} <span class="interactivevideo-upload-opt-aside">{{#str}} uploadpanel_convert_qualitynote, mod_interactivevideo {{/str}}</span></dd>
+                        </dl>
+                        <p class="interactivevideo-upload-note" data-region="convertlong" hidden>{{#str}} uploadpanel_convert_long, mod_interactivevideo {{/str}}</p>
+                        <div class="interactivevideo-upload-opt-foot" data-region="optbrowserfoot">
+                            <button type="button" class="btn btn-outline-primary" data-action="convert" disabled>{{#str}} uploadpanel_convert_here, mod_interactivevideo {{/str}}</button>
+                            <small class="interactivevideo-upload-opt-aside" data-device="computer">{{#str}} uploadpanel_convert_keepopen_computer, mod_interactivevideo {{/str}}</small>
+                            <small class="interactivevideo-upload-opt-aside" data-device="phone" hidden>{{#str}} uploadpanel_convert_keepopen_phone, mod_interactivevideo {{/str}}</small>
+                        </div>
+                    </div>
+                    <div class="interactivevideo-upload-opt" data-device="computer">
+                        <div class="interactivevideo-upload-opt-head">
+                            <span class="interactivevideo-upload-opt-icon">{{#pix}} i/settings, core {{/pix}}</span>
+                            <h6 class="interactivevideo-upload-opt-title">{{#str}} uploadpanel_convert_handbrake, mod_interactivevideo {{/str}}</h6>
+                            <span class="interactivevideo-upload-status interactivevideo-upload-status--neutral">{{#str}} uploadpanel_convert_bestquality, mod_interactivevideo {{/str}}</span>
+                        </div>
+                        <p class="interactivevideo-upload-opt-text">{{#str}} uploadpanel_convert_handbraketext, mod_interactivevideo {{/str}}</p>
+                        <dl class="interactivevideo-upload-opt-facts">
+                            <dt>{{#str}} uploadpanel_convert_typicalsize, mod_interactivevideo {{/str}}</dt>
+                            <dd>{{#str}} uploadpanel_convert_typicalsizevalue, mod_interactivevideo {{/str}} <span class="interactivevideo-upload-opt-aside">{{#str}} uploadpanel_convert_typicalsizenote, mod_interactivevideo {{/str}}</span></dd>
+                            <dt>{{#str}} uploadpanel_convert_install, mod_interactivevideo {{/str}}</dt>
+                            <dd>{{#str}} uploadpanel_convert_installvalue, mod_interactivevideo {{/str}}</dd>
+                        </dl>
+                        <p class="interactivevideo-upload-links">
+                            <a class="interactivevideo-upload-link" href="{{handbrakeurl}}" target="_blank" rel="noopener">{{#str}} uploadpanel_handbrakeapp, mod_interactivevideo {{/str}}{{#pix}} i/externallink, core {{/pix}}<span class="visually-hidden">{{#str}} opensinnewwindow, core {{/str}}</span></a>
+                            <a class="interactivevideo-upload-link" href="{{presetsurl}}" data-region="convertpreset"></a>
+                        </p>
+                        <div class="interactivevideo-upload-opt-foot">
+                            <button type="button" class="btn btn-outline-secondary" data-action="choosehandbrake">{{#str}} uploadpanel_convert_choosefile, mod_interactivevideo {{/str}}</button>
+                        </div>
+                    </div>
+                    <div class="interactivevideo-upload-opt interactivevideo-upload-opt--desk" data-device="phone" hidden>
+                        <h6 class="interactivevideo-upload-opt-title">{{#str}} uploadpanel_convert_desktitle, mod_interactivevideo {{/str}}</h6>
+                        <p class="interactivevideo-upload-opt-text">{{#str}} uploadpanel_convert_desktext, mod_interactivevideo {{/str}}</p>
+                        <p class="interactivevideo-upload-links">
+                            <a class="interactivevideo-upload-link" href="{{handbrakeurl}}" target="_blank" rel="noopener">{{#str}} uploadpanel_handbrakeapp, mod_interactivevideo {{/str}}{{#pix}} i/externallink, core {{/pix}}<span class="visually-hidden">{{#str}} opensinnewwindow, core {{/str}}</span></a>
+                            <a class="interactivevideo-upload-link" href="{{presetsurl}}" data-region="convertpresetdesk"></a>
+                        </p>
+                    </div>
+                    <p class="interactivevideo-upload-note" data-device="phone" hidden>{{#str}} uploadpanel_convert_phonetip, mod_interactivevideo {{/str}}</p>
+                </div>
+            </div>
+            <p class="interactivevideo-upload-or" data-region="convertor" hidden>{{#str}} uploadpanel_convert_or, mod_interactivevideo {{/str}}</p>
+
             <div class="interactivevideo-upload-ack" data-region="ack" hidden>
                 <div class="form-check">
                     <input type="checkbox" class="form-check-input" id="{{uniqid}}-ack" data-region="ackbox">
@@ -178,6 +260,102 @@
             <div class="interactivevideo-upload-actions">
                 <button type="button" class="btn btn-primary" data-action="start" hidden>{{#str}} uploadpanel_start, mod_interactivevideo {{/str}}</button>
                 <button type="button" class="btn btn-outline-secondary" data-action="chooseother" data-region="chooseotheraction">{{#str}} uploadpanel_chooseother, mod_interactivevideo {{/str}}</button>
+            </div>
+        </div>
+
+        <div class="interactivevideo-upload-stage" data-stage="convert" hidden>
+            <div class="interactivevideo-upload-filerow">
+                <span class="interactivevideo-upload-fileicon">{{#pix}} e/insert_edit_video, core {{/pix}}</span>
+                <span class="interactivevideo-upload-filetext">
+                    <span class="interactivevideo-upload-filename" data-region="convertfilename"></span>
+                    <span class="interactivevideo-upload-filemeta" data-region="convertfilemeta"></span>
+                </span>
+            </div>
+            <div class="interactivevideo-upload-convertprogress">
+                <div class="interactivevideo-upload-convertprogress-line">
+                    <span data-region="convertdone"></span>
+                    <span aria-hidden="true" data-region="convertpct">0%</span>
+                </div>
+                <div class="interactivevideo-upload-progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100"
+                    aria-valuenow="0" aria-label="{{#str}} uploadpanel_convert_progresslabel, mod_interactivevideo {{/str}}" data-region="convertbar">
+                    <span class="interactivevideo-upload-progress-fill" data-region="convertfill"></span>
+                </div>
+                <div class="interactivevideo-upload-convertprogress-line">
+                    <span data-region="convertleft" aria-live="polite"></span>
+                    <span data-region="convertexpected"></span>
+                </div>
+            </div>
+            <p class="interactivevideo-upload-note" data-region="convertretry" hidden>{{#str}} uploadpanel_convert_retry, mod_interactivevideo {{/str}}</p>
+            <p class="interactivevideo-upload-hint" data-device="computer">{{#str}} uploadpanel_convert_hint_computer, mod_interactivevideo {{/str}}</p>
+            <p class="interactivevideo-upload-hint" data-device="phone" hidden>{{#str}} uploadpanel_convert_hint_phone, mod_interactivevideo {{/str}}</p>
+            <div class="interactivevideo-upload-actions">
+                <button type="button" class="btn btn-outline-secondary" data-action="cancelconvert">{{#str}} uploadpanel_convert_cancel, mod_interactivevideo {{/str}}</button>
+            </div>
+        </div>
+
+        <div class="interactivevideo-upload-stage" data-stage="converted" hidden>
+            <div class="interactivevideo-upload-filerow">
+                <span class="interactivevideo-upload-fileicon">{{#pix}} e/insert_edit_video, core {{/pix}}</span>
+                <span class="interactivevideo-upload-filetext">
+                    <span class="interactivevideo-upload-filename"><span data-region="convertedname"></span>
+                        <span class="interactivevideo-upload-status interactivevideo-upload-status--info">{{#str}} uploadpanel_converted_tag, mod_interactivevideo {{/str}}</span></span>
+                    <span class="interactivevideo-upload-filemeta" data-region="convertedmeta"></span>
+                </span>
+            </div>
+            <div class="interactivevideo-upload-result">
+                <div class="interactivevideo-upload-saved">
+                    <div class="interactivevideo-upload-bar" aria-hidden="true">
+                        <span class="interactivevideo-upload-bar-label">{{#str}} uploadpanel_converted_original, mod_interactivevideo {{/str}}</span>
+                        <span class="interactivevideo-upload-bar-value" data-region="convertedoriginalsize"></span>
+                        <span class="interactivevideo-upload-bar-track">
+                            <span class="interactivevideo-upload-bar-fill interactivevideo-upload-bar-fill--video"></span>
+                        </span>
+                    </div>
+                    <div class="interactivevideo-upload-bar" aria-hidden="true">
+                        <span class="interactivevideo-upload-bar-label">{{#str}} uploadpanel_converted_tag, mod_interactivevideo {{/str}}</span>
+                        <span class="interactivevideo-upload-bar-value" data-region="convertedsize"></span>
+                        <span class="interactivevideo-upload-bar-track">
+                            <span class="interactivevideo-upload-bar-fill interactivevideo-upload-bar-fill--standard" data-region="convertedfill"></span>
+                        </span>
+                    </div>
+                    <p class="interactivevideo-upload-saved-lead" data-region="convertedlead"></p>
+                </div>
+                <figure class="interactivevideo-upload-preview">
+                    <video class="interactivevideo-upload-preview-video" data-region="convertedvideo" controls playsinline preload="metadata"
+                        aria-label="{{#str}} uploadpanel_converted_previewlabel, mod_interactivevideo {{/str}}"></video>
+                    <figcaption class="interactivevideo-upload-hint">{{#str}} uploadpanel_converted_preview, mod_interactivevideo {{/str}}</figcaption>
+                </figure>
+            </div>
+            <div class="interactivevideo-upload-notice" data-region="convertednotice" role="status" hidden>
+                <p>{{#str}} uploadpanel_converted_stillfails, mod_interactivevideo {{/str}}</p>
+                <p class="interactivevideo-upload-links">
+                    <a class="interactivevideo-upload-link" href="{{handbrakeurl}}" target="_blank" rel="noopener">{{#str}} uploadpanel_handbrakeapp, mod_interactivevideo {{/str}}{{#pix}} i/externallink, core {{/pix}}<span class="visually-hidden">{{#str}} opensinnewwindow, core {{/str}}</span></a>
+                    <a class="interactivevideo-upload-link" href="{{presetsurl}}" data-region="convertedpreset"></a>
+                </p>
+            </div>
+            <div class="interactivevideo-upload-compact" data-region="convertedcompact" hidden>
+                <span class="interactivevideo-upload-chip-icon interactivevideo-upload-compact-ok" data-region="convertedcompacticon"></span>
+                <span class="interactivevideo-upload-compact-text" data-region="convertedcompacttext"></span>
+                <button type="button" class="btn btn-link btn-sm interactivevideo-upload-details" data-action="converteddetails"
+                    aria-expanded="false" aria-controls="{{uniqid}}-convertedchecks">{{#str}} uploadpanel_showdetails, mod_interactivevideo {{/str}}</button>
+            </div>
+            <div class="interactivevideo-upload-checks" id="{{uniqid}}-convertedchecks" data-region="convertedchecks" hidden>
+                <div class="interactivevideo-upload-checks-head">
+                    <h5 class="interactivevideo-upload-checks-title">{{#str}} uploadpanel_checkstitle, mod_interactivevideo {{/str}}</h5>
+                    <span class="interactivevideo-upload-checks-summary" data-region="convertedsummary"></span>
+                </div>
+                <div class="interactivevideo-upload-chips" data-region="convertedchips"></div>
+            </div>
+            <div class="interactivevideo-upload-ack" data-region="convertedack" hidden>
+                <div class="form-check">
+                    <input type="checkbox" class="form-check-input" id="{{uniqid}}-convertedack" data-region="convertedackbox">
+                    <label class="form-check-label" for="{{uniqid}}-convertedack" data-region="convertedacktext"></label>
+                </div>
+            </div>
+            <div class="interactivevideo-upload-actions">
+                <button type="button" class="btn btn-primary" data-action="uploadconverted">{{#str}} uploadpanel_converted_upload, mod_interactivevideo {{/str}}</button>
+                <a class="btn btn-outline-secondary" href="#" download data-region="converteddownload">{{#str}} uploadpanel_converted_download, mod_interactivevideo {{/str}}</a>
+                <button type="button" class="btn btn-link" data-action="backtooriginal">{{#str}} uploadpanel_converted_back, mod_interactivevideo {{/str}}</button>
             </div>
         </div>
 
@@ -290,6 +468,7 @@
         <div class="interactivevideo-upload-banner" role="status">
             <p class="interactivevideo-upload-banner-text" data-region="text"></p>
             <div class="interactivevideo-upload-actions">
+                <button type="button" class="btn btn-sm btn-primary" data-action="resumecopy" hidden>{{#str}} uploadpanel_resumecopy, mod_interactivevideo {{/str}}</button>
                 <button type="button" class="btn btn-sm btn-primary" data-action="resume">{{#str}} uploadpanel_selectsame, mod_interactivevideo {{/str}}</button>
                 <button type="button" class="btn btn-sm btn-primary" data-action="follow" hidden>{{#str}} uploadpanel_follow, mod_interactivevideo {{/str}}</button>
                 <button type="button" class="btn btn-sm btn-primary" data-action="use" hidden>{{#str}} uploadpanel_usevideo, mod_interactivevideo {{/str}}</button>

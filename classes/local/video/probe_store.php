@@ -41,6 +41,9 @@ final class probe_store {
     /** @var string Key of the stored measurements of a file judged on its size alone: it was never read. */
     const UNREAD = 'unread';
 
+    /** @var string Origin of bytes the uploading browser said it converted to the standard (P4). */
+    const ORIGIN_BROWSER = 'browser';
+
     /**
      * Record a measurement and its verdict for a content hash, replacing an earlier row for it.
      *
@@ -56,6 +59,28 @@ final class probe_store {
             'outcome' => $verdict->outcome,
             'rulesrevision' => $verdict->rulesrevision,
         ]);
+    }
+
+    /**
+     * Record how a content hash's bytes were made, unless its row already says.
+     *
+     * The first origin recorded stays: the row is shared by every file of those bytes, and a later upload of the same
+     * bytes that does not say how they were made tells nothing new. Only the report reads it; the browser's word is
+     * never trusted for a decision. A hash without a row is left alone.
+     *
+     * @param string $contenthash The file's SHA-1.
+     * @param string $origin One of the ORIGIN_ constants.
+     * @return void
+     */
+    public static function record_origin(string $contenthash, string $origin): void {
+        global $DB;
+        $DB->set_field_select(
+            self::TABLE,
+            'origin',
+            $origin,
+            'contenthash = :contenthash AND origin IS NULL',
+            ['contenthash' => $contenthash]
+        );
     }
 
     /**

@@ -4,7 +4,7 @@ Status: design; phase P1 (server side, section 10) is implemented from version 2
 (the server side of the resumable upload, section 4) from version 2026111902, and phase P2b (the browser
 side, the form and flexbook wiring and the save guard) from version 2026111903, and phase P3 (the report, the
 re-evaluation, the measuring of existing videos, the measurements' deletion and the duration rule, section 4.9)
-from version 2026111904.
+from version 2026111904, and phase P4 (the optional conversion in the browser, section 4.10) from version 2026112000.
 Written 2026-11-19 from a design conversation with the owner; the facts about the current code were read on
 `main` of this fork and on core 5.3 (`~/dev/moodle-503`), and the library facts on Mediabunny 1.61.3. The
 owner's answers to the open questions, given the same day, are in section 9 and folded into the sections
@@ -512,6 +512,78 @@ Written when P3 was built (version 2026111904).
 - **Not measured yet:** anything in a browser (the report page, the filters, the download, the panel's new
   layout), a run of the tasks on the mini cluster, and a measuring batch against a real objectfs bucket.
 
+### 4.10 P4 (2026-11-20): conversion in the browser
+
+Written when P4 was built (version 2026112000). It is offered beside HandBrake, never in its place (section 7).
+
+- **When it is offered** (`conversionOffered()` in `upload_logic.ts`): the site's `browserconvert` is not an explicit
+  `0`; the browser's verdict is a warning or a block every one of whose failing rules is in `CONVERTIBLE_RULES`
+  (audio channels and codec, bitrate, container, frame rate, index first, resolution, video codec and format: what the
+  encoder chooses), or a reject for the size limit alone whose first-try estimate fits under it; the duration is known;
+  and a row is offered. An unreadable file never is, nor a converted copy. With the setting on, a file over the limit
+  is measured and checked instead of being stopped at once, so this case can be reached.
+- **The rows** reach the page as a `data-rows` JSON attribute (`upload_page::client_rows()`): index, stored name, label,
+  the limits and the three code lists. The select lists the rows the browser's output (MP4, H.264, AAC-LC, or no audio)
+  can fit that ask for no more than the file has (short side and frame rate, the latter within the evaluator's 1 %),
+  plus the verdict's closest row, on which it starts ("the video's own").
+- **The target** mirrors `handbrake_preset.php` where it applies: H.264 with a keyframe every 4 s; scaled down only,
+  into the row's long and short sides, `fit: 'contain'`, both sides even; the frame rate divided by the smallest whole
+  k that brings it within the row (50 becomes 25, 60 becomes 30), and named even when k is 1: the track's frame rate is
+  the only rate the WebCodecs encoder is told, and without it Chromium's rate control assumed 30, so a 60 fps copy came
+  out at twice its target (measured on m503: 9,114 kbps for a 4,550 target, 4,567 with the rate named). A
+  variable-rate phone video is therefore paced to its average rate; AAC at 48 kHz, stereo at 96 kbps or mono at 64; video at 0.75 of the row's ceiling
+  less the audio, never below 300 kbps. The estimate is the two bitrates over the duration. A copy whose server
+  verdict still fails the bitrate rule while on, or is still over the limit, is converted once more at 0.60; a copy
+  that fails again is shown with a notice pointing to HandBrake.
+- **Availability** (`probeConversion()`, run only when the block shows, again on a change of row):
+  `canEncodeVideo('avc', ...)` and `canEncodeAudio('aac', ...)` at the plan's size, channels, rate and bitrate (passed
+  as a `Quality`, the non-deprecated spelling of the same bitrate); `canDecode()` on the primary video and audio
+  tracks; OPFS writable streams (`navigator.storage.getDirectory` and `FileSystemFileHandle.prototype.createWritable`);
+  and `navigator.storage.estimate()` leaving 1.2 times the estimate. Four reasons, not the three proposed: a browser
+  that encodes but cannot decode the source gets a sentence of its own.
+- **Index first without holding the file: `fastStart: 'reserve'`, no relocation pass.** Read in
+  `vendor/mediabunny/src/isobmff/isobmff-muxer.js`: with `'reserve'` the muxer's root writer is not monotonic, it
+  seeks past a room sized from each track's `maximumPacketCount` (`computeSampleTableSizeUpperBound()`), writes the
+  media after it, and at the end seeks back to write the `moov` and a `free` box over the rest of the room.
+  `StreamTarget` (`target.js`) turns every flush into `{type: 'write', data, position}` chunks on the stream's writer,
+  which is the write-parameters form a `FileSystemWritableFileStream` accepts, and fills a forward gap with zeros;
+  it closes the stream on finalise. So the copy goes to OPFS as it is produced, `chunked: true` so it is written in
+  16 MiB pieces. `Conversion` never sets `maximumPacketCount`, so `withPacketBounds()` wraps the Output instance's
+  `addVideoTrack` and `addAudioTrack` to add `ceil(duration × fps × 1.05) + 64` and
+  `ceil(duration × 48000 / 1024 × 1.05) + 64`.
+- **The copy** is `<original name without extension>-<row name>.mp4`, cleaned of what `PARAM_FILE` drops, in the OPFS
+  directory `mod_interactivevideo-converted`. Its `File` goes through the same measuring and `check_video` as a chosen
+  file, and the converted stage shows the "Converted" tag, the original and the copy as two bars with the share saved
+  and the per-view sentence, a `<video>` preview and the download from one object URL (revoked when the stage is left
+  and on `pagehide`), the checks, and the three actions. It is deleted when its upload is ready, on discard, on "Back to
+  the original" and on cancel; when the panel first lists its banners, copies older than the retention days go. A
+  `list_incomplete_uploads` session whose name and size match a stored copy gets "Continue with the converted copy" on
+  its banner, which resumes with that file (the fingerprint, which reads its `lastModified`, still has to match).
+- **During the conversion**: "Converting"; the bar from `onProgress`, read as "3 min 22 s of 8 min of the video" and a
+  percentage; the time left from the rate kept since the start, once 5 s have passed; the expected size; the hint for
+  a computer or a phone. No time is shown before the conversion starts (the card says it depends on the device). The
+  wake lock and the leave warning are the upload's, now one `PageGuard` class in `upload_transport.ts` both use; the
+  save guard keeps Save disabled with the upload's reason. "Cancel the conversion" calls `conversion.cancel()`, which
+  rejects `execute()` with `ConversionCanceledError`. The conversion runs on the main thread: WebCodecs does the
+  decoding and encoding off it, and a worker would need a second bundle entry.
+- **A phone** is a coarse pointer on a screen whose shorter side is under 600 CSS pixels (`isPhoneLike()`), so a phone
+  in landscape is one and a narrow desktop window or a tablet is not; the popover's sheet keeps its own width query.
+  On a phone the HandBrake card is "On a computer: HandBrake" with the same links, the camera tip shows, and over
+  20 minutes the browser card advises a computer while still converting.
+- **The origin** (P4-5): `start_upload` takes `converted` (default false) into `interactivevideo_upload.converted`;
+  the finaliser copies it into `interactivevideo_videoprobe.origin` as `browser` when the row has no origin yet
+  (`probe_store::record_origin()`, one conditional `UPDATE`); the report's "Origin" column reads it. No decision depends
+  on it: a request can claim anything.
+- **Measured:** the bundle (section 5), the 82 Jest tests of `js/esm/tests` (the new `conversion_logic.test.ts` covers
+  row reachability, the frame-rate divisor, scaling, the bitrate targets, the size estimate, the fixable-rules
+  predicate, the packet bounds and the copy name) and the PHPUnit cases named in the change.
+- **Not measured yet:** anything in a browser. The encoder and decoder probes, the OPFS writes with the `'reserve'`
+  layout, the copy's server measurement (index first, bitrate against the target), the preview, the download, the
+  resume of a copy after a reload, the phone layout and the wake lock all need a real Chrome, Safari and Firefox, and
+  two or three real lessons converted in both ways (P4-3).
+- **Left as a follow-up:** a file that fails only "index first" or "container" with a video already in the standard
+  could be remuxed by copying its packets, losslessly and in seconds; the approved design always re-encodes.
+
 ## 5. Front-end packaging
 
 Read on core 5.3:
@@ -544,6 +616,11 @@ core maps every `@moodle/lms/<component>/<path>` to that component's `js/esm/bui
   vendored sources (its source map carries Mediabunny's own text, which the leftover gate would otherwise read): **147,025 bytes minified, 42,319 gzipped** (`gzip -9`), against
   691,220 and 176,869 for the full bundle. The script is the fleet's, so an update is a new vendored copy
   and a re-run (`js/esm/vendor/mediabunny/readme_moodle.txt`).
+- **Built (P4):** the same entry adds `Output`, `Mp4OutputFormat`, `StreamTarget`, `Conversion`,
+  `ConversionCanceledError`, `canEncodeVideo`, `canEncodeAudio` and `Quality`: **395,747 bytes minified, 102,069
+  gzipped** (`gzip -9`), measured on the committed build. It stays one bundle because the fleet's bundler
+  (`ci/esm-bundle.mjs`, `js/esm/bundle.json`) takes one entry, and a second, conversion-only bundle would carry the
+  demuxer and the shared code again; the whole is still loaded only when a file is chosen, never with the form.
 - **The vendored sources live in `js/esm/vendor/mediabunny`, outside `js/esm/src`.** Core's ESM build compiles
   every `.ts` under `js/esm/src` one by one, `.d.ts` included: inside `src` the 71 declaration files became
   212 empty build outputs. Core's tsconfig also includes all of `js/esm/src`, where the package's
@@ -637,9 +714,15 @@ the CPU cost on the cluster and does not shrink the upload, which is the constra
 | 6 | Archetypes of `mod/interactivevideo:bypassvideorules` | Manager only | 3.2 |
 | 7 | Acknowledgement text | About responsible use and the students' experience, no removal or replacement line; default proposed | 3.4 |
 | 8 | Default mode of each rule | Off | 3.2 |
+| P4-1 | A site setting turns the conversion in the browser on? | Yes, `browserconvert`, a checkbox on by default; only an explicit `0` turns it off | 4.10 |
+| P4-2 | Can the target format be chosen? | Yes, among the rows that do not raise the resolution or the frame rate, starting on the verdict's closest row | 4.10 |
+| P4-3 | Bitrate target | 75 % of the row's ceiling less the audio; one automatic second try at 60 %, then HandBrake | 4.10 |
+| P4-4 | Offered on a phone? | Yes, with the screen-on hint and the HandBrake card as a line for the computer; over 20 min, a computer is recommended and converting still allowed | 4.10 |
+| P4-5 | Record in the report that the video was converted in the browser? | Yes, an "Origin" column; the browser's word, no decision on it, no personal data | 4.10 |
+| P4-6 | "Download a copy" of the converted video | Yes: who converted it can keep the file and reuse it in another course | 4.10 |
 
 Still open: the final wording of the acknowledgement text, and the bitrate ceilings, until two or three real
-lessons have been encoded with the presets and measured (section 2).
+lessons have been encoded with the presets and measured (section 2); the same measurement settles P4-3.
 
 ## 10. Phases
 
@@ -650,4 +733,4 @@ lessons have been encoded with the presets and measured (section 2).
 | P2a | Server side of the resumable upload, nothing user-visible: the session table, the chunk route, leases, the six web services, the finalisation and cleanup tasks, the message provider, privacy. **Not** the `lib.php` save guard of section 3.4: with it the old upload modal would stop working before P2b replaces it, so it ships with P2b |
 | P2b | Mediabunny measuring in the browser and the ESM upload page that uses it (the five stages of 4.4), the mod_form and flexbook wiring (every video entry point moved to the new upload), and the `lib.php` save guard, all together |
 | P3 | Admin report and re-evaluation on rule changes; replacement with the duration check. **Built** (2026111904): the report page and its capability, the stored outcome kept by `reevaluate_videos`, the measuring of existing videos (`measure_videos`, `measure_unmeasured_videos`), the deletion of unused measurements (`cleanup_videoprobe`), the duration rule in `save_guard`, the panel's kbps unit and form-column layout (4.9) |
-| P4 | Optional: in-browser conversion with Mediabunny |
+| P4 | Optional: in-browser conversion with Mediabunny. **Built** (2026112000): the offer beside HandBrake, the target and its two tries, the OPFS copy with the index first, the converted stage, the resume of a copy, the phone layout, `browserconvert`, the report's origin (4.10) |

@@ -28,7 +28,9 @@ use mod_interactivevideo\local\video\upload_settings;
  * docs/video-upload-pipeline.md, 4.1. The same file is the same fingerprint and size, by the same user in the
  * same course. A new session, or an existing one whose lease has expired, returns a lease token for the
  * caller; an existing one whose lease is live returns none, with leaseheld set, and the caller takes it over
- * with mod_interactivevideo_take_over_upload once it has expired. The size is refused above videomaxbytes.
+ * with mod_interactivevideo_take_over_upload once it has expired. The size is refused above videomaxbytes. The
+ * browser says whether it converted the file (P4); that is the report's origin column and nothing decides on it,
+ * since a request can claim anything.
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine
@@ -52,6 +54,12 @@ class start_upload extends upload_service {
                 PARAM_ALPHANUM,
                 'A digest of the file the browser computes (name, size, last modification, first and last megabyte)'
             ),
+            'converted' => new external_value(
+                PARAM_BOOL,
+                'Whether the browser converted the file to the standard before the upload; recorded for the report only',
+                VALUE_DEFAULT,
+                false
+            ),
         ]);
     }
 
@@ -62,19 +70,21 @@ class start_upload extends upload_service {
      * @param string $filename The file name.
      * @param int $filesize The size in bytes.
      * @param string $fingerprint The browser's digest.
+     * @param bool $converted Whether the browser says it converted the file: the report's origin, never a decision.
      * @return array The session, the writer's fields and whether it was resumed.
      * @throws \invalid_parameter_exception For an empty name, a size of 0 or less, or a malformed fingerprint.
      * @throws \moodle_exception uploadtoolarge above videomaxbytes, guestsarenotallowed, uploadbusy.
      * @throws \require_login_exception When the caller may not enter the course.
      * @throws \required_capability_exception Without mod/interactivevideo:addinstance in the course.
      */
-    public static function execute($courseid, $filename, $filesize, $fingerprint): array {
+    public static function execute($courseid, $filename, $filesize, $fingerprint, $converted = false): array {
         global $USER;
         $params = self::validate_parameters(self::execute_parameters(), [
             'courseid' => $courseid,
             'filename' => $filename,
             'filesize' => $filesize,
             'fingerprint' => $fingerprint,
+            'converted' => $converted,
         ]);
         $context = self::authorise_course($params['courseid']);
 
@@ -99,7 +109,8 @@ class start_upload extends upload_service {
             $context,
             $filename,
             (int) $params['filesize'],
-            $fingerprint
+            $fingerprint,
+            (bool) $params['converted']
         );
         if ($created) {
             \mod_interactivevideo\event\video_upload_started::create([

@@ -37,6 +37,9 @@ final class upload_settings {
     /** @var string Default of pathtoffprobe. */
     const DEFAULT_FFPROBE_PATH = '/usr/bin/ffprobe';
 
+    /** @var int Default of browserconvert: on. */
+    const DEFAULT_BROWSER_CONVERT = 1;
+
     /**
      * The largest video an upload may assemble, in bytes; one of the two limits no rule mode turns off.
      *
@@ -65,6 +68,18 @@ final class upload_settings {
     public static function ffprobe_path(): string {
         $value = get_config('mod_interactivevideo', 'pathtoffprobe');
         return is_string($value) && trim($value) !== '' ? trim($value) : self::DEFAULT_FFPROBE_PATH;
+    }
+
+    /**
+     * Whether the upload panel may offer to convert a video in the browser (docs/video-upload-pipeline.md, P4).
+     *
+     * A default-on checkbox: only an explicit '0' turns it off, so a site that never saved the setting, or lost
+     * the row, keeps the offer as installed.
+     *
+     * @return bool
+     */
+    public static function browser_convert(): bool {
+        return get_config('mod_interactivevideo', 'browserconvert') !== '0';
     }
 
     /**
