@@ -413,7 +413,7 @@ $uploadsettings->add(new admin_setting_configtextarea(
     'mod_interactivevideo/videoackmessage',
     get_string('videoackmessage', 'mod_interactivevideo'),
     get_string('videoackmessage_desc', 'mod_interactivevideo'),
-    get_string('videoackmessage_default', 'mod_interactivevideo'),
+    '',
     PARAM_TEXT
 ));
 

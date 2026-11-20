@@ -511,6 +511,63 @@ export const verdictStep = (verdict: Verdict): VerdictStep => {
     }
 };
 
+/** What the stage badge says once the verdict is in. */
+export type VerdictBadgeState = 'notchecked' | 'instandard' | 'outside' | 'blocked' | 'notaccepted';
+
+/**
+ * The outcome the badge states after the check: in the standard, outside it (a warning, or a block the person's role
+ * lets them go past), blocked, not accepted, or "not checked" when every rule is off.
+ *
+ * @param verdict The verdict.
+ * @returns The state and the tone of the badge, in the status label's vocabulary.
+ */
+export const verdictBadge = (verdict: Verdict): {state: VerdictBadgeState; tone: Tone} => {
+    switch (verdict.outcome) {
+        case 'pass':
+            return verdict.rules.every((rule) => rule.mode === 'off')
+                ? {state: 'notchecked', tone: 'neutral'}
+                : {state: 'instandard', tone: 'success'};
+        case 'warn':
+            return {state: 'outside', tone: 'warning'};
+        case 'block':
+            return verdict.canbypass ? {state: 'outside', tone: 'warning'} : {state: 'blocked', tone: 'danger'};
+        default:
+            return {state: 'notaccepted', tone: 'danger'};
+    }
+};
+
+/** Why a chunk upload failed, as a person is told. */
+export type ChunkFailure = 'access' | 'busy' | 'integrity' | 'origin' | 'storage' | 'toolarge' | 'unknown';
+
+/**
+ * The reason to show for an error code the chunk endpoint sent, or the action the page took when it sent none.
+ *
+ * @param code The server's error code, or the client's own ('origin').
+ * @returns The reason; unknown for anything else, never the raw code.
+ */
+export const chunkFailure = (code: string): ChunkFailure => {
+    switch (code) {
+        case 'noaccess':
+        case 'nopermission':
+            return 'access';
+        case 'busy':
+            return 'busy';
+        case 'badrange':
+        case 'lengthmismatch':
+        case 'hashmismatch':
+        case 'badrequest':
+            return 'integrity';
+        case 'origin':
+            return 'origin';
+        case 'writefailed':
+            return 'storage';
+        case 'toolarge':
+            return 'toolarge';
+        default:
+            return 'unknown';
+    }
+};
+
 /**
  * Whether the cost line of section 3.2 is worth showing: the video is larger than it would be in the
  * standard by more than a tenth.

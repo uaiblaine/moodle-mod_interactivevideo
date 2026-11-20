@@ -334,7 +334,7 @@ final class video_report {
                 ? get_string('videoreport_toolarge', 'mod_interactivevideo', display_size($verdict->maxbytes))
                 : get_string('videoreport_unreadable', 'mod_interactivevideo');
         }
-        foreach ($verdict->rules as $result) {
+        foreach (rule_display::results($verdict->rules) as $result) {
             if ($result['passed'] || $result['mode'] === rule_set::MODE_OFF) {
                 continue;
             }

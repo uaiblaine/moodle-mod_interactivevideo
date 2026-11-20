@@ -200,6 +200,40 @@ const verdictStep = /* @__PURE__ */ __name((verdict) => {
       return "stop";
   }
 }, "verdictStep");
+const verdictBadge = /* @__PURE__ */ __name((verdict) => {
+  switch (verdict.outcome) {
+    case "pass":
+      return verdict.rules.every((rule) => rule.mode === "off") ? { state: "notchecked", tone: "neutral" } : { state: "instandard", tone: "success" };
+    case "warn":
+      return { state: "outside", tone: "warning" };
+    case "block":
+      return verdict.canbypass ? { state: "outside", tone: "warning" } : { state: "blocked", tone: "danger" };
+    default:
+      return { state: "notaccepted", tone: "danger" };
+  }
+}, "verdictBadge");
+const chunkFailure = /* @__PURE__ */ __name((code) => {
+  switch (code) {
+    case "noaccess":
+    case "nopermission":
+      return "access";
+    case "busy":
+      return "busy";
+    case "badrange":
+    case "lengthmismatch":
+    case "hashmismatch":
+    case "badrequest":
+      return "integrity";
+    case "origin":
+      return "origin";
+    case "writefailed":
+      return "storage";
+    case "toolarge":
+      return "toolarge";
+    default:
+      return "unknown";
+  }
+}, "chunkFailure");
 const showCost = /* @__PURE__ */ __name((verdict) => verdict.estimatedbytes > 0 && verdict.size > verdict.estimatedbytes * 1.1, "showCost");
 const BYTE_UNITS = ["byte", "kilobyte", "megabyte", "gigabyte", "terabyte"];
 const formatBytes = /* @__PURE__ */ __name((bytes, lang) => {
@@ -252,6 +286,7 @@ export {
   audioCodecName,
   backoffDelay,
   chunkAction,
+  chunkFailure,
   fingerprintMaterial,
   fingerprintRanges,
   formatBytes,
@@ -271,6 +306,7 @@ export {
   smoothSpeed,
   stageForState,
   toHex,
+  verdictBadge,
   verdictStep,
   videoCodecName,
   violations

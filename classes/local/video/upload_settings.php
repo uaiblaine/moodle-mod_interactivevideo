@@ -70,12 +70,14 @@ final class upload_settings {
     /**
      * The acknowledgement text shown with a warning, as the administrator wrote it, multilang included.
      *
-     * @return string Plain text; the lang string's default when the setting is empty.
+     * @return string Plain text in the viewer's language: the administrator's text with its multilang resolved, or the
+     *     lang string when the setting is empty.
      */
     public static function ack_message(): string {
         $value = get_config('mod_interactivevideo', 'videoackmessage');
-        return is_string($value) && trim($value) !== ''
-            ? trim($value)
-            : get_string('videoackmessage_default', 'mod_interactivevideo');
+        if (is_string($value) && trim($value) !== '') {
+            return format_string(trim($value), true, ['context' => \context_system::instance(), 'escape' => false]);
+        }
+        return get_string('videoackmessage_default', 'mod_interactivevideo');
     }
 }

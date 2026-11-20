@@ -3,6 +3,19 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Fixed (version `2026111907`)
+- **The video upload panel is translated.** The rule rows showed the evaluator's English tokens ("no", "yes",
+  "high 8-bit 4:2:0", "baseline,main,high up to 8-bit 4:2:0") in every language; the web services and the report's
+  violations column now show them as lang strings, with the codec and container labels the rules form uses. The
+  stored verdicts and acknowledgements keep their tokens unchanged.
+- **The acknowledgement text follows the viewer's language.** `videoackmessage` defaulted to the English lang
+  string, so installs stored English for everyone. The default is now empty, meaning the built-in text in each
+  viewer's language; an upgrade step empties the setting when it still holds the English default, and a text the
+  administrator wrote is kept and resolves `{mlang}` tags.
+- **The stage badge states the outcome.** After the check it said "Checking" while the rows were listed; it now
+  reads "In the standard", "Outside the standard", "Blocked", "Not accepted" or "Not checked".
+- **A chunk upload error is a sentence**, not the server's raw code ("writefailed", "noaccess").
+
 ### Fixed (version `2026111906`)
 - **The JavaScript lints clean.** The twelve eslint warnings inherited from upstream in `amd/src/player/vimeo.js`,
   `amd/src/report.js` and `amd/src/report_base.js` are fixed without a change in behaviour; the completion detail
