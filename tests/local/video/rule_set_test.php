@@ -295,7 +295,7 @@ final class rule_set_test extends \advanced_testcase {
         $this->assertSame(1073741824, upload_settings::max_bytes());
         $this->assertSame(3, upload_settings::retention_days());
         $this->assertSame('/usr/bin/ffprobe', upload_settings::ffprobe_path());
-        $this->assertStringContainsString('video standard', upload_settings::ack_message());
+        $this->assertStringContainsString('choose to upload it as it is', upload_settings::ack_message());
 
         set_config('videomaxbytes', '-5', 'mod_interactivevideo');
         $this->assertSame(1073741824, upload_settings::max_bytes());
@@ -324,7 +324,7 @@ final class rule_set_test extends \advanced_testcase {
         $portuguese = upload_settings::ack_message();
         $this->assertSame(get_string('videoackmessage_default', 'mod_interactivevideo'), $portuguese);
         $this->assertNotSame($english, $portuguese);
-        $this->assertStringContainsString('padrão de vídeo', $portuguese);
+        $this->assertStringContainsString('Li os pontos acima', $portuguese);
 
         set_config(
             'videoackmessage',

@@ -60,6 +60,9 @@ function interactivevideo_delete_background_report_exports(): int {
  * The setting used to default to the English lang string, so installs stored that literal and every viewer read English.
  * An empty value now means the lang string in the viewer's language; a text the administrator changed is kept.
  *
+ * The text compared is the one installs stored, written out: the lang string has changed since (it holds only the
+ * commitment sentence now), so reading it would miss every site that still holds the old text.
+ *
  * @return bool Whether the stored value was reset.
  */
 function interactivevideo_reset_default_ack_message(): bool {
@@ -67,8 +70,11 @@ function interactivevideo_reset_default_ack_message(): bool {
     if (!is_string($stored) || trim($stored) === '') {
         return false;
     }
-    $default = get_string_manager()->get_string('videoackmessage_default', 'mod_interactivevideo', null, 'en');
-    if (trim($stored) !== trim($default)) {
+    // The English default installs stored up to version 2026111906.
+    $olddefault = 'This video is outside the platform\'s video standard. Video is the largest share of what the platform '
+        . 'spends on storage and delivery, and a heavier file is harder to play for students on slow or mobile connections. '
+        . 'I have read the points above and choose to upload it as it is.';
+    if (trim($stored) !== $olddefault) {
         return false;
     }
     set_config('videoackmessage', '', 'mod_interactivevideo');

@@ -515,8 +515,8 @@ export const verdictStep = (verdict: Verdict): VerdictStep => {
 export type VerdictBadgeState = 'notchecked' | 'instandard' | 'outside' | 'blocked' | 'notaccepted';
 
 /**
- * The outcome the badge states after the check: in the standard, outside it (a warning, or a block the person's role
- * lets them go past), blocked, not accepted, or "not checked" when every rule is off.
+ * The outcome the badge states after the check: in the standard, outside it (a warning), blocked (a required rule
+ * fails, whether or not the person's role lets them go past it), not accepted, or "not checked" when every rule is off.
  *
  * @param verdict The verdict.
  * @returns The state and the tone of the badge, in the status label's vocabulary.
@@ -530,11 +530,228 @@ export const verdictBadge = (verdict: Verdict): {state: VerdictBadgeState; tone:
         case 'warn':
             return {state: 'outside', tone: 'warning'};
         case 'block':
-            return verdict.canbypass ? {state: 'outside', tone: 'warning'} : {state: 'blocked', tone: 'danger'};
+            // A role that may go past a block still reads that a required rule fails.
+            return {state: 'blocked', tone: 'danger'};
         default:
             return {state: 'notaccepted', tone: 'danger'};
     }
 };
+
+/** How a rule is drawn as a chip: it meets, an informative rule differs, or a required rule blocks the upload. */
+export type ChipState = 'meets' | 'differs' | 'blocks';
+
+/**
+ * The chip state of a rule that is on.
+ *
+ * @param rule The rule result.
+ * @returns The state.
+ */
+export const chipState = (rule: RuleResult): ChipState => {
+    if (rule.passed) {
+        return 'meets';
+    }
+    return rule.mode === 'required' ? 'blocks' : 'differs';
+};
+
+/**
+ * The tone of a chip state, in the status label's vocabulary.
+ *
+ * @param state The state.
+ * @returns The tone.
+ */
+export const chipTone = (state: ChipState): Tone => {
+    switch (state) {
+        case 'blocks':
+            return 'danger';
+        case 'differs':
+            return 'warning';
+        default:
+            return 'success';
+    }
+};
+
+/**
+ * The rules drawn as chips, failures first: a required rule that fails, then an informative one, then those that
+ * meet, each group in the verdict's order. A rule that is off is left out.
+ *
+ * @param rules The verdict's rules.
+ * @returns The rules to draw, in order.
+ */
+export const chipRules = (rules: RuleResult[]): RuleResult[] => {
+    const rank: Record<ChipState, number> = {blocks: 0, differs: 1, meets: 2};
+    return rules
+        .map((rule, index) => ({rule, index}))
+        .filter(({rule}) => rule.mode !== 'off')
+        .sort((a, b) => rank[chipState(a.rule)] - rank[chipState(b.rule)] || a.index - b.index)
+        .map(({rule}) => rule);
+};
+
+/** How many rules that are on meet, differ (informative) and block the upload (required). */
+export interface CheckCounts {
+    pass: number;
+    fail: number;
+    blocked: number;
+}
+
+/**
+ * Count the rules that are on by chip state, for the summary beside the checks' heading.
+ *
+ * @param rules The verdict's rules.
+ * @returns The counts.
+ */
+export const checkCounts = (rules: RuleResult[]): CheckCounts => {
+    const counts: CheckCounts = {pass: 0, fail: 0, blocked: 0};
+    for (const rule of chipRules(rules)) {
+        const state = chipState(rule);
+        if (state === 'meets') {
+            counts.pass++;
+        } else if (state === 'blocks') {
+            counts.blocked++;
+        } else {
+            counts.fail++;
+        }
+    }
+    return counts;
+};
+
+/** One part of the checks' summary: what the rules did and how many, with whether the count is one. */
+export interface SummaryPart {
+    kind: 'meets' | 'differs' | 'blocks';
+    count: number;
+    one: boolean;
+}
+
+/**
+ * The summary's parts in reading order, leaving out a kind no rule is in; a count of one takes the singular string.
+ *
+ * @param counts The counts {@link checkCounts} gave.
+ * @returns The parts.
+ */
+export const summaryParts = (counts: CheckCounts): SummaryPart[] => {
+    const parts: SummaryPart[] = [
+        {kind: 'meets', count: counts.pass, one: counts.pass === 1},
+        {kind: 'blocks', count: counts.blocked, one: counts.blocked === 1},
+        {kind: 'differs', count: counts.fail, one: counts.fail === 1},
+    ];
+    return parts.filter((part) => part.count > 0);
+};
+
+/**
+ * The first required rule that fails: the one the stop block names.
+ *
+ * @param rules The verdict's rules.
+ * @returns The rule, or null.
+ */
+export const firstBlocking = (rules: RuleResult[]): RuleResult | null =>
+    chipRules(rules).find((rule) => chipState(rule) === 'blocks') ?? null;
+
+/**
+ * The length of the "in the standard" bar against the video's own, in percent of it: never empty while there is an
+ * estimate, never longer than the video's bar.
+ *
+ * @param estimated The size the video would have in the standard.
+ * @param size The video's size.
+ * @returns The percentage, 0 to 100.
+ */
+export const barRatio = (estimated: number, size: number): number => {
+    if (size <= 0 || estimated <= 0) {
+        return 0;
+    }
+    return Math.max(1, Math.min(100, Math.round(estimated * 100 / size)));
+};
+
+/** What the check stage shows for a verdict. */
+export interface CheckLayout {
+    /** The sentence above the checks. */
+    lead: boolean;
+    /** The data-plan block: in full, as one quiet row beside a stop block, or not at all. */
+    impact: 'full' | 'quiet' | 'none';
+    /** The stop block of a required rule that fails, with nothing to go past it. */
+    stop: boolean;
+    /** The chips, the single line of an in-standard video, or nothing when every rule is off. */
+    checks: 'chips' | 'compact' | 'none';
+    /** The acknowledgement box. */
+    ack: boolean;
+    /** The "Upload this video" button. */
+    start: boolean;
+    /** Whether "Choose another video" is the stage's main action, in place of the upload. */
+    chooseprimary: boolean;
+}
+
+/**
+ * Which parts of the check stage a verdict shows.
+ *
+ * @param verdict The verdict.
+ * @returns The layout.
+ */
+export const checkLayout = (verdict: Verdict): CheckLayout => {
+    const step = verdictStep(verdict);
+    const active = verdict.rules.some((rule) => rule.mode !== 'off');
+    const stop = verdict.outcome === 'block' && step === 'stop';
+    const instandard = verdict.outcome === 'pass' && active;
+    const outside = verdict.outcome === 'warn' || verdict.outcome === 'block';
+    let impact: CheckLayout['impact'] = 'none';
+    if (outside && showCost(verdict)) {
+        impact = stop ? 'quiet' : 'full';
+    }
+    let checks: CheckLayout['checks'] = 'none';
+    if (active) {
+        checks = instandard ? 'compact' : 'chips';
+    }
+    return {
+        lead: !stop && !instandard,
+        impact,
+        stop,
+        checks,
+        ack: step === 'ack',
+        start: step !== 'stop',
+        chooseprimary: step === 'stop',
+    };
+};
+
+/** The marker that stands for a value in a sentence whose values are drawn in bold. */
+export const VALUE_MARK = '\u0001';
+
+/** A piece of a sentence: plain text, or a value drawn in bold. */
+export interface TextPart {
+    text: string;
+    strong: boolean;
+}
+
+/**
+ * Split a sentence formatted with {@link VALUE_MARK}-wrapped indexes ("\u00010\u0001") as its values into plain and
+ * bold pieces, so the page writes each with textContent and never parses markup.
+ *
+ * @param text The formatted sentence.
+ * @param values The values, by index.
+ * @returns The pieces, in order, without empty ones.
+ */
+export const markedParts = (text: string, values: string[]): TextPart[] =>
+    text.split(VALUE_MARK)
+        .map((piece, index) => (index % 2 === 1
+            ? {text: values[Number(piece)] ?? '', strong: true}
+            : {text: piece, strong: false}))
+        .filter((part) => part.text !== '');
+
+/**
+ * Where a popover anchored under a control starts, in pixels from its container's left edge: at the control, moved
+ * left as far as it must to stay inside the container.
+ *
+ * @param anchorLeft The control's left edge, from the container's.
+ * @param popWidth The popover's width.
+ * @param containerWidth The container's width.
+ * @returns The offset.
+ */
+export const popoverLeft = (anchorLeft: number, popWidth: number, containerWidth: number): number =>
+    Math.max(0, Math.min(anchorLeft, containerWidth - popWidth));
+
+/**
+ * The muted line under the file name: its parts that are known, joined.
+ *
+ * @param parts The size, the dimensions and the frame rate, each empty when unknown.
+ * @returns The line.
+ */
+export const fileMeta = (parts: string[]): string => parts.filter((part) => part !== '').join(' · ');
 
 /** Why a chunk upload failed, as a person is told. */
 export type ChunkFailure = 'access' | 'busy' | 'integrity' | 'origin' | 'storage' | 'toolarge' | 'unknown';
@@ -678,3 +895,13 @@ export const sameOrigin = (url: string, wwwroot: string, base: string): boolean 
         return false;
     }
 };
+
+/**
+ * The address of the HandBrake presets: one row's preset when the verdict names its closest row, else every row's.
+ *
+ * @param base The presets page (videopresets.php).
+ * @param row The row's name, or an empty string.
+ * @returns The address.
+ */
+export const presetLink = (base: string, row: string): string =>
+    row === '' ? base : `${base}${base.includes('?') ? '&' : '?'}row=${encodeURIComponent(row)}`;

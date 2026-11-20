@@ -207,11 +207,88 @@ const verdictBadge = /* @__PURE__ */ __name((verdict) => {
     case "warn":
       return { state: "outside", tone: "warning" };
     case "block":
-      return verdict.canbypass ? { state: "outside", tone: "warning" } : { state: "blocked", tone: "danger" };
+      return { state: "blocked", tone: "danger" };
     default:
       return { state: "notaccepted", tone: "danger" };
   }
 }, "verdictBadge");
+const chipState = /* @__PURE__ */ __name((rule) => {
+  if (rule.passed) {
+    return "meets";
+  }
+  return rule.mode === "required" ? "blocks" : "differs";
+}, "chipState");
+const chipTone = /* @__PURE__ */ __name((state) => {
+  switch (state) {
+    case "blocks":
+      return "danger";
+    case "differs":
+      return "warning";
+    default:
+      return "success";
+  }
+}, "chipTone");
+const chipRules = /* @__PURE__ */ __name((rules) => {
+  const rank = { blocks: 0, differs: 1, meets: 2 };
+  return rules.map((rule, index) => ({ rule, index })).filter(({ rule }) => rule.mode !== "off").sort((a, b) => rank[chipState(a.rule)] - rank[chipState(b.rule)] || a.index - b.index).map(({ rule }) => rule);
+}, "chipRules");
+const checkCounts = /* @__PURE__ */ __name((rules) => {
+  const counts = { pass: 0, fail: 0, blocked: 0 };
+  for (const rule of chipRules(rules)) {
+    const state = chipState(rule);
+    if (state === "meets") {
+      counts.pass++;
+    } else if (state === "blocks") {
+      counts.blocked++;
+    } else {
+      counts.fail++;
+    }
+  }
+  return counts;
+}, "checkCounts");
+const summaryParts = /* @__PURE__ */ __name((counts) => {
+  const parts = [
+    { kind: "meets", count: counts.pass, one: counts.pass === 1 },
+    { kind: "blocks", count: counts.blocked, one: counts.blocked === 1 },
+    { kind: "differs", count: counts.fail, one: counts.fail === 1 }
+  ];
+  return parts.filter((part) => part.count > 0);
+}, "summaryParts");
+const firstBlocking = /* @__PURE__ */ __name((rules) => chipRules(rules).find((rule) => chipState(rule) === "blocks") ?? null, "firstBlocking");
+const barRatio = /* @__PURE__ */ __name((estimated, size) => {
+  if (size <= 0 || estimated <= 0) {
+    return 0;
+  }
+  return Math.max(1, Math.min(100, Math.round(estimated * 100 / size)));
+}, "barRatio");
+const checkLayout = /* @__PURE__ */ __name((verdict) => {
+  const step = verdictStep(verdict);
+  const active = verdict.rules.some((rule) => rule.mode !== "off");
+  const stop = verdict.outcome === "block" && step === "stop";
+  const instandard = verdict.outcome === "pass" && active;
+  const outside = verdict.outcome === "warn" || verdict.outcome === "block";
+  let impact = "none";
+  if (outside && showCost(verdict)) {
+    impact = stop ? "quiet" : "full";
+  }
+  let checks = "none";
+  if (active) {
+    checks = instandard ? "compact" : "chips";
+  }
+  return {
+    lead: !stop && !instandard,
+    impact,
+    stop,
+    checks,
+    ack: step === "ack",
+    start: step !== "stop",
+    chooseprimary: step === "stop"
+  };
+}, "checkLayout");
+const VALUE_MARK = "";
+const markedParts = /* @__PURE__ */ __name((text, values) => text.split(VALUE_MARK).map((piece, index) => index % 2 === 1 ? { text: values[Number(piece)] ?? "", strong: true } : { text: piece, strong: false }).filter((part) => part.text !== ""), "markedParts");
+const popoverLeft = /* @__PURE__ */ __name((anchorLeft, popWidth, containerWidth) => Math.max(0, Math.min(anchorLeft, containerWidth - popWidth)), "popoverLeft");
+const fileMeta = /* @__PURE__ */ __name((parts) => parts.filter((part) => part !== "").join(" \xB7 "), "fileMeta");
 const chunkFailure = /* @__PURE__ */ __name((code) => {
   switch (code) {
     case "noaccess":
@@ -273,6 +350,7 @@ const sameOrigin = /* @__PURE__ */ __name((url, wwwroot, base) => {
     return false;
   }
 }, "sameOrigin");
+const presetLink = /* @__PURE__ */ __name((base, row) => row === "" ? base : `${base}${base.includes("?") ? "&" : "?"}row=${encodeURIComponent(row)}`, "presetLink");
 export {
   BACKOFF_BASE_MS,
   BACKOFF_CAP_MS,
@@ -281,30 +359,43 @@ export {
   MIN_CHUNK,
   NOTHING_LOST_AFTER_MS,
   TARGET_CHUNK_MS,
+  VALUE_MARK,
   ackCovers,
   adaptChunkSize,
   audioCodecName,
   backoffDelay,
+  barRatio,
+  checkCounts,
+  checkLayout,
+  chipRules,
+  chipState,
+  chipTone,
   chunkAction,
   chunkFailure,
+  fileMeta,
   fingerprintMaterial,
   fingerprintRanges,
+  firstBlocking,
   formatBytes,
   formatDuration,
   formatRelative,
   formatSpeed,
   initialChunkSize,
   isUploadId,
+  markedParts,
   nextChunk,
   parseAvcCodecString,
   parseHevcCodecString,
   percent,
+  popoverLeft,
+  presetLink,
   roughDuration,
   sameOrigin,
   secondsLeft,
   showCost,
   smoothSpeed,
   stageForState,
+  summaryParts,
   toHex,
   verdictBadge,
   verdictStep,
