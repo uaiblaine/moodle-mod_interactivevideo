@@ -58,6 +58,27 @@ class ffprobe {
     }
 
     /**
+     * Seconds before the process is killed.
+     *
+     * @return float
+     */
+    public function get_timeout(): float {
+        return $this->timeout;
+    }
+
+    /**
+     * The same runner with another timeout.
+     *
+     * @param float $timeout Seconds before the process is killed.
+     * @return static
+     */
+    public function with_timeout(float $timeout): static {
+        $copy = clone $this;
+        $copy->timeout = $timeout;
+        return $copy;
+    }
+
+    /**
      * A runner for the binary the site's pathtoffprobe setting names.
      *
      * @return self

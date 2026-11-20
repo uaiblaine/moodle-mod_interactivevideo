@@ -102,19 +102,33 @@ final class rule_display {
      * @return string
      */
     private static function format_actual(string $value): string {
+        // The profile can be several words ("high 4:2:2", "high 10" from the browser's codec string), so the bit
+        // depth and the chroma are read from the end.
         $parts = explode(' ', $value);
-        if (count($parts) !== 3) {
+        if (count($parts) < 3) {
             return $value;
         }
-        [$profile, $bitdepth, $chroma] = $parts;
+        $chroma = array_pop($parts);
+        $bitdepth = array_pop($parts);
+        $profile = implode(' ', $parts);
         if (!preg_match('/^(\d+)-bit$/', $bitdepth, $match) && $bitdepth !== 'unknown') {
             return $value;
         }
-        return implode(' ', [
-            $profile === 'unknown' ? self::word($profile) : (rule_set::PROFILES[$profile] ?? $profile),
-            isset($match[1]) ? get_string('videovalue_bitdepth', 'mod_interactivevideo', $match[1]) : self::word($bitdepth),
-            $chroma === 'unknown' ? self::word($chroma) : $chroma,
-        ]);
+        if ($profile === 'unknown' && $bitdepth === 'unknown' && $chroma === 'unknown') {
+            return self::word('unknown');
+        }
+        $profilelabel = $profile === 'unknown' ? self::word($profile)
+            : (rule_set::PROFILES[$profile] ?? ucfirst($profile));
+        $words = [$profilelabel];
+        // A depth that could not be read is left out rather than spelled "unknown" mid-phrase.
+        if (isset($match[1])) {
+            $words[] = get_string('videovalue_bitdepth', 'mod_interactivevideo', $match[1]);
+        }
+        // A profile named after its chroma ("High 4:2:2") already says it.
+        if ($chroma !== 'unknown' && !str_contains($profilelabel, $chroma)) {
+            $words[] = $chroma;
+        }
+        return implode(' ', $words);
     }
 
     /**
