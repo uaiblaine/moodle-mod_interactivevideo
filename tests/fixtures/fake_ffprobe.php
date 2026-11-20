@@ -52,6 +52,15 @@ class fake_ffprobe extends ffprobe {
     }
 
     /**
+     * Whether the binary is there: the fake is, unless it fails the way a missing binary does.
+     *
+     * @return bool
+     */
+    public function is_available(): bool {
+        return $this->answer !== null || $this->errorcode !== 'ffprobemissing';
+    }
+
+    /**
      * Answer the fixed measurement, or fail.
      *
      * @param string $path The file.

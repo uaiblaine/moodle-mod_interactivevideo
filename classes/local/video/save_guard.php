@@ -31,6 +31,17 @@ namespace mod_interactivevideo\local\video;
  *   or the acknowledgement itself: {@see \mod_interactivevideo\external\acknowledge_upload}). An older session's
  *   pass or acknowledgement never covers a newer verdict.
  *
+ * Replacing an activity's video keeps its duration (section 3.5): when the activity has interactions on its timeline
+ * (an interactivevideo_items row with a timestamp of 0 or more), a new file must last the duration of the video the
+ * area holds within {@see self::DURATION_TOLERANCE}, because the interactions are placed at moments of it. Both
+ * durations are the server's measurements (interactivevideo_videoprobe, by content hash). When the area holds no
+ * measured video (the old one predates the measurements or came through a restore, or the activity was switched to a
+ * URL source, which empties the area and keeps the interactions), nothing is measured here, since ffprobe is needed
+ * only where cron runs and the file may sit in an object store: the activity's own window is the fallback, and the new
+ * file must reach the end of it and the last interaction, within the same tolerance. An activity without interactions
+ * changes its video freely. A switch from a file to a URL source is not checked: the server cannot know the duration
+ * of a URL's video.
+ *
  * Nothing the browser sends is read beyond the draft item id: the user is the one whose draft area holds the
  * file, the course is derived from the target's own context. {@see self::check()} decides before anything is
  * written, so a form can show the reason; {@see self::save_draft()} decides again, moves the draft, and then
@@ -51,6 +62,18 @@ class save_guard {
 
     /** @var string Refusal: the file fails a required rule and the user no longer holds the bypass. */
     const BLOCKED = 'videoblocked';
+
+    /** @var string Refusal: the replacement's duration differs from the measured duration of the video it replaces. */
+    const DURATION_CHANGED = 'videoreplaceduration';
+
+    /** @var string Refusal: the replacement is shorter than the window and interactions of an unmeasured old video. */
+    const DURATION_SHORT = 'videoreplacewindow';
+
+    /** @var string Refusal: the replacement has no measured duration to compare. */
+    const DURATION_UNKNOWN = 'videoreplaceunmeasured';
+
+    /** @var float How far a replacement's duration may be from the old one's, in seconds. */
+    const DURATION_TOLERANCE = 1.0;
 
     /**
      * The content hashes a file area holds now: the exemption for an unchanged video.
@@ -76,12 +99,15 @@ class save_guard {
      * @param int $courseid The course the target is in.
      * @param int $draftitemid The draft item id.
      * @param array $held {@see self::held_hashes()} of the target area, before anything is written.
-     * @return array The refusal (null when accepted) and the accepted hashes (held ones included), hash => true.
+     * @param int $instanceid The activity whose video area is the target, for the duration rule; 0 for any other
+     *     target (a new activity, a flexbook item).
+     * @return array The refusal (null when accepted), the accepted hashes (held ones included, hash => true), and
+     *     the refusal's lang string parameters (null when it has none).
      */
-    public static function decide(int $userid, int $courseid, int $draftitemid, array $held): array {
+    public static function decide(int $userid, int $courseid, int $draftitemid, array $held, int $instanceid = 0): array {
         $accepted = $held;
         if ($draftitemid <= 0) {
-            return [null, $accepted];
+            return [null, $accepted, null];
         }
         $usercontext = \context_user::instance($userid);
         $files = get_file_storage()->get_area_files($usercontext->id, 'user', 'draft', $draftitemid, 'id', false);
@@ -92,11 +118,17 @@ class save_guard {
             }
             $refusal = self::check_hash($userid, $courseid, $hash);
             if ($refusal !== null) {
-                return [$refusal, $accepted];
+                return [$refusal, $accepted, null];
+            }
+            if ($instanceid > 0) {
+                [$refusal, $detail] = self::check_duration($instanceid, array_keys($held), $hash);
+                if ($refusal !== null) {
+                    return [$refusal, $accepted, $detail];
+                }
             }
             $accepted[$hash] = true;
         }
-        return [null, $accepted];
+        return [null, $accepted, null];
     }
 
     /**
@@ -106,10 +138,11 @@ class save_guard {
      * @param int $courseid The course the target is in.
      * @param int $draftitemid The draft item id the form carries.
      * @param array $held {@see self::held_hashes()} of the target area.
+     * @param int $instanceid The activity whose video area is the target, for the duration rule; 0 otherwise.
      * @return string|null Null when accepted; otherwise the refusal, one of the class constants (a lang string id).
      */
-    public static function check(int $userid, int $courseid, int $draftitemid, array $held): ?string {
-        return self::decide($userid, $courseid, $draftitemid, $held)[0];
+    public static function check(int $userid, int $courseid, int $draftitemid, array $held, int $instanceid = 0): ?string {
+        return self::decide($userid, $courseid, $draftitemid, $held, $instanceid)[0];
     }
 
     /**
@@ -119,13 +152,14 @@ class save_guard {
      * @param int $courseid The course the target is in.
      * @param int $draftitemid The draft item id.
      * @param array $held {@see self::held_hashes()} of the target area.
+     * @param int $instanceid The activity whose video area is the target, for the duration rule; 0 otherwise.
      * @return void
-     * @throws \moodle_exception videonotuploaded, videonotacknowledged or videoblocked.
+     * @throws \moodle_exception videonotuploaded, videonotacknowledged, videoblocked, or a duration refusal.
      */
-    public static function require_accepted(int $userid, int $courseid, int $draftitemid, array $held): void {
-        $refusal = self::check($userid, $courseid, $draftitemid, $held);
+    public static function require_accepted(int $userid, int $courseid, int $draftitemid, array $held, int $instanceid = 0): void {
+        [$refusal, , $detail] = self::decide($userid, $courseid, $draftitemid, $held, $instanceid);
         if ($refusal !== null) {
-            throw new \moodle_exception($refusal, 'mod_interactivevideo');
+            throw new \moodle_exception($refusal, 'mod_interactivevideo', '', $detail);
         }
     }
 
@@ -142,9 +176,10 @@ class save_guard {
      * @param int $itemid The target item id.
      * @param array $options file_save_draft_area_files() options.
      * @param string|null $text The text whose draft file links are rewritten, as file_save_draft_area_files() takes it.
+     * @param int $instanceid The activity whose video area is the target, for the duration rule; 0 otherwise.
      * @return string|null What file_save_draft_area_files() returns: the rewritten text, or null without one.
-     * @throws \moodle_exception videonotuploaded, videonotacknowledged or videoblocked; the area is emptied when a
-     *     file that was not accepted landed in it.
+     * @throws \moodle_exception videonotuploaded, videonotacknowledged, videoblocked or a duration refusal; the area
+     *     is emptied when a file that was not accepted landed in it.
      */
     public static function save_draft(
         int $userid,
@@ -156,14 +191,15 @@ class save_guard {
         string $filearea,
         int $itemid,
         array $options = [],
-        ?string $text = null
+        ?string $text = null,
+        int $instanceid = 0
     ): ?string {
         if ($draftitemid <= 0) {
             return $text;
         }
-        [$refusal, $accepted] = self::decide($userid, $courseid, $draftitemid, $held);
+        [$refusal, $accepted, $detail] = self::decide($userid, $courseid, $draftitemid, $held, $instanceid);
         if ($refusal !== null) {
-            throw new \moodle_exception($refusal, 'mod_interactivevideo');
+            throw new \moodle_exception($refusal, 'mod_interactivevideo', '', $detail);
         }
         $result = static::move($draftitemid, $context, $component, $filearea, $itemid, $options, $text);
 
@@ -218,16 +254,64 @@ class save_guard {
      * The refusal text for a refusal code, for a form error.
      *
      * @param string $refusal One of the class constants.
+     * @param \stdClass|null $detail The refusal's parameters, as {@see self::decide()} returns them.
      * @return string
      * @throws \coding_exception On an unknown code.
      */
-    public static function message(string $refusal): string {
+    public static function message(string $refusal, ?\stdClass $detail = null): string {
         return match ($refusal) {
             self::NOT_UPLOADED => get_string('videonotuploaded', 'mod_interactivevideo'),
             self::NOT_ACKNOWLEDGED => get_string('videonotacknowledged', 'mod_interactivevideo'),
             self::BLOCKED => get_string('videoblocked', 'mod_interactivevideo'),
+            self::DURATION_CHANGED => get_string('videoreplaceduration', 'mod_interactivevideo', $detail),
+            self::DURATION_SHORT => get_string('videoreplacewindow', 'mod_interactivevideo', $detail),
+            self::DURATION_UNKNOWN => get_string('videoreplaceunmeasured', 'mod_interactivevideo'),
             default => throw new \coding_exception('Unknown save guard refusal: ' . $refusal),
         };
+    }
+
+    /**
+     * Decide whether a new file may replace an activity's video on duration (the class docblock).
+     *
+     * @param int $instanceid The activity (interactivevideo.id; interactivevideo_items.annotationid holds it).
+     * @param array $heldhashes The content hashes the activity's video area holds now; may be empty.
+     * @param string $newhash The new file's SHA-1.
+     * @return array The refusal (null when accepted) and its lang string parameters (null without).
+     */
+    private static function check_duration(int $instanceid, array $heldhashes, string $newhash): array {
+        global $DB;
+        $timeline = 'annotationid = :instanceid AND timestamp >= 0';
+        $params = ['instanceid' => $instanceid];
+        if (!$DB->record_exists_select('interactivevideo_items', $timeline, $params)) {
+            return [null, null];
+        }
+        $new = probe_store::measurement($newhash);
+        if (!$new || $new->duration <= 0) {
+            return [self::DURATION_UNKNOWN, null];
+        }
+        foreach ($heldhashes as $hash) {
+            $old = probe_store::measurement((string) $hash);
+            if ($old && $old->duration > 0) {
+                if (abs($new->duration - $old->duration) <= self::DURATION_TOLERANCE) {
+                    return [null, null];
+                }
+                return [self::DURATION_CHANGED, (object) [
+                    'new' => video_report::clock($new->duration, true),
+                    'old' => video_report::clock($old->duration, true),
+                ]];
+            }
+        }
+        // The old video was never measured: the activity's window and its last interaction stand in for it.
+        $end = (float) $DB->get_field('interactivevideo', 'endtime', ['id' => $instanceid]);
+        $last = (float) $DB->get_field_select('interactivevideo_items', 'MAX(timestamp)', $timeline, $params);
+        $end = max($end, $last);
+        if ($new->duration + self::DURATION_TOLERANCE >= $end) {
+            return [null, null];
+        }
+        return [self::DURATION_SHORT, (object) [
+            'new' => video_report::clock($new->duration, true),
+            'end' => video_report::clock($end, true),
+        ]];
     }
 
     /**

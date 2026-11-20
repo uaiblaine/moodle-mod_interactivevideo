@@ -171,10 +171,18 @@ final class rule_set {
     /**
      * The rules in force: the saved ones, or the defaults when none were saved or the stored value is unusable.
      *
+     * get_config() answers from the config cache, whose static copy a long-running process (a cron runner going
+     * through many tasks) may hold from before another node saved the rules; the re-evaluation reads the database
+     * itself, so the revision it writes is the one stored ({@see reevaluation::run()}).
+     *
+     * @param bool $fromdatabase Read the stored value from the database rather than through the config cache.
      * @return self
      */
-    public static function load(): self {
-        $stored = get_config('mod_interactivevideo', self::CONFIG_NAME);
+    public static function load(bool $fromdatabase = false): self {
+        global $DB;
+        $stored = $fromdatabase
+            ? $DB->get_field('config_plugins', 'value', ['plugin' => 'mod_interactivevideo', 'name' => self::CONFIG_NAME])
+            : get_config('mod_interactivevideo', self::CONFIG_NAME);
         if (!is_string($stored) || $stored === '') {
             return self::defaults();
         }
@@ -183,7 +191,8 @@ final class rule_set {
     }
 
     /**
-     * Store this rule set as the one in force, under the next revision.
+     * Store this rule set as the one in force, under the next revision, and queue the re-evaluation of every
+     * stored measurement under it (docs/video-upload-pipeline.md, 3.5).
      *
      * The revision is read back from the stored value rather than from this object, so saving an object
      * built from an older load still moves the revision forward.
@@ -191,8 +200,9 @@ final class rule_set {
      * @return self The rule set as stored, with its new revision.
      */
     public function save(): self {
-        $saved = new self(self::load()->revision + 1, $this->modes, $this->rows);
+        $saved = new self(self::load(true)->revision + 1, $this->modes, $this->rows);
         set_config(self::CONFIG_NAME, json_encode($saved->to_array()), 'mod_interactivevideo');
+        reevaluation::queue($saved->revision);
         return $saved;
     }
 

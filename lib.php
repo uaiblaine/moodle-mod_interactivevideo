@@ -314,7 +314,8 @@ function interactivevideo_update_instance($moduleinstance, $mform = null) {
     // Before we do anything, we need to check if the module instance has any video file, so we can delete it later.
     $oldvideo = $DB->get_field('interactivevideo', 'video', ['id' => $moduleinstance->id]);
     // A new draft becomes the video only when the resumable upload vouches for it, or it is the video the activity
-    // already holds; the draft item the activity already names moves nothing, so it is not checked. The same
+    // already holds, and, replacing a video under interactions, when it keeps its duration (save_guard's duration
+    // rule); the draft item the activity already names moves nothing, so it is not checked. The same
     // predicates as the move below: anything but a URL source, and a changed draft item.
     $videocontext = context_module::instance($moduleinstance->coursemodule);
     $heldvideo = \mod_interactivevideo\local\video\save_guard::held_hashes($videocontext, 'mod_interactivevideo', 'video', 0);
@@ -324,7 +325,8 @@ function interactivevideo_update_instance($moduleinstance, $mform = null) {
             (int) $USER->id,
             (int) $moduleinstance->course,
             (int) $moduleinstance->video,
-            $heldvideo
+            $heldvideo,
+            (int) $moduleinstance->id
         );
     }
     // The previous grade maximum decides how existing grades are brought back into step, so it is
@@ -392,7 +394,8 @@ function interactivevideo_update_instance($moduleinstance, $mform = null) {
                 $context,
                 'mod_interactivevideo',
                 'video',
-                0
+                0,
+                instanceid: (int) $moduleinstance->id
             );
             // Delete the draft area files. This is normally done by the cron job, but we might as well do it now.
             $usercontext = context_user::instance($USER->id);
@@ -3458,4 +3461,30 @@ function mod_interactivevideo_fbplugin() {
         'class' => 'mod_interactivevideo\main',
         'name' => 'interactivevideo',
     ];
+}
+
+/**
+ * Add the report of the videos outside the standard to its holder's own profile, under Reports.
+ *
+ * The report's admin page is registered in settings.php, which core loads only for holders of moodle/site:config
+ * (core\plugininfo\mod::load_settings()); this link is how anyone else holding mod/interactivevideo:viewvideoreport,
+ * a manager typically, finds videoreport.php.
+ *
+ * @param core_user\output\myprofile\tree $tree The profile tree.
+ * @param stdClass $user The profile's user.
+ * @param bool $iscurrentuser Whether the profile is the viewer's own.
+ * @param stdClass|null $course The course the profile is seen in, if any.
+ * @return void
+ */
+function mod_interactivevideo_myprofile_navigation(core_user\output\myprofile\tree $tree, $user, $iscurrentuser, $course) {
+    if (!$iscurrentuser || !has_capability('mod/interactivevideo:viewvideoreport', context_system::instance())) {
+        return;
+    }
+    $tree->add_node(new core_user\output\myprofile\node(
+        'reports',
+        'mod_interactivevideo_videoreport',
+        get_string('videoreport', 'mod_interactivevideo'),
+        null,
+        new moodle_url('/mod/interactivevideo/videoreport.php')
+    ));
 }
