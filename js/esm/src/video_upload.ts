@@ -67,6 +67,7 @@ import {
     percent,
     popoverLeft,
     presetLink,
+    processingView,
     reachableRows,
     savedPercent,
     SECOND_TRY_SHARE,
@@ -100,7 +101,7 @@ import {
     uploadStatus,
     UploadRun,
 } from './upload_transport';
-import type {ListedSession, Progress, Session, StatusSession, WriterSession} from './upload_transport';
+import type {ListedSession, Progress, Session, StatusSession, UploadOrigin, WriterSession} from './upload_transport';
 import {ConversionRun, deleteCopy, probeConversion, pruneCopies, storedCopies} from './video_convert';
 import type {Availability, Unavailable} from './video_convert';
 import {measure} from './video_measure';
@@ -199,6 +200,8 @@ export class Panel {
     private readonly options: PanelOptions;
     private readonly lang: string;
     private readonly courseid: number;
+    /** The form the panel is in, sent with start_upload for the notification's link. */
+    private readonly origin: UploadOrigin;
     private readonly maxbytes: number;
     private readonly presetsurl: string;
     /** Where the intro and the facts sit at the choose stage: their parent, and the element after them. */
@@ -250,6 +253,11 @@ export class Panel {
         this.root = options.root;
         this.lang = document.documentElement.lang || 'en';
         this.courseid = Number(this.root.dataset.courseid);
+        const section = Number(this.root.dataset.section ?? -1);
+        this.origin = {
+            cmid: Number(this.root.dataset.cmid) || 0,
+            section: Number.isInteger(section) ? section : -1,
+        };
         this.maxbytes = Number(this.root.dataset.maxbytes);
         this.presetsurl = this.root.dataset.presetsurl ?? '';
         this.browserconvert = this.root.dataset.browserconvert === '1';
@@ -1525,7 +1533,7 @@ export class Panel {
         this.setBar(0, file.size);
         let session: WriterSession;
         try {
-            session = await startUpload(this.courseid, file, await fingerprint(file), this.copy !== null);
+            session = await startUpload(this.courseid, file, await fingerprint(file), this.copy !== null, this.origin);
         } catch (error) {
             this.failed(error);
             return;
@@ -1794,6 +1802,7 @@ export class Panel {
         this.run = null;
         this.block(str('uploadpanel_savedisabled'));
         this.show('processing', 'info', str('uploadpanel_status_processing'));
+        this.showProcessing(null);
         let delay = POLL_MS;
         const poll = async(): Promise<void> => {
             if (this.uploadid !== uploadid || this.stage !== 'processing') {
@@ -1809,6 +1818,8 @@ export class Panel {
             }
             const {stage} = stageForState(status.state, false);
             if (stage === 'processing') {
+                delay = POLL_MS;
+                this.showProcessing(status);
                 this.timer = window.setTimeout(poll, delay);
                 return;
             }
@@ -1816,6 +1827,39 @@ export class Panel {
         };
         window.clearTimeout(this.timer);
         this.timer = window.setTimeout(poll, 500);
+    }
+
+    /**
+     * The processing stage's line and bar for where the finalisation stands: a bar while the file is read, a line
+     * with the waiting skeleton while it waits in the queue, is checked or is stored.
+     *
+     * @param status The session as upload_status returned it; null before the first answer.
+     */
+    private showProcessing(status: StatusSession | null): void {
+        const view = processingView(status?.progressstage, status?.progresspercent);
+        const line = this.region('procline');
+        switch (view.kind) {
+            case 'assembling':
+                line.textContent = str('uploadpanel_proc_assembling');
+                break;
+            case 'checking':
+                line.textContent = str('uploadpanel_proc_checking');
+                break;
+            case 'storing':
+                line.textContent = str('uploadpanel_proc_storing');
+                break;
+            default:
+                line.textContent = str('uploadpanel_proc_queued');
+        }
+        const determinate = view.percent !== null;
+        this.region('procprogress').hidden = !determinate;
+        this.region('procwait').hidden = determinate;
+        if (determinate) {
+            const value = String(view.percent);
+            this.region('procbar').setAttribute('aria-valuenow', value);
+            this.region('procfill').style.width = `${value}%`;
+            this.region('procpct').textContent = `${value}%`;
+        }
     }
 
     /**

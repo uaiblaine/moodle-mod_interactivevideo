@@ -31,6 +31,11 @@ use mod_interactivevideo\local\video\upload_settings;
  * whether it converted the file; that only fills the report's origin column, since a request can claim
  * anything.
  *
+ * The page also says which form the panel is in, the course module being edited or the section a new activity is
+ * being added to; with the language in use they are recorded on the session for the notification's language and
+ * link (upload_session::origin()), a course module only when it is in this course. A caller that sends neither, as
+ * clients before 2026112003 do, leaves them unknown and the notification links to the course.
+ *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
@@ -59,6 +64,19 @@ class start_upload extends upload_service {
                 VALUE_DEFAULT,
                 false
             ),
+            'cmid' => new external_value(
+                PARAM_INT,
+                'The course module whose form the panel is in (an interactive video being edited, or the flexbook whose '
+                    . 'editor opened it); 0 for none. Kept only when it is in the course; used for the notification\'s link',
+                VALUE_DEFAULT,
+                0
+            ),
+            'section' => new external_value(
+                PARAM_INT,
+                'The section number a new activity is being added to; -1 for none. Used for the notification\'s link',
+                VALUE_DEFAULT,
+                -1
+            ),
         ]);
     }
 
@@ -70,6 +88,8 @@ class start_upload extends upload_service {
      * @param int $filesize The size in bytes.
      * @param string $fingerprint The browser's digest.
      * @param bool $converted Whether the browser says it converted the file: the report's origin, never a decision.
+     * @param int $cmid The course module whose form the panel is in; 0 for none.
+     * @param int $section The section number a new activity is being added to; -1 for none.
      * @return array The session, the writer's fields and whether it was resumed.
      * @throws \invalid_parameter_exception For an empty name, a size of 0 or less, or a malformed fingerprint.
      * @throws \moodle_exception uploadtoolarge above videomaxbytes, guestsarenotallowed, uploadbusy, or uploadtoomany
@@ -77,7 +97,15 @@ class start_upload extends upload_service {
      * @throws \require_login_exception When the caller may not enter the course.
      * @throws \required_capability_exception Without mod/interactivevideo:addinstance in the course.
      */
-    public static function execute($courseid, $filename, $filesize, $fingerprint, $converted = false): array {
+    public static function execute(
+        $courseid,
+        $filename,
+        $filesize,
+        $fingerprint,
+        $converted = false,
+        $cmid = 0,
+        $section = -1
+    ): array {
         global $USER;
         $params = self::validate_parameters(self::execute_parameters(), [
             'courseid' => $courseid,
@@ -85,6 +113,8 @@ class start_upload extends upload_service {
             'filesize' => $filesize,
             'fingerprint' => $fingerprint,
             'converted' => $converted,
+            'cmid' => $cmid,
+            'section' => $section,
         ]);
         $context = self::authorise_course($params['courseid']);
 
@@ -110,7 +140,8 @@ class start_upload extends upload_service {
             $filename,
             (int) $params['filesize'],
             $fingerprint,
-            (bool) $params['converted']
+            (bool) $params['converted'],
+            upload_session::origin($context, (int) $params['cmid'], (int) $params['section'])
         );
         if ($created) {
             \mod_interactivevideo\event\video_upload_started::create([

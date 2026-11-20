@@ -255,6 +255,44 @@ export const stageForState = (state: string, offline: boolean): {stage: Stage; t
     }
 };
 
+/** What the processing stage shows while the server finalises the upload. */
+export type ProcessingKind = 'queued' | 'assembling' | 'checking' | 'storing';
+
+/** The processing stage's line and bar for the finalisation's stored progress. */
+export interface ProcessingView {
+    /** Which line to show. */
+    kind: ProcessingKind;
+    /** The bar's percentage while the file is read, 0 to 100; null for a stage without a bar. */
+    percent: number | null;
+}
+
+/**
+ * What the processing stage shows for the stage and percentage upload_status returns.
+ *
+ * The server reports queued, assembling (reading the received file, with the share read), checking and storing;
+ * anything else, an empty stage included (no stored progress yet, or a server before 2026112003), reads as queued,
+ * the state a received session is in until a cron run picks it up. Only assembling has a bar, and its percentage is
+ * clamped to 0..100 and rounded down, since it reaches a style width.
+ *
+ * @param stage The progressstage upload_status returned.
+ * @param percent The progresspercent upload_status returned.
+ * @returns The line and the bar.
+ */
+export const processingView = (stage: string | undefined, percent: number | undefined): ProcessingView => {
+    switch (stage) {
+        case 'assembling': {
+            const value = Number.isFinite(percent) ? Math.floor(Math.min(100, Math.max(0, percent as number))) : 0;
+            return {kind: 'assembling', percent: value};
+        }
+        case 'checking':
+            return {kind: 'checking', percent: null};
+        case 'storing':
+            return {kind: 'storing', percent: null};
+        default:
+            return {kind: 'queued', percent: null};
+    }
+};
+
 /**
  * Seconds left at the measured speed.
  *

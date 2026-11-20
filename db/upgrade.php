@@ -575,6 +575,28 @@ function xmldb_interactivevideo_upgrade($oldversion) {
         upgrade_mod_savepoint(true, 2026112002, 'interactivevideo');
     }
 
+    if ($oldversion < 2026112003) {
+        // Uploaded video: where the upload started and in which language, whether the panel is being watched, whether an
+        // activity was saved with the video, and whether the uploader was told. Existing rows take the defaults: unknown
+        // origin, no language (the profile's is used), never polled, used or notified.
+        $table = new xmldb_table('interactivevideo_upload');
+        $fields = [
+            new xmldb_field('lang', XMLDB_TYPE_CHAR, '30', null, null, null, null, 'converted'),
+            new xmldb_field('cmid', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0', 'lang'),
+            new xmldb_field('section', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '-1', 'cmid'),
+            new xmldb_field('lastpolled', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0', 'section'),
+            new xmldb_field('usedtime', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0', 'lastpolled'),
+            new xmldb_field('notifiedtime', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0', 'usedtime'),
+        ];
+        foreach ($fields as $field) {
+            if (!$dbman->field_exists($table, $field)) {
+                $dbman->add_field($table, $field);
+            }
+        }
+
+        upgrade_mod_savepoint(true, 2026112003, 'interactivevideo');
+    }
+
     // Enforcement is otherwise silent: an unactivated content type simply stops appearing. Say so
     // while the administrator is looking at the upgrade output.
     interactivevideo_report_unactivated_contenttypes($OUTPUT);

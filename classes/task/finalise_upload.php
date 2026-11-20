@@ -16,22 +16,99 @@
 
 namespace mod_interactivevideo\task;
 
+use core\output\stored_progress_bar;
 use mod_interactivevideo\local\video\ffprobe;
 use mod_interactivevideo\local\video\upload_finaliser;
 
 /**
  * Finalises one received video upload: ffprobe, the rules, the draft area ({@see upload_finaliser}).
  *
- * Queued once per session by the request that writes its last chunk, so no web request carries the
- * reading and copying of a whole video. It may run on any node, in a cron container started for it; ffprobe
- * must be installed there. A run that cannot take the session's lock, or finds no ffprobe, fails and is
- * retried by core's ad hoc task backoff.
+ * Queued once per session by the request that writes its last chunk ({@see self::queue()}), so no web request carries
+ * the reading and copying of a whole video. It may run on any node, in a cron container started for it; ffprobe must
+ * be installed there. A run that cannot take the session's lock, or finds no ffprobe, fails and is retried by core's
+ * ad hoc task backoff.
+ *
+ * Its progress is core's stored progress (the stored_progress table, shared by every node), named after the upload
+ * session rather than the task id, so upload_status finds it from the session alone: pending from the moment the task
+ * is queued ("waiting in the queue"), then the stage the finaliser reports, its code in the record's message
+ * ({@see self::STAGES}). The record is deleted when the finalisation ends, and set back to pending when a run fails and
+ * waits for its retry.
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 class finalise_upload extends \core\task\adhoc_task {
+    use \core\task\stored_progress_task_trait;
+
+    /** @var string Queued, not started: the stored record is pending. */
+    const STAGE_QUEUED = 'queued';
+
+    /** @var string Reading the received file whole for its content hash; the percentage is of its bytes. */
+    const STAGE_ASSEMBLING = 'assembling';
+
+    /** @var string Measuring the video and applying the rules. */
+    const STAGE_CHECKING = 'checking';
+
+    /** @var string Copying the file into the file pool. */
+    const STAGE_STORING = 'storing';
+
+    /** @var array The stage codes a running finalisation stores, in order. */
+    const STAGES = [self::STAGE_ASSEMBLING, self::STAGE_CHECKING, self::STAGE_STORING];
+
+    /**
+     * Queue the finalisation of a session, with its stored progress pending.
+     *
+     * @param int $uploadid The session id.
+     * @return void
+     */
+    public static function queue(int $uploadid): void {
+        $task = new static();
+        $task->set_custom_data(['uploadid' => $uploadid]);
+        $taskid = \core\task\manager::queue_adhoc_task($task, true);
+        if ($taskid) {
+            $task->set_id((int) $taskid);
+            $task->initialise_stored_progress();
+        }
+    }
+
+    /**
+     * The idnumber of a session's stored progress record.
+     *
+     * @param int $uploadid The session id.
+     * @return string
+     */
+    public static function progress_idnumber(int $uploadid): string {
+        return stored_progress_bar::convert_to_idnumber(self::class, $uploadid);
+    }
+
+    /**
+     * Where a session's finalisation stands, from its stored progress record.
+     *
+     * @param int $uploadid The session id.
+     * @return array The stage (one of the STAGE_ constants, or '' when there is no record) and, for assembling, the
+     *     percentage of the file read (0 to 100); -1 for the other stages.
+     */
+    public static function progress(int $uploadid): array {
+        global $DB;
+        $record = $DB->get_record(
+            'stored_progress',
+            ['idnumber' => self::progress_idnumber($uploadid)],
+            'id, timestart, percentcompleted, message'
+        );
+        if (!$record) {
+            return ['', -1];
+        }
+        if (empty($record->timestart)) {
+            return [self::STAGE_QUEUED, -1];
+        }
+        $stage = in_array((string) $record->message, self::STAGES, true) ? (string) $record->message : self::STAGE_ASSEMBLING;
+        if ($stage !== self::STAGE_ASSEMBLING) {
+            return [$stage, -1];
+        }
+        return [$stage, max(0, min(100, (int) floor((float) $record->percentcompleted)))];
+    }
+
     /**
      * The task's name.
      *
@@ -39,6 +116,15 @@ class finalise_upload extends \core\task\adhoc_task {
      */
     public function get_name() {
         return get_string('task_finalise_upload', 'mod_interactivevideo');
+    }
+
+    /**
+     * The stored progress record's name: the session's, so it does not change with the task id.
+     *
+     * @return string
+     */
+    protected function get_progress_name(): string {
+        return self::class . '_' . (int) ($this->get_custom_data()->uploadid ?? 0);
     }
 
     /**
@@ -52,7 +138,32 @@ class finalise_upload extends \core\task\adhoc_task {
         if ($uploadid <= 0) {
             return;
         }
-        (new upload_finaliser($this->probe()))->finalise($uploadid);
+        $this->start_stored_progress();
+        // The record is the output; nothing is echoed into the cron log.
+        $this->progress->auto_update(false);
+        $bar = $this->progress;
+        $report = function (string $stage, float $percent) use ($bar): void {
+            $bar->update_full($percent, $stage);
+        };
+        try {
+            (new upload_finaliser($this->probe(), $report))->finalise($uploadid);
+        } catch (\Throwable $e) {
+            // Back in the queue until core retries the task.
+            (new stored_progress_bar(self::progress_idnumber($uploadid), autostart: false))->store_pending();
+            throw $e;
+        }
+        $this->clear_progress($uploadid);
+    }
+
+    /**
+     * Delete the session's stored progress record once the finalisation has ended.
+     *
+     * @param int $uploadid The session id.
+     * @return void
+     */
+    protected function clear_progress(int $uploadid): void {
+        global $DB;
+        $DB->delete_records('stored_progress', ['idnumber' => self::progress_idnumber($uploadid)]);
     }
 
     /**

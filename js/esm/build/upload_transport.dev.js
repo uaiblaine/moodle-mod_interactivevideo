@@ -34,7 +34,15 @@ import {
 const PREFIX = "mod_interactivevideo_";
 const call = /* @__PURE__ */ __name((name, args) => fetchOne({ methodname: PREFIX + name, args }), "call");
 const checkVideo = /* @__PURE__ */ __name((courseid, measurement) => call("check_video", { courseid, ...measurement }), "checkVideo");
-const startUpload = /* @__PURE__ */ __name((courseid, file, fingerprint2, converted = false) => call("start_upload", { courseid, filename: file.name, filesize: file.size, fingerprint: fingerprint2, converted }), "startUpload");
+const startUpload = /* @__PURE__ */ __name((courseid, file, fingerprint2, converted = false, origin = { cmid: 0, section: -1 }) => call("start_upload", {
+  courseid,
+  filename: file.name,
+  filesize: file.size,
+  fingerprint: fingerprint2,
+  converted,
+  cmid: origin.cmid,
+  section: origin.section
+}), "startUpload");
 const uploadStatus = /* @__PURE__ */ __name((uploadid, lease = "") => call("upload_status", { uploadid, lease }), "uploadStatus");
 const takeOverUpload = /* @__PURE__ */ __name((uploadid) => call("take_over_upload", { uploadid }), "takeOverUpload");
 const discardUpload = /* @__PURE__ */ __name((uploadid) => call("discard_upload", { uploadid }), "discardUpload");

@@ -97,6 +97,20 @@ const stageForState = /* @__PURE__ */ __name((state, offline) => {
       return { stage: "message", tone: "neutral" };
   }
 }, "stageForState");
+const processingView = /* @__PURE__ */ __name((stage, percent2) => {
+  switch (stage) {
+    case "assembling": {
+      const value = Number.isFinite(percent2) ? Math.floor(Math.min(100, Math.max(0, percent2))) : 0;
+      return { kind: "assembling", percent: value };
+    }
+    case "checking":
+      return { kind: "checking", percent: null };
+    case "storing":
+      return { kind: "storing", percent: null };
+    default:
+      return { kind: "queued", percent: null };
+  }
+}, "processingView");
 const secondsLeft = /* @__PURE__ */ __name((remainingBytes, bytesPerSecond) => bytesPerSecond > 0 ? Math.ceil(remainingBytes / bytesPerSecond) : null, "secondsLeft");
 const smoothSpeed = /* @__PURE__ */ __name((previous, sample) => previous > 0 ? previous * 0.7 + sample * 0.3 : sample, "smoothSpeed");
 const roughDuration = /* @__PURE__ */ __name((seconds) => {
@@ -552,6 +566,7 @@ export {
   percent,
   popoverLeft,
   presetLink,
+  processingView,
   reachableRows,
   roughDuration,
   rowProducible,

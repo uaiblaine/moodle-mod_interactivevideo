@@ -50,6 +50,7 @@ import {
     percent,
     popoverLeft,
     presetLink,
+    processingView,
     roughDuration,
     sameOrigin,
     showCost,
@@ -448,5 +449,26 @@ describe('the check stage layout', () => {
         expect(presetLink(base, 'Screen & slides')).toBe(`${base}?row=Screen%20%26%20slides`);
         expect(presetLink(base, '')).toBe(base);
         expect(presetLink(`${base}?lang=en`, '720p30')).toBe(`${base}?lang=en&row=720p30`);
+    });
+});
+
+describe('the processing stage', () => {
+    it('draws a bar only while the file is read, clamped and rounded down', () => {
+        expect(processingView('assembling', 41.7)).toEqual({kind: 'assembling', percent: 41});
+        expect(processingView('assembling', 150)).toEqual({kind: 'assembling', percent: 100});
+        expect(processingView('assembling', -1)).toEqual({kind: 'assembling', percent: 0});
+        expect(processingView('assembling', Number.NaN)).toEqual({kind: 'assembling', percent: 0});
+    });
+
+    it('shows a line for the other stages', () => {
+        expect(processingView('checking', -1)).toEqual({kind: 'checking', percent: null});
+        expect(processingView('storing', 100)).toEqual({kind: 'storing', percent: null});
+        expect(processingView('queued', -1)).toEqual({kind: 'queued', percent: null});
+    });
+
+    it('reads anything else as waiting in the queue', () => {
+        expect(processingView('', -1)).toEqual({kind: 'queued', percent: null});
+        expect(processingView(undefined, undefined)).toEqual({kind: 'queued', percent: null});
+        expect(processingView('<b>', 50)).toEqual({kind: 'queued', percent: null});
     });
 });
