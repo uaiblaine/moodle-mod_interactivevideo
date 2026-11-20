@@ -60,9 +60,10 @@ request data also lets a caller instantiate arbitrary classes.
 `interactivevideo_util::get_contenttype_class_map()` is built from `get_all_activitytypes(true)`, which
 reads the `enablecontenttypes` setting and additionally filters on `can_used()`. Upstream 1.9.3 turned
 that setting into a one-click modal and put a licensing gate behind `can_used()` for the paid types, so
-the map now shrinks at runtime for reasons unrelated to what is installed. A miss in `import_annotations`
-is silent: the row is inserted, `copy()` never runs, and every embedded file in it stays behind in the
-source context. Treat a lookup miss as an error to surface, not a branch to skip.
+the map now shrinks at runtime for reasons unrelated to what is installed. `import_annotations` checks every
+row's type against it before the first insert and refuses the whole import with `contenttypeunknown` on a
+miss (2026112002); before that the row was inserted, `copy()` never ran and its embedded files stayed in the
+source context. Treat any other lookup miss the same way: an error to surface, not a branch to skip.
 
 **This plugin has dependants, and they inherit from it.** `mod_flexbook` declares
 `class util extends \interactivevideo_util` and redeclares **30 of its methods** (measured
@@ -233,8 +234,9 @@ moodle-cs could not see attributes.
 
 **The `$CFG->branch` checks for 4.x and 5.0-5.2 are dead code now, and most are upstream's** (44 outside
 `tests/`, `amd/build` excluded, counted 2026-11-19). They are left in place on purpose: removing them in
-upstream's files adds a conflict to every sync for no behaviour change. The fork's own compatibility code
-(`classes/local/bootstrap.php`, `classes/local/external_compat.php`) can go in a change of its own.
+upstream's files adds a conflict to every sync for no behaviour change. The fork's Bootstrap 4 marker
+(`classes/local/bootstrap.php`, its hook and polyfill) went in 2026112002; `classes/local/external_compat.php`
+can go in a change of its own.
 
 **Never import a `core\…` class name that the oldest supported branch lacks.** The rule outlived the
 case that produced it, so keep both. `use core\exception\moodle_exception;` sat at the top of
@@ -877,9 +879,8 @@ technique that found it and pins it in tests: `$CFG->curlsecurityallowedport = '
 outbound URL at Moodle's curl security helper instantly, and each attempt surfaces as one
 `url_blocked` debugging() call with a full backtrace — count the calls, do not time them.
 
-Still open after the sync, in this repo: the privacy provider does not declare the licence server as an
-external location; `import_annotations` silently skips `copy()` on a class-map miss, which activation
-enforcement now makes a deterministic case; VdoCipher is the only outbound call not behind the allow
+Still open after the sync, in this repo (the licence-server privacy link and the silent `import_annotations`
+miss have since been closed): VdoCipher is the only outbound call not behind the allow
 list (it carries an `Authorization` header `remote_fetcher` has no parameter for); the `oembed_by_url`
 cache wraps only `get_from_url`, not the iframe endpoint. In `mod_flexbook`: `activation_notice` calls
 `\mod_flexbook\util::get_all_activitytypes_unfiltered()`, which that class does not override, so the
