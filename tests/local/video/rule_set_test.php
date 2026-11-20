@@ -16,7 +16,12 @@
 
 namespace mod_interactivevideo\local\video;
 
+defined('MOODLE_INTERNAL') || die();
+
+require_once(__DIR__ . '/../../fixtures/pt_br_language.php');
+
 use mod_interactivevideo\form\video_rules_form;
+use mod_interactivevideo\tests\fixtures\pt_br_language;
 use PHPUnit\Framework\Attributes\CoversClass;
 
 /**
@@ -298,5 +303,36 @@ final class rule_set_test extends \advanced_testcase {
         $this->assertSame(5000, upload_settings::max_bytes());
         set_config('videoackmessage', 'Custom text', 'mod_interactivevideo');
         $this->assertSame('Custom text', upload_settings::ack_message());
+    }
+
+    /**
+     * An empty acknowledgement setting reads in the user's language; a text the administrator wrote resolves its
+     * multilang and is shown as it is.
+     *
+     * @return void
+     */
+    public function test_the_acknowledgement_falls_back_in_the_users_language(): void {
+        $this->resetAfterTest();
+        filter_set_global_state('multilang', TEXTFILTER_ON);
+        filter_set_applies_to_strings('multilang', 1);
+
+        set_config('videoackmessage', '', 'mod_interactivevideo');
+        $english = upload_settings::ack_message();
+        $this->assertSame(get_string('videoackmessage_default', 'mod_interactivevideo'), $english);
+
+        pt_br_language::activate();
+        $portuguese = upload_settings::ack_message();
+        $this->assertSame(get_string('videoackmessage_default', 'mod_interactivevideo'), $portuguese);
+        $this->assertNotSame($english, $portuguese);
+        $this->assertStringContainsString('padrão de vídeo', $portuguese);
+
+        set_config(
+            'videoackmessage',
+            '<span lang="en" class="multilang">English text</span><span lang="pt_br" class="multilang">Texto em português</span>',
+            'mod_interactivevideo'
+        );
+        $this->assertSame('Texto em português', upload_settings::ack_message());
+        force_current_language('en');
+        $this->assertSame('English text', upload_settings::ack_message());
     }
 }

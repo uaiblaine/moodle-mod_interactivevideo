@@ -534,6 +534,15 @@ function xmldb_interactivevideo_upgrade($oldversion) {
         upgrade_mod_savepoint(true, 2026111904, 'interactivevideo');
     }
 
+    if ($oldversion < 2026111907) {
+        // The acknowledgement text defaults to the lang string in each viewer's language: an empty setting. A site that
+        // stored the English default at install gets the empty value back; a text the administrator wrote stays.
+        require_once(__DIR__ . '/upgradelib.php');
+        interactivevideo_reset_default_ack_message();
+
+        upgrade_mod_savepoint(true, 2026111907, 'interactivevideo');
+    }
+
     // Enforcement is otherwise silent: an unactivated content type simply stops appearing. Say so
     // while the administrator is looking at the upgrade output.
     interactivevideo_report_unactivated_contenttypes($OUTPUT);

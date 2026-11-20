@@ -16,8 +16,13 @@
 
 namespace mod_interactivevideo\external;
 
+defined('MOODLE_INTERNAL') || die();
+
+require_once(__DIR__ . '/../fixtures/pt_br_language.php');
+
 use core_external\external_api;
 use mod_interactivevideo\local\video\rule_set;
+use mod_interactivevideo\tests\fixtures\pt_br_language;
 use PHPUnit\Framework\Attributes\CoversClass;
 
 /**
@@ -168,6 +173,38 @@ final class check_video_test extends \advanced_testcase {
         $this->assertSame('block', $manager['data']['outcome']);
         $this->assertTrue($manager['data']['canbypass']);
         $this->assertStringContainsString('video standard', $manager['data']['acktext']);
+    }
+
+    /**
+     * The rows' values reach the browser as display text in the caller's language, and the answer is the same
+     * rows the verdict stores otherwise.
+     *
+     * @return void
+     */
+    public function test_the_rows_read_in_the_callers_language(): void {
+        global $DB;
+        $this->require_bitrate();
+        $english = $this->call($this->teacher, $this->args(2000));
+        $this->assertFalse($english['error'], json_encode($english['exception'] ?? null));
+        $format = array_values(array_filter($english['data']['rules'], fn($rule) => $rule['rule'] === 'videoformat'))[0];
+        $this->assertSame('High 8-bit 4:2:0', $format['actual']);
+        $this->assertSame('Baseline, Main, High up to 8-bit 4:2:0', $format['expected']);
+        $index = array_values(array_filter($english['data']['rules'], fn($rule) => $rule['rule'] === 'indexfirst'))[0];
+        $this->assertSame('Yes', $index['actual']);
+        $this->assertSame('Yes', $index['expected'], 'the default rows require the index first');
+
+        pt_br_language::activate();
+        // A real request reads the caller's own language. setUser() in call() starts a new session, which drops
+        // the language activate() forced, so the teacher's profile carries it, as it would on a live site.
+        $DB->set_field('user', 'lang', 'pt_br', ['id' => $this->teacher->id]);
+        $this->teacher->lang = 'pt_br';
+        $portuguese = $this->call($this->teacher, $this->args(2000));
+        $format = array_values(array_filter($portuguese['data']['rules'], fn($rule) => $rule['rule'] === 'videoformat'))[0];
+        $this->assertSame('High 8 bits 4:2:0', $format['actual']);
+        $this->assertSame('Baseline, Main, High até 8 bits 4:2:0', $format['expected']);
+        $index = array_values(array_filter($portuguese['data']['rules'], fn($rule) => $rule['rule'] === 'indexfirst'))[0];
+        $this->assertSame('Sim', $index['actual']);
+        $this->assertSame('Sim', $index['expected']);
     }
 
     /**
