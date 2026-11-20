@@ -5957,13 +5957,14 @@ body.mod-interactivevideo-bs4 .visually-hidden {
     gap: .75rem;
 }
 
-/* Each way to the standard is a card of the same weight; the browser's turns inset when it is not available. */
+/* Each way to the standard is a card of the same weight, stacked when the form column cannot fit two at 20rem; the
+ * browser's turns inset when it is not available. */
 .interactivevideo-upload .interactivevideo-upload-opt {
     display: flex;
     flex: 1 1 45%;
     flex-direction: column;
     gap: .625rem;
-    min-width: 16rem;
+    min-width: 20rem;
     padding: 1rem;
     border: 1px solid var(--interactivevideo-upload-line);
     border-radius: var(--interactivevideo-upload-radius-md);
