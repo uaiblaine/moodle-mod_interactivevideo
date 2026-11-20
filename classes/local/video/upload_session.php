@@ -210,6 +210,8 @@ final class upload_session {
      * @param string $filename The cleaned file name.
      * @param int $filesize The size in bytes.
      * @param string $fingerprint The browser's digest of the file.
+     * @param bool $converted Whether the browser says it converted the file; stored on a new session only, since a
+     *     resumed one is the same bytes, and never read for a decision.
      * @return array The session row, whether it was created, whether a lease was granted to the caller.
      * @throws \moodle_exception uploadbusy when the start lock cannot be taken, uploadtoomany at the cap.
      */
@@ -218,7 +220,8 @@ final class upload_session {
         \context_course $context,
         string $filename,
         int $filesize,
-        string $fingerprint
+        string $fingerprint,
+        bool $converted = false
     ): array {
         global $DB;
 
@@ -284,6 +287,7 @@ final class upload_session {
                 'draftitemid' => 0,
                 'needsack' => 0,
                 'errorcode' => '',
+                'converted' => $converted ? 1 : 0,
                 'timecreated' => $now,
                 'timemodified' => $now,
             ];

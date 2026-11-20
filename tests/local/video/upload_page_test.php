@@ -39,6 +39,7 @@ use PHPUnit\Framework\Attributes\CoversFunction;
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 #[CoversClass(upload_page::class)]
+#[CoversClass(upload_settings::class)]
 #[CoversFunction('interactivevideo_output_fragment_upload_panel')]
 final class upload_page_test extends \advanced_testcase {
     use video_upload_fixtures;
@@ -144,6 +145,67 @@ final class upload_page_test extends \advanced_testcase {
         $this->assertStringContainsString(get_string('uploadpanel_factretention', 'mod_interactivevideo', 5), $html);
         $this->assertStringContainsString('data-presetsurl="' . s($context['presetsurl']) . '"', $html);
         $this->assertStringContainsString(get_string('uploadpanel_handbrakehelp', 'mod_interactivevideo'), $html);
+    }
+
+    /**
+     * The conversion in the browser (P4) is on unless the site setting is an explicit '0', as a default-on checkbox
+     * reads, and the page carries it.
+     *
+     * @return void
+     */
+    public function test_the_browser_conversion_setting(): void {
+        $this->resetAfterTest();
+        unset_config('browserconvert', 'mod_interactivevideo');
+        $this->assertTrue(upload_settings::browser_convert(), 'on when never saved');
+        $this->assertTrue(upload_page::context(7)['browserconvert']);
+        $this->assertStringContainsString('data-browserconvert="1"', upload_page::render(7));
+
+        set_config('browserconvert', '1', 'mod_interactivevideo');
+        $this->assertTrue(upload_settings::browser_convert());
+
+        set_config('browserconvert', '0', 'mod_interactivevideo');
+        $this->assertFalse(upload_settings::browser_convert(), 'an explicit 0 turns it off');
+        $this->assertFalse(upload_page::context(7)['browserconvert']);
+        $this->assertStringContainsString('data-browserconvert="0"', upload_page::render(7));
+    }
+
+    /**
+     * The page carries the accepted-format rows the conversion plans with, in the rule set's order and with its
+     * indexes, as js/esm/src/upload_logic.ts reads them.
+     *
+     * @return void
+     */
+    public function test_the_page_carries_the_rows(): void {
+        $this->resetAfterTest();
+        $values = rule_set::defaults()->to_array();
+        $values['rows'][1]['name'] = 'HD & fast';
+        $values['rows'][1]['videocodecs'] = ['h264', 'hevc'];
+        rule_set::from_array($values)->save();
+
+        $context = upload_page::context(7);
+        $rows = json_decode($context['rowsjson'], true);
+        $this->assertCount(4, $rows);
+        $this->assertSame([0, 1, 2, 3], array_column($rows, 'index'));
+        $this->assertSame([
+            'index' => 0,
+            'name' => '720p30',
+            'label' => '720p30',
+            'maxlongside' => 1280,
+            'maxshortside' => 720,
+            'maxfps' => 30,
+            'maxbitrate' => 2700,
+            'maxaudiochannels' => 2,
+            'containers' => ['mp4'],
+            'videocodecs' => ['h264'],
+            'audiocodecs' => ['aac-lc'],
+        ], $rows[0]);
+        $this->assertSame('HD & fast', $rows[1]['name'], 'the stored name, which the preset address takes');
+        $this->assertSame(['h264', 'hevc'], $rows[1]['videocodecs']);
+        $this->assertSame(6200, $rows[3]['maxbitrate']);
+
+        $html = upload_page::render(7);
+        $this->assertStringContainsString('data-rows="' . s($context['rowsjson']) . '"', $html);
+        $this->assertStringContainsString('data-region="convertoffer"', $html);
     }
 
     /**

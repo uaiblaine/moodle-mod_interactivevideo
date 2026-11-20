@@ -153,9 +153,19 @@ personal data.
 | `interactivevideo_log` | One row per learner and interaction: the answer or data the interaction recorded (numbers, short and long texts, attachment references), with files in the `attachments`, `text1`, `text2` and `text3` areas (uploads, editor images, H5P recordings) | Until removed | The same as completion rows, and un-marking the interaction |
 | `interactivevideo_settings` | Course defaults for new activities. No user data | As long as the row | Replaced when the course defaults are saved or reset |
 | `interactivevideo_defaults` | Course defaults for new interactions, per content type. No user data | As long as the row | Replaced when the defaults of that content type are saved again |
-| `interactivevideo_videoprobe` | One row per uploaded video file, keyed by its content hash: what the server measured (container, codecs, size, frame rate, bitrate, duration and the rest, as JSON), the verdict of the video rules on it, its outcome and the rules revision it was computed under; or, for a file that could not be read for measuring, an error row with no measurement. No user data | As long as any file of the site (an activity's video, a draft, a flexbook item, a backup) has that content hash, and at least a day after the row was last written; it outlives the uploader | The daily _Delete video measurements no file uses_ task |
+| `interactivevideo_videoprobe` | One row per uploaded video file, keyed by its content hash: what the server measured (container, codecs, size, frame rate, bitrate, duration and the rest, as JSON), the verdict of the video rules on it, its outcome and the rules revision it was computed under, and its origin (`browser` when the uploading browser said it converted the file, else empty; the first origin recorded stays); or, for a file that could not be read for measuring, an error row with no measurement. No user data | As long as any file of the site (an activity's video, a draft, a flexbook item, a backup) has that content hash, and at least a day after the row was last written; it outlives the uploader | The daily _Delete video measurements no file uses_ task |
 | `interactivevideo_videoack` | One row per acknowledged upload of a video outside the standard: the user, the context (the course for a new activity, else the activity), the video's content hash, the rules it failed with the mode each had, the acknowledgement text shown, the time | Until removed | Deleting the user account; a privacy deletion |
-| `interactivevideo_upload` | One row per video being uploaded in chunks: the user, the course, a fingerprint of the file computed by the browser, the file name and size, the bytes received, the state, the lease that lets one browser window write it, the content hash, the verdict of the video rules and the draft item once checked, whether an acknowledgement is pending, why it was refused, the times. While the upload is not finished, the bytes received so far are kept in a part file under `$CFG->dataroot/mod_interactivevideo/uploads/`. A user has at most three unfinished uploads at a time | An unfinished upload, until it has been idle for _Keep incomplete uploads for_ (3 days by default): it is then expired and its part file deleted. A finished one (ready, refused, discarded, expired) for that long plus four days, core's lifetime of an unused draft area | The cleanup task; the user discarding it; deleting the user account or the course; a privacy deletion |
+| `interactivevideo_upload` | One row per video being uploaded in chunks: the user, the course, a fingerprint of the file computed by the browser, the file name and size, the bytes received, the state, the lease that lets one browser window write it, the content hash, the verdict of the video rules and the draft item once checked, whether an acknowledgement is pending, why it was refused, whether the browser said it converted the file before the upload (`converted`, a report column only), the times. While the upload is not finished, the bytes received so far are kept in a part file under `$CFG->dataroot/mod_interactivevideo/uploads/`. A user has at most three unfinished uploads at a time | An unfinished upload, until it has been idle for _Keep incomplete uploads for_ (3 days by default): it is then expired and its part file deleted. A finished one (ready, refused, discarded, expired) for that long plus four days, core's lifetime of an unused draft area | The cleanup task; the user discarding it; deleting the user account or the course; a privacy deletion |
+
+**A converted copy is kept in the uploader's browser, not on the site.** With `browserconvert` on, a video
+converted before the upload is written to the browser's Origin Private File System (a private storage area
+of the site's origin in that browser, directory `mod_interactivevideo-converted`), never to the server and
+never to the dataroot. It stays there until its upload is ready, the person discards the upload, goes back
+to the original or cancels the conversion, or it is older than _Keep incomplete uploads for_, when the
+upload panel next opens in that browser; an unfinished upload of a copy is resumed from it after a reload.
+The person may also download it. Nothing on the site depends on it, and the server never trusts the
+browser's word that it converted a file: `converted` and the origin are report columns only, and the copy
+goes through the same rules and the same server measuring as any upload.
 
 The two course-level tables are not cleaned when a course is deleted. Grades and outcome ratings go to
 the gradebook, activity completion to core's completion tables, an expected-completion date to the
@@ -211,7 +221,8 @@ was never measured, with the course, the activity, the uploader (the file's user
 the viewer may see under _Show user identity_, or the file's author text when that account is gone), the
 rules not met and their modes, size, duration, upload date and whether an acknowledgement exists. "Acknowledged"
 means that someone acknowledged these same bytes in the activity's course or in the activity, under whatever rules
-were in force then; it does not say that the acknowledgement covers the current verdict. Filters by course and
+were in force then; it does not say that the acknowledgement covers the current verdict. "Origin" reads "Converted in
+the browser" for bytes whose uploading browser said it converted them, and is empty otherwise. Filters by course and
 status; downloadable in every dataformat. While a re-evaluation is still running, each row already shows its
 current status, and a page may hold fewer rows than usual. Administrators find the page in the admin tree; anyone
 else holding the capability (a manager) finds it under _Reports_ on their own profile, since core loads a plugin's
@@ -246,8 +257,10 @@ Site administration > Plugins > Activity modules > Interactive video. Every sett
   secret), `vdocipher_annotate` (the VdoCipher watermark statement).
 - **Uploaded video:** `videomaxbytes` (the largest video an upload may assemble, 1 GB by default; no
   rule mode lifts it), `uploadretentiondays` (days an incomplete upload is kept, 3 by default),
-  `pathtoffprobe` (the ffprobe binary, `/usr/bin/ffprobe` by default), `videoackmessage` (the text a
-  user ticks to go on with a video outside the standard).
+  `pathtoffprobe` (the ffprobe binary, `/usr/bin/ffprobe` by default), `browserconvert` (_Allow
+  conversion in the browser_, on by default: the upload panel offers to convert a video outside the
+  standard on the uploader's device, beside the HandBrake presets, when every rule it fails is one a
+  conversion fixes), `videoackmessage` (the text a user ticks to go on with a video outside the standard).
 - **Video rules** (its own page, linked from _Uploaded video_): `videorules`, one JSON value holding
   the accepted formats (seeded with 720p and 1080p at 30 and 60 fps, H.264 and AAC-LC in MP4 with the
   index first, average bitrate up to 2700, 3700, 4700 and 6200 kbps), one mode per rule (container,

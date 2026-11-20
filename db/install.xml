@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" ?>
-<XMLDB PATH="mod/interactivevideo/db" VERSION="20261119" COMMENT="XMLDB file for Moodle mod/interactivevideo"
+<XMLDB PATH="mod/interactivevideo/db" VERSION="20261120" COMMENT="XMLDB file for Moodle mod/interactivevideo"
     xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
     xsi:noNamespaceSchemaLocation="../../../lib/xmldb/xmldb.xsd"
 >
@@ -194,6 +194,7 @@
         <FIELD NAME="verdict" TYPE="text" NOTNULL="true" SEQUENCE="false" COMMENT="The verdict per rule and overall, as JSON."/>
         <FIELD NAME="outcome" TYPE="char" LENGTH="10" NOTNULL="false" SEQUENCE="false" COMMENT="The verdict's outcome (pass, warn, block, reject), or error when the file could not be read; the report filters on it."/>
         <FIELD NAME="rulesrevision" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false" COMMENT="The revision of the rules the verdict was computed under."/>
+        <FIELD NAME="origin" TYPE="char" LENGTH="10" NOTNULL="false" SEQUENCE="false" COMMENT="How the bytes were made, as the uploading browser said: browser when it converted them; null when it did not say. A report column only, never a decision."/>
         <FIELD NAME="timecreated" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
         <FIELD NAME="timemodified" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
       </FIELDS>
@@ -241,6 +242,7 @@
         <FIELD NAME="draftitemid" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false" COMMENT="The draft area item the file was registered in, once ready."/>
         <FIELD NAME="needsack" TYPE="int" LENGTH="1" NOTNULL="true" DEFAULT="0" SEQUENCE="false" COMMENT="Whether the video is ready only after the user acknowledges the verdict."/>
         <FIELD NAME="errorcode" TYPE="char" LENGTH="30" NOTNULL="false" SEQUENCE="false" COMMENT="Why the upload was rejected: toolarge, unreadable or blocked."/>
+        <FIELD NAME="converted" TYPE="int" LENGTH="1" NOTNULL="true" DEFAULT="0" SEQUENCE="false" COMMENT="Whether the browser said it converted the file before the upload; copied to the measurements' origin, never trusted for a decision."/>
         <FIELD NAME="timecreated" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
         <FIELD NAME="timemodified" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false" COMMENT="The last change, a chunk included; idle time is measured from it."/>
       </FIELDS>

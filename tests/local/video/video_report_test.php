@@ -379,6 +379,36 @@ final class video_report_test extends \advanced_testcase {
     }
 
     /**
+     * The origin column says "Converted in the browser" for bytes the uploader's browser converted, and nothing for
+     * the rest, on the page and in a download (P4).
+     *
+     * @return void
+     */
+    public function test_the_origin_column(): void {
+        $converted = $this->activity($this->course, 'converted bytes');
+        self::measure('converted bytes', ['size' => self::HEAVY]);
+        probe_store::record_origin(sha1('converted bytes'), probe_store::ORIGIN_BROWSER);
+        $plain = $this->activity($this->course, 'heavy bytes');
+        self::measure('heavy bytes', ['size' => self::HEAVY]);
+
+        $report = new video_report(\context_system::instance());
+        $rows = [];
+        foreach ($report->get_rows() as $row) {
+            $rows[(int) $row->instanceid] = $row;
+        }
+        $label = get_string('videoreport_origin_browser', 'mod_interactivevideo');
+        $this->assertSame('Converted in the browser', $label);
+        $this->assertSame($label, video_report::origin_label($rows[(int) $converted->id]));
+        $this->assertSame('', video_report::origin_label($rows[(int) $plain->id]));
+
+        $table = new video_report_table($report, new \moodle_url('/mod/interactivevideo/videoreport.php'));
+        $this->assertArrayHasKey('origin', $table->columns);
+        $this->assertContains(get_string('videoreport_origin', 'mod_interactivevideo'), $table->headers);
+        $this->assertSame($label, $table->col_origin(clone $rows[(int) $converted->id]));
+        $this->assertSame('', $table->col_origin(clone $rows[(int) $plain->id]));
+    }
+
+    /**
      * The course filter keeps that course's videos.
      *
      * @return void

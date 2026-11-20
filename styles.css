@@ -5893,6 +5893,291 @@ body.mod-interactivevideo-bs4 .visually-hidden {
     }
 }
 
+/* "Bring it to the standard before uploading" (P4): the format select over two equal cards, converting in this browser
+   and in HandBrake, then "or upload it as it is" before the acknowledgement. */
+.interactivevideo-upload .interactivevideo-upload-convert {
+    margin: 0 0 1rem;
+}
+
+.interactivevideo-upload .interactivevideo-upload-convert[hidden],
+.interactivevideo-upload .interactivevideo-upload-or[hidden],
+.interactivevideo-upload .interactivevideo-upload-opt[hidden],
+.interactivevideo-upload .interactivevideo-upload-opt-facts[hidden],
+.interactivevideo-upload .interactivevideo-upload-opt-foot[hidden],
+.interactivevideo-upload .interactivevideo-upload-opt-text[hidden],
+.interactivevideo-upload .interactivevideo-upload-opt-aside[hidden],
+.interactivevideo-upload .interactivevideo-upload-note[hidden],
+.interactivevideo-upload .interactivevideo-upload-hint[hidden],
+.interactivevideo-upload .interactivevideo-upload-notice[hidden] {
+    display: none;
+}
+
+.interactivevideo-upload .interactivevideo-upload-convert-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: .75rem;
+    margin: 0 0 .75rem;
+}
+
+.interactivevideo-upload .interactivevideo-upload-convert-title {
+    margin: 0;
+    font-size: 1rem;
+    font-weight: 600;
+}
+
+.interactivevideo-upload .interactivevideo-upload-convert-lead {
+    margin: .125rem 0 0;
+    color: var(--interactivevideo-upload-ink-muted);
+    font-size: .875rem;
+}
+
+.interactivevideo-upload .interactivevideo-upload-convert-target {
+    display: flex;
+    flex-direction: column;
+    gap: .25rem;
+}
+
+.interactivevideo-upload .interactivevideo-upload-convert-label {
+    margin: 0;
+    color: var(--interactivevideo-upload-ink-muted);
+    font-size: .8125rem;
+}
+
+.interactivevideo-upload .interactivevideo-upload-convert-select {
+    width: auto;
+    min-width: 12rem;
+    border-radius: var(--interactivevideo-upload-radius-md);
+}
+
+.interactivevideo-upload .interactivevideo-upload-opts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .75rem;
+}
+
+/* Each way to the standard is a card of the same weight; the browser's turns inset when it is not available. */
+.interactivevideo-upload .interactivevideo-upload-opt {
+    display: flex;
+    flex: 1 1 45%;
+    flex-direction: column;
+    gap: .625rem;
+    min-width: 16rem;
+    padding: 1rem;
+    border: 1px solid var(--interactivevideo-upload-line);
+    border-radius: var(--interactivevideo-upload-radius-md);
+    background: var(--interactivevideo-upload-surface);
+}
+
+.interactivevideo-upload .interactivevideo-upload-opt--off,
+.interactivevideo-upload .interactivevideo-upload-opt--desk {
+    background: var(--interactivevideo-upload-surface-inset);
+}
+
+.interactivevideo-upload .interactivevideo-upload-opt-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .5rem;
+}
+
+.interactivevideo-upload .interactivevideo-upload-opt-icon {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
+    width: 2rem;
+    height: 2rem;
+    border-radius: var(--interactivevideo-upload-radius-md);
+    background: var(--interactivevideo-upload-brand-tint);
+    color: var(--interactivevideo-upload-brand-ink);
+}
+
+.interactivevideo-upload .interactivevideo-upload-opt--off .interactivevideo-upload-opt-icon {
+    background: var(--interactivevideo-upload-neutral-tint);
+    color: var(--interactivevideo-upload-neutral-ink);
+}
+
+.interactivevideo-upload .interactivevideo-upload-opt-icon .icon {
+    margin: 0;
+}
+
+.interactivevideo-upload .interactivevideo-upload-opt-title {
+    margin: 0;
+    font-size: .9375rem;
+    font-weight: 600;
+}
+
+.interactivevideo-upload .interactivevideo-upload-opt-text {
+    margin: 0;
+    font-size: .875rem;
+}
+
+.interactivevideo-upload .interactivevideo-upload-opt-facts {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: .25rem .75rem;
+    margin: 0;
+    font-size: .875rem;
+}
+
+.interactivevideo-upload .interactivevideo-upload-opt-facts dt {
+    color: var(--interactivevideo-upload-ink-muted);
+    font-weight: 400;
+}
+
+.interactivevideo-upload .interactivevideo-upload-opt-facts dd {
+    margin: 0;
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+}
+
+.interactivevideo-upload .interactivevideo-upload-opt-aside {
+    color: var(--interactivevideo-upload-ink-muted);
+    font-size: .8125rem;
+    font-weight: 400;
+}
+
+.interactivevideo-upload .interactivevideo-upload-opt-foot {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .5rem .75rem;
+    margin-top: auto;
+}
+
+.interactivevideo-upload .interactivevideo-upload-opt .interactivevideo-upload-links {
+    margin: 0;
+}
+
+/* A quiet line of advice: a long video on a phone, the camera tip, the second try, a conversion that stopped. */
+.interactivevideo-upload .interactivevideo-upload-note {
+    flex: 1 1 100%;
+    margin: 0;
+    padding: .625rem .75rem;
+    border-radius: var(--interactivevideo-upload-radius-md);
+    background: var(--interactivevideo-upload-neutral-tint);
+    color: var(--interactivevideo-upload-neutral-ink);
+    font-size: .875rem;
+}
+
+.interactivevideo-upload .interactivevideo-upload-convert > .interactivevideo-upload-note,
+.interactivevideo-upload .interactivevideo-upload-stage > .interactivevideo-upload-note {
+    margin: 0 0 .75rem;
+}
+
+.interactivevideo-upload .interactivevideo-upload-note--danger {
+    border: 1px solid var(--interactivevideo-upload-danger-edge);
+    background: var(--interactivevideo-upload-danger-tint);
+    color: var(--interactivevideo-upload-danger-ink);
+}
+
+/* "Or upload it as it is": a label between two rules. */
+.interactivevideo-upload .interactivevideo-upload-or {
+    display: flex;
+    align-items: center;
+    gap: .75rem;
+    margin: 0 0 1rem;
+    color: var(--interactivevideo-upload-ink-muted);
+    font-size: .875rem;
+}
+
+.interactivevideo-upload .interactivevideo-upload-or::before,
+.interactivevideo-upload .interactivevideo-upload-or::after {
+    flex: 1 1 auto;
+    height: 1px;
+    background: var(--interactivevideo-upload-line);
+    content: "";
+}
+
+/* The convert stage: the position in the video over the bar, the time left and the expected size under it. */
+.interactivevideo-upload .interactivevideo-upload-convertprogress {
+    display: flex;
+    flex-direction: column;
+    gap: .375rem;
+    margin: 0 0 1rem;
+}
+
+.interactivevideo-upload .interactivevideo-upload-convertprogress-line {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: .25rem .75rem;
+    color: var(--interactivevideo-upload-ink-muted);
+    font-size: .875rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.interactivevideo-upload .interactivevideo-upload-convertprogress .interactivevideo-upload-progress-track {
+    flex: 0 0 auto;
+    height: .625rem;
+}
+
+/* The converted stage: the original against the copy beside the copy's preview. */
+.interactivevideo-upload .interactivevideo-upload-result {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 1rem;
+    margin: 0 0 1rem;
+}
+
+.interactivevideo-upload .interactivevideo-upload-saved {
+    flex: 1 1 45%;
+    min-width: 16rem;
+    padding: 1rem;
+    border: 1px solid var(--interactivevideo-upload-success-edge);
+    border-radius: var(--interactivevideo-upload-radius-md);
+    background: var(--interactivevideo-upload-success-tint);
+}
+
+.interactivevideo-upload .interactivevideo-upload-saved-lead {
+    margin: 0;
+    font-variant-numeric: tabular-nums;
+}
+
+.interactivevideo-upload .interactivevideo-upload-preview {
+    flex: 1 1 18rem;
+    min-width: 14rem;
+    margin: 0;
+}
+
+.interactivevideo-upload .interactivevideo-upload-preview-video {
+    display: block;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    border-radius: var(--interactivevideo-upload-radius-md);
+    background: var(--interactivevideo-upload-ink);
+}
+
+.interactivevideo-upload .interactivevideo-upload-preview .interactivevideo-upload-hint {
+    margin: .375rem 0 0;
+}
+
+/* A copy still outside the standard after the lower try: HandBrake is the way on. */
+.interactivevideo-upload .interactivevideo-upload-notice {
+    margin: 0 0 1rem;
+    padding: .75rem 1rem;
+    border: 1px solid var(--interactivevideo-upload-warning-edge);
+    border-radius: var(--interactivevideo-upload-radius-md);
+    background: var(--interactivevideo-upload-warning-tint);
+    color: var(--interactivevideo-upload-warning-ink);
+}
+
+.interactivevideo-upload .interactivevideo-upload-notice p {
+    margin: 0;
+}
+
+.interactivevideo-upload .interactivevideo-upload-compact-ok {
+    color: var(--interactivevideo-upload-success-ink);
+}
+
+.interactivevideo-upload .interactivevideo-upload-filename .interactivevideo-upload-status {
+    margin-left: .375rem;
+    vertical-align: middle;
+}
+
 /* A banner per unfinished upload, above the panel (section 4.4, "coming back"). */
 .interactivevideo-upload .interactivevideo-upload-banner {
     margin: 0 0 .75rem;

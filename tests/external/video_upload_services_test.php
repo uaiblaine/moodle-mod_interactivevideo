@@ -275,6 +275,28 @@ final class video_upload_services_test extends \advanced_testcase {
     }
 
     /**
+     * start_upload stores whether the browser says it converted the file, off unless it says so (P4).
+     *
+     * @return void
+     */
+    public function test_start_upload_records_a_conversion(): void {
+        $args = ['courseid' => (int) $this->course->id, 'filename' => 'a.mp4', 'filesize' => 5000, 'fingerprint' => 'f1'];
+        $plain = $this->data($this->call($this->teacher, 'start_upload', $args));
+        $this->assertSame(0, (int) upload_session::get($plain['uploadid'])->converted, 'not converted unless the browser says');
+
+        $converted = $this->data(
+            $this->call($this->teacher, 'start_upload', ['fingerprint' => 'f2', 'converted' => true] + $args)
+        );
+        $this->assertNotSame($plain['uploadid'], $converted['uploadid']);
+        $this->assertSame(1, (int) upload_session::get($converted['uploadid'])->converted);
+
+        $notconverted = $this->data(
+            $this->call($this->teacher, 'start_upload', ['fingerprint' => 'f3', 'converted' => false] + $args)
+        );
+        $this->assertSame(0, (int) upload_session::get($notconverted['uploadid'])->converted);
+    }
+
+    /**
      * start_upload refuses a size above videomaxbytes, the guest and a caller without the capability.
      *
      * @return void

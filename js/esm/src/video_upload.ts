@@ -22,7 +22,9 @@
  * chip per rule that is on; a chip, an in-standard rule's icon and "How the upload works" share one popover, a
  * bottom sheet on a narrow screen. The strings it
  * formats with values are sent with the page by \mod_interactivevideo\local\video\upload_page::STRINGS, so
- * {@link str} reads them from M.str without a request. Callers are amd/src/mod_form.js and amd/src/fbmain.js,
+ * {@link str} reads them from M.str without a request. A video outside the standard that a conversion can fix is
+ * offered one beside HandBrake (P4): the convert and converted stages drive video_convert, and the copy then goes through
+ * the same check and upload as a chosen file. Callers are amd/src/mod_form.js and amd/src/fbmain.js,
  * through core/esm!; they receive the ready video through onReady and keep their save buttons in step
  * with onBlocking.
  *
@@ -41,17 +43,32 @@ import {
     chipState,
     chipTone,
     chunkFailure,
+    conversionOffered,
+    conversionPlan,
+    conversionPrimary,
+    conversionSecondsLeft,
+    copyName,
+    defaultRow,
     fileMeta,
+    FIRST_TRY_SHARE,
     firstBlocking,
     formatBytes,
     formatDuration,
     formatRelative,
     formatSpeed,
+    isPhoneLike,
     isUploadId,
+    LONG_ON_PHONE_SECONDS,
     markedParts,
+    minutesSeconds,
+    needsLowerTry,
+    parseRows,
     percent,
     popoverLeft,
     presetLink,
+    reachableRows,
+    savedPercent,
+    SECOND_TRY_SHARE,
     stageForState,
     VALUE_MARK,
     verdictBadge,
@@ -62,6 +79,7 @@ import type {
     Measurement,
     RuleResult,
     Stage,
+    StandardRow,
     SummaryPart,
     Tone,
     Verdict,
@@ -75,12 +93,15 @@ import {
     fingerprint,
     heldInAnotherTab,
     listUploads,
+    PageGuard,
     startUpload,
     takeOverUpload,
     uploadStatus,
     UploadRun,
 } from './upload_transport';
 import type {ListedSession, Progress, Session, StatusSession, WriterSession} from './upload_transport';
+import {ConversionRun, deleteCopy, probeConversion, pruneCopies, storedCopies} from './video_convert';
+import type {Availability, Unavailable} from './video_convert';
 import {measure} from './video_measure';
 
 declare const M: {
@@ -117,6 +138,20 @@ const ELSEWHERE_POLL_MS = 5000;
 
 /** Below this width the popover is a bottom sheet: Bootstrap's sm breakpoint. */
 const SHEET_QUERY = '(max-width: 575.98px)';
+
+/** A file as the check left it: what the browser measured and the server's verdict on that. */
+interface Checked {
+    file: File;
+    measurement: Measurement;
+    verdict: Verdict;
+}
+
+/** A converted copy in the browser's private storage, and the original it was made from when this page made it. */
+interface Copy {
+    file: File;
+    original: Checked | null;
+    row: StandardRow | null;
+}
 
 /** What a rule's popover shows: the rule, and the closest row of the standard for its HandBrake preset. */
 interface RuleDetail {
@@ -183,6 +218,28 @@ export class Panel {
     private following = 0;
     /** The ready session waiting for the person's tick. */
     private readystatus: StatusSession | null = null;
+    /** Whether the site lets the panel offer the conversion in the browser. */
+    private readonly browserconvert: boolean;
+    /** The accepted-format rows a conversion aims at. */
+    private readonly rows: StandardRow[];
+    /** How many days an unfinished upload, and so a stored copy, is kept. */
+    private readonly retentiondays: number;
+    /** What the browser measured of the file in the check stage. */
+    private measured: Measurement | null = null;
+    /** The file in the check stage as checked, once its verdict is in. */
+    private checked: Checked | null = null;
+    /** The converted copy being shown or uploaded, or null for a file as it was chosen. */
+    private copy: Copy | null = null;
+    /** The conversion running, or null. */
+    private conversion: ConversionRun | null = null;
+    /** The wake lock and the leave warning while a conversion runs. */
+    private readonly guard = new PageGuard();
+    /** Counts the availability probes, so an older one's answer is dropped. */
+    private probeseq = 0;
+    /** The object URL of the copy's preview and download, revoked when the converted stage is left. */
+    private previewurl = '';
+    /** The deletion of the copies past the retention, done once per page before they are first listed. */
+    private pruned: Promise<void> | null = null;
 
     /**
      * @param options The caller's options.
@@ -194,11 +251,16 @@ export class Panel {
         this.courseid = Number(this.root.dataset.courseid);
         this.maxbytes = Number(this.root.dataset.maxbytes);
         this.presetsurl = this.root.dataset.presetsurl ?? '';
+        this.browserconvert = this.root.dataset.browserconvert === '1';
+        this.rows = parseRows(this.root.dataset.rows);
+        this.retentiondays = Number(this.root.dataset.retentiondays) || 3;
         const about = this.region('about');
         this.abouthome = {parent: about.parentElement as HTMLElement, next: about.nextElementSibling};
         this.wire();
+        this.wireConversion();
         this.wirePopover();
         this.loadBanners();
+        window.addEventListener('pagehide', () => this.releasePreview());
         if (typeof BroadcastChannel === 'function') {
             this.channel = new BroadcastChannel(CHANNEL);
             this.channel.addEventListener('message', (e: MessageEvent<Progress>) => this.onOtherTab(e.data));
@@ -217,6 +279,7 @@ export class Panel {
     /** Back to an empty panel, after the caller removed the video. */
     reset(): void {
         this.stop();
+        this.leaveConversion();
         this.file = null;
         this.resumeof = null;
         this.shownverdict = null;
@@ -254,7 +317,7 @@ export class Panel {
             const file = input.files?.[0] ?? null;
             input.value = '';
             if (file) {
-                this.chosen(file);
+                this.chosen(file, null);
             }
         });
         this.region('panel').querySelectorAll('[data-action="chooseother"]').forEach((button) => {
@@ -321,6 +384,9 @@ export class Panel {
         if (stage !== this.stage) {
             this.closePop(false);
         }
+        if (this.stage === 'converted' && stage !== 'converted') {
+            this.releasePreview();
+        }
         this.stage = stage;
         this.placeAbout(stage);
         this.root.querySelectorAll<HTMLElement>('[data-stage]').forEach((el) => {
@@ -353,6 +419,7 @@ export class Panel {
     /** Back to the choose stage, keeping the session on the server for a later resume. */
     private restart(): void {
         this.stop();
+        this.leaveConversion();
         this.file = null;
         this.resumeof = null;
         this.shownverdict = null;
@@ -379,10 +446,13 @@ export class Panel {
      * A file was chosen: refuse another file for a resume, then check it.
      *
      * @param file The file.
+     * @param copy The stored copy it is, when the person continues an upload of one; null for a chosen file.
      */
-    private async chosen(file: File): Promise<void> {
+    private async chosen(file: File, copy: Copy | null): Promise<void> {
         this.stop();
+        this.leaveConversion();
         this.file = file;
+        this.copy = copy;
         const resume = this.resumeof;
         if (resume && (resume.filename !== file.name || resume.filesize !== file.size)) {
             this.message(str('uploadpanel_notsame_name', {expected: resume.filename, chosen: file.name}),
@@ -397,7 +467,8 @@ export class Panel {
                 return;
             }
         }
-        if (file.size > this.maxbytes) {
+        // With the conversion allowed a file over the limit is still checked: its copy may fit (P4).
+        if (file.size > this.maxbytes && !this.browserconvert) {
             this.message(str('uploadpanel_toolarge', {
                 size: formatBytes(file.size, this.lang),
                 max: formatBytes(this.maxbytes, this.lang),
@@ -433,6 +504,7 @@ export class Panel {
             return;
         }
         this.fillFileRow(file, result.measurement);
+        this.measured = result.measurement;
 
         let verdict: Verdict;
         try {
@@ -444,6 +516,7 @@ export class Panel {
         if (this.file !== file) {
             return;
         }
+        this.checked = {file, measurement: result.measurement, verdict};
         this.showVerdict(verdict);
     }
 
@@ -458,10 +531,13 @@ export class Panel {
         lead.textContent = str('uploadpanel_checking', file.name);
         this.region('checkloading').hidden = false;
         this.fillFileRow(file, null);
-        for (const name of ['stop', 'impact', 'checkcompact', 'checkchecks', 'ack']) {
+        for (const name of ['stop', 'impact', 'checkcompact', 'checkchecks', 'ack', 'convertoffer', 'convertor']) {
             this.region(name).hidden = true;
         }
         this.region('checkchips').replaceChildren();
+        this.region('convertrow').replaceChildren();
+        this.measured = null;
+        this.checked = null;
         const start = this.action('start');
         start.hidden = true;
         start.disabled = false;
@@ -477,6 +553,18 @@ export class Panel {
      */
     private fillFileRow(file: File, measurement: Measurement | null): void {
         this.region('filename').textContent = file.name;
+        this.region('filemeta').textContent = this.metaLine(file, measurement);
+        this.region('filerow').hidden = false;
+    }
+
+    /**
+     * The muted line under a file name: its size, and its dimensions and frame rate once they are measured.
+     *
+     * @param file The file.
+     * @param measurement What the browser measured, or null before it has.
+     * @returns The line.
+     */
+    private metaLine(file: File, measurement: Measurement | null): string {
         const parts = [formatBytes(file.size, this.lang)];
         if (measurement && measurement.displaywidth > 0 && measurement.displayheight > 0) {
             parts.push(`${measurement.displaywidth}×${measurement.displayheight}`);
@@ -485,8 +573,7 @@ export class Panel {
             const fps = new Intl.NumberFormat(this.lang, {maximumFractionDigits: 2}).format(measurement.fps);
             parts.push(str('uploadpanel_fps', fps));
         }
-        this.region('filemeta').textContent = fileMeta(parts);
-        this.region('filerow').hidden = false;
+        return fileMeta(parts);
     }
 
     /**
@@ -522,6 +609,7 @@ export class Panel {
         this.setChooseAction(layout.chooseprimary);
         const badge = verdictBadge(verdict);
         this.show('check', badge.tone, this.badgeLabel(badge.state));
+        this.renderOffer(verdict, layout.start);
         if (!layout.start) {
             return;
         }
@@ -652,23 +740,34 @@ export class Panel {
             size: `${VALUE_MARK}0${VALUE_MARK}`,
             estimated: `${VALUE_MARK}1${VALUE_MARK}`,
         });
-        this.region('impactlead').replaceChildren(...markedParts(lead, [size, estimated]).map((part) => {
+        this.region('impactlead').replaceChildren(...this.markedNodes(lead, [size, estimated]));
+    }
+
+    /**
+     * A sentence formatted with {@link VALUE_MARK}-wrapped indexes as nodes, its values in bold.
+     *
+     * @param text The formatted sentence.
+     * @param values The values, by index.
+     * @returns The nodes.
+     */
+    private markedNodes(text: string, values: string[]): Node[] {
+        return markedParts(text, values).map((part) => {
             if (!part.strong) {
                 return document.createTextNode(part.text);
             }
             const strong = document.createElement('strong');
             strong.textContent = part.text;
             return strong;
-        }));
+        });
     }
 
     /**
      * The checks' summary and one chip per rule that is on, failures first.
      *
      * @param verdict The verdict.
-     * @param prefix The stage whose regions they go in: "check" or "ready".
+     * @param prefix The stage whose regions they go in: "check", "ready" or "converted".
      */
-    private renderChecks(verdict: Verdict, prefix: 'check' | 'ready'): void {
+    private renderChecks(verdict: Verdict, prefix: 'check' | 'ready' | 'converted'): void {
         const rules = chipRules(verdict.rules);
         const counts = checkCounts(verdict.rules);
         this.region(`${prefix}summary`).textContent = summaryParts(counts).map((part) => this.summaryText(part)).join(' · ');
@@ -986,6 +1085,431 @@ export class Panel {
         }
     }
 
+    /** Attach the listeners of the conversion: the offer, the convert stage and the converted stage. */
+    private wireConversion(): void {
+        this.region<HTMLSelectElement>('convertrow').addEventListener('change', () => this.updateOffer());
+        this.action('convert').addEventListener('click', () => this.convert(1));
+        this.action('choosehandbrake').addEventListener('click', () => this.region<HTMLInputElement>('file').click());
+        this.action('cancelconvert').addEventListener('click', () => this.cancelConversion());
+        this.action('uploadconverted').addEventListener('click', () => this.begin());
+        this.action('backtooriginal').addEventListener('click', () => this.backToOriginal());
+        this.action('converteddetails').addEventListener('click', () => {
+            const details = this.action('converteddetails');
+            const open = details.getAttribute('aria-expanded') !== 'true';
+            details.setAttribute('aria-expanded', String(open));
+            details.textContent = open ? str('uploadpanel_hidedetails') : str('uploadpanel_showdetails');
+            this.region('convertedchecks').hidden = !open;
+        });
+        this.region<HTMLInputElement>('convertedackbox').addEventListener('change', (e) => {
+            this.action('uploadconverted').disabled = !(e.target as HTMLInputElement).checked;
+        });
+    }
+
+    /**
+     * Whether the panel is on a phone: a coarse pointer on a screen whose shorter side is a phone's, so a phone in
+     * landscape is one and a narrow desktop window is not. The popover's sheet keeps its own width query.
+     *
+     * @returns Whether it is.
+     */
+    private isPhone(): boolean {
+        return isPhoneLike(window.matchMedia('(pointer: coarse)').matches, window.screen.width, window.screen.height);
+    }
+
+    /** Show the words of this device, a computer's or a phone's, wherever the template carries both. */
+    private applyDevice(): void {
+        const device = this.isPhone() ? 'phone' : 'computer';
+        this.root.querySelectorAll<HTMLElement>('[data-device]').forEach((el) => {
+            el.hidden = el.dataset.device !== device;
+        });
+    }
+
+    /**
+     * "Bring it to the standard before uploading", when a conversion can fix what the verdict holds against the file.
+     *
+     * @param verdict The browser's verdict.
+     * @param start Whether the file may also go as it is, after the acknowledgement: then "or upload it as it is"
+     *     separates the two.
+     */
+    private renderOffer(verdict: Verdict, start: boolean): void {
+        const measurement = this.measured;
+        const show = measurement !== null && this.copy === null
+            && conversionOffered(this.browserconvert, verdict, measurement, this.rows);
+        this.region('convertoffer').hidden = !show;
+        this.region('convertor').hidden = !show || !start;
+        this.region('convertfailed').hidden = true;
+        if (!show) {
+            return;
+        }
+        this.applyDevice();
+        const reachable = reachableRows(measurement, this.rows, verdict.rowindex);
+        const select = this.region<HTMLSelectElement>('convertrow');
+        // A cancelled conversion comes back here: the row the person chose stays chosen.
+        const kept = select.value;
+        select.replaceChildren(...reachable.map((row) => {
+            const option = document.createElement('option');
+            option.value = String(row.index);
+            option.textContent = row.index === verdict.rowindex ? str('uploadpanel_convert_rowsame', row.label) : row.label;
+            return option;
+        }));
+        const fallback = String(defaultRow(reachable, verdict.rowindex)?.index);
+        select.value = reachable.some((row) => String(row.index) === kept) ? kept : fallback;
+        const primary = conversionPrimary(verdict);
+        const convert = this.action('convert');
+        convert.classList.toggle('btn-primary', primary);
+        convert.classList.toggle('btn-outline-primary', !primary);
+        this.updateOffer();
+    }
+
+    /**
+     * The row the format select names.
+     *
+     * @returns The row, or null.
+     */
+    private selectedRow(): StandardRow | null {
+        const value = this.region<HTMLSelectElement>('convertrow').value;
+        return this.rows.find((row) => String(row.index) === value) ?? null;
+    }
+
+    /** Fill the cards for the row chosen, then ask whether this browser can convert to it. */
+    private async updateOffer(): Promise<void> {
+        const checked = this.checked;
+        const row = this.selectedRow();
+        if (!checked || !row) {
+            return;
+        }
+        const plan = conversionPlan(checked.measurement, row, FIRST_TRY_SHARE);
+        this.region('convertestimate').textContent = str('uploadpanel_convert_about', formatBytes(plan.estimatedBytes, this.lang));
+        for (const name of ['convertpreset', 'convertpresetdesk']) {
+            const link = this.region<HTMLAnchorElement>(name);
+            link.href = presetLink(this.presetsurl, row.name);
+            link.textContent = str('uploadpanel_handbrakepreset', row.label);
+        }
+        this.region('convertlong').hidden = !(this.isPhone() && checked.measurement.duration > LONG_ON_PHONE_SECONDS);
+        this.action('convert').disabled = true;
+        const seq = ++this.probeseq;
+        const availability = await probeConversion(checked.file, plan);
+        if (seq !== this.probeseq || this.checked !== checked) {
+            return;
+        }
+        this.setAvailability(availability);
+    }
+
+    /**
+     * The browser card as the probe found it: ready to convert, or "Not available here" with the reason.
+     *
+     * @param availability The probe's answer.
+     */
+    private setAvailability(availability: Availability): void {
+        const ok = availability.ok;
+        const device = this.isPhone() ? 'phone' : 'computer';
+        this.region('optbrowser').classList.toggle('interactivevideo-upload-opt--off', !ok);
+        this.region('optbrowserstate').textContent = ok
+            ? str('uploadpanel_convert_noinstall')
+            : str('uploadpanel_convert_unavailable');
+        for (const name of ['optbrowsertext', 'optbrowsertextphone']) {
+            const text = this.region(name);
+            text.hidden = !ok || text.dataset.device !== device;
+        }
+        this.region('optbrowserfacts').hidden = !ok;
+        this.region('optbrowserfoot').hidden = !ok;
+        const reason = this.region('convertreason');
+        reason.hidden = ok;
+        reason.textContent = availability.ok ? '' : this.unavailableReason(availability.reason, availability.needed);
+        this.action('convert').disabled = !ok;
+    }
+
+    /**
+     * Why this browser does not convert, as a literal string per reason.
+     *
+     * @param reason The probe's reason.
+     * @param needed The free space the copy needs, in bytes.
+     * @returns The sentence.
+     */
+    private unavailableReason(reason: Unavailable, needed: number): string {
+        switch (reason) {
+            case 'nodecoder':
+                return str('uploadpanel_convert_reason_nodecoder');
+            case 'nostorage':
+                return str('uploadpanel_convert_reason_nostorage');
+            case 'nospace':
+                return str('uploadpanel_convert_reason_nospace', formatBytes(needed, this.lang));
+            default:
+                return str('uploadpanel_convert_reason_noencoder');
+        }
+    }
+
+    /**
+     * Convert the checked file to the row chosen, check the copy as a chosen file is checked, and try once more with a
+     * lower target when the copy still fails the bitrate rule.
+     *
+     * @param attempt 1, or 2 for the lower try.
+     */
+    private async convert(attempt: number): Promise<void> {
+        const checked = this.checked;
+        const row = this.selectedRow();
+        if (!checked || !row || this.conversion) {
+            return;
+        }
+        const original = checked.file;
+        const duration = checked.measurement.duration;
+        const plan = conversionPlan(checked.measurement, row, attempt === 1 ? FIRST_TRY_SHARE : SECOND_TRY_SHARE);
+        const name = copyName(original.name, row.name);
+        this.block(str('uploadpanel_savedisabled'));
+        this.show('convert', 'info', str('uploadpanel_status_converting'));
+        this.applyDevice();
+        this.region('convertfilename').textContent = original.name;
+        this.region('convertfilemeta').textContent = fileMeta([
+            formatBytes(original.size, this.lang),
+            str('uploadpanel_convert_to', row.label),
+        ]);
+        this.region('convertretry').hidden = attempt === 1;
+        const expected = formatBytes(plan.estimatedBytes, this.lang);
+        this.region('convertexpected').textContent = str('uploadpanel_convert_expected', expected);
+        this.convertProgress(0, 0, duration, 0);
+        const started = Date.now();
+        const run = new ConversionRun(original, plan, name, {
+            progress: (share, seconds) => this.convertProgress(share, seconds, duration, Date.now() - started),
+        });
+        this.conversion = run;
+        this.guard.hold();
+        let copy: File | null = null;
+        let failed = false;
+        try {
+            copy = await run.run();
+        } catch {
+            failed = true;
+        } finally {
+            this.guard.release();
+            if (this.conversion === run) {
+                this.conversion = null;
+            }
+        }
+        if (this.checked !== checked || this.stage !== 'convert') {
+            // The person went elsewhere meanwhile.
+            if (copy) {
+                await deleteCopy(name);
+            }
+            return;
+        }
+        if (failed || !copy) {
+            this.showVerdict(checked.verdict);
+            if (failed) {
+                this.convertFailed();
+            }
+            return;
+        }
+        this.region('convertleft').textContent = str('uploadpanel_convert_checking');
+        const result = await this.checkCopy(copy);
+        if (this.checked !== checked || this.stage !== 'convert' || !result) {
+            await deleteCopy(name);
+            if (this.checked === checked && this.stage === 'convert') {
+                this.showVerdict(checked.verdict);
+                this.convertFailed();
+            }
+            return;
+        }
+        if (attempt === 1 && needsLowerTry(result.verdict)) {
+            await deleteCopy(name);
+            await this.convert(2);
+            return;
+        }
+        this.showConverted({file: copy, original: checked, row}, result, needsLowerTry(result.verdict));
+    }
+
+    /**
+     * The convert stage's progress: the position in the video, the share, and the time left once the rate is known.
+     *
+     * @param share The share done, 0 to 1.
+     * @param seconds The seconds of the video read.
+     * @param duration The video's duration.
+     * @param elapsed Milliseconds since the conversion started.
+     */
+    private convertProgress(share: number, seconds: number, duration: number, elapsed: number): void {
+        if (this.stage !== 'convert') {
+            return;
+        }
+        const value = percent(share, 1);
+        this.region('convertbar').setAttribute('aria-valuenow', String(value));
+        this.region('convertfill').style.width = `${value}%`;
+        this.region('convertpct').textContent = `${value}%`;
+        const length = duration < 60
+            ? str('uploadpanel_convert_minsec', minutesSeconds(duration))
+            : str('uploadpanel_convert_min', Math.round(duration / 60));
+        this.region('convertdone').textContent = str('uploadpanel_convert_progress', {
+            done: str('uploadpanel_convert_minsec', minutesSeconds(seconds)),
+            total: length,
+        });
+        const left = conversionSecondsLeft(elapsed, share);
+        this.region('convertleft').textContent = left === null
+            ? str('uploadpanel_convert_measuring')
+            : str('uploadpanel_timeleft', formatDuration(left, this.lang));
+    }
+
+    /** The conversion stopped on an error: say so on the offer, which the check stage shows again. */
+    private convertFailed(): void {
+        const failed = this.region('convertfailed');
+        failed.textContent = str('uploadpanel_convert_failed');
+        failed.hidden = false;
+    }
+
+    /**
+     * Measure a copy and ask the server for its verdict, as a chosen file is checked.
+     *
+     * @param file The copy.
+     * @returns What was measured and the verdict, or null when either failed.
+     */
+    private async checkCopy(file: File): Promise<{measurement: Measurement; verdict: Verdict} | null> {
+        const result = await measure(file);
+        if (!result.ok) {
+            return null;
+        }
+        try {
+            return {measurement: result.measurement, verdict: await checkVideo(this.courseid, result.measurement)};
+        } catch {
+            return null;
+        }
+    }
+
+    /**
+     * After the conversion: the copy against the original, its preview, its checks, and the actions to upload it,
+     * download it, or go back to the original.
+     *
+     * @param copy The copy.
+     * @param result What the browser measured of it and its verdict.
+     * @param stillfails Whether it still fails after the lower try: HandBrake is pointed to.
+     */
+    private showConverted(copy: Copy, result: {measurement: Measurement; verdict: Verdict}, stillfails: boolean): void {
+        const verdict = result.verdict;
+        this.copy = copy;
+        this.file = copy.file;
+        this.measured = result.measurement;
+        this.checked = {file: copy.file, measurement: result.measurement, verdict};
+        const layout = checkLayout(verdict);
+        const badge = verdictBadge(verdict);
+        this.show('converted', badge.tone, this.badgeLabel(badge.state));
+
+        this.region('convertedname').textContent = copy.file.name;
+        this.region('convertedmeta').textContent = this.metaLine(copy.file, result.measurement);
+        const originalsize = copy.original?.file.size ?? 0;
+        this.region('convertedoriginalsize').textContent = formatBytes(originalsize, this.lang);
+        const size = formatBytes(copy.file.size, this.lang);
+        this.region('convertedsize').textContent = size;
+        this.region('convertedfill').style.width = `${barRatio(copy.file.size, originalsize)}%`;
+        const saved = new Intl.NumberFormat(this.lang, {style: 'percent'}).format(savedPercent(originalsize, copy.file.size) / 100);
+        const lead = str('uploadpanel_converted_lead', {size: `${VALUE_MARK}0${VALUE_MARK}`, saved: `${VALUE_MARK}1${VALUE_MARK}`});
+        this.region('convertedlead').replaceChildren(...this.markedNodes(lead, [size, saved]));
+
+        this.releasePreview();
+        this.previewurl = URL.createObjectURL(copy.file);
+        this.region<HTMLVideoElement>('convertedvideo').src = this.previewurl;
+        const download = this.region<HTMLAnchorElement>('converteddownload');
+        download.href = this.previewurl;
+        download.download = copy.file.name;
+
+        this.region('convertednotice').hidden = !stillfails;
+        const preset = this.region<HTMLAnchorElement>('convertedpreset');
+        preset.href = presetLink(this.presetsurl, copy.row?.name ?? '');
+        preset.textContent = copy.row ? str('uploadpanel_handbrakepreset', copy.row.label) : str('uploadpanel_handbrakepresets');
+
+        const instandard = verdict.outcome === 'pass' && layout.checks === 'compact';
+        this.renderChecks(verdict, 'converted');
+        this.region('convertedcompact').hidden = !instandard;
+        if (instandard) {
+            this.region('convertedcompacticon').replaceChildren(this.icon('meets'));
+            this.region('convertedcompacttext').textContent = str('uploadpanel_converted_allmeet', chipRules(verdict.rules).length);
+            const details = this.action('converteddetails');
+            details.setAttribute('aria-expanded', 'false');
+            details.textContent = str('uploadpanel_showdetails');
+            this.region('convertedchecks').hidden = true;
+        }
+
+        const upload = this.action('uploadconverted');
+        upload.hidden = !layout.start;
+        upload.disabled = layout.ack;
+        this.region('convertedack').hidden = !layout.ack;
+        if (layout.ack) {
+            this.region('convertedacktext').textContent = verdict.acktext;
+            this.region<HTMLInputElement>('convertedackbox').checked = false;
+        }
+        this.shownverdict = layout.start ? verdict : null;
+    }
+
+    /** "Back to the original": the copy is deleted and the original's check is shown again. */
+    private backToOriginal(): void {
+        const original = this.copy?.original ?? null;
+        this.dropCopy();
+        if (!original) {
+            this.restart();
+            return;
+        }
+        this.file = original.file;
+        this.resetCheck(original.file);
+        this.region('checkloading').hidden = true;
+        this.fillFileRow(original.file, original.measurement);
+        this.measured = original.measurement;
+        this.checked = original;
+        this.showVerdict(original.verdict);
+    }
+
+    /** "Cancel the conversion": the copy is deleted and the check stage comes back. */
+    private cancelConversion(): void {
+        if (this.conversion) {
+            // The run deletes its copy and ends; convert() then shows the check stage again.
+            this.conversion.cancel();
+            return;
+        }
+        // Cancelled while the copy was being checked: convert() deletes it when it sees the stage changed.
+        if (this.checked && this.stage === 'convert') {
+            this.showVerdict(this.checked.verdict);
+        }
+    }
+
+    /** Stop a running conversion, forget the copy shown, and revoke its preview: the panel moves on. */
+    private leaveConversion(): void {
+        this.conversion?.cancel();
+        this.conversion = null;
+        this.guard.release();
+        this.releasePreview();
+        this.copy = null;
+    }
+
+    /** Delete the copy being shown or uploaded from the private storage and forget it. */
+    private dropCopy(): void {
+        const copy = this.copy;
+        this.copy = null;
+        this.releasePreview();
+        if (copy) {
+            deleteCopy(copy.file.name);
+        }
+    }
+
+    /** Revoke the copy's object URL and empty the preview and the download that read it. */
+    private releasePreview(): void {
+        if (!this.previewurl) {
+            return;
+        }
+        URL.revokeObjectURL(this.previewurl);
+        this.previewurl = '';
+        const video = this.region<HTMLVideoElement>('convertedvideo');
+        video.removeAttribute('src');
+        video.load();
+        this.region<HTMLAnchorElement>('converteddownload').href = '#';
+    }
+
+    /**
+     * The copies this browser keeps, once those past the retention are deleted.
+     *
+     * @returns The copies; none when the site does not allow the conversion.
+     */
+    private async listCopies(): Promise<File[]> {
+        if (!this.browserconvert) {
+            return [];
+        }
+        this.pruned ??= pruneCopies(this.retentiondays, Date.now());
+        await this.pruned;
+        return storedCopies();
+    }
+
     /** The person pressed "Upload this video": start or resume the session. */
     private async begin(): Promise<void> {
         const file = this.file;
@@ -1000,7 +1524,7 @@ export class Panel {
         this.setBar(0, file.size);
         let session: WriterSession;
         try {
-            session = await startUpload(this.courseid, file, await fingerprint(file));
+            session = await startUpload(this.courseid, file, await fingerprint(file), this.copy !== null);
         } catch (error) {
             this.failed(error);
             return;
@@ -1254,6 +1778,7 @@ export class Panel {
         if (uploadid) {
             await discardUpload(uploadid).catch(() => null);
         }
+        this.dropCopy();
         this.uploadid = 0;
         this.restart();
     }
@@ -1299,6 +1824,9 @@ export class Panel {
      */
     private settled(status: StatusSession): void {
         if (status.state === 'ready') {
+            if (this.copy && this.copy.file.name === status.filename) {
+                this.dropCopy();
+            }
             this.ready(status);
             return;
         }
@@ -1429,13 +1957,14 @@ export class Panel {
         } catch {
             return;
         }
+        const copies = await this.listCopies();
         const holder = this.region('banners');
         const template = this.root.querySelector('template[data-template="banner"]') as HTMLTemplateElement;
         const now = Math.floor(Date.now() / 1000);
         holder.replaceChildren(...uploads.filter((upload) => upload.uploadid !== this.uploadid).map((upload) => {
             const banner = template.content.firstElementChild!.cloneNode(true) as HTMLElement;
             banner.dataset.uploadid = String(upload.uploadid);
-            this.fillBanner(banner, upload, now);
+            this.fillBanner(banner, upload, now, copies);
             return banner;
         }));
         for (const upload of uploads) {
@@ -1458,10 +1987,13 @@ export class Panel {
      * @param banner The cloned banner.
      * @param upload The session.
      * @param now The time, in seconds.
+     * @param copies The converted copies this browser keeps; one of the session's name and size is offered.
      */
-    private fillBanner(banner: HTMLElement, upload: ListedSession, now: number): void {
+    private fillBanner(banner: HTMLElement, upload: ListedSession, now: number, copies: File[]): void {
         const text = banner.querySelector('[data-region="text"]') as HTMLElement;
         const resume = this.action('resume', banner);
+        const resumecopy = this.action('resumecopy', banner);
+        const copy = copies.find((file) => file.name === upload.filename && file.size === upload.filesize) ?? null;
         const follow = this.action('follow', banner);
         const use = this.action('use', banner);
         const discard = this.action('discard', banner);
@@ -1483,7 +2015,16 @@ export class Panel {
                 when: formatRelative(upload.timemodified - now, this.lang),
                 discard: formatRelative(upload.expires - now, this.lang),
             });
+            resumecopy.hidden = copy === null;
         }
+        resumecopy.addEventListener('click', () => {
+            if (!copy) {
+                return;
+            }
+            this.resumeof = upload;
+            this.open();
+            this.chosen(copy, {file: copy, original: null, row: null});
+        });
         resume.addEventListener('click', () => {
             this.resumeof = upload;
             this.open();
@@ -1505,6 +2046,9 @@ export class Panel {
             discard.disabled = true;
             try {
                 await discardUpload(upload.uploadid);
+                if (copy) {
+                    await deleteCopy(copy.name);
+                }
                 banner.remove();
             } catch (error) {
                 discard.disabled = false;
@@ -1532,6 +2076,7 @@ export class Panel {
                 total: formatBytes(progress.total, this.lang),
             }));
         this.action('resume', banner).hidden = true;
+        this.action('resumecopy', banner).hidden = true;
         this.action('discard', banner).hidden = true;
     }
 
