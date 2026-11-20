@@ -31,7 +31,10 @@ namespace mod_interactivevideo\local\video;
  *    with the bytes the file holds, nothing is deleted, and the browser resumes from there.
  * 3. The content hash is the file's SHA-1, as the file pool names it, read through the same handle.
  * 4. The probe measures the file; a file it cannot read is refused (unreadable). A missing binary is the
- *    server's fault, not the file's: the exception is let through and the task is retried.
+ *    server's fault, not the file's: the exception is let through and the task is retried. A probe that runs
+ *    out of time is tried once more with {@see self::TIMEOUT_RETRY_FACTOR} times as long, because ffprobe reads
+ *    only headers and the index and a timeout usually means a loaded node or a cold container; a second
+ *    timeout refuses the file, so a file that hangs ffprobe cannot keep the uploader waiting.
  * 5. The size the evaluator judges is the file's own, not the one the probe printed.
  * 6. The verdict of the rules in force is recorded with the measurement in interactivevideo_videoprobe,
  *    one row per content hash, replaced when the same file is finalised again, and on the session row
@@ -57,6 +60,9 @@ namespace mod_interactivevideo\local\video;
 class upload_finaliser {
     /** @var string Rejected: a required rule failed and the uploader may not bypass it. */
     const ERROR_BLOCKED = 'blocked';
+
+    /** @var float How many times the probe's timeout the one retry after a timeout gets. */
+    const TIMEOUT_RETRY_FACTOR = 3.0;
 
     /** @var int How long to wait for the session's lock, in seconds, before the task is retried. */
     const LOCK_TIMEOUT = 10;
@@ -136,7 +142,7 @@ class upload_finaliser {
 
             $this->report(\mod_interactivevideo\task\finalise_upload::STAGE_CHECKING, 100);
             try {
-                $measured = $this->probe->probe($path);
+                $measured = $this->measure($path);
             } catch (\moodle_exception $e) {
                 if ($e->errorcode === 'ffprobemissing') {
                     throw $e;
@@ -258,6 +264,24 @@ class upload_finaliser {
         $row->timemodified = time();
         $DB->update_record(upload_session::TABLE, $row);
         return upload_session::STATE_UPLOADING;
+    }
+
+    /**
+     * Measure the part file, trying a probe that ran out of time once more with a longer timeout (step 4).
+     *
+     * @param string $path The part file.
+     * @return measurement
+     * @throws \moodle_exception The probe's own, the second timeout included.
+     */
+    protected function measure(string $path): measurement {
+        try {
+            return $this->probe->probe($path);
+        } catch (\moodle_exception $e) {
+            if ($e->errorcode !== 'ffprobetimeout') {
+                throw $e;
+            }
+            return $this->probe->with_timeout($this->probe->get_timeout() * self::TIMEOUT_RETRY_FACTOR)->probe($path);
+        }
     }
 
     /**

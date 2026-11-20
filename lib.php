@@ -3070,10 +3070,11 @@ function interactivevideo_appearanceandbehavior_form($mform, $current, $sections
     }
 
     if ($current && !$current->instance) {
-        // Check if we have course defaults.
-        $cache = \cache::make('mod_interactivevideo', 'interactivevideo_settings');
-        $coursedefaults = $cache->get($current->course);
-        if ($coursedefaults && get_config('mod_interactivevideo', 'enablecoursesettings')) {
+        // Check if we have course defaults, through the database on a cold cache: the mod form reads the same
+        // record to apply them, and a cache miss here would put the site defaults in their place.
+        require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
+        $coursedefaults = \interactivevideo_util::get_course_settings((int) $current->course);
+        if (!empty((array) $coursedefaults) && get_config('mod_interactivevideo', 'enablecoursesettings')) {
             // We're going to set the defaults later on the mod form with other defaults.
             return;
         }

@@ -278,6 +278,62 @@ final class finalise_upload_test extends \advanced_testcase {
     }
 
     /**
+     * A probe that runs out of time once is tried again with a longer timeout, and the file is then judged.
+     *
+     * Changes that must make it fail: the timeout taken for an unreadable file again (the session is refused),
+     * or the retry run with the same timeout (the second recorded timeout equals the first).
+     *
+     * @return void
+     */
+    public function test_a_probe_timeout_is_retried_with_a_longer_timeout(): void {
+        $row = $this->received_session($this->teacher, $this->course, self::BYTES);
+        $probe = new fake_ffprobe(fake_ffprobe::measurement(), 'ffprobetimeout', 1);
+
+        $state = (new upload_finaliser($probe))->finalise((int) $row->id);
+
+        $this->assertSame(upload_session::STATE_READY, $state);
+        $this->assertCount(2, $probe->paths);
+        $this->assertEqualsWithDelta(
+            ffprobe::DEFAULT_TIMEOUT * upload_finaliser::TIMEOUT_RETRY_FACTOR,
+            $probe->timeouts[1],
+            0.001
+        );
+        $this->assertGreaterThan($probe->timeouts[0], $probe->timeouts[1]);
+    }
+
+    /**
+     * A probe that runs out of time twice refuses the file as unreadable, so the uploader is not left waiting.
+     *
+     * Control for the retry: the same timeout, but a third call is never made.
+     *
+     * @return void
+     */
+    public function test_a_second_probe_timeout_refuses_the_file(): void {
+        $row = $this->received_session($this->teacher, $this->course, self::BYTES);
+        $probe = new fake_ffprobe(null, 'ffprobetimeout');
+
+        $state = (new upload_finaliser($probe))->finalise((int) $row->id);
+
+        $this->assertSame(upload_session::STATE_REJECTED, $state);
+        $this->assertSame(verdict::REASON_UNREADABLE, upload_session::get((int) $row->id)->errorcode);
+        $this->assertCount(2, $probe->paths);
+    }
+
+    /**
+     * An unreadable file is not tried twice: only a timeout is.
+     *
+     * @return void
+     */
+    public function test_an_unreadable_file_is_probed_once(): void {
+        $row = $this->received_session($this->teacher, $this->course, self::BYTES);
+        $probe = new fake_ffprobe(null, 'ffprobefailed');
+
+        (new upload_finaliser($probe))->finalise((int) $row->id);
+
+        $this->assertCount(1, $probe->paths);
+    }
+
+    /**
      * A part file that does not hold the announced size is not final: back to uploading, every byte kept.
      *
      * Nothing is measured, refused, deleted or sent; the browser resumes from what the file holds. A missing
