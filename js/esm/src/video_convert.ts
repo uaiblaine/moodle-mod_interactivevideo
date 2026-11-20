@@ -14,8 +14,7 @@
 // along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 
 /**
- * Convert a chosen video to the standard in the browser, and keep the copy in the origin's private storage (P4 of
- * docs/video-upload-pipeline.md).
+ * Convert a chosen video to the standard in the browser, and keep the copy in the origin's private storage.
  *
  * The conversion is Mediabunny's, from the same bundle the measuring loads, on the main thread: the decoding and the
  * encoding run in the browser's WebCodecs, off the page's thread, and what is left here is the muxing. The output is an
@@ -25,8 +24,8 @@
  * bound of each track's packets, which a Conversion never sets, so the Output's two track adders are wrapped to add it.
  *
  * The copies live in one directory of their own and are named as the upload will name them, so an unfinished upload of
- * a copy finds it again by name and size after a reload. They are node-local to the person's browser by nature; the
- * server never knows of them, and nothing on it depends on them.
+ * a copy finds it again by name and size after a reload. They exist only in the person's browser; the server never
+ * knows of them, and nothing on it depends on them.
  *
  * @module     mod_interactivevideo/video_convert
  * @copyright  2026 Anderson Blaine
@@ -195,7 +194,7 @@ const decodable = async(mb: Subset, file: File): Promise<boolean> => {
 
 /**
  * Give every track the Output gets an upper bound of its packets, which the index-first 'reserve' mode needs and a
- * Conversion never sets (vendor/mediabunny/src/isobmff/isobmff-muxer.js, the start of the muxer).
+ * Conversion never sets (IsobmffMuxer.start() in js/esm/vendor/mediabunny/src/isobmff/isobmff-muxer.js).
  *
  * @param output The Output, before the Conversion adds its tracks.
  * @param bounds The bounds, from {@link packetBounds}.

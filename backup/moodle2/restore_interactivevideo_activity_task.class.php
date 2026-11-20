@@ -41,19 +41,15 @@ class restore_interactivevideo_activity_task extends restore_activity_task {
         // Every activity gets its own structure step, before any of the guards below.
         $this->add_step(new restore_interactivevideo_activity_structure_step('interactivevideo_structure', 'interactivevideo.xml'));
 
-        // Read from the plan's own info rather than re-queried from backup_controllers: same value,
-        // in memory, and the query ran once per activity in the course.
+        // Only a course backup carries the course settings; the type comes from the backup info in memory.
         if ($this->get_info()->type !== backup::TYPE_1COURSE) {
             return;
         }
 
-        /* Keyed by the restore this task belongs to; see the note on the backup side. Course copies
-           are queued as adhoc tasks and cron runs them sequentially in one process, so an unkeyed
-           flag meant the second copied course silently came out with no course-level interaction
-           settings and no per-type defaults.
-
-           No 'included' guard here, unlike the backup side: the file lives in exactly one activity
-           directory, so there is no second task that could carry it instead. */
+        /* Keyed by restore id for the reason given in
+           backup_interactivevideo_activity_task::define_my_steps(): cron runs course copies and
+           restores one after another in one PHP process. No 'included' guard, unlike the backup side:
+           the file lives in exactly one activity directory, so no other task could carry it instead. */
         static $emitted = [];
 
         $restoreid = $this->get_restoreid();
@@ -63,9 +59,8 @@ class restore_interactivevideo_activity_task extends restore_activity_task {
 
         $fullpath = $this->get_taskbasepath() . '/interactivevideo_settings.xml';
 
-        /* Only add the step if the file is actually in the package — restore_structure_step::execute()
-           throws on a missing one. Checked after the key lookup and before the slot is claimed, so a
-           task whose directory lacks the file does not consume it. */
+        /* Only add the step if the file is in this activity's directory: restore_structure_step::execute()
+           throws on a missing one. A task without the file leaves the slot to the one that has it. */
         if (file_exists($fullpath)) {
             $this->add_step(new restore_interactivevideo_course_settings(
                 'interactivevideosettings_structure',

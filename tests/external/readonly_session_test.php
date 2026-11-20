@@ -27,13 +27,13 @@ use PHPUnit\Framework\Attributes\CoversClass;
  * Core's contract for a read-only session is the one write_close() checks
  * (lib/classes/session/manager.php, the array_session_diff() of $SESSION taken at session start
  * and at close): no $SESSION key added, removed or changed. That is what is asserted here around
- * both reads, the way the player and the settings page make them. $USER is not compared, as core
- * does not compare it. The progress the player keeps in $SESSION->ivprogress is written by the
- * progress services, which are writes and stay undeclared.
+ * each read, made the way its page makes it. $USER is not compared, as core does not compare it.
+ * The progress the player keeps in $SESSION->ivprogress is written by ajax.php's get_progress and
+ * save_progress actions, which keep the session write lock.
  *
- * interaction_content_ws_test pins the declaration of get_interaction_content by reading the
- * source, because PHPUnit has no session for write_close() to act on; this test calls both reads
- * through the read-only branch of external_api::call_external_function() instead.
+ * interaction_content_ws_test pins the declaration of get_interaction_content by reading
+ * db/services.php, because PHPUnit has no session for write_close() to act on; this test calls each
+ * read through the read-only branch of external_api::call_external_function() instead.
  *
  * @package    mod_interactivevideo
  * @category   test
@@ -47,7 +47,7 @@ use PHPUnit\Framework\Attributes\CoversClass;
 #[CoversClass(\mod_interactivevideo\external\get_report_export_chunk::class)]
 final class readonly_session_test extends \advanced_testcase {
     /**
-     * resetAfterTest() does not restore superglobals: drop the sesskey the calls plant in $_POST.
+     * Drops the sesskey the calls plant in $_POST; the core reset after each test clears it as well.
      *
      * @return void
      */

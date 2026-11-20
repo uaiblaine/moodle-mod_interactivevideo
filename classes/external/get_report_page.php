@@ -36,8 +36,8 @@ use mod_interactivevideo\local\report_page;
  * One page of an activity's report, for the report table in server-side mode.
  *
  * The report page switches its table to DataTables' server-side processing when the population is
- * above reportmaxlearners (docs/report-paging.md, decision P1), and this service answers each draw with
- * DataTables' own fields: draw, recordsTotal, recordsFiltered and the page's rows. A row has the shape
+ * above reportmaxlearners, and this service answers each draw with DataTables' own fields: draw,
+ * recordsTotal, recordsFiltered and the page's rows. A row has the shape
  * of get_report_data_by_group()'s rows, so the report's cell renderers and report_picture.js draw it
  * unchanged, with two differences a web service imposes and the report's JavaScript undoes: the report
  * and identity fields, whose names depend on the site's settings, come as a list of name and value under
@@ -48,12 +48,11 @@ use mod_interactivevideo\local\report_page;
  * the page escapes them where it renders them (report_picture.js), and the cleaning PARAM_TEXT applies to a
  * return value would refuse the whole response over one learner whose name holds a "<".
  *
- * Nothing in it writes: no event, no session, no table. So it is declared readonlysession, and a site
- * with read replicas can serve it from one.
+ * It writes nothing (no event, no session, no table), hence readonlysession in db/services.php.
  *
- * mod_flexbook's report pages through its own service, mod_flexbook_get_report_page, which authorises
- * against its own activity and capability and then answers through {@see self::respond()} with its own
- * {@see report_module}; the parameters ({@see self::parameters()}) and the returns are this class's.
+ * mod_flexbook_get_report_page authorises against its own activity and capability, then reuses
+ * {@see self::parameters()}, {@see self::require_window()}, {@see self::respond()} with its own
+ * {@see report_module} and {@see self::execute_returns()}: their signatures are that plugin's API too.
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine
@@ -332,7 +331,7 @@ class get_report_page extends external_api {
             'alternatename' => $text('The alternate name'),
             'imagealt' => $text('The picture description'),
             'email' => $text('The email address, null unless it is a report field or an identity field the viewer may see'),
-            // Raw: the URL is the server's own, and PARAM_URL refuses some hosts a development site runs on.
+            // Raw: the URL is the server's own, and PARAM_URL refuses a host with no domain part, such as localhost.
             'pictureurl' => new external_value(PARAM_RAW, 'The picture image, when core draws one', VALUE_OPTIONAL),
             'picturedefault' => new external_value(PARAM_BOOL, 'Whether that image is the default one', VALUE_OPTIONAL),
             'initials' => new external_value(PARAM_RAW, 'The initials drawn instead of an image', VALUE_OPTIONAL),

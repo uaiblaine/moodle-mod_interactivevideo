@@ -24,15 +24,11 @@
 
 define('AJAX_SCRIPT', true);
 
-/* Ask for the session without its write lock, which is what lib/ajax/service.php declares for every
-   web service. On a site that sets $CFG->enable_read_only_sessions the lock is then never taken for
-   this script at all, rather than taken at startup and given back a few lines below; the two actions
-   that need it take it back for themselves. Without that setting the constant changes nothing, which
-   is why the write_close() below stays: between them they cover both kinds of site.
-
-   The declaration is the whole of what migrating these actions to external functions would have
-   bought on the session front, since 'readonlysession' in db/services.php resolves to exactly this
-   constant plus the same restart call. */
+/* Ask for the session without its write lock, as lib/ajax/service.php does for every web service
+   ('readonlysession' in db/services.php resolves to this constant plus the same restart call). On a
+   site that sets $CFG->enable_read_only_sessions the lock is then never taken for this script; the
+   two actions that need it take it back below. Without that setting the constant changes nothing,
+   which is why the write_close() below stays: between them they cover both kinds of site. */
 define('READ_ONLY_SESSION', true);
 require_once('../../config.php');
 require_once('locallib.php');
@@ -45,46 +41,39 @@ $context = context::instance_by_id($contextid);
 
 require_sesskey();
 
-/* Moodle otherwise opens the session read-write and holds that lock for the whole request, so calls
-   from one player queue behind one another on this user's session rather than running in parallel,
-   each holding a PHP-FPM worker for the wait — and a slow action, an outbound provider lookup or a
-   wait for the completion lock, delays every later call from the same player.
+/* Moodle otherwise holds the session write lock for the whole request, so calls from one player queue
+   behind one another, and a slow action (an outbound provider lookup, a wait for the completion lock)
+   delays every later call from the same player.
 
-   Two actions reach a $SESSION write, and only on their guest and preview branches, which is where
-   the progress of a user who has no completion record is kept (locallib.php get_progress and
-   save_progress). A request that arrives without a session joins them: require_login() below may
-   admit the guest account where $CFG->autologinguests is on, and that writes both a new session id
-   and $SESSION->lang.
+   Two actions write $SESSION, on their guest and preview branches only, where the progress of a user
+   who has no completion record is kept (locallib.php get_progress and save_progress). A request that
+   arrives without a session joins them: require_login() below may admit the guest account where
+   $CFG->autologinguests is on, which writes a new session id and $SESSION->lang.
 
-   The lock is taken back here rather than later because the restart re-reads the session, so doing
-   it after require_login() would discard what require_login() had established.
+   The lock is taken back before require_login() because the restart re-reads the session and would
+   discard what require_login() had established.
 
-   Two flags, not one, because the two questions have different answers. A caller arriving without a
-   session needs the lock for require_login() and not for a byte longer: write_close() below writes
-   the session before releasing it, so the guest login persists either way. Folding it into one flag
-   would have run that caller's whole action under the lock — every concurrent call of a guest's
-   first player burst sees no session, so they would all take it and serialise for their full
-   duration, on the outbound provider lookup in get_from_url and on the completion lock in save_log.
-   That is the queueing this file exists to remove. */
+   Two flags, because a caller without a session needs the lock only for require_login(): write_close()
+   below writes the session before releasing it, so the guest login persists. One flag would run that
+   caller's whole action under the lock, and the concurrent calls of a guest's first player burst, none
+   of which has a session yet, would serialise on get_from_url's provider lookup and save_log's
+   completion lock. */
 $hassession = isloggedin();
 $keepssessionwrite = in_array($action, ['get_progress', 'save_progress'], true);
 if ($keepssessionwrite || !$hassession) {
     \core\session\manager::restart_with_write_lock(false);
 }
 
-/* preventredirect, though nothing here redirects: it is what selects the LAX arm of
-   user_not_fully_set_up(), and the strict arm memoises itself by writing $SESSION->fullysetupstrict.
-   That write is core's, not the plugin's, and it lands on every single request — so without this the
-   declaration above would log "SESSION attributes were changed" for each of them and, because the
-   memo can never persist, would run the required-custom-fields query every time instead of once an
-   hour. It would have made the sites it targets slower. Core's own read-only services never meet
-   this because external_api::validate_context() always passes preventredirect.
+/* preventredirect, though nothing here redirects: it selects the lax arm of user_not_fully_set_up().
+   The strict arm memoises itself in $SESSION->fullysetupstrict, a core write a read-only session
+   drops, so every request would log "SESSION attributes were changed" and re-run the
+   required-custom-fields query instead of once an hour. Core's read-only services avoid it because
+   external_api::validate_context() always passes preventredirect.
 
-   Asked for only where it buys that, which is a caller who already has a session: for one who does
-   not, preventredirect returns before the pre_loginpage_hook() sequence, and an auth plugin that
-   authenticates without redirecting would stop working. That caller is reachable on a site with
-   guest access — every page carries a sesskey, so the check above passes — and the branch is already
-   holding the write lock, so it has nothing to gain from the flag either. */
+   Only for a caller who already has a session: for one who does not, preventredirect returns before
+   the pre_loginpage_hook() sequence, so an auth plugin that authenticates without redirecting would
+   stop working. That caller is reachable wherever guest access is on (every page carries a sesskey)
+   and already holds the write lock, so the flag gains it nothing. */
 require_login(null, true, null, false, $hassession);
 
 /* get_progress closes the session itself once it knows which branch it is on. save_progress keeps
@@ -141,11 +130,9 @@ switch ($action) {
             throw new moodle_exception('invalidcontext');
         }
         $url = required_param('url', PARAM_URL);
-        /* Fetch through Moodle's wrapper so $CFG->curlsecurityblockedhosts and the allowed-port list
-           apply. The previous file_get_contents/ignoresecurity pair let any authenticated user aim
-           the server at internal addresses. The helper adds the cache that keeps a cohort opening
-           the same lecture from becoming that many requests to the provider, and the total timeout
-           the wrapper does not set. */
+        /* The helper applies Moodle's curl security checks and the provider host allow list, sets a
+           total timeout, and caches the answer so a cohort opening the same video makes one request
+           to the provider. See interactivevideo_util::fetch_remote_metadata(). */
         echo interactivevideo_util::fetch_remote_metadata($url);
         break;
     case 'update_videotime':
@@ -264,9 +251,9 @@ switch ($action) {
         // out of having their progress recorded.
         $previewmode = $previewmode && has_capability('mod/interactivevideo:edit', $modulecontext);
         /* The branch is settled now, so the session lock can go for the case that matters. A learner
-           with a completion record reads and writes only the database from here, and this is one of
-           the three calls the player makes at once — holding the lock across it is what makes the
-           other two wait. Guests and preview keep their progress in the session, so they keep it. */
+           with a completion record reads and writes only the database from here, and the player sends
+           this alongside other calls that would otherwise wait on the lock. Guests and preview keep
+           their progress in the session, so they keep the lock. */
         if (!$previewmode && $userid != 1 && !isguestuser()) {
             \core\session\manager::write_close();
         }
@@ -752,17 +739,16 @@ switch ($action) {
         $videoid = required_param('videoid', PARAM_ALPHANUMEXT);
         // Minting an OTP hands out playback rights, so the caller must be entitled to this specific
         // video: either it is the video of the activity they are watching, or they are authoring and
-        // are still choosing one. Without this, any authenticated user could mint an OTP for any video
-        // in the account just by knowing its id.
+        // are still choosing one. Otherwise any authenticated user who knows a video id could mint an
+        // OTP for any video in the account.
         if ($context->contextlevel == CONTEXT_MODULE) {
             require_capability('mod/interactivevideo:view', $context);
             $watchedcm = get_coursemodule_from_id('interactivevideo', $context->instanceid, 0, false, MUST_EXIST);
             require_login($watchedcm->course, false, $watchedcm);
             $videourl = (string) $DB->get_field('interactivevideo', 'videourl', ['id' => $watchedcm->instance]);
-            /* Compare whole ids. A substring test passed on any prefix of the real id, and strpos
-               returns 0 for an empty needle, so an empty videoid satisfied it as well. Anything that
-               is not an exact match, including an activity whose video is not on VdoCipher at all,
-               falls back to requiring the authoring capability. */
+            /* Compare whole ids: a substring test would accept any prefix of the real id, and an empty
+               one. Anything that is not an exact match, including an activity whose video is not on
+               VdoCipher at all, falls back to requiring the authoring capability. */
             $instancevideoid = interactivevideo_util::extract_vdocipher_videoid($videourl);
             if ($videoid === '' || $instancevideoid === '' || $videoid !== $instancevideoid) {
                 require_capability('mod/interactivevideo:edit', $context);

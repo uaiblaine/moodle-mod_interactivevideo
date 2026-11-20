@@ -7,11 +7,10 @@
     --ivwhite: #fff;
     --ivgray: #6a737b;
     --ivgray-dark: #343a40;
-    /* The primary follows the site: Bootstrap 5's --bs-primary on Moodle 5.x, Bootstrap 4's
-       --primary on 4.5, and the plugin's own blue only where neither exists. A theme with its
-       own brand colour - Boost Union's brandcolor, a flavour, a child theme's $primary - then
-       reaches every control this file paints with it, instead of leaving the player the one
-       thing on the page in another blue. The tint below follows the same way. */
+    /* The primary follows the theme: Bootstrap 5's --bs-primary, then Bootstrap 4's --primary,
+       and this blue only where neither exists, so a theme's brand colour (Boost Union's
+       brandcolor, a child theme's $primary) reaches every control painted with it. The tint
+       below follows the same way. */
     --ivprimary: var(--bs-primary, var(--primary, #0f6cbf));
     --ivsecondary: #ced4da;
     --ivsuccess: #357a32;
@@ -417,12 +416,11 @@
     border-radius: 0 var(--ivrounded-sm) var(--ivrounded-sm) 0;
 }
 
-/* The exclusion spares Bootstrap 5 switches. Moodle 4.5 renders a switch as
-   .custom-control-input and 5.x can mark one with role="switch", and both are already
-   exempt, but a 5.x switch can also be a plain .form-switch > input.form-check-input
-   carrying neither: without the exclusion it loses its pill shape and border, gains this
-   plugin's checkbox glyph on top and sits 3px low. :where() keeps the exclusion at zero
-   specificity, so nothing else about these rules changes. */
+/* Bootstrap 5 switches are excluded here and from the checkbox rules below. Those rules already
+   exempt .custom-control-input and role="switch", but a 5.x switch can be a plain
+   .form-switch > input.form-check-input carrying neither: it would lose its pill shape here, and
+   gain this plugin's checkbox glyph and sit 3px low there. :where() keeps the exclusion at zero
+   specificity. */
 .path-mod-interactivevideo :where([role="main"], .modal) .input-group *:not(:where(.form-switch, .form-switch *)) {
     border-radius: 0 !important;
 }
@@ -557,10 +555,8 @@ html:has(.path-mod-interactivevideo) {
     background-color: var(--ivsuccess) !important;
 }
 
-/* The navbar is excluded on purpose. Boost Union paints a coloured navbar with the
-   bg-primary utility, and this repaint (!important, and later than the theme's own rule)
-   would turn a theme bar that sits inside the scoped region the plugin's blue instead of
-   the site's primary colour. */
+/* Excludes a theme navbar inside the scoped region: Boost Union paints a coloured navbar with
+   bg-primary, and this !important repaint, later than the theme's rule, would override its colour. */
 .path-mod-interactivevideo :where([role="main"], .modal) .bg-primary:not(.navbar) {
     background-color: var(--ivprimary) !important;
 }
@@ -4619,7 +4615,8 @@ body:has(.interactivevideo-card) #format_tiles_overlay {
     }
 }
 
-/* What position-absolute gave the trash icon of content types not yet marking it with the class. */
+/* Replaces the position-absolute class the sanitiser drops, for the trash icon of content types that
+   do not mark it with .iv-report-cell-action yet. */
 #page-mod-flexbook-report #completiontable .data-cell .bi.bi-trash3.text-danger {
     position: absolute;
 }
@@ -5079,11 +5076,11 @@ body:has(.interactivevideo-card) #format_tiles_overlay {
     border-color: transparent;
 }
 /* Bootstrap 5's visually-hidden for Moodle 4.5, whose Bootstrap 4 has only sr-only. The
-   plugin's markup uses the BS5 name alone because 5.x's SCSS deprecation check fails a page
-   that renders sr-only. Gated on body.mod-interactivevideo-bs4, which
-   mod_interactivevideo\local\bootstrap adds only when $CFG->branch < 500, so 5.x keeps core's
-   own definition. BS5 marks these declarations !important, which stylelint forbids here; the
-   body gate supplies the specificity instead. */
+   plugin's markup uses the BS5 name alone because 5.x marks sr-only deprecated (core's
+   deprecated-styles mixin, which fails a Behat scenario that renders it). Gated on
+   body.mod-interactivevideo-bs4, which mod_interactivevideo\local\bootstrap adds only when
+   $CFG->branch < 500, so 5.x keeps core's own definition. BS5 marks these declarations
+   !important; the body gate supplies the specificity instead. */
 body.mod-interactivevideo-bs4 .visually-hidden {
     position: absolute;
     width: 1px;
@@ -5144,10 +5141,9 @@ body.mod-interactivevideo-bs4 .visually-hidden {
     border-radius: var(--iv-startframe-radius);
 }
 
-/* The resumable video upload panel (templates/video_upload_panel.mustache), drawn with the fleet Design System's
-   status label, progress bar, panel, skeleton and action buttons. Every colour is a token of the panel's own,
-   read through the family chain; the panel's root declares them, in the activity form and in the flexbook
-   dialogue alike. */
+/* The resumable video upload panel (templates/video_upload_panel.mustache). Every colour, radius and shadow is a
+   token the panel's root declares, wherever it renders: a theme's --dimensions-* token when it defines one, then
+   Bootstrap 5's, then a literal. */
 .interactivevideo-upload {
     --interactivevideo-upload-surface: var(--dimensions-surface, var(--bs-body-bg, #fff));
     --interactivevideo-upload-surface-inset: var(--dimensions-surface-inset, var(--bs-secondary-bg, #e9ecef));
@@ -5248,7 +5244,7 @@ body.mod-interactivevideo-bs4 .visually-hidden {
     padding-left: 1.25rem;
 }
 
-/* Status label (design system: status-label.md), one tone per stage. */
+/* Status label, one tone per stage. */
 .interactivevideo-upload .interactivevideo-upload-status {
     display: inline-flex;
     flex: 0 0 auto;
@@ -5762,8 +5758,8 @@ body.mod-interactivevideo-bs4 .visually-hidden {
 
 .interactivevideo-upload .interactivevideo-upload-scrim {
     position: fixed;
-    /* One above the activity form's sticky footer (core's .stickyfooter, fixed at 1050), which comes later in the
-       page and would win a tie; still below a core modal (1055). */
+    /* One above the activity form's sticky footer (.stickyfooter, which this sheet raises to 1050 and which comes
+       later in the page, so it would win a tie); still below a core modal (1055). */
     z-index: 1051;
     inset: 0;
     background: var(--interactivevideo-upload-scrim);
@@ -5815,7 +5811,7 @@ body.mod-interactivevideo-bs4 .visually-hidden {
     gap: .5rem;
 }
 
-/* Progress bar (design system: progress-bar.md). */
+/* Progress bar. */
 .interactivevideo-upload .interactivevideo-upload-progress {
     display: flex;
     align-items: center;
@@ -5857,7 +5853,7 @@ body.mod-interactivevideo-bs4 .visually-hidden {
     display: none;
 }
 
-/* Skeleton (design system: skeleton.md) while the browser reads the file and the server stores it. */
+/* Skeleton while the browser reads the file and the server stores it. */
 .interactivevideo-upload .interactivevideo-upload-sk {
     display: flex;
     flex-direction: column;
@@ -5893,7 +5889,7 @@ body.mod-interactivevideo-bs4 .visually-hidden {
     }
 }
 
-/* "Bring it to the standard before uploading" (P4): the format select over two equal cards, converting in this browser
+/* "Bring it to the standard before uploading": the format select over two equal cards, converting in this browser
    and in HandBrake, then "or upload it as it is" before the acknowledgement. */
 .interactivevideo-upload .interactivevideo-upload-convert {
     margin: 0 0 1rem;
@@ -5957,8 +5953,8 @@ body.mod-interactivevideo-bs4 .visually-hidden {
     gap: .75rem;
 }
 
-/* Each way to the standard is a card of the same weight, stacked when the form column cannot fit two at 20rem; the
- * browser's turns inset when it is not available. */
+/* Each way to the standard is a card of the same weight, stacked when the form column cannot fit two at 20rem. The
+ * in-browser card turns inset when converting here is not available, and so does the phone's "on a computer" card. */
 .interactivevideo-upload .interactivevideo-upload-opt {
     display: flex;
     flex: 1 1 45%;
@@ -6179,7 +6175,7 @@ body.mod-interactivevideo-bs4 .visually-hidden {
     vertical-align: middle;
 }
 
-/* A banner per unfinished upload, above the panel (section 4.4, "coming back"). */
+/* A banner per unfinished upload, above the panel, offering to resume or discard it. */
 .interactivevideo-upload .interactivevideo-upload-banner {
     margin: 0 0 .75rem;
     padding: .75rem 1rem;

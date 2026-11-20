@@ -15,7 +15,7 @@
 // along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 
 /**
- * Admin report of the activity videos outside the current video standard (docs/video-upload-pipeline.md, 3.5).
+ * Admin report of the activity videos outside the current video standard.
  *
  * Requires mod/interactivevideo:viewvideoreport in the system context. For a holder of moodle/site:config it is the
  * external page mod_interactivevideo_videoreport of the admin tree (settings.php); anyone else holding the report

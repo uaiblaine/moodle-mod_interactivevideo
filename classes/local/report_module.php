@@ -29,9 +29,9 @@ namespace mod_interactivevideo\local;
  *
  * Those classes serve mod_interactivevideo and mod_flexbook alike, and every fact that differs between the
  * two lives here, passed in by the module rather than guessed from a name. The one that matters most is
- * which id keys the completion table: interactivevideo_completion.cmid holds the INSTANCE id, while
- * flexbook_completion.cmid holds the COURSE MODULE id (both modules' CLAUDE.md). A query keyed by the wrong
- * one matches nothing, or another activity's rows, and passes silently either way, so the key is declared
+ * which id keys the completion table: interactivevideo_completion.cmid holds the instance id, while
+ * flexbook_completion.cmid holds the course module id. A query keyed by the wrong one matches nothing,
+ * or another activity's rows, and passes silently either way, so the key is declared
  * here once and read through {@see self::completion_cmid()} only. The same goes for the id the module's
  * own report services take ({@see self::service_id()}). Outcome grade items are keyed by instance id in
  * both, so {@see self::modname()} and the instance id are all outcome_mapping needs.

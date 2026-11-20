@@ -21,7 +21,7 @@ use PHPUnit\Framework\Attributes\CoversClass;
 /**
  * Parsing recorded ffprobe output, and running the binary.
  *
- * The fixtures under tests/fixtures/ffprobe/ have the shape ffprobe 7 prints for
+ * The fixtures under tests/fixtures/ffprobe/ have the shape ffprobe prints for
  * -v error -print_format json -show_format -show_streams: an Android phone's portrait recording (H.264
  * High 720p30 stored landscape with a display matrix), an iPhone's HDR HEVC recording in a QuickTime
  * file with a metadata track, and a screen recording with no audio.
@@ -233,7 +233,7 @@ final class ffprobe_test extends \advanced_testcase {
     /**
      * The real binary measures the file the plugin ships for its autoplay probe.
      *
-     * Skipped where pathtoffprobe (or its default) is not executable; the CI images carry ffprobe.
+     * Skipped where pathtoffprobe (or its default, /usr/bin/ffprobe) is not executable.
      *
      * @return void
      */

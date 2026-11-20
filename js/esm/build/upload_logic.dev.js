@@ -3,8 +3,8 @@ var __name = (target, value) => __defProp(target, "name", { value, configurable:
 /**
  * The pure decisions of the resumable video upload: no DOM, no network, no clock read here.
  *
- * Kept apart from the page and the transport so js/esm/tests can cover them
- * (docs/video-upload-pipeline.md, section 4).
+ * Kept apart from the page and the transport so js/esm/tests can cover them. The design is in
+ * docs/video-upload-pipeline.md.
  *
  * @module     mod_interactivevideo/upload_logic
  * @copyright  2026 Anderson Blaine

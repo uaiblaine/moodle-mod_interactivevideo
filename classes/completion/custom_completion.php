@@ -56,18 +56,14 @@ class custom_completion extends activity_custom_completion {
     /**
      * Fetches the completion state for a given completion rule.
      *
-     * The derivation itself lives in derive_state(). This wrapper directs every read the rule
-     * performs at the primary database: core calls this while re-deriving activity completion —
-     * on save, on view, on grade change, on a bulk recalculation — and the answer decides what
-     * core stores in course_modules_completion. On a site with a read replica, a copy that
-     * predates the learner's last save would revoke a completion they earned. Defending at the
-     * read covers every trigger at once, on every supported branch: 5.2 pins the tables through
-     * the driver, earlier branches wrap the derivation in a transaction. The wrap encloses the
-     * whole body on purpose — the companion content types dispatched from derive_state() read
-     * interactivevideo_log and interactivevideo_items directly in their ivcompletion classes.
-     * A 5.2 pin lasts only the configured replica latency, so derive_state() re-arms it before
-     * each decisive read; the transaction on earlier branches covers the body for its whole
-     * duration and needs no re-arming.
+     * Routes every read of derive_state() to the primary database. Core calls this whenever it
+     * re-derives activity completion (save, view, grade change, bulk recalculation) and stores the
+     * answer in course_modules_completion, so on a site with a read replica a copy that predates
+     * the learner's last save would revoke a completion they earned. The whole derivation is
+     * wrapped because the content types' ivcompletion classes it dispatches to read
+     * interactivevideo_log and interactivevideo_items themselves. A pin made through
+     * mark_tables_for_primary() lasts only the configured replica latency, so derive_state()
+     * re-arms it before each decisive read; {@see \interactivevideo_util::read_from_primary()}.
      *
      * @param string $rule The completion rule.
      * @return int The completion state.
@@ -127,8 +123,8 @@ class custom_completion extends activity_custom_completion {
                 return $item->id;
             }, $relevantitems);
 
-            /* A pin lasts only the configured replica latency, and the cache round-trip above can
-               outlive it; the transaction on pre-5.2 branches needs no re-arming. */
+            /* Re-armed: a pin lasts only the configured replica latency, and the item lookup above
+               can outlive it. */
             \interactivevideo_util::pin_tables_to_primary('interactivevideo_completion');
             $usercompletion = $DB->get_field(
                 'interactivevideo_completion',

@@ -34,11 +34,11 @@ class add_skip extends external_api {
      *
      * Everything else is either written from the resolved course module or left to the column
      * default. insert_record() accepts every real column of interactivevideo_items, so without a
-     * list the payload could set xp, completiontracking, contentid, char1-3 and text1-3 as well —
-     * on a row that decides another activity's grade and renders in its player.
+     * list the payload could set xp, completiontracking, contentid, char1-3 and text1-3 as well.
      *
-     * timestamp is where the skip starts and title is where it ends; the completion filter in
-     * custom_completion.php compares interactions against that pair, so both are numbers.
+     * timestamp is where the skip starts and title is where it ends; the reachability rule
+     * ({@see \interactivevideo_util::get_reachable_gradable_items()}) compares interactions against
+     * that pair, so both are numbers.
      */
     private const CALLER_COLUMNS = ['timestamp', 'title', 'intg1', 'intg2'];
 
@@ -76,16 +76,10 @@ class add_skip extends external_api {
     /**
      * Implementation of web service ivplugin_skipsegment_add_skip
      *
-     * The capability used to be checked against the contextid parameter and the row then inserted
-     * from the separate skipdata blob, which carries its own annotationid — the column that alone
-     * decides which activity owns an interaction. Any editing teacher could therefore name their own
-     * module as the context and plant a row, of any content type and with any completion tracking
-     * and xp, into any interactive video on the site.
-     *
-     * Authority here comes from the one value that names the object being written: the annotationid
-     * inside skipdata, which is the interactivevideo instance id rather than a course module id. The
-     * course module is resolved from it and every field that decides where the row lands, and what
-     * it is, is written from that resolution instead of from the payload.
+     * Authorisation comes from the annotationid inside skipdata (the interactivevideo instance id, not a
+     * course module id), because that column alone decides which activity owns the row; the contextid
+     * parameter is ignored. Every field that decides where the row lands, and what it is, is written
+     * from the course module resolved from it rather than from the payload.
      *
      * @param string $skipdata The data of the skip segment
      * @param int $contextid Ignored. Authorisation is derived from the interaction being written.
@@ -113,11 +107,10 @@ class add_skip extends external_api {
         self::validate_context($context);
         require_capability('mod/interactivevideo:edit', $context);
 
-        /* Written from the resolved course module, never from the payload. type is forced as well:
-           this is the skip segment endpoint, and a row claiming another content type would be
-           rendered by that type's handler in the victim's player. hascompletion goes with it —
-           skipsegment declares hascompletion false in get_property(), and a row that claims
-           otherwise joins the activity's completion denominator and moves every learner's grade. */
+        /* Written from the resolved course module, never from the payload. type is forced so the row
+           cannot be rendered by another content type's handler. hascompletion is 0 because skipsegment
+           declares it false in get_property(); a row claiming otherwise would join the activity's
+           completion denominator and change every learner's grade. */
         $data = [
             'annotationid' => (int) $cm->instance,
             'cmid' => (int) $cm->id,

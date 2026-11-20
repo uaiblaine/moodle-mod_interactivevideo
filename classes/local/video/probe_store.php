@@ -41,7 +41,7 @@ final class probe_store {
     /** @var string Key of the stored measurements of a file judged on its size alone: it was never read. */
     const UNREAD = 'unread';
 
-    /** @var string Origin of bytes the uploading browser said it converted to the standard (P4). */
+    /** @var string Origin of bytes the uploading browser said it converted to the standard. */
     const ORIGIN_BROWSER = 'browser';
 
     /**

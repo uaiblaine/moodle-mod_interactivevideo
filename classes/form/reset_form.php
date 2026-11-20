@@ -33,11 +33,8 @@ class reset_form extends \core_form\dynamic_form {
     /**
      * Returns form context
      *
-     * Derived from the course being managed. The form used to authorise against a contextid the
-     * caller sent and then rewrite whatever course and course module ids the caller also sent, so an
-     * editing teacher could blank the descriptions and display settings of a course they hold
-     * nothing in. The course is now the only value carrying authority, and every course module has
-     * to be found inside it.
+     * Derived from the posted courseid, the only value carrying authority: every course module the
+     * action touches must be found inside that course ({@see self::resolve_target_cms()}).
      *
      * @return \context
      */
@@ -59,11 +56,10 @@ class reset_form extends \core_form\dynamic_form {
     /**
      * Resolve the course modules this bulk action may touch.
      *
-     * Each id has to name an interactive video inside the authorised course, and one this user may
-     * edit: the course-level check the form opened with can still be denied on an individual module.
-     * The whole list is resolved before the first write, so a refusal cannot leave half the batch
-     * applied. Without the module type test a course module of any kind is accepted and its instance
-     * id then addresses an unrelated interactive video.
+     * Each id has to name an interactive video inside the authorised course that this user may edit:
+     * the course-level check can still be overridden on an individual module. Without the module type
+     * test, another module's instance id would address an unrelated interactive video. Call it before
+     * the first write, so a refusal cannot leave half the batch applied.
      *
      * @param \course_modinfo $modinfo Module info for the authorised course.
      * @param string $cmids Comma separated course module ids from the submission.
@@ -210,9 +206,8 @@ class reset_form extends \core_form\dynamic_form {
             $displayasstartscreen = $fromform->displayasstartscreen;
             $defaultdisplayoptions = json_decode($defaultsettings->displayoptions, true);
 
-            /* Normalised once, outside the loop. Narrowing it in place meant a "no" answer became 0
-               on the first course module and then failed its own != 0 test, so every later module in
-               the selection kept its old setting. */
+            /* The select offers 0 keep, 1 yes, 2 no. Normalised once into its own variable, so every
+               module in the selection gets the same answer. */
             $showdescription = null;
             if ($fromform->showdescription != 0) {
                 $showdescription = $fromform->showdescription == 1 ? 1 : 0;
@@ -234,9 +229,7 @@ class reset_form extends \core_form\dynamic_form {
                     }
 
                     if ($displayoptions['usecustomposterimage']) {
-                        /* Each course module keeps its poster image in its own module context. This
-                           used to read one context sent with the request for every module in the
-                           batch, so a bulk reset handed them all the same image, or none. */
+                        // Each course module keeps its poster image in its own module context.
                         $fs = get_file_storage();
                         $file = $fs->get_area_files(
                             $cm->context->id,
@@ -308,13 +301,9 @@ class reset_form extends \core_form\dynamic_form {
                     // Reset the cache.
                     \course_modinfo::purge_course_module_cache($courseid, $cmid);
                 }
-                /* Re-key for the caller, after the write and never before it: update_record needs the
-                   instance id, while the list the answer feeds is keyed by course module id, so
-                   returning the instance id made the browser look up a row that does not exist and
-                   throw, leaving the table stale on a save that had in fact succeeded. The
-                   appearance and behavior branch below already answers with the course module id;
-                   this makes the reset branch agree. update_record ignores properties that are not
-                   columns, so carrying the instance id under its own name costs nothing. */
+                /* Re-keyed only after the write, which needs the instance id: the manage.php table the
+                   answer updates is keyed by course module id, as in the branch below. The instance id
+                   stays under its own name. */
                 $cmdata->instanceid = (int) $cmdata->id;
                 $cmdata->id = $cmid;
                 $updated[] = $cmdata;
@@ -393,9 +382,8 @@ class reset_form extends \core_form\dynamic_form {
         $attributes['class'] = $attributes['class'] . ' container-fluid';
         $mform->setAttributes($attributes);
 
-        /* The list of course modules is the one value still read back from the submission; it is
-           checked against this course before anything is written. The element is cmids, so seed and
-           type that name — the singular was a typo that left the element with no declared type. */
+        /* Besides courseid, which authorises the form, only cmids is read back from the submission,
+           and it is checked against that course before anything is written. */
         $mform->addElement('hidden', 'contextid', $context->id);
         $mform->setType('contextid', PARAM_INT);
         $mform->addElement('hidden', 'cmids', $this->optional_param('cmids', null, PARAM_RAW));

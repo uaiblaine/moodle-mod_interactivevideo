@@ -27,9 +27,10 @@ namespace mod_interactivevideo\local;
 /**
  * The report's population: the learners one report request would load, and the limit it is held to.
  *
- * The report table loads every learner of its population in one request, so a population above the
- * reportmaxlearners setting is refused before any row is built rather than allowed to exhaust the
- * web worker's memory. The population is the one {@see \interactivevideo_util::get_report_data_by_group()}
+ * The client-side report table loads every learner of its population in one request, so that request is
+ * refused above the reportmaxlearners setting before any row is built rather than allowed to exhaust the
+ * web worker's memory; above the limit the table pages on the server instead ({@see report_page}).
+ * The population is the one {@see \interactivevideo_util::get_report_data_by_group()}
  * selects: the users holding a gradebook role in the course context, narrowed to a group's members
  * when a group is named. Keep the two in step.
  *
@@ -58,8 +59,7 @@ class report_population {
      * The largest population whose client-side table sorts its interaction columns, 0 for no limit.
      *
      * The one place that limit is read. Sorting an interaction column parses every row's completion
-     * details in the browser, and the owner's bound is an answer within two seconds; for now it is the
-     * report's own limit, so every client-side table sorts them.
+     * details in the browser; the limit is the report's own, so every client-side table sorts them.
      *
      * @return int
      */
@@ -171,11 +171,10 @@ class report_population {
     }
 
     /**
-     * The group the report shows instead of all participants when they are too many.
+     * The first group the viewer may choose in the activity's group menu.
      *
-     * The first of the groups the viewer may choose in the activity's menu, which is what core's
-     * menu lists once "All participants" is hidden. Without group mode there is no menu to choose
-     * from, so 0 comes back and the report offers only the export.
+     * Without group mode there is no menu to choose from, so 0 comes back. The report no longer
+     * calls it: above the limit it pages on the server instead ({@see report_page}).
      *
      * @param \stdClass|\cm_info $cm The course module of the activity.
      * @return int A group id, or 0 when there is none to choose.

@@ -29,9 +29,9 @@ use mod_interactivevideo\tests\fixtures\video_upload_fixtures;
 use PHPUnit\Framework\Attributes\CoversClass;
 
 /**
- * The fields the upload page (js/esm/src/video_upload.ts) reads that P2b added to the upload services: the draft of
- * a ready session on upload_status and list_incomplete_uploads, the ready sessions list_incomplete_uploads offers on
- * request, and the fingerprint the page compares a chosen file with. Called through call_external_function(), so
+ * The upload service fields the upload page (js/esm/src/video_upload.ts) reads: the draft of a ready session on
+ * upload_status and list_incomplete_uploads, the ready sessions list_incomplete_uploads offers on request, and the
+ * fingerprint the page compares a chosen file with. Called through call_external_function(), so
  * the return structures are checked as the browser gets them.
  *
  * @package    mod_interactivevideo

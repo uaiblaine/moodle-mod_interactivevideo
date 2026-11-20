@@ -30,7 +30,7 @@ use mod_interactivevideo\tests\fixtures\fake_ffprobe;
 use PHPUnit\Framework\Attributes\CoversClass;
 
 /**
- * The re-evaluation of the stored video measurements when the rules change (docs/video-upload-pipeline.md, 3.5).
+ * The re-evaluation of the stored video measurements when the rules or the size cap change.
  *
  * @package    mod_interactivevideo
  * @category   test

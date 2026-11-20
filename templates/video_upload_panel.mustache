@@ -17,15 +17,16 @@
 {{!
     @template mod_interactivevideo/video_upload_panel
 
-    The resumable video upload (docs/video-upload-pipeline.md, section 4.4): the banners of unfinished
-    uploads, the panel with its five stages, the one popover the rule chips and "How the upload works"
-    share, and the templates the page clones (a chip, the chip icons, a banner). Every visible word is a
+    The resumable video upload panel: the banners of unfinished
+    uploads, the panel with its stages (choose, check, convert, converted, transfer, processing, ready and
+    message), the one popover the rule chips and "How the upload works" share, and the templates the page
+    clones (a chip, an icon button, the chip icons, a banner). Every visible word is a
     lang string; the values (sizes, times, the verdict's rules) are filled in by js/esm/src/video_upload.ts
     with textContent. The panel carries no form control with a name, so nothing in it is submitted with
     the activity form it sits in.
 
     A video outside the standard that a conversion can fix gets "Bring it to the standard before uploading" in the
-    check stage (P4): the format select and two equal cards, converting in this browser and in HandBrake. The convert
+    check stage: the format select and two equal cards, converting in this browser and in HandBrake. The convert
     and converted stages follow the first. Words that differ between a computer and a phone are rendered twice, each
     marked with data-device, and the module shows the one that fits.
 

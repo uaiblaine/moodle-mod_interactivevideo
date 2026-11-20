@@ -26,7 +26,7 @@ defined('MOODLE_INTERNAL') || die();
 
 $messageproviders = [
     // An uploaded video was checked on the server: it is ready, or it was refused. The uploader may have left
-    // the page while the finalisation ran (docs/video-upload-pipeline.md, 4.4).
+    // the page while the finalisation ran, so the verdict also arrives as a notification.
     'videoupload' => [
         'defaults' => [
             'popup' => MESSAGE_PERMITTED + MESSAGE_DEFAULT_ENABLED,

@@ -51,8 +51,8 @@ final class page_guards_test extends \advanced_testcase {
     /**
      * Preview is granted to staff who edit, manage or read reports, and to nobody else.
      *
-     * The learner's refusal is the finding: preview skips the view event, view completion and the
-     * saving of progress, so a learner adding preview=1 to the address opted out of all three. Each
+     * The learner's refusal is what matters: preview skips the view event, view completion and the
+     * saving of progress, so a learner adding preview=1 to the address would opt out of all three. Each
      * staff capability is held alone by its own role, so one cannot be standing in for another.
      *
      * @return void

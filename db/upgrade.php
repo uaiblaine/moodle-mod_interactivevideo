@@ -392,11 +392,10 @@ function xmldb_interactivevideo_upgrade($oldversion) {
     }
 
     if ($oldversion < 2026090300) {
-        /* The 2026081002 step above widens interactivevideo_completion.xp to a decimal column, but
-           this fork's own version numbering had already passed that point, so on a fork site the
-           step never ran while db/install.xml declares the decimal type. Repeating the change here
-           under a version above both lineages fixes those sites; change_field_type is idempotent,
-           so a site that did take the earlier step is unaffected. */
+        /* The 2026081002 step above widens interactivevideo_completion.xp to a decimal column, but a site
+           that upgraded from a build already numbered past 2026081002 never ran it, while db/install.xml
+           declares the decimal type. This step repeats the change; change_field_type is idempotent, so a
+           site that did run the earlier step is unaffected. */
         $table = new xmldb_table('interactivevideo_completion');
         $field = new xmldb_field('xp', XMLDB_TYPE_NUMBER, '10, 2', null, XMLDB_NOTNULL, null, '0', 'cmid');
 
@@ -544,7 +543,7 @@ function xmldb_interactivevideo_upgrade($oldversion) {
     }
 
     if ($oldversion < 2026112000) {
-        // Uploaded video, P4: whether the browser converted the file, on the upload session and, as an origin, on the
+        // Uploaded video: whether the browser converted the file, on the upload session and, as an origin, on the
         // measurements of its bytes. Existing rows were never converted: 0 on the session, no origin on the probe.
         $table = new xmldb_table('interactivevideo_upload');
         $field = new xmldb_field('converted', XMLDB_TYPE_INTEGER, '1', null, XMLDB_NOTNULL, null, '0', 'errorcode');

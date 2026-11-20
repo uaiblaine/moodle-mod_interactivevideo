@@ -41,10 +41,10 @@ $context = \context_module::instance($cm->id);
    ajax.php decides the same again for the data, since that request can be sent without this page. */
 $group = \interactivevideo_util::resolve_report_group($cm, $context, (int) groups_get_activity_group($cm, true));
 
-/* Hybrid mode (docs/report-paging.md, P1). Up to reportmaxlearners the table loads its whole population
-   in one request, as it always has; ajax.php refuses that request above it. Above it, the table pages on
-   the server through mod_interactivevideo_get_report_page, so "All participants" and every group stay
-   in the menu whatever their size. 0 means no limit, and then nothing is counted. */
+/* Up to reportmaxlearners the table loads its whole population in one request, which ajax.php refuses
+   above it. Above it, the table pages on the server through mod_interactivevideo_get_report_page, so
+   "All participants" and every group stay in the menu whatever their size. 0 means no limit, and then
+   nothing is counted. See docs/report-paging.md. */
 $servermode = \mod_interactivevideo\local\report_population::too_large((int) $course->id, $group);
 
 // Get content types for requirements setup.

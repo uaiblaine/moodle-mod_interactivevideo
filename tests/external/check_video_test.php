@@ -66,7 +66,7 @@ final class check_video_test extends \advanced_testcase {
     }
 
     /**
-     * resetAfterTest() does not restore superglobals: drop the sesskey the calls plant in $_POST.
+     * Drops the sesskey the calls plant in $_POST; the core reset after each test clears it as well.
      *
      * @return void
      */
@@ -281,7 +281,7 @@ final class check_video_test extends \advanced_testcase {
      * The guest account is refused first, by its own check.
      *
      * Core never lets the guest hold a write capability, so require_capability() would refuse it too; the
-     * error code is what tells the guest check apart, and it reddens when that check goes.
+     * error code is what tells the guest check apart. Changes that must make it fail: removing that check.
      *
      * @return void
      */

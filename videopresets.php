@@ -19,7 +19,7 @@
  *
  * The rules are site configuration that the upload panel already shows to whoever opens it, so any logged-in user
  * other than the guest may fetch them. With row the file holds that row's preset only; a name no producible row
- * carries gives an empty preset list rather than an error, since HandBrake reports that itself.
+ * carries gives an empty preset list rather than an error.
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine

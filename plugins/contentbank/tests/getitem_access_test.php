@@ -21,18 +21,15 @@ use PHPUnit\Framework\Attributes\CoversClass;
 /**
  * A content bank item must be authorised against the context it actually lives in.
  *
- * Content bank resolves an item by id regardless of context, so a capability proven against the
- * contextid the caller supplied said nothing about the item they then read. The endpoint now
- * ignores that parameter: it derives the item's own context, validates it, and requires the
- * capability plus is_view_allowed() there.
+ * Content bank resolves an item by id regardless of context, so the endpoint ignores the contextid
+ * the caller supplies: it derives the item's own context, validates it, and requires the capability
+ * plus is_view_allowed() there. Each test runs in its own process because the endpoint loads core's
+ * content bank and its H5P content type, and no test here needs to share that state.
  *
  * @package    ivplugin_contentbank
  * @category   test
  * @copyright  2024 Sokunthearith Makara <sokunthearithmakara@gmail.com>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- *
- * Kept isolated as it arrived: the endpoint drags core's content bank machinery and its H5P
- * content type into the process, and nothing here needs to share it with another test.
  *
  * @runTestsInSeparateProcesses
  */
@@ -87,10 +84,9 @@ final class getitem_access_test extends \advanced_testcase {
         $teacher = $this->getDataGenerator()->create_and_enrol($mycourse, 'editingteacher');
         $this->setUser($teacher);
 
-        /* The supplied context is ignored, so authorisation is decided in the item's own course:
-           validate_context() gets there first and refuses a teacher with no role in it. The common
-           ancestor is asserted because which of the two guards speaks is an implementation detail
-           -- required_capability_exception and require_login_exception both extend it. */
+        /* Authorisation is decided in the item's own course, where validate_context() refuses a teacher
+           with no role. The common ancestor is asserted because which guard speaks is an implementation
+           detail: required_capability_exception and require_login_exception both extend it. */
         $this->expectException(\moodle_exception::class);
         \ivplugin_contentbank\external\getitem::execute($foreigncontentid, $mycontextid);
     }

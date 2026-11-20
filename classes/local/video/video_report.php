@@ -288,7 +288,7 @@ final class video_report {
 
     /**
      * How a row's bytes were made, in words: converted in the browser, or nothing when the uploader's browser did not
-     * say (an upload as it was, a video measured from the activity, a row from before P4).
+     * say (an upload sent as it was, a video measured from the activity).
      *
      * @param \stdClass $row A row of {@see self::get_rows()}.
      * @return string Plain text, possibly empty.
@@ -316,7 +316,7 @@ final class video_report {
     }
 
     /**
-     * The tone of a status label, in the fleet Design System's vocabulary.
+     * The tone of a status label: the modifier of the status chip in templates/video_report_status.mustache.
      *
      * @param string $status One of the verdict outcomes, or {@see self::NOT_MEASURED}.
      * @return string success, warning, danger or neutral.

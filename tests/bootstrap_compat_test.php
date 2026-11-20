@@ -25,9 +25,10 @@ use PHPUnit\Framework\Attributes\DataProvider;
 /**
  * Guards the plugin's screen-reader-only class across Bootstrap 4 and Bootstrap 5.
  *
- * Moodle 5.x's Behat SCSS deprecation check fails any page that renders Bootstrap 4's sr-only,
- * so the markup uses Bootstrap 5's visually-hidden alone; 4.5 does not define visually-hidden,
- * so styles.css polyfills it behind a body class the before_http_headers callback adds there.
+ * With Behat's SCSS deprecation check on (admin/tool/behat/cli/init.php --scss-deprecations), Moodle 5.x
+ * fails any page that renders Bootstrap 4's sr-only, so the markup uses Bootstrap 5's visually-hidden
+ * alone; 4.5 does not define visually-hidden, so styles.css polyfills it behind a body class the
+ * before_http_headers callback adds there.
  * No other gate reads a class name out of a Mustache or JS file.
  *
  * @package    mod_interactivevideo

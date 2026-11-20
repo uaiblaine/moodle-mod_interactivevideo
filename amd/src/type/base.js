@@ -1217,9 +1217,8 @@ class Base {
                     });
         };
 
-        // Optimistically update the local completion state BEFORE sending the request so that
-        // overlapping/rapid toggles build their completeditems snapshot from fresh state instead
-        // of a stale one.
+        // Update the local completion state before the request is sent, so that a rapid second toggle
+        // builds its completeditems snapshot from this one's outcome rather than from stale state.
         const previousCompleted = thisItem.completed;
         const previousEarned = thisItem.earned;
         this.applyLocalCompletionState(id, action == 'mark-done', completionDetails.xp || 0);
@@ -1235,12 +1234,10 @@ class Base {
                 url: `${M.cfg.wwwroot}/mod/interactivevideo/ajax.php`,
                 method: "POST",
                 dataType: "text",
-                // Must stay well above interactivevideo_util::SAVE_LOCK_TIMEOUT, which is the longest
-                // the server will wait before answering. This used to be ten seconds, the same as the
-                // lock budget then was, so under contention the browser gave up at the exact moment
-                // the server was most likely to be committing: the learner was told the save failed
-                // when it had not, and answered again. Now the server always replies first, either
-                // with the save or with locktimeout, which the success handler below renders.
+                // Must stay well above interactivevideo_util::SAVE_LOCK_TIMEOUT, the longest the server
+                // waits for the lock, so the server always answers first, with the save or with
+                // locktimeout. A browser that gave up sooner would report a failure for a save that
+                // was still committing.
                 timeout: 30000,
                 data: progressData,
                 success: (res) => {
@@ -1484,12 +1481,13 @@ class Base {
     /**
      * Which rows displayReportView() needs when the report table pages on the server.
      *
-     * 'rows', the default, means every learner of the report: above reportmaxlearners the report then
-     * asks for a group of up to that many and hands over that group's rows, or shows a "choose a group"
-     * message instead of calling displayReportView() at all. 'server' means the type derives its own
-     * population on the server, so it is handed the page's rows and the group id whatever the size
-     * (docs/report-paging.md, section 5). A type that reads the rows for counts or lists must not declare
-     * 'server', or it reports on one page as if it were everyone.
+     * 'rows', the default, means every learner of the report: up to reportmaxlearners they are loaded
+     * whole and handed over; above it the report shows a "choose a group" notice instead of calling
+     * displayReportView() at all (the limit counts the selected group, so choosing a group of at most that
+     * many brings the type back). 'server' means the type derives its own population on the server from
+     * the group id it is given, so above the limit it is handed only the current page's rows. A type that
+     * reads the rows for counts or lists must not declare 'server', or it reports on one page as if it
+     * were everyone.
      *
      * @returns {string} 'rows' or 'server'
      */
@@ -1754,11 +1752,11 @@ class Base {
     renderReportView(annotation, details, data) {
         let res = `<span class="completion-detail ${details.hasDetails ? 'cursor-pointer' : ''}"` +
                 ` data-id="${data.itemid}" data-userid="${data.row.id}" data-type="${data.ctype}">`;
-        /* The segments of the ## format are data — a date, a duration and a number — and land inside a
-           single-quoted tooltip title, so each is escaped. The other branch is whatever a content type
-           chose to store, and local_ivanalytics stores a span of markup, so it is sanitised rather than
-           escaped: escaping showed the tags as text. The value is the learner's own, stored verbatim;
-           the report sanitises the whole cell again, {@see sanitiseReportHtml} in report.js. */
+        /* The segments of the ## format are data (a date, a duration and a number) and land inside a
+           single-quoted tooltip title, so each is escaped. Any other value is whatever a content type
+           chose to store, which can be markup (local_ivanalytics stores a span), so it is sanitised
+           rather than escaped. Both are the learner's (see escapeHtml() in report_view.js), and
+           report.js sanitises the whole cell again. */
         if (!details.reportView.startsWith('##')) {
             res += `${sanitiseReportHtml(details.reportView)}</span>`;
         } else {

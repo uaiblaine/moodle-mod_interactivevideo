@@ -17,7 +17,7 @@
  * Participant pictures for the report rows, drawn from the fields the server sends.
  *
  * The server sends a picture's facts instead of its markup (\mod_interactivevideo\local\report_picture,
- * whose docblock lists the fields), and this module draws the two strings each row used to carry:
+ * whose docblock lists the fields), and this module draws the two strings each row carries:
  * pictureonly, the picture followed by the name, and picture, the same wrapped in a link to the
  * learner's profile in the course. Content types read both from the rows displayReportView() is handed,
  * so the rows keep that shape. The markup is core_renderer::render_user_picture()'s for a 35 pixel
@@ -32,7 +32,7 @@
  * Escape text for an element or a double-quoted attribute.
  *
  * A string replacement rather than report_view's escapeHtml(), which builds an element per call:
- * this runs three times for every learner of the course.
+ * this runs several times for every learner of the course.
  *
  * @param {*} text
  * @returns {string}
@@ -64,7 +64,7 @@ const pictureOnly = (row) => {
 /**
  * Give each row its pictureonly and picture markup.
  *
- * A row that already carries pictureonly, which is how the server sent it before, is left as it is.
+ * A row that already carries pictureonly is left as it is, so a second call changes nothing.
  *
  * @param {Array} rows The report rows, changed in place
  * @param {Number} courseid The report's course

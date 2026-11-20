@@ -36,9 +36,7 @@ class restore_interactivevideo_course_settings extends restore_activity_structur
     protected function define_structure() {
         $paths = [];
 
-        /* The controller type is deliberately not re-checked here. This step is only ever added by
-           restore_interactivevideo_activity_task, which has already answered that question, so the
-           query this method used to run was one per restore for an answer it was handed. */
+        // No controller type check: restore_interactivevideo_activity_task adds this step to course restores only.
 
         // Restore course settings.
         $paths[] = new restore_path_element(
@@ -66,10 +64,9 @@ class restore_interactivevideo_course_settings extends restore_activity_structur
             return;
         }
 
-        /* An instance property, not a function static. The step object is built per restore, so the
-           scope the dedup wants is exactly this object's lifetime; as a static it outlived the
-           controller and suppressed the insert for every later restore in the same cron process. The
-           real idempotence guard is the record_exists() below — this only avoids repeating the work. */
+        /* An instance property, not a function static: the step object lives for one restore, while a
+           static would outlive it and skip the row in every later restore of the same cron process.
+           The record_exists() below is the real idempotence guard; this only avoids repeating the work. */
         if ($this->settingdone) {
             return;
         }
@@ -116,9 +113,7 @@ class restore_interactivevideo_course_settings extends restore_activity_structur
             return;
         }
 
-        /* An instance property for the same reason as above. As a static the list accumulated across
-           restores in one cron process, so the second course copy skipped every content type the
-           first one had already seen. */
+        // An instance property for the same reason as in process_interactivevideosetting().
         if (in_array($data['type'], $this->defaultsdone)) {
             return;
         }

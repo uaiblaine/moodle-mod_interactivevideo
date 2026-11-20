@@ -3,11 +3,9 @@ name: ci
 # workflow_dispatch is the manual escape hatch: it lets a run be launched for
 # a push whose commits would otherwise skip CI, without pushing another commit.
 #
-# push is filtered to the branches that are merge targets. Without the filter
-# every push to a feature branch ran the whole pipeline AND the pull_request
-# event ran it again on the same commit - measured at 21 jobs and ~95 billable
-# minutes per run, so exactly double for no extra information. A branch with no
-# pull request open is covered by `mdl ci <repo> --matrix` locally.
+# push is filtered to the merge-target branches: without the filter a feature
+# branch with an open pull request runs the whole pipeline twice per commit,
+# once for push and once for pull_request.
 on:
   push:
     branches:
@@ -30,17 +28,18 @@ jobs:
   # the supported range changes, in the same commit as the version.php change.
   # The highest branch runs the full PHP x DB matrix; an older one would run
   # one DB only. PHPUnit and Behat run on every runtime leg. The mod has no
-  # sibling plugin dependencies; it calls the uaiblaine fork of MAH's workflow
-  # for its leftover check, which skips the third-party code declared in
-  # thirdpartylibs.xml.
+  # sibling plugin dependencies. It calls uaiblaine/moodle-workflows (MAH's
+  # workflow plus additions) for its leftover check, which skips the
+  # third-party code declared in thirdpartylibs.xml. `runner` selects the
+  # self-hosted runners named by the CI_RUNNER repository variable; a pull
+  # request from a fork always gets GitHub's hosted runner.
   #
-  # Inputs, and why (inherited from the upstream fork):
-  # - grunt-max-lint-warnings: 15 is the exact eslint count `mdl ci --only grunt`
-  #   measures on MOODLE_503_STABLE, and every one is a "File ignored because of
-  #   a matching ignore pattern" notice: one per amd/src file thirdpartylibs.xml
-  #   declares, which core's grunt still hands eslint by name. The code itself
-  #   lints clean. Declaring another amd/src library adds one; raise it only for
-  #   that, never for a code warning.
+  # Inputs:
+  # - grunt-max-lint-warnings: 15 is one "File ignored because of a matching
+  #   ignore pattern" eslint notice per amd/src file thirdpartylibs.xml declares
+  #   (core's grunt still hands them to eslint by name); the code itself lints
+  #   clean. Raise it only when another amd/src library is declared, never for a
+  #   code warning.
   # - codebase-check-languagepacks false: the repository still carries lang/km and lang/pt_br
   #   (export-ignored from the package).
   ci-503:

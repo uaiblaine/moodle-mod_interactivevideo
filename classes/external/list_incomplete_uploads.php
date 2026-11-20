@@ -25,13 +25,13 @@ use mod_interactivevideo\local\video\upload_session;
 /**
  * The caller's own video uploads in a course that are not finished, for the "incomplete upload" banner.
  *
- * docs/video-upload-pipeline.md, 4.4: the form shows each with its received bytes, when it was last active and
- * when it will be discarded, and a file selected again resumes it through mod_interactivevideo_start_upload.
- * The active states are listed (created, uploading, received, processing), newest activity first. With
- * includeready, so are the ready sessions whose draft still holds the video: the "ready" notification sends the
- * uploader back to the form, which must offer what it promised; once an activity is saved with it, lib.php
- * deletes the draft and the session drops out. Each entry carries its fingerprint, so the page can refuse
- * another file before it starts anything; the caller's own digest of their own file. It writes nothing.
+ * The form shows each with its received bytes, when it was last active and when it will be discarded, and
+ * a file selected again resumes it through mod_interactivevideo_start_upload (docs/video-upload-pipeline.md,
+ * 4.4). The active states are listed, newest activity first. With includeready, so are the ready sessions
+ * whose draft still holds the video: the "ready" notification sends the uploader back to the form, which
+ * must offer the video; once an activity is saved with it, lib.php deletes the draft and the session drops
+ * out. Each entry carries its fingerprint, the caller's own digest of their own file, so the page can refuse
+ * a different file before starting anything. It writes nothing.
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine

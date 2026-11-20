@@ -41,10 +41,9 @@ use mod_interactivevideo\local\report_module;
  * nothing behind. The rows are {@see report_export::chunk()}'s: the same columns, formatting and formula
  * escape as the file report_export.php streams, so the tab writes every cell verbatim.
  *
- * Nothing in it writes: no event, no session, no table. So it is declared readonlysession, and it also
- * closes the session itself once it has authorised the caller, because the declaration only takes
- * effect on a site with $CFG->enable_read_only_sessions: a teacher waiting on a 200,000-learner export
- * keeps working in their other tabs either way.
+ * It writes nothing (no event, session or table), so it is declared readonlysession. It also closes the
+ * session itself once the caller is authorised, because the declaration only takes effect on a site with
+ * $CFG->enable_read_only_sessions; either way the teacher's other tabs do not queue behind a long export.
  *
  * mod_flexbook's export reads its own service, mod_flexbook_get_report_export_chunk, which authorises
  * against its own activity and capability, closes the session the same way and answers through

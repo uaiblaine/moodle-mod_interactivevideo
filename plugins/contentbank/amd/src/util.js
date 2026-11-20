@@ -389,11 +389,9 @@ export const renderReportView = (annotation, details, data, superMethod) => {
     rdata[0] = rdata[0].replace('##', '');
     let bsAffix = window.M && window.M.version > 405 ? '-bs' : '';
     /* The learner's browser writes this string and the server stores it verbatim, so every segment
-       is escaped before it is interpolated. Three of them land inside a single-quoted tooltip title
-       on an element carrying data-html="true", and the fourth lands inside a double-quoted class
-       attribute — one quote in any of them was enough to get out and inject markup that runs in the
-       teacher's session. The class segment is additionally reduced to class-name characters, since
-       escaping alone would still let a learner pick which classes the report applies. */
+       is escaped: three land in a single-quoted tooltip title on an element carrying data-html="true",
+       one in a double-quoted class attribute and one in element text. safeReportClass() also limits
+       the class segment to class-name characters, so a learner cannot choose the classes applied. */
     let reportview = `<span data${bsAffix}-toggle="tooltip" data${bsAffix}-html="true"
                     data${bsAffix}-title='<span class="d-flex flex-column align-items-start">
                     <span><i class="bi bi-calendar iv-mr-2"></i>${escapeHtml(rdata[0])}</span>

@@ -20,10 +20,10 @@
  * largest chunk come from start_upload or take_over_upload, never built here. The session key and the
  * chunk's SHA-256 travel in the query, because the router drops undeclared parameters and never parses the
  * body. A logged-out chunk is answered by a redirect to the login page, so every chunk is posted with
- * redirect: 'manual' and an opaque redirect read as a lost session (docs/video-upload-pipeline.md, 4.7).
+ * redirect: 'manual' and an opaque redirect read as a lost session.
  *
  * One writer: the Web Locks API lets one tab of a browser send a session's chunks; the others follow its
- * progress on a BroadcastChannel. Across browsers the server's lease decides (section 4.3).
+ * progress on a BroadcastChannel. Across browsers the server's lease decides.
  *
  * @module     mod_interactivevideo/upload_transport
  * @copyright  2026 Anderson Blaine
@@ -133,7 +133,7 @@ export const sha256 = async(data: BufferSource): Promise<string> =>
     toHex(await crypto.subtle.digest('SHA-256', data));
 
 /**
- * The file's fingerprint (section 4.1): the SHA-256 of its name, size, last modification and the SHA-256 of
+ * The file's fingerprint: the SHA-256 of its name, size, last modification and the SHA-256 of
  * its first and last megabyte. Reads two megabytes at most, whatever the size.
  *
  * @param file The file.
@@ -240,7 +240,7 @@ export const heldInAnotherTab = async(uploadid: number): Promise<boolean> => {
 
 /**
  * A screen wake lock and the leave warning, held while the page does long work the person must not lose by closing the
- * tab or letting the screen sleep: an upload, or a conversion in the browser (P4). The wake lock is asked again when
+ * tab or letting the screen sleep: an upload, or a conversion in the browser. The wake lock is asked again when
  * the tab comes back into view, since the browser releases it when the tab is hidden; a browser without one, or a
  * hidden tab, simply goes on without it.
  */
@@ -491,7 +491,7 @@ export class UploadRun {
                 continue;
             }
             if (action === 'leaseexpired') {
-                // The page's own lease ran out, after a long time offline: it takes over like anyone (4.7),
+                // The page's own lease ran out, after a long time offline: it takes over like any other writer,
                 // which the server refuses if another writer holds a live lease meanwhile.
                 try {
                     const taken = await takeOverUpload(this.session.uploadid);

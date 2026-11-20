@@ -37,10 +37,9 @@ class plugins_catalog {
     /**
      * @var int Seconds to wait before contacting the remote catalog again after a fetch failed.
      *
-     * Without this, every caller on a server that cannot reach GitHub paid the connect timeout
-     * itself, and a page that resolves one content type per row paid it once per row: measured at
-     * fourteen attempts, 140 seconds, for one admin page. Same shape and value as the licence
-     * server backoff in contenttype_activation.
+     * Without it, on a server that cannot reach GitHub every caller pays the 10-second connect
+     * timeout itself, once per row on a page that resolves one content type per row. Same shape and
+     * value as the licence server backoff in {@see contenttype_activation}.
      */
     private const FETCH_BACKOFF = 900;
 
@@ -56,7 +55,8 @@ class plugins_catalog {
      * @return array<string, mixed> Full catalog payload (unfiltered by target).
      */
     public static function refresh_catalog(): array {
-        // Cron is nobody's page: an explicit refresh always tries, and a success clears the backoff.
+        // The scheduled task waits on no page, so an explicit refresh always tries; a failure sets
+        // the backoff again.
         self::get_catalog_cache()->delete(self::BACKOFF_KEY);
         return self::ensure_catalog(true);
     }
@@ -140,7 +140,8 @@ class plugins_catalog {
     /**
      * Whether a catalog component is a paid content type.
      *
-     * Uses the cached remote catalog as the source of truth.
+     * Reads the warm catalog cache, else the bundled plugins.json; never fetches the remote catalog.
+     * See {@see self::get_component_type_local()}.
      *
      * @param string $component Plugin component.
      * @return bool
@@ -151,9 +152,8 @@ class plugins_catalog {
             return false;
         }
 
-        /* Answered from the warm cache or the bundled file, never from the network: this is what a
-           settings page asks once per installed content type, and it used to fetch the remote
-           catalog on every call while the cache was cold. The scheduled task keeps the cache warm;
+        /* Answered from the warm cache or the bundled file, never from the network: a settings page
+           asks this once per installed content type. The scheduled task keeps the cache warm;
            get_component_type() remains for callers that want the remote answer. */
         return self::get_component_type_local($component) === 'paid';
     }

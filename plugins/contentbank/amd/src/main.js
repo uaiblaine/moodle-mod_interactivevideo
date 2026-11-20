@@ -223,10 +223,9 @@ export default class ContentBank extends Base {
                             }, 1500);
                         }
 
-                        /* The fragment carries this already formatted, so answering costs no extra
-                           request. The fallback is not decoration: self.cache can hold a fragment
-                           rendered before this shipped, and during a rolling upgrade another node can
-                           still be serving the old one. */
+                        /* The fragment carries the feedback already formatted (see the PHP
+                           ivplugin_contentbank\main::get_content()). The formatContent() fallback below
+                           serves a fragment rendered without it, by code older than the carrier. */
                         const passfailText = (key) => {
                             const $source = $message.find(`.iv-passfail-source [data-passfail="${key}"]`);
                             return $source.length ? $source.html() : null;

@@ -35,12 +35,9 @@ class quicksettings_form extends \core_form\dynamic_form {
     /**
      * Resolve the interactive video this submission acts on, from its own course module id.
      *
-     * The form used to authorise against a contextid the caller sent and then write to an instance
-     * id the caller also sent, so holding the capability on one activity was enough to rewrite any
-     * other. The course module id is now the single input that carries authority, and the instance,
-     * the course and the file areas are all derived from it. Note that the submit leg does not
-     * resend the arguments the modal was opened with: everything arrives as hidden fields, so there
-     * is no value here the caller has not chosen.
+     * The posted cmid is the single input carrying authority: the instance, the course and the file
+     * areas are all derived from it. The submit leg does not resend the arguments the modal was opened
+     * with; every value arrives as a hidden field the caller can edit.
      *
      * @return \stdClass The course module record.
      */
@@ -146,9 +143,8 @@ class quicksettings_form extends \core_form\dynamic_form {
                 $this->set_data($data);
                 return;
             }
-            /* settings_form caches a record, and every other reader of this definition takes it as
-               an object; indexing it as an array made "reset to defaults" fatal on any course that
-               had settings saved. Cast rather than assume, since the entry outlives an upgrade. */
+            /* The entry is the settings record (an empty array, caught above, when the course has
+               none), so it is read as an object, as every other reader of this cache does. */
             $settings = (object) $settings;
             $data['displayoptions'] = $settings->displayoptions;
         }
@@ -446,7 +442,7 @@ class quicksettings_form extends \core_form\dynamic_form {
         $mform->addRule('name', null, 'required', null, 'client');
         $mform->addRule('name', get_string('maximumchars', '', 255), 'maxlength', 255, 'client');
         $mform->addElement('hidden', 'posterimage', '');
-        // A URL, and nothing else. See the same declaration in mod_form.php for why PARAM_RAW was wrong.
+        // Only ever a URL, later interpolated into attributes; see the same declaration in mod_form.php.
         $mform->setType('posterimage', PARAM_URL);
 
         $mform->addElement(
