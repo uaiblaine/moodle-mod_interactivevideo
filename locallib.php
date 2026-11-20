@@ -2444,17 +2444,22 @@ class interactivevideo_util {
         $context = \context::instance_by_id($contextid);
         $PAGE->set_context($context);
 
-        if (!$courseid) {
-            $cm = get_coursemodule_from_instance('interactivevideo', $interactivevideo);
-            $courseid = $cm->course;
-        }
+        $cm = get_coursemodule_from_instance('interactivevideo', $interactivevideo, $courseid, false, MUST_EXIST);
+        $courseid = $cm->course;
         $coursecontext = \context_course::instance($courseid);
 
-        // The report fields, custom profile field objects, picture fields and outcome count, read once.
-        $builder = new \mod_interactivevideo\local\report_rows($PAGE, (int) $interactivevideo);
+        // The report fields, custom profile field objects, picture fields and outcome count, read once. The
+        // user fields are decided in the activity's module context whatever context the caller handed in
+        // (ajax.php hands the course's), as on every other path of the report (report_field_visibility).
+        $builder = new \mod_interactivevideo\local\report_rows(
+            $PAGE,
+            (int) $interactivevideo,
+            null,
+            \context_module::instance($cm->id)
+        );
 
         // We use for_userpic() as a base and add identity fields.
-        $userfields = $builder->user_fields($context);
+        $userfields = $builder->user_fields();
         $fieldsql = $userfields->get_sql('u', true, '', '', false);
 
         // Graded roles.

@@ -2,7 +2,7 @@
 # Literal text on both sides: \Q quotes the pattern and the replacement is a variable.
 BEGIN {
     $from0 = q~                $allowed = !in_array($field, $hidden, true)
-                    || has_capability('moodle/course:viewhiddenuserfields', $coursecontext);~;
+                    || has_capability('moodle/course:viewhiddenuserfields', $context);~;
     $to0 = q~                $allowed = true;~;
 }
 s/\Q$from0\E/$to0/;
