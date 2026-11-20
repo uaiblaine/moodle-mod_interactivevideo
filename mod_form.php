@@ -180,7 +180,7 @@ class mod_interactivevideo_mod_form extends moodleform_mod {
             // way a video file enters the activity: validation() and lib.php refuse a draft it did not produce.
             $mform->addElement(
                 'html',
-                \mod_interactivevideo\local\video\upload_page::render((int) $this->get_course()->id)
+                \mod_interactivevideo\local\video\upload_page::render((int) $this->get_course()->id, true)
             );
         }
 
@@ -556,17 +556,24 @@ class mod_interactivevideo_mod_form extends moodleform_mod {
             $errors['videourl'] = get_string('novideourl', 'mod_interactivevideo');
         }
 
-        // A new draft becomes the video only through the resumable upload: the decision lib.php takes again on save,
-        // on the same predicates (anything but a URL source, a draft item other than the one the activity names).
+        // A new draft becomes the video only through the resumable upload, and replaces a video under interactions only
+        // with its duration: the decision lib.php takes again on save, on the same predicates (anything but a URL source,
+        // a draft item other than the one the activity names).
         $newdraft = !$this->_cm || ($this->current->video ?? '') != $data['video'];
         if (($data['source'] ?? null) != 'url' && !empty($data['video']) && $newdraft) {
             $held = [];
             if ($this->_cm) {
                 $held = save_guard::held_hashes(context_module::instance($this->_cm->id), 'mod_interactivevideo', 'video', 0);
             }
-            $refusal = save_guard::check((int) $USER->id, (int) $this->get_course()->id, (int) $data['video'], $held);
+            [$refusal, , $detail] = save_guard::decide(
+                (int) $USER->id,
+                (int) $this->get_course()->id,
+                (int) $data['video'],
+                $held,
+                $this->_cm ? (int) $this->_instance : 0
+            );
             if ($refusal !== null) {
-                $errors['upload'] = save_guard::message($refusal);
+                $errors['upload'] = save_guard::message($refusal, $detail);
             }
         }
 

@@ -57,4 +57,25 @@ $tasks = [
         'dayofweek' => '*',
         'month' => '*',
     ],
+    [
+        'classname' => 'mod_interactivevideo\task\cleanup_videoprobe',
+        'blocking' => 0,
+        // Once a day: a measurement no file uses costs a row, and a lost re-evaluation waits a day at most.
+        'minute' => 'R',
+        'hour' => '5',
+        'day' => '*',
+        'dayofweek' => '*',
+        'month' => '*',
+    ],
+    [
+        'classname' => 'mod_interactivevideo\task\measure_unmeasured_videos',
+        'blocking' => 0,
+        // Optional, so shipped disabled: each batch may fetch videos back from an object store to measure them.
+        'minute' => 'R',
+        'hour' => '*/2',
+        'day' => '*',
+        'dayofweek' => '*',
+        'month' => '*',
+        'disabled' => 1,
+    ],
 ];

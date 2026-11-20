@@ -91,7 +91,12 @@ verdict of the video rules before any byte is sent. The file then goes up in chu
 connection, a closed tab, a new login and a change of browser: the form offers an unfinished upload again,
 and selecting the same file continues it. Saving the activity is refused for a video that did not arrive
 this way, or that is outside the standard and was not acknowledged; a video the activity already holds
-always saves. The same holds for the video of a flexbook page. Backup and restore, course copy and import, and
+always saves. The same holds for the video of a flexbook page. Replacing the video of an activity that has
+interactions on its timeline also needs a video of the same duration, within one second, since the interactions
+are placed at moments of the old one (when the old video was never measured, the new one must reach the
+activity's end time and its last interaction, which is also the rule after the activity was switched to a video
+link and back to a file); an activity without interactions changes its video freely. Switching an uploaded video to
+a video link is not checked: the server cannot know the duration of a linked video. Backup and restore, course copy and import, and
 activity duplication copy a video that was already accepted, without the check, by design. The browser needs `crypto.subtle`, so the site must be served over HTTPS (or from
 `localhost`).
 
@@ -148,7 +153,7 @@ personal data.
 | `interactivevideo_log` | One row per learner and interaction: the answer or data the interaction recorded (numbers, short and long texts, attachment references), with files in the `attachments`, `text1`, `text2` and `text3` areas (uploads, editor images, H5P recordings) | Until removed | The same as completion rows, and un-marking the interaction |
 | `interactivevideo_settings` | Course defaults for new activities. No user data | As long as the row | Replaced when the course defaults are saved or reset |
 | `interactivevideo_defaults` | Course defaults for new interactions, per content type. No user data | As long as the row | Replaced when the defaults of that content type are saved again |
-| `interactivevideo_videoprobe` | One row per uploaded video file, keyed by its content hash: what the server measured (container, codecs, size, frame rate, bitrate, duration and the rest, as JSON), the verdict of the video rules on it and the rules revision it was computed under. No user data | As long as the row; it outlives the uploader and the activity, so the report of videos outside the standard keeps working | Nothing yet |
+| `interactivevideo_videoprobe` | One row per uploaded video file, keyed by its content hash: what the server measured (container, codecs, size, frame rate, bitrate, duration and the rest, as JSON), the verdict of the video rules on it, its outcome and the rules revision it was computed under; or, for a file that could not be read for measuring, an error row with no measurement. No user data | As long as any file of the site (an activity's video, a draft, a flexbook item, a backup) has that content hash, and at least a day after the row was last written; it outlives the uploader | The daily _Delete video measurements no file uses_ task |
 | `interactivevideo_videoack` | One row per acknowledged upload of a video outside the standard: the user, the context (the course for a new activity, else the activity), the video's content hash, the rules it failed with the mode each had, the acknowledgement text shown, the time | Until removed | Deleting the user account; a privacy deletion |
 | `interactivevideo_upload` | One row per video being uploaded in chunks: the user, the course, a fingerprint of the file computed by the browser, the file name and size, the bytes received, the state, the lease that lets one browser window write it, the content hash, the verdict of the video rules and the draft item once checked, whether an acknowledgement is pending, why it was refused, the times. While the upload is not finished, the bytes received so far are kept in a part file under `$CFG->dataroot/mod_interactivevideo/uploads/`. A user has at most three unfinished uploads at a time | An unfinished upload, until it has been idle for _Keep incomplete uploads for_ (3 days by default): it is then expired and its part file deleted. A finished one (ready, refused, discarded, expired) for that long plus four days, core's lifetime of an unused draft area | The cleanup task; the user discarding it; deleting the user account or the course; a privacy deletion |
 
@@ -182,11 +187,36 @@ completion rows and puts back a completed interaction whose completion detail su
 content type licensing_ (scheduled, nightly) refreshes the plugins catalog and queues the
 re-confirmation of activations; _Clean up incomplete video uploads_ (scheduled, daily) expires uploads
 idle for longer than the retention, deletes their part files and the finished sessions past their
-lifetime, and sweeps part files no session owns. Ad hoc tasks rate outcomes after an interaction's
+lifetime, and sweeps part files no session owns; _Delete video measurements no file uses_ (scheduled, daily)
+deletes the `interactivevideo_videoprobe` rows whose content hash no file of the site has any more, and queues
+a re-evaluation when measurements of older rules are left; _Measure activity videos that have no measurement_
+(scheduled, every two hours, **disabled by default**) measures one batch of 20 activity videos that have no
+measurement yet (videos from before the upload pipeline, restores, copies and imports). Ad hoc tasks rate outcomes after an interaction's
 outcome mapping changes, bring the gradebook into step after an activity's grade setting changes,
 re-confirm an activation with the licence server, and finalise an uploaded video (`finalise_upload`:
 ffprobe, the video rules, the measurements row, the draft area), queued once by the request that
-writes the video's last chunk.
+writes the video's last chunk; re-evaluate every stored measurement under the rules in force
+(`reevaluate_videos`), queued when the video rules are saved or the size limit changes, without running
+ffprobe again; and measure the activity videos not measured, 20 at a time and at most 2 GB fetched per batch
+(`measure_videos`), queued from the report below. A video larger than `videomaxbytes` is recorded as over the
+limit from its size alone, without being fetched; the measuring stops when the disk holding the file pool has
+less than 5 GB free beyond the next video. The daily cleanup also notices a `videomaxbytes` changed outside the
+settings page (`admin/cli/cfg.php`, a forced setting) and re-evaluates. Measuring reads each video once where cron runs: with `tool_objectfs`, a video already moved to
+the bucket is copied back to the local pool first, and objectfs removes the local copy again later.
+
+**Report of the videos outside the standard.** _Site administration > Plugins > Activity modules >
+Interactive video > Videos outside the standard_ (`mod/interactivevideo/videoreport.php`, capability
+`mod/interactivevideo:viewvideoreport`): one row per activity video that fails the current video rules or
+was never measured, with the course, the activity, the uploader (the file's user, with the identity fields
+the viewer may see under _Show user identity_, or the file's author text when that account is gone), the
+rules not met and their modes, size, duration, upload date and whether an acknowledgement exists. "Acknowledged"
+means that someone acknowledged these same bytes in the activity's course or in the activity, under whatever rules
+were in force then; it does not say that the acknowledgement covers the current verdict. Filters by course and
+status; downloadable in every dataformat. While a re-evaluation is still running, each row already shows its
+current status, and a page may hold fewer rows than usual. Administrators find the page in the admin tree; anyone
+else holding the capability (a manager) finds it under _Reports_ on their own profile, since core loads a plugin's
+admin pages only for holders of `moodle/site:config`. It reads the tables above and core's files table, and
+stores nothing.
 
 **Notifications.** The message provider _Uploaded video checked_ (`videoupload`; web notification on
 by default, email permitted) tells the uploader that a video is ready, ready but waiting for an
@@ -222,7 +252,8 @@ Site administration > Plugins > Activity modules > Interactive video. Every sett
   the accepted formats (seeded with 720p and 1080p at 30 and 60 fps, H.264 and AAC-LC in MP4 with the
   index first, average bitrate up to 2700, 3700, 4700 and 6200 kbps), one mode per rule (container,
   video codec, audio codec, resolution, frame rate, bitrate, index first, audio channels: off,
-  informative or required, all off by default) and a revision that changes on every save.
+  informative or required, all off by default) and a revision that changes on every save, and also when
+  `videomaxbytes` changes, since the size limit is part of every verdict.
 
 Each paid content type adds its own `purchaseemail` setting, stored under that content type's name.
 
@@ -237,6 +268,7 @@ Each paid content type adds its own `purchaseemail` setting, stored under that c
 | `mod/interactivevideo:editreport` | Manager, editing teacher | Delete learners' progress and override their experience points |
 | `mod/interactivevideo:manage` | Manager, editing teacher | Manage every interactive video of a course in bulk, and the course defaults |
 | `mod/interactivevideo:bypassvideorules` | Manager | Go on with an uploaded video that fails a required video rule, after acknowledging it |
+| `mod/interactivevideo:viewvideoreport` | Manager (system context) | See the report of the activity videos outside the video standard, with their uploaders' names and identity fields. Queuing the measuring of the videos not measured from it also needs `moodle/site:config` |
 
 ## Translations ##
 

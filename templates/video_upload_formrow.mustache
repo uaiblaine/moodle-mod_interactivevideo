@@ -1,0 +1,42 @@
+{{!
+    This file is part of Moodle - https://moodle.org/
+
+    Moodle is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    (at your option) any later version.
+
+    Moodle is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with Moodle.  If not, see <https://www.gnu.org/licenses/>.
+}}
+{{!
+    @template mod_interactivevideo/video_upload_formrow
+
+    The video upload panel as a row of the activity form: an empty label column and the panel in the field
+    column, the columns of core_form/element-template, so the panel lines up with the "Upload video/audio"
+    button above it. The flexbook editor's dialogue renders the panel alone.
+
+    Context variables required for this template: those of mod_interactivevideo/video_upload_panel.
+
+    Example context (json):
+    {
+        "uniqid": "ivup1",
+        "courseid": 2,
+        "maxbytes": 1073741824,
+        "maxsize": "1 GB",
+        "retentiondays": 3,
+        "rulesactive": true,
+        "formats": "720p30, 720p60, 1080p30, 1080p60"
+    }
+}}
+<div class="row fitem femptylabel interactivevideo-upload-formrow">
+    <div class="col-md-3 col-form-label d-flex pb-0 pe-md-0"></div>
+    <div class="col-md-9 felement">
+        {{> mod_interactivevideo/video_upload_panel }}
+    </div>
+</div>

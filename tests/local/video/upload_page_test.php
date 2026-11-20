@@ -75,6 +75,40 @@ final class upload_page_test extends \advanced_testcase {
     }
 
     /**
+     * The bitrate of a rule row, the value read and the standard's, carries its unit: the verdict holds bare kbps.
+     *
+     * @return void
+     */
+    public function test_the_bitrate_carries_its_unit(): void {
+        $source = file_get_contents($this->root() . '/js/esm/src/video_upload.ts');
+        $this->assertMatchesRegularExpression(
+            "/rule === 'bitrate' && value !== '' \\? str\\('videobitratekbps', value\\)/",
+            $source
+        );
+        $this->assertStringContainsString("this.withUnit(rule.rule, rule.actual)", $source);
+        $this->assertStringContainsString("this.withUnit(rule.rule, rule.expected)", $source);
+        $this->assertSame('1177 kbps', get_string('videobitratekbps', 'mod_interactivevideo', 1177));
+    }
+
+    /**
+     * In the activity form the panel sits in the field column of a form row; in the flexbook dialogue it does not.
+     *
+     * @return void
+     */
+    public function test_the_form_row_layout(): void {
+        $this->resetAfterTest();
+        $row = upload_page::render(7, true);
+        $this->assertMatchesRegularExpression(
+            '/class="col-md-3 col-form-label[^"]*"><\/div>\s*<div class="col-md-9 felement">/',
+            $row
+        );
+        $this->assertStringContainsString('data-region="interactivevideo-upload"', $row);
+        $alone = upload_page::render(7);
+        $this->assertStringContainsString('data-region="interactivevideo-upload"', $alone);
+        $this->assertStringNotContainsString('col-md-9', $alone);
+    }
+
+    /**
      * The panel states the size limit and the retention, and the formats only while a rule is on.
      *
      * @return void

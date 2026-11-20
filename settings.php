@@ -383,13 +383,16 @@ $uploadsettings = new admin_settingpage(
     get_string('uploadedvideosettings', 'mod_interactivevideo')
 );
 
-$uploadsettings->add(new admin_setting_configtext(
+$setting = new admin_setting_configtext(
     'mod_interactivevideo/videomaxbytes',
     get_string('videomaxbytes', 'mod_interactivevideo'),
     get_string('videomaxbytes_desc', 'mod_interactivevideo'),
     \mod_interactivevideo\local\video\upload_settings::DEFAULT_MAX_BYTES,
     '/^[1-9][0-9]{0,14}$/'
-));
+);
+// The size cap is part of every stored verdict: a new cap is a new rules revision, re-evaluated like one.
+$setting->set_updatedcallback('mod_interactivevideo\local\video\reevaluation::max_bytes_changed');
+$uploadsettings->add($setting);
 
 $uploadsettings->add(new admin_setting_configtext(
     'mod_interactivevideo/uploadretentiondays',
@@ -428,4 +431,12 @@ $ADMIN->add('modivfolder', new admin_externalpage(
     get_string('videorules', 'mod_interactivevideo'),
     new moodle_url('/mod/interactivevideo/videorules.php'),
     'moodle/site:config'
+));
+
+// The activity videos outside the current standard, for whoever holds the report capability site-wide.
+$ADMIN->add('modivfolder', new admin_externalpage(
+    'mod_interactivevideo_videoreport',
+    get_string('videoreport', 'mod_interactivevideo'),
+    new moodle_url('/mod/interactivevideo/videoreport.php'),
+    'mod/interactivevideo:viewvideoreport'
 ));

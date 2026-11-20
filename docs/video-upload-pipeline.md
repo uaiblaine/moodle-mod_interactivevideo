@@ -2,7 +2,9 @@
 
 Status: design; phase P1 (server side, section 10) is implemented from version 2026111901, phase P2a
 (the server side of the resumable upload, section 4) from version 2026111902, and phase P2b (the browser
-side, the form and flexbook wiring and the save guard) from version 2026111903.
+side, the form and flexbook wiring and the save guard) from version 2026111903, and phase P3 (the report, the
+re-evaluation, the measuring of existing videos, the measurements' deletion and the duration rule, section 4.9)
+from version 2026111904.
 Written 2026-11-19 from a design conversation with the owner; the facts about the current code were read on
 `main` of this fork and on core 5.3 (`~/dev/moodle-503`), and the library facts on Mediabunny 1.61.3. The
 owner's answers to the open questions, given the same day, are in section 9 and folded into the sections
@@ -217,12 +219,30 @@ guard is about a new file entering through a draft area, which none of those pat
 ### 3.5 Report and re-evaluation
 
 An admin report lists the videos outside the current standard: course, activity, uploader, violations,
-size, date, acknowledged or not. Because the measurements are stored, a change of rules re-evaluates the
-whole collection from the table without running `ffprobe` again; rows evaluated under an older revision are
-re-evaluated on read or by a task.
+size, duration, date, acknowledged or not, and the activity videos never measured as a status of their own.
+Because the measurements are stored, a change of rules re-evaluates the whole collection from the table without
+running `ffprobe` again. **Built (P3) as a stored current verdict, kept by a task**, not evaluated on read: the
+report filters by outcome in SQL and pages, so the outcome must be a column that is current. Every save of the
+rules (and every change of `videomaxbytes`, which bumps the revision) queues an ad hoc task that re-evaluates
+the rows of another revision in chunks; the report evaluates on read only the rows of its page the task has not
+reached yet. Rows of another revision are candidates whatever their stored outcome, evaluated on read and kept only
+when the current verdict matches the view, so while the task runs a page may hold fewer rows than its size; the
+page says so (section 4.9).
 
 **Replacing a video later** must keep its duration (within 1 s): the activity's interactions are bound to
-timestamps. A re-encode of the same source keeps them; a re-edited video breaks the annotations.
+timestamps. A re-encode of the same source keeps them; a re-edited video breaks the annotations. **Built (P3)
+in `save_guard`**, on the same calls the upload guard runs (the form's validation, `interactivevideo_update_instance()`
+before anything is written, and again in `save_draft()` before the move): when the activity's video area
+already holds a video and the activity has an interaction with a timestamp of 0 or more, a new file needs the
+old one's measured duration within 1 s. Both durations come from `interactivevideo_videoprobe`. **An old video
+never measured is not measured at save time**: ffprobe is required only where cron runs (4.5), and with
+`tool_objectfs` the file may first have to be fetched whole from the bucket inside a web request. The fallback is
+the activity's own window: the new video must reach `endtime` and the last interaction's timestamp, within the
+same second. That fallback cannot tell a re-encode from a longer re-edit; the measuring task (4.9) makes the
+unmeasured case rare. The rule applies whatever the area holds: switching the activity to a URL source empties the
+area and keeps the interactions, so a later file falls back to the window too. An activity without interactions
+changes its video freely. **Switching an uploaded video to a URL source is not checked**: the server cannot know the
+duration of a linked video.
 
 ## 4. Resumable upload
 
@@ -436,6 +456,62 @@ Written when P2b was built (version 2026111903).
   the save guard covers (above); dropping a video file into the flexbook editor now needs the upload as well.
 - **Not measured yet:** anything in a browser. The mini cluster check of section 4.7 is still owed.
 
+### 4.9 What P3 settled
+
+Written when P3 was built (version 2026111904).
+
+- **The report is a `sql_table`, not a report builder system report**: one query class
+  (`local\video\video_report`) the tests call directly, a table class that only lays it out, downloads through
+  sql_table's dataformat export, no entity, datasource or report strings to keep in step for one admin page.
+  It starts from `{files}` on its component and file area index, joins the probe row on `contenthash`, the
+  module context, `course_modules`, the activity, the course and its context, the uploader and the custom
+  profile fields the identity list needs; whether an acknowledgement exists is an `EXISTS` on the
+  acknowledgement's content hash index. Paged, sortable by course, activity, size and date. The capability is
+  `mod/interactivevideo:viewvideoreport` (system context, manager, `RISK_PERSONAL`), not `moodle/site:config`:
+  a platform manager can read it without administering the site, and the identity columns then follow that
+  viewer's `moodle/site:viewuseridentity`. Queuing the measuring from it needs `moodle/site:config`.
+- **The stored verdict is kept current** (3.5). `interactivevideo_videoprobe.outcome` (pass, warn, block,
+  reject, or `error` for a file that could not be read) sits beside the verdict JSON. `rule_set::save()` queues
+  `reevaluate_videos` with the saved revision in its custom data, so a save made while a run is going gets a run
+  of its own instead of being folded into the running one by core's duplicate detection. The task reads the rules
+  and the size cap from the database, not through the config cache (a long-running cron process may hold a stale
+  static copy), takes 500 rows a chunk and writes each with a compare-and-set on the revision it read, so a run
+  that read older rules never overwrites a newer verdict; it stops after two minutes and queues the rest. The
+  daily cleanup queues a run when stale rows are left, the catch-up for a run lost to a dying node.
+- **Measuring existing videos** (`local\video\video_measurer`): the content hashes in the activity video area
+  with no probe row, or an error row older than a cut-off, 20 per batch, one file per hash. Each file is made
+  local with `get_local_path_from_storedfile($file, true)`, which with objectfs copies the object back to the
+  local pool (objectfs deletes it again in its own task); ffprobe runs on that pool path, never on a name a user
+  gave. A file that cannot be made readable gets an error row and the batch goes on; a file ffprobe cannot read
+  is recorded as the finalisation records it, a reject for an unreadable video. Ad hoc on demand from the report
+  (its click time is the cut-off, so a file failing again is not picked twice in one sequence), and a scheduled
+  task shipped disabled (a cut-off of one day). Both under one core lock, so two nodes never measure the same
+  batch.
+- **The probe rows are deleted** by the daily `cleanup_videoprobe` when no `{files}` row in any area has their
+  hash and they were last written more than a day ago, so the row a finalisation writes just before it registers
+  the draft file is never caught in between. The delete repeats both conditions; 1000 rows a statement.
+- **After the P3 security read** (same version):
+  - The filter form posts with its session key and the page answers with a redirect to its own URL carrying only
+    the course and the status (post/redirect/get); a moodleform cannot drop its session key, since
+    `_process_submission()` confirms it whenever the form marker arrives.
+  - A holder of the report capability without `moodle/site:config` never gets the admin page, because core loads a
+    plugin's `settings.php` only with that capability (`core\plugininfo\mod::load_settings()`). `videoreport.php`
+    therefore stands alone (`require_login()`, the capability in the system context, admin layout) and is linked
+    under _Reports_ on the holder's own profile (`mod_interactivevideo_myprofile_navigation()`, the profile tree core
+    offers every plugin); administrators keep the admin-tree entry.
+  - The report reads stale rows as candidates (above), and a size cap changed without the settings callback
+    (`admin/cli/cfg.php`, a forced setting) is caught by the daily cleanup, which compares the cap in force with
+    `videomaxbytesseen` and bumps the revision when they differ.
+  - The measurer records a file over the size cap as a reject from its pool size, without fetching it (its row
+    holds the size and an `unread` marker; a re-evaluation under a larger cap turns it into an error row, so it is
+    measured); bounds a batch by 2 GB fetched past its first file; and stops the sequence, without fetching, when
+    the pool's file system has less than the next file plus 5 GB free.
+  - HTML and PDF downloads escape the text cells, as core's `flexible_table` does for email and idnumber.
+  - "Acknowledged" in the report means an acknowledgement of these bytes exists in the course or the activity; it
+    does not say it covers the current verdict.
+- **Not measured yet:** anything in a browser (the report page, the filters, the download, the panel's new
+  layout), a run of the tasks on the mini cluster, and a measuring batch against a real objectfs bucket.
+
 ## 5. Front-end packaging
 
 Read on core 5.3:
@@ -573,5 +649,5 @@ lessons have been encoded with the presets and measured (section 2).
 | P1 | Server side only: rules and settings (all off), the evaluator and its web service, the ffprobe runner and the MP4 box reader, the measurements and acknowledgement tables and privacy |
 | P2a | Server side of the resumable upload, nothing user-visible: the session table, the chunk route, leases, the six web services, the finalisation and cleanup tasks, the message provider, privacy. **Not** the `lib.php` save guard of section 3.4: with it the old upload modal would stop working before P2b replaces it, so it ships with P2b |
 | P2b | Mediabunny measuring in the browser and the ESM upload page that uses it (the five stages of 4.4), the mod_form and flexbook wiring (every video entry point moved to the new upload), and the `lib.php` save guard, all together |
-| P3 | Admin report and re-evaluation on rule changes; replacement with the duration check |
+| P3 | Admin report and re-evaluation on rule changes; replacement with the duration check. **Built** (2026111904): the report page and its capability, the stored outcome kept by `reevaluate_videos`, the measuring of existing videos (`measure_videos`, `measure_unmeasured_videos`), the deletion of unused measurements (`cleanup_videoprobe`), the duration rule in `save_guard`, the panel's kbps unit and form-column layout (4.9) |
 | P4 | Optional: in-browser conversion with Mediabunny |

@@ -5425,3 +5425,36 @@ body.mod-interactivevideo-bs4 .visually-hidden {
     color: var(--interactivevideo-upload-ink-muted);
     font-size: .875rem;
 }
+
+/* The report of the videos outside the standard (videoreport.php) draws inside the panel's root for its tokens. */
+.interactivevideo-upload .interactivevideo-upload-empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 3rem 1.5rem;
+    text-align: center;
+}
+
+.interactivevideo-upload .interactivevideo-upload-empty-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 3.5rem;
+    height: 3.5rem;
+    border-radius: 50%;
+    background: var(--interactivevideo-upload-neutral-tint);
+    color: var(--interactivevideo-upload-neutral-ink);
+}
+
+.interactivevideo-upload .interactivevideo-upload-empty-title {
+    margin: .75rem 0 0;
+    color: var(--interactivevideo-upload-ink);
+    font-size: 1rem;
+    font-weight: 600;
+}
+
+.interactivevideo-upload .interactivevideo-upload-empty-text {
+    margin: .25rem 0 0;
+    color: var(--interactivevideo-upload-ink-muted);
+    font-size: .875rem;
+}

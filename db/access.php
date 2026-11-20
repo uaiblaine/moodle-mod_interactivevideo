@@ -47,6 +47,16 @@ $capabilities = [
             'manager' => CAP_ALLOW,
         ],
     ],
+    // See the site-wide report of the uploaded videos outside the video standard: every course's activity videos
+    // with their uploaders' names and identity fields, hence the personal-data risk.
+    'mod/interactivevideo:viewvideoreport' => [
+        'riskbitmask' => RISK_PERSONAL,
+        'captype' => 'read',
+        'contextlevel' => CONTEXT_SYSTEM,
+        'archetypes' => [
+            'manager' => CAP_ALLOW,
+        ],
+    ],
     'mod/interactivevideo:edit' => [
         'riskbitmask' => RISK_XSS,
         'captype' => 'write',
