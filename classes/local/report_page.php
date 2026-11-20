@@ -89,8 +89,11 @@ class report_page {
     /** @var \stdClass|\cm_info The course module of the activity. */
     protected $cm;
 
-    /** @var \context_course The course context the population and the identity fields are read in. */
+    /** @var \context_course The course context the population is read in. */
     protected $coursecontext;
+
+    /** @var \context_module The module context the user fields are decided in ({@see report_field_visibility}). */
+    protected $context;
 
     /** @var int The group, 0 for all participants. */
     protected $groupid;
@@ -157,8 +160,9 @@ class report_page {
         $this->module = $module ?? report_module::interactivevideo();
         $this->module->require_own_cm($cm);
         $this->coursecontext = $context->get_course_context();
+        $this->context = $context;
         $this->instance = $DB->get_record($this->module->instance_table(), ['id' => $cm->instance], '*', MUST_EXIST);
-        $this->rows = new report_rows($page ?? $PAGE, (int) $this->instance->id, $this->module, $this->coursecontext);
+        $this->rows = new report_rows($page ?? $PAGE, (int) $this->instance->id, $this->module, $this->context);
 
         $this->build_population();
         $this->add_search($search);
@@ -660,7 +664,7 @@ class report_page {
             $limit = $length;
         }
 
-        $fieldsql = $this->rows->user_fields($this->coursecontext)->get_sql('u', true, '', '', false);
+        $fieldsql = $this->rows->user_fields()->get_sql('u', true, '', '', false);
         [$where, $params] = $this->where();
         $params = array_merge($fieldsql->params, $params);
         // Instance id or course module id, whichever keys this module's completion rows (report_module).
@@ -890,7 +894,7 @@ class report_page {
     public function row_fields(): array {
         $fields = array_merge(
             $this->rows->get_report_fields(),
-            \core_user\fields::get_identity_fields($this->coursecontext, true)
+            \core_user\fields::get_identity_fields($this->context, true)
         );
         return array_values(array_unique(array_map('strtolower', $fields)));
     }
