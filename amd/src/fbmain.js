@@ -25,7 +25,9 @@ import Base from 'mod_flexbook/type/base';
 import state from 'mod_flexbook/state';
 import {safeParse} from 'mod_flexbook/utils';
 import $ from 'jquery';
-import ModalForm from 'core_form/modalform';
+import Modal from 'core/modal';
+import ModalEvents from 'core/modal_events';
+import Fragment from 'core/fragment';
 import {get_string as getString} from 'core/str';
 
 /**
@@ -495,27 +497,39 @@ export default class InteractiveVideo extends Base {
             }
         });
 
-        $(document).off('click', '.upload-video').on('click', '.upload-video', function(e) {
+        // The resumable upload panel (js/esm/src/video_upload.ts), the same one the activity form uses; the core
+        // file picker this button used to open let a video skip the video rules. The panel's course is the
+        // course of the page's context, which the upload_panel fragment derives and checks.
+        $(document).off('click', '.upload-video').on('click', '.upload-video', async function(e) {
             e.preventDefault();
-            let data = {
-                contextid: M.cfg.contextid,
-            };
-            let form = new ModalForm({
-                formClass: "mod_interactivevideo\\form\\flexbook_upload",
-                args: data,
-                modalConfig: {
-                    title: M.util.get_string('uploadvideo', 'mod_interactivevideo'),
+            const VideoUpload = await import('core/esm!@moodle/lms/mod_interactivevideo/video_upload');
+            const modal = await Modal.create({
+                title: getString('uploadvideo', 'mod_interactivevideo'),
+                body: Fragment.loadFragment('mod_interactivevideo', 'upload_panel', M.cfg.contextid, {}),
+                large: true,
+                removeOnClose: true,
+            });
+            let started = false;
+            const setup = () => {
+                const root = modal.getBody()[0].querySelector('[data-region="interactivevideo-upload"]');
+                if (!root || started) {
+                    return;
                 }
-            });
-
-            form.show();
-
-            form.addEventListener(form.events.FORM_SUBMITTED, (e) => {
-                const response = e.detail;
-                $(`#video-url`).val(response.url);
-                $('[data-name="interaction-form"] [name="draftitemid"]').val(response.videofile);
-                $('#video-info-form .play-video').trigger('click');
-            });
+                started = true;
+                const panel = VideoUpload.init({
+                    root: root,
+                    onReady: (video) => {
+                        $('#video-url').val(video.url);
+                        $('[data-name="interaction-form"] [name="draftitemid"]').val(video.draftitemid);
+                        $('#video-info-form .play-video').trigger('click');
+                        modal.hide();
+                    },
+                });
+                panel.open();
+            };
+            modal.getRoot().on(ModalEvents.bodyRendered, setup);
+            setup();
+            modal.show();
         });
     }
 

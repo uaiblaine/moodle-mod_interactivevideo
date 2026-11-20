@@ -21,7 +21,12 @@
  * @copyright  2024 Sokunthearith Makara <sokunthearithmakara@gmail.com>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
-define(['jquery', 'core/notification', 'core_form/modalform', 'core/str'], function($, notification, ModalForm, str) {
+define([
+    'jquery',
+    'core/notification',
+    'core/str',
+    'core/esm!@moodle/lms/mod_interactivevideo/video_upload',
+], function($, notification, str, VideoUpload) {
     return {
         /**
          * Init function on page loads.
@@ -638,48 +643,66 @@ define(['jquery', 'core/notification', 'core_form/modalform', 'core/str'], funct
                 $('#instructions-text > div').addClass('clamp-2');
             });
 
-            // Upload video to get draft item id.
-            $(document).on('click', '#id_upload', async function() {
-                const data = {
-                    contextid: M.cfg.contextid,
-                    id: id,
-                    usercontextid: usercontextid,
-                };
-
-                let string = await str.get_string('uploadvideo', 'mod_interactivevideo');
-                const form = new ModalForm({
-                    modalConfig: {
-                        title: string,
+            // The resumable upload panel (js/esm/src/video_upload.ts) is the only way a video file enters the
+            // activity; the old upload dialogue is no longer opened. It fills the same two fields that dialogue's
+            // FORM_SUBMITTED handler did, and holds the save buttons while an upload is under way.
+            const uploadroot = document.querySelector('[data-region="interactivevideo-upload"]');
+            let uploadpanel = null;
+            let savewait = null;
+            const applySaveWait = (reason) => {
+                const blocked = reason !== null && $('[name="source"]').val() === 'file';
+                $('#id_submitbutton, #id_submitbutton2').prop('disabled', blocked);
+                if (!savewait) {
+                    savewait = document.createElement('p');
+                    savewait.className = 'interactivevideo-upload-savewait';
+                    savewait.setAttribute('role', 'status');
+                    $('#fgroup_id_buttonar').before(savewait);
+                }
+                savewait.textContent = blocked ? reason : '';
+                savewait.hidden = !blocked;
+            };
+            let blockreason = null;
+            if (uploadroot) {
+                uploadroot.hidden = $('[name="source"]').val() != 'file';
+                uploadpanel = VideoUpload.init({
+                    root: uploadroot,
+                    onBlocking: (reason) => {
+                        blockreason = reason;
+                        applySaveWait(reason);
                     },
-                    formClass: "mod_interactivevideo\\form\\video_upload_form",
-                    args: data,
-                });
-
-                form.show();
-
-                form.addEventListener(form.events.FORM_SUBMITTED, async(e) => {
-                    const url = e.detail.url;
-                    videofile.val(url);
-                    let name = e.detail.name;
-                    if ($(`[name="name"]`).val() == '') {
-                        $(`[name="name"]`).val(name.split('.').slice(0, -1).join('.'));
-                    }
-                    videowrapper.html('<video id="player" class="w-100"></video>');
-                    require(['mod_interactivevideo/player/html5video'], function(VP) {
-                        player = new VP();
-                        player.load(url, 0, null, {
-                            'showControls': true,
-                            'editform': true,
+                    onReady: (video) => {
+                        videofile.val(video.url);
+                        if (nameinput.val() == '') {
+                            nameinput.val(video.filename.split('.').slice(0, -1).join('.') || video.filename);
+                        }
+                        videowrapper.html('<video id="player" class="w-100"></video>');
+                        require(['mod_interactivevideo/player/html5video'], function(VP) {
+                            player = new VP();
+                            player.load(video.url, 0, null, {
+                                'showControls': true,
+                                'editform': true,
+                            });
                         });
-                    });
-                    videoinput.val(e.detail.video);
-                    videotype.val('html5video');
-                    uploadfield.css('display', 'none');
-                    deletefield.css('display', 'flex');
+                        videoinput.val(video.draftitemid);
+                        videotype.val('html5video');
+                        uploadfield.css('display', 'none');
+                        deletefield.css('display', 'flex');
+                    },
                 });
+            }
+
+            $(document).on('click', '#id_upload', function(e) {
+                e.preventDefault();
+                if (uploadpanel) {
+                    uploadpanel.open();
+                }
             });
 
             $(document).on('change', '#id_source', function() {
+                if (uploadroot) {
+                    uploadroot.hidden = $(this).val() != 'file';
+                    applySaveWait(blockreason);
+                }
                 if ($(this).val() == 'file') {
                     uploadfield.css('display', 'flex');
                     deletefield.css('display', 'flex');
@@ -710,6 +733,9 @@ define(['jquery', 'core/notification', 'core_form/modalform', 'core/str'], funct
                     ).then(() => {
                         videoinput.val('');
                         videofile.val('');
+                        if (uploadpanel) {
+                            uploadpanel.reset();
+                        }
                         videowrapper.empty().hide();
                         uploadfield.show();
                         deletefield.hide();

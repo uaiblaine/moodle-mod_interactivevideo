@@ -133,4 +133,18 @@
         <license>Apache-2.0</license>
         <licenseversion>2.0</licenseversion>
     </library>
+    <library>
+        <location>js/esm/vendor/mediabunny</location>
+        <name>Mediabunny</name>
+        <version>1.61.3</version>
+        <license>MPL</license>
+        <licenseversion>2.0</licenseversion>
+    </library>
+    <library>
+        <location>js/esm/build/mediabunny</location>
+        <name>Mediabunny, read-only build</name>
+        <version>1.61.3</version>
+        <license>MPL</license>
+        <licenseversion>2.0</licenseversion>
+    </library>
 </libraries>

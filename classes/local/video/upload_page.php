@@ -1,0 +1,97 @@
+<?php
+// This file is part of Moodle - http://moodle.org/
+//
+// Moodle is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Moodle is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
+
+namespace mod_interactivevideo\local\video;
+
+/**
+ * The video upload panel as a page carries it: templates/video_upload_panel.mustache and the strings its
+ * client module (js/esm/src/video_upload.ts) formats with values.
+ *
+ * The facts the panel states (section 4.4 of docs/video-upload-pipeline.md) come from the settings in force:
+ * the size limit, the accepted formats when any rule is switched on, and how long an unfinished upload is
+ * kept. Rendered by the activity form, and by the upload_panel fragment for the flexbook editor.
+ *
+ * @package    mod_interactivevideo
+ * @copyright  2026 Anderson Blaine
+ * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ */
+final class upload_page {
+    /**
+     * @var array The strings js/esm/src/video_upload.ts reads from M.str; tests/local/video/upload_page_test.php
+     *     keeps this list in step with the module.
+     */
+    const STRINGS = [
+        'uploadpanel_checkblock', 'uploadpanel_checkblockbypass', 'uploadpanel_checking', 'uploadpanel_checknorules',
+        'uploadpanel_checkpass', 'uploadpanel_checkreject_unreadable', 'uploadpanel_checkunmeasured',
+        'uploadpanel_checkwarn', 'uploadpanel_cost', 'uploadpanel_draftgone', 'uploadpanel_failed',
+        'uploadpanel_fix_audiochannels', 'uploadpanel_fix_audiocodec', 'uploadpanel_fix_bitrate',
+        'uploadpanel_fix_container', 'uploadpanel_fix_framerate', 'uploadpanel_fix_indexfirst',
+        'uploadpanel_fix_resolution', 'uploadpanel_fix_videocodec', 'uploadpanel_fix_videoformat',
+        'uploadpanel_forbidden', 'uploadpanel_incomplete', 'uploadpanel_incompleteprocessing',
+        'uploadpanel_incompleteready', 'uploadpanel_keepopen', 'uploadpanel_leaselost', 'uploadpanel_loggedout',
+        'uploadpanel_nosession', 'uploadpanel_nothinglost', 'uploadpanel_notsame_content',
+        'uploadpanel_notsame_name', 'uploadpanel_otherbrowser', 'uploadpanel_otherbrowserexpired',
+        'uploadpanel_othertab', 'uploadpanel_preparing', 'uploadpanel_progress', 'uploadpanel_ready',
+        'uploadpanel_readyack', 'uploadpanel_rejected', 'uploadpanel_retryin', 'uploadpanel_retrying',
+        'uploadpanel_ruleexpected', 'uploadpanel_rulefail', 'uploadpanel_ruleoff', 'uploadpanel_rulepass',
+        'uploadpanel_saveack', 'uploadpanel_savedisabled', 'uploadpanel_status_checking',
+        'uploadpanel_status_elsewhere', 'uploadpanel_status_offline', 'uploadpanel_status_processing',
+        'uploadpanel_status_ready', 'uploadpanel_status_stopped', 'uploadpanel_status_uploading',
+        'uploadpanel_timeleft', 'uploadpanel_toolarge', 'videouploadreason_blocked', 'videouploadreason_toolarge',
+        'videouploadreason_unreadable',
+    ];
+
+    /**
+     * The template's context.
+     *
+     * @param int $courseid The course the video is uploaded in.
+     * @return array
+     */
+    public static function context(int $courseid): array {
+        $rules = rule_set::load();
+        $active = false;
+        foreach ($rules->modes as $mode) {
+            $active = $active || $mode !== rule_set::MODE_OFF;
+        }
+        $systemcontext = \context_system::instance();
+        $names = array_map(
+            fn(array $row): string => format_string((string) $row['name'], true, ['context' => $systemcontext, 'escape' => false]),
+            $rules->rows
+        );
+        $maxbytes = upload_settings::max_bytes();
+        return [
+            'uniqid' => 'ivupload' . random_string(8),
+            'courseid' => $courseid,
+            'maxbytes' => $maxbytes,
+            'maxsize' => display_size($maxbytes),
+            'retentiondays' => upload_settings::retention_days(),
+            'rulesactive' => $active,
+            'formats' => implode(', ', $names),
+        ];
+    }
+
+    /**
+     * Render the panel and send its strings with the page.
+     *
+     * @param int $courseid The course.
+     * @return string The HTML.
+     */
+    public static function render(int $courseid): string {
+        global $OUTPUT, $PAGE;
+        $PAGE->requires->strings_for_js(self::STRINGS, 'mod_interactivevideo');
+        return $OUTPUT->render_from_template('mod_interactivevideo/video_upload_panel', self::context($courseid));
+    }
+}

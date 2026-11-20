@@ -192,6 +192,17 @@ mode** and exits 0 having printed nothing — `.grunt/tasks/eslint.js` sets `qui
 eslint output while the identical task under `mdl ci` printed the 27 inherited warnings. So its
 silence is evidence of nothing; `-1` displays them without failing the build.
 
+**`js/esm` (since 2026111903) cannot be built against a read-only core.** `grunt esm` ignores `--root`:
+it deletes and rebuilds every component's `js/esm/build` in the tree, so it fails with `EROFS` on the
+read-only mount above. Build against a copy-on-write clone of the 5.3 core instead
+(`cp -cR ~/dev/moodle-503 <scratch>/core503`, seconds on APFS), mounted writable at `/app` with the
+worktree over `public/mod/interactivevideo`, in `moodle-dev-ci:8.4` with `--entrypoint bash`:
+`npx --no-install grunt esm --root=public/mod/interactivevideo`, then
+`node <moodle-dev>/ci/esm-bundle.mjs public/mod/interactivevideo` (the Mediabunny subset,
+`js/esm/bundle.json`), then `grunt amd` as above. `mdl ci`'s grunt step rebuilds `js/esm` and fails on any
+byte of difference, so it is the check that the committed build is fresh. The vendored Mediabunny lives in
+`js/esm/vendor`, never `js/esm/src`: see its `readme_moodle.txt` for why and how to update it.
+
 **PHPUnit setup.** `admin/tool/phpunit/cli/init.php` fails at its composer step under PHP 8.5 (invalid
 platform package `lib-curl-boringssl`). Use the utility directly, and note the required ini value:
 
