@@ -316,7 +316,7 @@ System.
    done." No time is promised, since it depends on how often cron runs, and nothing invites leaving the page, since
    the activity is not saved yet. A progress line shows where the finalisation stands, with a bar while the file is
    read (4.11). Someone who leaves anyway finds the video offered by the form's banner when they come back, and a
-   notification tells them (4.11).
+   notification tells them, a minute after the video is ready at the latest (4.11).
 5. **Ready:** the preview in the activity's player. Until then the form's save button is disabled, with
    the reason shown.
 
@@ -610,14 +610,19 @@ course page. What was settled:
 - **Watching or left.** `upload_status` writes `lastpolled`, at most every 10 s, and only that column, outside the
   session's lock and without touching `timemodified`. When the finaliser reaches ready it reads `lastpolled` from the
   database (never from the row it read at the start, which it no longer writes back): a poll within 30 s means someone
-  is watching the panel, so nothing is sent and `remind_upload` is queued for 15 minutes later; otherwise the ready
-  message is sent at once and no reminder is queued. A refusal is always sent at once.
+  is watching the panel, so nothing is sent and `remind_upload` is queued in its confirm phase for 60 s later, with
+  the time the video became ready (`readyat`); otherwise the ready message is sent at once. A refusal is always sent at
+  once. The 30 s window can still be wrong, since cron may finalise just after the person left, so the first poll that
+  returns ready or rejected is written to `lastpolled` even inside the 10 s throttle (the recorded fact "the panel saw
+  the outcome": `lastpolled` at or after `readyat`). The confirm phase reads it: seen, it requeues the reminder for
+  `readyat` plus 15 minutes; not seen, the person left first and the ready message is sent now, once, under the lock.
 - **Used.** `save_guard::save_draft()`, once the files are in the target area, sets `usedtime` on the uploader's ready
   sessions in that course with those content hashes, where it is still 0 (`upload_session::mark_used()`); the form's
   validation, which only decides, records nothing. `timemodified` is left alone, since the acknowledgement check reads
   it.
-- **The reminder** runs on any node and reads one row when nothing is due. It sends only while the session is ready,
-  `usedtime` and `notifiedtime` are 0 and the draft still holds the file; under the session's lock it records
+- **The reminder and the confirm phase** (a task with no phase in its custom data is a reminder) run on any node and
+  read one row when nothing is due. Both send only while the session is ready, `usedtime` and `notifiedtime` are 0,
+  and the reminder also needs the draft to hold the file; under the session's lock it records
   `notifiedtime` before sending, so a second run, on any node, sends nothing (a failure between the two loses one
   reminder rather than sending two). "It is kept for N days" is core's draft lifetime, 4 days.
 - **Language and link.** `start_upload` records `current_language()` and, from the page, the course module whose form

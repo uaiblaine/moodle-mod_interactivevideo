@@ -43,8 +43,9 @@ namespace mod_interactivevideo\local\video;
  *    id and the session is ready, needing an acknowledgement for a warning or a bypassed block. A failure
  *    to record ready deletes the draft just registered, so the retry does not leave a second one behind.
  * 8. The part file is deleted, and the uploader is told ({@see self::finished()}): a refusal at once; a ready video at
- *    once when nobody has polled its panel lately, or else by a reminder some minutes later, and then only when no
- *    save has used the video by then ({@see \mod_interactivevideo\task\remind_upload}).
+ *    once when nobody has polled its panel lately, or else a minute later if the panel never showed it, or by a
+ *    reminder some minutes later, and then only when no save has used the video by then
+ *    ({@see \mod_interactivevideo\task\remind_upload}).
  *
  * Steps 3, 4 and 7 are reported to the reporter the task passes (its stored progress): the share of the file read
  * for its hash, then checking, then storing.
@@ -330,8 +331,10 @@ class upload_finaliser {
      *
      * Decided on recorded facts only, which every node reads alike: a refusal is sent at once; a ready video is sent
      * at once when the panel has not polled within {@see upload_session::WATCHED_SECONDS} (the person left), and
-     * otherwise someone is watching it become ready, so nothing is sent now and a reminder is queued for
-     * {@see \mod_interactivevideo\task\remind_upload::DELAY} later, which sends only if no save has used it.
+     * otherwise someone is watching it become ready, so nothing is sent now and the confirm phase of
+     * {@see \mod_interactivevideo\task\remind_upload} is queued for {@see \mod_interactivevideo\task\remind_upload::CONFIRM_DELAY}
+     * later with the time the video became ready: it sends the ready notice if the panel never saw the outcome, and
+     * otherwise leaves the reminder, which sends only if no save has used the video.
      *
      * @param \stdClass $row The session, ready or rejected, under its lock.
      * @param \stdClass $user The uploader.
@@ -348,7 +351,7 @@ class upload_finaliser {
         ])->trigger();
 
         if ($row->state === upload_session::STATE_READY && upload_session::is_watched((int) $row->id)) {
-            \mod_interactivevideo\task\remind_upload::queue((int) $row->id);
+            \mod_interactivevideo\task\remind_upload::queue((int) $row->id, (int) $row->timemodified);
             return;
         }
         $DB->set_field(upload_session::TABLE, 'notifiedtime', time(), ['id' => $row->id]);
