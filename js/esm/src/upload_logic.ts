@@ -1102,7 +1102,11 @@ export interface ConversionPlan {
     row: StandardRow;
     width: number;
     height: number;
-    /** The output frame rate, or null to keep the source's timing (k of 1). */
+    /**
+     * The output frame rate, or null when the file's rate is unknown. Set even when k is 1: the track's frame rate is
+     * the only rate WebCodecs' encoder is told, and without it Chromium's rate control assumes 30, so a 60 fps copy
+     * came out at twice its bitrate target (measured on m503, 2026-11-20).
+     */
     frameRate: number | null;
     /** The frame rate the output will have, for the packet bound: the source's, or the row's when unknown. */
     outputFps: number;
@@ -1130,7 +1134,7 @@ export const conversionPlan = (measurement: Measurement, row: StandardRow, share
         row,
         width: size.width,
         height: size.height,
-        frameRate: k > 1 ? measurement.fps / k : null,
+        frameRate: measurement.fps > 0 ? measurement.fps / k : null,
         outputFps: measurement.fps > 0 ? measurement.fps / k : row.maxfps,
         videoKbps: video,
         audio,
