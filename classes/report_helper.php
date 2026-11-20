@@ -243,7 +243,7 @@ class report_helper {
         $reporttabledata = [
             'groupselector' => groups_print_activity_menu($cm, $PAGE->url, true),
             'totalxp' => array_sum(array_column($items, 'xp')),
-            'identity' => self::get_identity_fields($component),
+            'identity' => self::get_identity_fields($component, $context),
             'completionpercentage' => $moduleinstance->completionpercentage,
             'completionfilter' => $moduleinstance->completionpercentage > 0,
             'items' => array_map(fn($item) => [
@@ -308,18 +308,26 @@ class report_helper {
     }
 
     /**
-     * Get identity fields.
+     * The report's user field columns: the report fields setting, cut down to what the viewer may see.
      *
-     * @param string $component
-     * @return array
+     * The rows carry the same fields ({@see \mod_interactivevideo\local\report_rows}), and so does the
+     * export ({@see \mod_interactivevideo\local\report_export}), both through
+     * {@see \mod_interactivevideo\local\report_field_visibility}.
+     *
+     * @param string $component The module whose setting is read, mod_interactivevideo or mod_flexbook.
+     * @param \context $context The report's context.
+     * @return array One entry per column: name and label.
      */
-    private static function get_identity_fields($component) {
-        $fields = explode(',', get_config($component, 'reportfields') ?: '');
+    private static function get_identity_fields($component, $context) {
+        $fields = array_values(array_filter(array_map(
+            fn($f) => strtolower(trim($f)),
+            explode(',', get_config($component, 'reportfields') ?: '')
+        )));
+        $fields = \mod_interactivevideo\local\report_field_visibility::filter($fields, $context);
         return array_map(function ($f) {
-            $f = strtolower(trim($f));
             $l = (strpos($f, 'profile_field_') !== false) ? \core_user\fields::get_display_name($f) : get_string($f, 'moodle');
             return ['name' => $f, 'label' => $l];
-        }, array_filter($fields));
+        }, $fields);
     }
 
     /**
