@@ -650,6 +650,7 @@ switch ($action) {
     case 'update_ivitems_cache':
         $cmid = required_param('cmid', PARAM_INT);
         [$cm, $modulecontext] = interactivevideo_util::resolve_instance_context($cmid);
+        require_login($cm->course, false, $cm);
         require_capability('mod/interactivevideo:edit', $modulecontext);
         interactivevideo_util::invalidate_items_cache($cmid);
         break;
@@ -746,11 +747,8 @@ switch ($action) {
             $watchedcm = get_coursemodule_from_id('interactivevideo', $context->instanceid, 0, false, MUST_EXIST);
             require_login($watchedcm->course, false, $watchedcm);
             $videourl = (string) $DB->get_field('interactivevideo', 'videourl', ['id' => $watchedcm->instance]);
-            /* Compare whole ids: a substring test would accept any prefix of the real id, and an empty
-               one. Anything that is not an exact match, including an activity whose video is not on
-               VdoCipher at all, falls back to requiring the authoring capability. */
-            $instancevideoid = interactivevideo_util::extract_vdocipher_videoid($videourl);
-            if ($videoid === '' || $instancevideoid === '' || $videoid !== $instancevideoid) {
+            // Anything but the activity's own video falls back to requiring the authoring capability.
+            if (!interactivevideo_util::is_activity_vdocipher_video($videoid, $videourl)) {
                 require_capability('mod/interactivevideo:edit', $context);
             }
         } else if (in_array($context->contextlevel, [CONTEXT_COURSE, CONTEXT_COURSECAT], true)) {

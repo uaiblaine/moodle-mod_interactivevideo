@@ -36,7 +36,7 @@ use core\lock\lock_factory;
  * floor moved to 4.5, and the two stubs went with it.
  *
  * @package    mod_interactivevideo
- * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
+ * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 class unavailable_lock_factory implements lock_factory {

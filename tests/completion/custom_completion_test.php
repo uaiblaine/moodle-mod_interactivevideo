@@ -32,7 +32,7 @@ require_once($CFG->libdir . '/completionlib.php');
  * same way tests/save_progress_test.php counts the routed reads in locallib.php.
  *
  * @package    mod_interactivevideo
- * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
+ * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 #[CoversClass(\mod_interactivevideo\completion\custom_completion::class)]
@@ -216,7 +216,10 @@ final class custom_completion_test extends \advanced_testcase {
 
         $start = strpos($source, 'function get_state(');
         $this->assertNotFalse($start, 'get_state() has been renamed; this test needs updating');
-        $body = substr($source, $start, 1200);
+        // Bounded at the method's closing brace, so a later method naming the tables cannot stand in for it.
+        $end = strpos($source, "\n    }\n", $start);
+        $this->assertNotFalse($end, 'the end of get_state() was not found');
+        $body = substr($source, $start, $end - $start);
 
         $this->assertStringContainsString(
             '\interactivevideo_util::read_from_primary(',

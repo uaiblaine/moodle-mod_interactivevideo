@@ -23,7 +23,7 @@ namespace mod_interactivevideo\event;
  * interaction content, which can be long and can carry personal data, into the log store.
  *
  * @package    mod_interactivevideo
- * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
+ * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 class interaction_updated extends \core\event\base {

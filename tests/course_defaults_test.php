@@ -30,7 +30,7 @@ require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
  * silently miss the course defaults.
  *
  * @package    mod_interactivevideo
- * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
+ * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 #[CoversMethod(\interactivevideo_util::class, 'get_course_settings')]

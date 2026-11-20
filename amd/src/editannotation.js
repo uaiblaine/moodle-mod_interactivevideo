@@ -416,7 +416,8 @@ export default {
 
             if (activeid) {
                 const activeAnno = annotations.find(x => x.id == activeid);
-                if (activeAnno) {
+                // A type whose module failed to load has no renderer, as renderListRows() allows.
+                if (activeAnno && ctRenderer[activeAnno.type]) {
                     ctRenderer[activeAnno.type].postEditCallback(activeAnno);
                 }
             }
@@ -2561,7 +2562,10 @@ export default {
                                     module: coursemodule
                                 }
                             });
-                            interactions = JSON.parse(interactions);
+                            interactions = parseAjaxReply(interactions);
+                            if (!interactions) {
+                                return;
+                            }
 
                             // Dismiss modal.
                             importmodal.hide();
@@ -2981,7 +2985,10 @@ export default {
                     module: coursemodule
                 }
             });
-            interactions = JSON.parse(interactions);
+            interactions = parseAjaxReply(interactions);
+            if (!interactions) {
+                return;
+            }
             // Add the imported annotations to the current annotations.
             annotations = annotations.concat(decorateWithProp(interactions));
             dispatchEvent('annotationupdated', {

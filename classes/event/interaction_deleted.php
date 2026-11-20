@@ -23,7 +23,7 @@ namespace mod_interactivevideo\event;
  * and every log row referring to it, none of which can be recovered from within the activity.
  *
  * @package    mod_interactivevideo
- * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
+ * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 class interaction_deleted extends \core\event\base {

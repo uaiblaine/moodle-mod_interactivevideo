@@ -39,8 +39,8 @@ export interface BoxHeader {
     headerSize: number;
 }
 
-/** No more boxes are read than this: an index-first file names moov within the first few. */
-export const MAX_BOXES = 32;
+/** No more boxes are read than this; \mod_interactivevideo\local\video\mp4_box_reader::MAX_BOXES. */
+export const MAX_BOXES = 1000;
 
 /**
  * Parse a box header from the bytes at its start.
@@ -85,9 +85,6 @@ export const indexFirst = async(read: ByteReader, fileSize: number): Promise<num
     for (let count = 0; count < MAX_BOXES && offset + 8 <= fileSize; count++) {
         const header = parseBoxHeader(await read(offset, 16));
         if (!header) {
-            return -1;
-        }
-        if (count === 0 && header.type !== 'ftyp') {
             return -1;
         }
         if (header.type === 'moov') {

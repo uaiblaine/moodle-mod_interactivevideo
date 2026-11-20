@@ -1249,7 +1249,8 @@ export const copyName = (original: string, rowName: string): string => {
     const dot = original.lastIndexOf('.');
     const base = cleanFileName(dot > 0 ? original.slice(0, dot) : original).trim() || 'video';
     const suffix = `-${cleanFileName(rowName).trim().replace(/\s+/g, '-')}.mp4`;
-    return base.slice(0, Math.max(1, 255 - suffix.length)) + suffix;
+    // Cut by code point, as the server counts: a cut between a surrogate pair leaves a half the server strips.
+    return Array.from(base).slice(0, Math.max(1, 255 - Array.from(suffix).length)).join('') + suffix;
 };
 
 /**

@@ -79,6 +79,12 @@ class get_plugins_catalog extends external_api {
         if (!in_array($params['target'], $allowed, true)) {
             throw new \invalid_parameter_exception('Invalid catalog target');
         }
+        if (
+            $params['target'] === plugins_catalog::TARGET_FLEXBOOK
+            && !class_exists(\mod_flexbook\local\installed_contenttypes::class)
+        ) {
+            throw new \invalid_parameter_exception('mod_flexbook is not installed');
+        }
 
         $installedrows = self::get_installed_rows($params['target']);
         $catalog = plugins_catalog::get_enriched_catalog(

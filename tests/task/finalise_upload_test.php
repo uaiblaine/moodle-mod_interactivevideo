@@ -219,6 +219,30 @@ final class finalise_upload_test extends \advanced_testcase {
     }
 
     /**
+     * The cap is read from the database, not from a config cache a long-running cron process may hold stale.
+     *
+     * The cache is warmed with a large cap, then the row is lowered underneath it; the control is the same
+     * file finalised under the large cap, which passes.
+     *
+     * @return void
+     */
+    public function test_the_cap_is_read_past_a_stale_config_cache(): void {
+        global $DB;
+        set_config('videomaxbytes', 1000000, 'mod_interactivevideo');
+        $probe = new fake_ffprobe(fake_ffprobe::measurement(['size' => 1]));
+        $control = $this->received_session($this->manager, $this->course, self::BYTES);
+        $this->assertSame(upload_session::STATE_READY, (new upload_finaliser($probe))->finalise((int) $control->id));
+
+        $this->assertSame('1000000', get_config('mod_interactivevideo', 'videomaxbytes'));
+        $DB->set_field('config_plugins', 'value', '10', ['plugin' => 'mod_interactivevideo', 'name' => 'videomaxbytes']);
+        $this->assertSame('1000000', get_config('mod_interactivevideo', 'videomaxbytes'), 'the precondition: a stale cache');
+        $row = $this->received_session($this->manager, $this->course, self::BYTES . ' again');
+
+        $this->assertSame(upload_session::STATE_REJECTED, (new upload_finaliser($probe))->finalise((int) $row->id));
+        $this->assertSame(verdict::REASON_TOO_LARGE, upload_session::get((int) $row->id)->errorcode);
+    }
+
+    /**
      * A hard limit refuses the file whatever the capability: larger than the cap, judged on the file's own size.
      *
      * The probe claims one byte; the file has more than ten, and the cap is ten.

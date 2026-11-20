@@ -25,7 +25,7 @@ global $CFG;
 require_once($CFG->dirroot . '/mod/interactivevideo/lib.php');
 
 /**
- * Video acknowledgements do not outlive the activity or the course they were recorded under.
+ * Video acknowledgements live per course and do not outlive it.
  *
  * @package    mod_interactivevideo
  * @category   test
@@ -74,23 +74,19 @@ final class video_ack_cleanup_test extends \advanced_testcase {
     }
 
     /**
-     * Deleting the activity removes the rows of its module context; another activity's rows stay.
+     * Deleting an activity keeps the course's acknowledgements, which the other activities of the course rely on.
      *
      * @return void
      */
-    public function test_deleting_the_cm_removes_its_rows(): void {
+    public function test_deleting_the_cm_keeps_the_course_rows(): void {
         global $DB;
         $this->resetAfterTest();
         $user = $this->getDataGenerator()->create_user();
-        [, $cm, $courserow, $modrow] = $this->seed_course($user);
-        [, , $otherc, $otherm] = $this->seed_course($user);
+        [, $cm, $courserow] = $this->seed_course($user);
 
         \core_courseformat\formatactions::cm($cm->course)->delete($cm->id);
 
-        $this->assertFalse($DB->record_exists('interactivevideo_videoack', ['id' => $modrow]));
         $this->assertTrue($DB->record_exists('interactivevideo_videoack', ['id' => $courserow]));
-        $this->assertTrue($DB->record_exists('interactivevideo_videoack', ['id' => $otherc]));
-        $this->assertTrue($DB->record_exists('interactivevideo_videoack', ['id' => $otherm]));
     }
 
     /**

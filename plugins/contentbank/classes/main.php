@@ -240,7 +240,7 @@ class main extends \ivplugin_richtext\main {
      * @param \stored_file $file The uploaded file.
      * @return bool
      */
-    protected static function may_create_from_file(contentbank $cb, \context $context, \stored_file $file): bool {
+    public static function may_create_from_file(contentbank $cb, \context $context, \stored_file $file): bool {
         if (!has_capability('moodle/contentbank:access', $context)) {
             return false;
         }

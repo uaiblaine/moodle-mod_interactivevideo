@@ -96,6 +96,23 @@ final class handbrake_preset_test extends \advanced_testcase {
     }
 
     /**
+     * A row whose ceiling leaves the video less than the floor gets no preset, rather than one above the ceiling.
+     *
+     * @return void
+     */
+    public function test_a_ceiling_below_the_floor_gets_no_preset(): void {
+        $this->resetAfterTest();
+        $row = rule_set::defaults()->rows[0];
+        $room = handbrake_preset::MIN_VIDEO_KBPS + handbrake_preset::AUDIO_KBPS_STEREO + handbrake_preset::MARGIN_KBPS;
+
+        $this->assertNull(handbrake_preset::preset(array_merge($row, ['maxbitrate' => 350]), 'Site'));
+        $this->assertNull(handbrake_preset::preset(array_merge($row, ['maxbitrate' => $room - 1]), 'Site'));
+        $atfloor = handbrake_preset::preset(array_merge($row, ['maxbitrate' => $room]), 'Site');
+        $this->assertNotNull($atfloor, 'the control: a ceiling with room for the floor has a preset');
+        $this->assertStringStartsWith('vbv-maxrate=' . handbrake_preset::MIN_VIDEO_KBPS . ':', $atfloor['VideoOptionExtra']);
+    }
+
+    /**
      * Without a row named, the package holds every row in order; a name no row carries gives an empty list.
      *
      * @return void

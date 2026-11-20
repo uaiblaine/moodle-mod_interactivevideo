@@ -90,6 +90,11 @@ describe('index first', () => {
         expect(await indexFirst(reader(bytes), bytes.length)).toBe(0);
     });
 
+    it('reads a QuickTime file that does not start with ftyp, as the server does', async() => {
+        const bytes = file([['wide', 8], ['moov', 100], ['mdat', 200]]);
+        expect(await indexFirst(reader(bytes), bytes.length)).toBe(1);
+    });
+
     it('answers -1 for a file that is not ISO BMFF, or that ends before either box', async() => {
         const notmp4 = file([['RIFF', 40]]);
         expect(await indexFirst(reader(notmp4), notmp4.length)).toBe(-1);

@@ -36,7 +36,7 @@ use PHPUnit\Framework\Attributes\CoversMethod;
  * answer a learner with a page rather than with an exception.
  *
  * @package    mod_interactivevideo
- * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
+ * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 #[CoversMethod(\mod_interactivevideo\output\mobile::class, 'create_embed_key')]
@@ -45,6 +45,33 @@ use PHPUnit\Framework\Attributes\CoversMethod;
 #[CoversMethod(\mod_interactivevideo\output\mobile::class, 'handle_embed_request')]
 #[CoversMethod(\mod_interactivevideo\output\mobile::class, 'mobile_module_view')]
 final class embed_key_test extends \advanced_testcase {
+    /** @var string|null The client address before the test, restored after it. */
+    private ?string $remoteaddr = null;
+
+    /**
+     * Remember the client address the tests below replace.
+     *
+     * @return void
+     */
+    protected function setUp(): void {
+        parent::setUp();
+        $this->remoteaddr = $_SERVER['REMOTE_ADDR'] ?? null;
+    }
+
+    /**
+     * Put the client address back: core's reset does not touch $_SERVER, and getremoteaddr() reads it.
+     *
+     * @return void
+     */
+    protected function tearDown(): void {
+        if ($this->remoteaddr === null) {
+            unset($_SERVER['REMOTE_ADDR']);
+        } else {
+            $_SERVER['REMOTE_ADDR'] = $this->remoteaddr;
+        }
+        parent::tearDown();
+    }
+
     /**
      * Put the site in the state the embed path requires, so a rejection means what it says.
      *

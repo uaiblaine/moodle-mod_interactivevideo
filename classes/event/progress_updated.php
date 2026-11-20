@@ -24,7 +24,7 @@ namespace mod_interactivevideo\event;
  * cover deletions and a teacher's override.
  *
  * @package    mod_interactivevideo
- * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
+ * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 class progress_updated extends \core\event\base {
