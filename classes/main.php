@@ -78,8 +78,15 @@ class main extends \ivplugin_richtext\main {
     /**
      * Create a new interaction instance.
      *
+     * A video file enters only through the resumable upload (docs/video-upload-pipeline.md, 3.4): the draft is
+     * decided before the row is written and moved by local\video\save_guard::save_draft(), which verifies what
+     * landed. The course is the course of the row's context, which mod_flexbook resolves on the server from the
+     * flexbook instance before it calls this; nothing the browser names decides it.
+     *
      * @param array $data The data for the new instance.
      * @return \stdClass The newly created interaction record.
+     * @throws \moodle_exception videonotuploaded, videonotacknowledged or videoblocked for a draft the upload did not
+     *     vouch for; no row is left behind.
      */
     public function create_instance($data) {
         global $DB, $USER;
@@ -93,8 +100,12 @@ class main extends \ivplugin_richtext\main {
         $data->char3 = 0;
         $data->intg1 = 0;
         $data->char1 = 'html5video';
-        $draftitemid = isset($data->draftitemid) ? $data->draftitemid : 0;
+        $draftitemid = isset($data->draftitemid) ? (int) $data->draftitemid : 0;
         unset($data->draftitemid);
+
+        $context = \context::instance_by_id((int) $data->contextid, MUST_EXIST);
+        $courseid = local\video\save_guard::course_of_context($context->id);
+        local\video\save_guard::require_accepted((int) $USER->id, $courseid, $draftitemid, []);
 
         // Save file url into content.
         $fs = \get_file_storage();
@@ -112,15 +123,23 @@ class main extends \ivplugin_richtext\main {
 
         $data->id = $DB->insert_record('flexbook_items', $data);
 
-        if ($draftitemid) {
-            file_save_draft_area_files(
-                $draftitemid,
-                $data->contextid,
-                'mod_flexbook',
-                'content',
-                $data->id,
-                ['maxfiles' => -1, 'maxbytes' => 0]
-            );
+        if ($draftitemid > 0) {
+            try {
+                local\video\save_guard::save_draft(
+                    (int) $USER->id,
+                    $courseid,
+                    $draftitemid,
+                    [],
+                    $context,
+                    'mod_flexbook',
+                    'content',
+                    (int) $data->id,
+                    ['maxfiles' => -1, 'maxbytes' => 0]
+                );
+            } catch (\moodle_exception $e) {
+                $DB->delete_records('flexbook_items', ['id' => $data->id]);
+                throw $e;
+            }
         }
 
         return \mod_flexbook\util::get_item($data->id, $data->contextid);

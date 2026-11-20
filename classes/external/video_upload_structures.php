@@ -154,6 +154,58 @@ final class video_upload_structures {
     }
 
     /**
+     * The fields of the draft a ready session stored its video in, for the activity form.
+     *
+     * @return array Name => external_value.
+     */
+    public static function draft_fields(): array {
+        return [
+            'draftitemid' => new external_value(
+                PARAM_INT,
+                'The draft item id holding the ready video, for the form\'s video field; 0 when not ready or gone'
+            ),
+            'draftfileurl' => new external_value(
+                PARAM_URL,
+                'The draft file URL of the ready video, for the preview; empty when not ready or gone'
+            ),
+        ];
+    }
+
+    /**
+     * Fill {@see self::draft_fields()} from the draft area itself, so a draft core has purged reads as gone.
+     *
+     * @param \stdClass $row The session.
+     * @return array
+     */
+    public static function draft_values(\stdClass $row): array {
+        $none = ['draftitemid' => 0, 'draftfileurl' => ''];
+        if ($row->state !== upload_session::STATE_READY || (int) $row->draftitemid <= 0) {
+            return $none;
+        }
+        $usercontext = \context_user::instance((int) $row->userid);
+        $files = get_file_storage()->get_area_files(
+            $usercontext->id,
+            'user',
+            'draft',
+            (int) $row->draftitemid,
+            'id',
+            false
+        );
+        $file = reset($files);
+        if (!$file) {
+            return $none;
+        }
+        return [
+            'draftitemid' => (int) $row->draftitemid,
+            'draftfileurl' => \moodle_url::make_draftfile_url(
+                (int) $row->draftitemid,
+                $file->get_filepath(),
+                $file->get_filename()
+            )->out(false),
+        ];
+    }
+
+    /**
      * The fields a writer needs: its token, where to send chunks, how large they may be.
      *
      * @return array Name => external_value.

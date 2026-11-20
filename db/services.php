@@ -104,7 +104,7 @@ $functions = [
     ],
     'mod_interactivevideo_list_incomplete_uploads' => [
         'classname' => mod_interactivevideo\external\list_incomplete_uploads::class,
-        'description' => 'The caller\'s video uploads in a course that are not ready yet',
+        'description' => 'The caller\'s unfinished video uploads in a course, and on request the ready ones not used yet',
         'type' => 'read',
         'ajax' => true,
         'capabilities' => 'mod/interactivevideo:addinstance',

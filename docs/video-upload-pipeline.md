@@ -1,7 +1,8 @@
 # Uploaded video: standard, rules and resumable upload
 
-Status: design; phase P1 (server side, section 10) is implemented from version 2026111901, and phase P2a
-(the server side of the resumable upload, section 4) from version 2026111902.
+Status: design; phase P1 (server side, section 10) is implemented from version 2026111901, phase P2a
+(the server side of the resumable upload, section 4) from version 2026111902, and phase P2b (the browser
+side, the form and flexbook wiring and the save guard) from version 2026111903.
 Written 2026-11-19 from a design conversation with the owner; the facts about the current code were read on
 `main` of this fork and on core 5.3 (`~/dev/moodle-503`), and the library facts on Mediabunny 1.61.3. The
 owner's answers to the open questions, given the same day, are in section 9 and folded into the sections
@@ -202,9 +203,16 @@ the students' experience. Proposed default:
   plataforma gasta com armazenamento e entrega, e um arquivo mais pesado é mais difícil de assistir para
   alunos com conexão lenta ou móvel. Li os pontos acima e escolho enviá-lo como está."
 
-On activity save, `lib.php` accepts a draft video only when its content hash has a measurements row with a
-pass verdict, or an acknowledgement row from this user for this context. A draft assembled any other way is
-refused.
+On activity save, `lib.php` accepts a draft video only when its content hash has a ready upload session of
+this user in this course whose verdict (snapshotted on the session, section 4.7) passes, or, for a verdict that
+needed one, an acknowledgement row from this user for the course's context; or when it is the file the
+activity already holds. A draft assembled any other way is refused (section 4.8). The measurements row is not
+the authority: it is shared by every upload of the same bytes and replaced under other rules.
+
+Backup and restore, course import and copy, and activity duplication copy the video an activity already holds,
+file area to file area, without the guard, by design: that video was accepted when it entered, the copy costs no
+storage (the same content hash), and the report of section 3.5 still lists it if it is outside the standard. The
+guard is about a new file entering through a draft area, which none of those paths uses.
 
 ### 3.5 Report and re-evaluation
 
@@ -379,6 +387,55 @@ Written when P2a was built (version 2026111902), for P2b to build against.
   them, a finalisation in a fresh cron container (section 4.6). That check belongs to P2b, once a page
   can drive it.
 
+### 4.8 What P2b settled
+
+Written when P2b was built (version 2026111903).
+
+- **The client is six TypeScript modules** in `js/esm/src`: `video_upload` (the panel), `upload_transport`
+  (services, chunks, Web Locks, BroadcastChannel, wake lock), `video_measure` (Mediabunny), `box_reader`
+  (index first), `upload_logic` (every pure decision: fingerprint input, chunk planning, backoff, the chunk
+  answer's meaning, codec strings, verdict steps), and `mediabunny_subset` (the bundle's entry). The pure
+  ones are covered by Jest in `js/esm/tests`, which `mdl ci`'s `jest` step runs.
+- **The panel is a Mustache template** (`templates/video_upload_panel.mustache`) rendered by the server with
+  every word a lang string; the module only shows stages and writes values with `textContent`. The strings
+  it formats are sent with the page (`upload_page::STRINGS`), and a PHPUnit test keeps that list equal to
+  the `str('...')` calls in the module.
+- **Chunks:** 4 MiB to start (or the server's maximum when smaller), then sized to take about 8 s, at most
+  doubling or halving each time, never below 1 MiB (or the server's maximum) and never above
+  `maxchunkbytes`. A 413 adopts the maximum it names; a 400 `badrange` resyncs to `receivedbytes`. Retries
+  wait between half and all of 1, 2, 4 ... 60 s, for ever, and end early on `online` or "try now". After
+  3 minutes without a written chunk the page says that nothing is lost.
+- **Leases:** a 409 `leaseexpired` on the page's own chunk (a long time offline) takes the lease over
+  silently, as anyone may; `leaseheld` and `leaselost` stop with "the upload continued in another window"
+  and offer "continue here". Another tab of the same browser is told apart from another browser by
+  `navigator.locks.query()`.
+- **The acknowledgement** is asked before the upload against the browser's verdict, and the server's verdict
+  is acknowledged without asking again only when it names no violation the page did not show; otherwise the
+  ready stage shows the server's rows and asks.
+- **Coming back:** `list_incomplete_uploads` returns each session's fingerprint, so another file is refused
+  before anything starts, and with `includeready` also the ready sessions whose draft still holds the video:
+  the "ready" notification sends the uploader back to the form, which must offer the video. Once an activity
+  is saved with it, `lib.php` deletes the draft and the session drops out of that list.
+- **The save guard, after the P2b security read.** It decides on the most recent ready session of that user,
+  course and content hash only, so an older pass never covers a newer warning or block; an acknowledgement
+  counts only when it was recorded no earlier than that session's last change (`acknowledge_upload` writes both
+  with one timestamp), and a block also needs `bypassvideorules` at save time (`videoblocked`). It runs on the
+  consumer's own predicates (any source but a URL; a non-positive draft item moves nothing) and, through
+  `save_guard::save_draft()`, decides again, moves, then checks every file that landed in the area against the
+  accepted hashes, deleting the area and refusing when the draft changed between the decision and the move. The
+  flexbook item type (`classes/main.php`, `classes/fbform.php`) takes the same path, its course derived from the
+  item's flexbook context and its exemption the item's own `mod_flexbook`/`content` files. A drag-and-drop list
+  is decided whole before its first activity is created.
+- **The save guard** reads the upload session, not the measurements row (section 3.4), in `mod_form::validation()`
+  for a form error and again at the top of `interactivevideo_add_instance()` and `interactivevideo_update_instance()`,
+  before anything is written, because the drag-and-drop list import reaches them without the form. An update
+  whose video field is the draft item the activity already names is not checked (nothing moves).
+- **The flexbook editor** opens the same panel in a dialogue, through the `upload_panel` fragment (the course
+  is the page context's course, `mod/interactivevideo:addinstance` required). It fills the editor's video URL
+  and draft item fields as the old dialogue did. The draft is saved by this plugin's own flexbook item type, which
+  the save guard covers (above); dropping a video file into the flexbook editor now needs the upload as well.
+- **Not measured yet:** anything in a browser. The mini cluster check of section 4.7 is still owed.
+
 ## 5. Front-end packaging
 
 Read on core 5.3:
@@ -393,7 +450,8 @@ Read on core 5.3:
 
 So the new code (measuring, evaluation call, upload, the page) is TypeScript in `js/esm/src`, under the
 `tsc --noEmit` gate, and `amd/src/mod_form.js` keeps its role and loads it with
-`import Uploader from 'core/esm!@moodle/lms/mod_interactivevideo/video_upload'`.
+`core/esm!@moodle/lms/mod_interactivevideo/video_upload`. No `before_import_map_config` callback is needed:
+core maps every `@moodle/lms/<component>/<path>` to that component's `js/esm/build/<path>.js` itself.
 
 **Mediabunny** (MPL-2.0, no dependencies; vendored and declared in `thirdpartylibs.xml`, pinned):
 
@@ -403,6 +461,21 @@ So the new code (measuring, evaluation call, upload, the page) is TypeScript in 
   the pinned npm package, by a script kept in the repository so an update is a re-run with a new version.
   Its size is measured and recorded when it is first built. It is still loaded only when a file is
   selected.
+- **Built (P2b):** `js/esm/src/mediabunny_subset.ts` exports `Input`, `BlobSource`, `MP4` and `QTFF`; the
+  rest of what section 5 lists are methods of those classes. `js/esm/bundle.json` makes moodle-dev's
+  `ci/esm-bundle.mjs` bundle it into `js/esm/build/mediabunny/bundle.js`, served as
+  `@moodle/lms/mod_interactivevideo/mediabunny/bundle` and declared in `thirdpartylibs.xml` beside the
+  vendored sources (its source map carries Mediabunny's own text, which the leftover gate would otherwise read): **147,025 bytes minified, 42,319 gzipped** (`gzip -9`), against
+  691,220 and 176,869 for the full bundle. The script is the fleet's, so an update is a new vendored copy
+  and a re-run (`js/esm/vendor/mediabunny/readme_moodle.txt`).
+- **The vendored sources live in `js/esm/vendor/mediabunny`, outside `js/esm/src`.** Core's ESM build compiles
+  every `.ts` under `js/esm/src` one by one, `.d.ts` included: inside `src` the 71 declaration files became
+  212 empty build outputs. Core's tsconfig also includes all of `js/esm/src`, where the package's
+  `index.d.ts` names two `@types` packages core does not install. Outside `src`, tsc reads only the
+  declarations the entry imports, and only the bundle reads the JavaScript.
+- **One vendored file is replaced:** `src/node.js`, which re-exports `node:fs/promises`, is an empty module,
+  as the package's own `browser` field maps it to `false`; bundled from a path rather than through the
+  package, esbuild cannot resolve the Node module.
 - The `.d.ts` files are vendored with it for `tsc`.
 - Calls used: `Input` with `BlobSource` and `ALL_FORMATS`, `computeDuration()`, `getPrimaryVideoTrack()`,
   `getCodec()`, `getCodecParameterString()` (`avc1.64001F` gives profile and level), `getDisplayWidth()`,

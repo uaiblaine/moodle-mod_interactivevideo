@@ -5143,3 +5143,285 @@ body.mod-interactivevideo-bs4 .visually-hidden {
     --iv-startframe-radius: max(0px, min(0.75rem, calc((100vw - 100% - 2rem) * 9999)));
     border-radius: var(--iv-startframe-radius);
 }
+
+/* The resumable video upload panel (templates/video_upload_panel.mustache), drawn with the fleet Design System's
+   status label, progress bar, panel, skeleton and action buttons. Every colour is a token of the panel's own,
+   read through the family chain; the panel's root declares them, in the activity form and in the flexbook
+   dialogue alike. */
+.interactivevideo-upload {
+    --interactivevideo-upload-surface: var(--dimensions-surface, var(--bs-body-bg, #fff));
+    --interactivevideo-upload-surface-inset: var(--dimensions-surface-inset, var(--bs-secondary-bg, #e9ecef));
+    --interactivevideo-upload-line: var(--dimensions-line, var(--bs-border-color, #dee2e6));
+    --interactivevideo-upload-ink: var(--dimensions-ink, var(--bs-body-color, #212529));
+    --interactivevideo-upload-ink-muted: var(--dimensions-ink-muted, var(--bs-secondary-color, rgba(33, 37, 41, .75)));
+    --interactivevideo-upload-brand-fill: var(--dimensions-brand-fill, var(--bs-primary, #0d6efd));
+    --interactivevideo-upload-brand-ink: var(--dimensions-brand-ink, var(--bs-primary-text-emphasis, #052c65));
+    --interactivevideo-upload-brand-tint: var(--dimensions-brand-tint, var(--bs-primary-bg-subtle, #cfe2ff));
+    --interactivevideo-upload-brand-edge: var(--dimensions-brand-edge, var(--bs-primary-border-subtle, #9ec5fe));
+    --interactivevideo-upload-success-ink: var(--dimensions-success-ink, var(--bs-success-text-emphasis, #0a3622));
+    --interactivevideo-upload-success-tint: var(--dimensions-success-tint, var(--bs-success-bg-subtle, #d1e7dd));
+    --interactivevideo-upload-success-edge: var(--dimensions-success-edge, var(--bs-success-border-subtle, #a3cfbb));
+    --interactivevideo-upload-warning-ink: var(--dimensions-warning-ink, var(--bs-warning-text-emphasis, #664d03));
+    --interactivevideo-upload-warning-tint: var(--dimensions-warning-tint, var(--bs-warning-bg-subtle, #fff3cd));
+    --interactivevideo-upload-warning-edge: var(--dimensions-warning-edge, var(--bs-warning-border-subtle, #ffe69c));
+    --interactivevideo-upload-danger-ink: var(--dimensions-danger-ink, var(--bs-danger-text-emphasis, #58151c));
+    --interactivevideo-upload-danger-tint: var(--dimensions-danger-tint, var(--bs-danger-bg-subtle, #f8d7da));
+    --interactivevideo-upload-danger-edge: var(--dimensions-danger-edge, var(--bs-danger-border-subtle, #f1aeb5));
+    --interactivevideo-upload-info-ink: var(--dimensions-info-ink, var(--bs-info-text-emphasis, #055160));
+    --interactivevideo-upload-info-tint: var(--dimensions-info-tint, var(--bs-info-bg-subtle, #cff4fc));
+    --interactivevideo-upload-info-edge: var(--dimensions-info-edge, var(--bs-info-border-subtle, #9eeaf9));
+    --interactivevideo-upload-neutral-ink: var(--dimensions-neutral-ink, var(--bs-secondary-text-emphasis, #2b2f32));
+    --interactivevideo-upload-neutral-tint: var(--dimensions-neutral-tint, var(--bs-secondary-bg-subtle, #e2e3e5));
+    --interactivevideo-upload-neutral-edge: var(--dimensions-neutral-edge, var(--bs-secondary-border-subtle, #c4c8cb));
+    --interactivevideo-upload-focus-ring: var(--dimensions-focus-ring, var(--bs-emphasis-color, #000));
+    --interactivevideo-upload-focus-width: var(--dimensions-focus-width, 2px);
+    --interactivevideo-upload-radius-sm: var(--dimensions-radius-sm, 6px);
+    --interactivevideo-upload-radius-md: var(--dimensions-radius-md, 8px);
+    --interactivevideo-upload-radius-lg: var(--dimensions-radius-lg, 12px);
+    margin: 0 0 1rem;
+    color: var(--interactivevideo-upload-ink);
+}
+
+.interactivevideo-upload .interactivevideo-upload-panel {
+    padding: 1rem;
+    border: 1px solid var(--interactivevideo-upload-line);
+    border-radius: var(--interactivevideo-upload-radius-lg);
+    background: var(--interactivevideo-upload-surface);
+}
+
+.interactivevideo-upload .interactivevideo-upload-panel[hidden],
+.interactivevideo-upload .interactivevideo-upload-stage[hidden],
+.interactivevideo-upload .interactivevideo-upload-sk[hidden] {
+    display: none;
+}
+
+.interactivevideo-upload .interactivevideo-upload-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .5rem;
+    margin-bottom: .5rem;
+}
+
+.interactivevideo-upload .interactivevideo-upload-title {
+    margin: 0;
+    font-size: 1.25rem;
+}
+
+.interactivevideo-upload .interactivevideo-upload-intro,
+.interactivevideo-upload .interactivevideo-upload-hint,
+.interactivevideo-upload .interactivevideo-upload-cost,
+.interactivevideo-upload .interactivevideo-upload-rule-expected,
+.interactivevideo-upload .interactivevideo-upload-facts {
+    color: var(--interactivevideo-upload-ink-muted);
+    font-size: .875rem;
+}
+
+.interactivevideo-upload .interactivevideo-upload-facts {
+    margin: 0 0 1rem;
+    padding-left: 1.25rem;
+}
+
+/* Status label (design system: status-label.md), one tone per stage. */
+.interactivevideo-upload .interactivevideo-upload-status {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    padding: .125rem .5rem;
+    border: 1px solid var(--interactivevideo-upload-neutral-edge);
+    border-radius: var(--interactivevideo-upload-radius-sm);
+    background: var(--interactivevideo-upload-neutral-tint);
+    color: var(--interactivevideo-upload-neutral-ink);
+    font-size: .75rem;
+    font-weight: 600;
+    line-height: 1.4;
+}
+
+.interactivevideo-upload .interactivevideo-upload-status--brand {
+    border-color: var(--interactivevideo-upload-brand-edge);
+    background: var(--interactivevideo-upload-brand-tint);
+    color: var(--interactivevideo-upload-brand-ink);
+}
+
+.interactivevideo-upload .interactivevideo-upload-status--info {
+    border-color: var(--interactivevideo-upload-info-edge);
+    background: var(--interactivevideo-upload-info-tint);
+    color: var(--interactivevideo-upload-info-ink);
+}
+
+.interactivevideo-upload .interactivevideo-upload-status--success {
+    border-color: var(--interactivevideo-upload-success-edge);
+    background: var(--interactivevideo-upload-success-tint);
+    color: var(--interactivevideo-upload-success-ink);
+}
+
+.interactivevideo-upload .interactivevideo-upload-status--warning {
+    border-color: var(--interactivevideo-upload-warning-edge);
+    background: var(--interactivevideo-upload-warning-tint);
+    color: var(--interactivevideo-upload-warning-ink);
+}
+
+.interactivevideo-upload .interactivevideo-upload-status--danger {
+    border-color: var(--interactivevideo-upload-danger-edge);
+    background: var(--interactivevideo-upload-danger-tint);
+    color: var(--interactivevideo-upload-danger-ink);
+}
+
+/* The file input stays focusable for the keyboard; its label is the visible button. */
+.interactivevideo-upload .interactivevideo-upload-file {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+
+.interactivevideo-upload .interactivevideo-upload-file:focus-visible + .interactivevideo-upload-choose {
+    outline: var(--interactivevideo-upload-focus-width) solid var(--interactivevideo-upload-focus-ring);
+    outline-offset: 2px;
+}
+
+.interactivevideo-upload .interactivevideo-upload-rules {
+    margin: 0 0 1rem;
+    padding: 0;
+    list-style: none;
+}
+
+.interactivevideo-upload .interactivevideo-upload-rule {
+    display: flex;
+    gap: .75rem;
+    align-items: baseline;
+    padding: .5rem 0;
+    border-bottom: 1px solid var(--interactivevideo-upload-line);
+}
+
+.interactivevideo-upload .interactivevideo-upload-rule-body {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .25rem .5rem;
+    min-width: 0;
+}
+
+.interactivevideo-upload .interactivevideo-upload-rule-name {
+    font-weight: 600;
+}
+
+.interactivevideo-upload .interactivevideo-upload-rule-value {
+    font-variant-numeric: tabular-nums;
+}
+
+.interactivevideo-upload .interactivevideo-upload-rule-fix {
+    flex: 1 1 100%;
+    font-size: .875rem;
+}
+
+.interactivevideo-upload .interactivevideo-upload-ack {
+    margin: 0 0 1rem;
+}
+
+.interactivevideo-upload .interactivevideo-upload-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .5rem;
+}
+
+/* Progress bar (design system: progress-bar.md). */
+.interactivevideo-upload .interactivevideo-upload-progress {
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+    margin: .5rem 0;
+}
+
+.interactivevideo-upload .interactivevideo-upload-progress-track {
+    flex: 1 1 auto;
+    height: 6px;
+    overflow: hidden;
+    border-radius: 50rem;
+    background: var(--interactivevideo-upload-surface-inset);
+}
+
+.interactivevideo-upload .interactivevideo-upload-progress-fill {
+    display: block;
+    width: 0;
+    height: 100%;
+    border-radius: inherit;
+    background: var(--interactivevideo-upload-brand-fill);
+}
+
+.interactivevideo-upload .interactivevideo-upload-progress-pct,
+.interactivevideo-upload .interactivevideo-upload-line {
+    font-variant-numeric: tabular-nums;
+}
+
+.interactivevideo-upload .interactivevideo-upload-offline {
+    margin: 0 0 1rem;
+    padding: .75rem;
+    border: 1px solid var(--interactivevideo-upload-warning-edge);
+    border-radius: var(--interactivevideo-upload-radius-md);
+    background: var(--interactivevideo-upload-warning-tint);
+    color: var(--interactivevideo-upload-warning-ink);
+}
+
+.interactivevideo-upload .interactivevideo-upload-offline[hidden] {
+    display: none;
+}
+
+/* Skeleton (design system: skeleton.md) while the browser reads the file and the server stores it. */
+.interactivevideo-upload .interactivevideo-upload-sk {
+    display: flex;
+    flex-direction: column;
+    gap: .5rem;
+    margin: 0 0 1rem;
+}
+
+.interactivevideo-upload .interactivevideo-upload-sk-block {
+    display: block;
+    height: .75rem;
+    border-radius: var(--interactivevideo-upload-radius-sm);
+    background: var(--interactivevideo-upload-surface-inset);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .interactivevideo-upload .interactivevideo-upload-sk {
+        animation: interactivevideo-upload-pulse 1300ms ease-in-out infinite;
+    }
+
+    .interactivevideo-upload .interactivevideo-upload-progress-fill {
+        transition: width 250ms cubic-bezier(.4, 0, .2, 1);
+    }
+}
+
+@keyframes interactivevideo-upload-pulse {
+    0%,
+    100% {
+        opacity: 1;
+    }
+
+    50% {
+        opacity: .5;
+    }
+}
+
+/* A banner per unfinished upload, above the panel (section 4.4, "coming back"). */
+.interactivevideo-upload .interactivevideo-upload-banner {
+    margin: 0 0 .75rem;
+    padding: .75rem 1rem;
+    border: 1px solid var(--interactivevideo-upload-info-edge);
+    border-radius: var(--interactivevideo-upload-radius-md);
+    background: var(--interactivevideo-upload-info-tint);
+    color: var(--interactivevideo-upload-info-ink);
+}
+
+.interactivevideo-upload .interactivevideo-upload-banner-text {
+    margin: 0 0 .5rem;
+}
+
+/* Why the save buttons wait, above them (written by amd/src/mod_form.js), outside the panel's root. */
+.interactivevideo-upload-savewait {
+    --interactivevideo-upload-ink-muted: var(--dimensions-ink-muted, var(--bs-secondary-color, rgba(33, 37, 41, .75)));
+    margin: 0 0 .5rem;
+    color: var(--interactivevideo-upload-ink-muted);
+    font-size: .875rem;
+}

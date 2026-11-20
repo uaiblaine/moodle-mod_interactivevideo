@@ -67,7 +67,9 @@ class upload_status extends upload_service {
         $params = self::validate_parameters(self::execute_parameters(), ['uploadid' => $uploadid, 'lease' => $lease]);
         [$row, $context] = self::authorise_session($params['uploadid']);
 
-        $result = video_upload_structures::session_values($row, $params['lease']) + ['hasverdict' => false];
+        $result = video_upload_structures::session_values($row, $params['lease'])
+            + video_upload_structures::draft_values($row)
+            + ['hasverdict' => false];
         if ((string) $row->verdict !== '') {
             $verdict = new verdict((array) json_decode((string) $row->verdict, true));
             $canbypass = has_capability('mod/interactivevideo:bypassvideorules', $context);
@@ -84,7 +86,8 @@ class upload_status extends upload_service {
      * @return external_single_structure
      */
     public static function execute_returns(): external_single_structure {
-        return new external_single_structure(video_upload_structures::session_fields() + [
+        return new external_single_structure(video_upload_structures::session_fields()
+            + video_upload_structures::draft_fields() + [
             'hasverdict' => new external_value(PARAM_BOOL, 'Whether the server has measured and judged the video'),
             'verdict' => new external_single_structure(
                 video_upload_structures::verdict_fields(),
