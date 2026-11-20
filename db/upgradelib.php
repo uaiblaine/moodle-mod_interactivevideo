@@ -53,3 +53,24 @@ function interactivevideo_delete_background_report_exports(): int {
 
     return count($contextids);
 }
+
+/**
+ * Reset the acknowledgement text to "the built-in text in each viewer's language" when it still holds the English default.
+ *
+ * The setting used to default to the English lang string, so installs stored that literal and every viewer read English.
+ * An empty value now means the lang string in the viewer's language; a text the administrator changed is kept.
+ *
+ * @return bool Whether the stored value was reset.
+ */
+function interactivevideo_reset_default_ack_message(): bool {
+    $stored = get_config('mod_interactivevideo', 'videoackmessage');
+    if (!is_string($stored) || trim($stored) === '') {
+        return false;
+    }
+    $default = get_string_manager()->get_string('videoackmessage_default', 'mod_interactivevideo', null, 'en');
+    if (trim($stored) !== trim($default)) {
+        return false;
+    }
+    set_config('videoackmessage', '', 'mod_interactivevideo');
+    return true;
+}

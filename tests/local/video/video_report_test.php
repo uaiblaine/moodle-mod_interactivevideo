@@ -21,10 +21,12 @@ defined('MOODLE_INTERNAL') || die();
 global $CFG;
 require_once($CFG->dirroot . '/mod/interactivevideo/lib.php');
 require_once(__DIR__ . '/../../fixtures/fake_ffprobe.php');
+require_once(__DIR__ . '/../../fixtures/pt_br_language.php');
 
 use mod_interactivevideo\form\video_report_filter_form;
 use mod_interactivevideo\output\video_report_table;
 use mod_interactivevideo\tests\fixtures\fake_ffprobe;
+use mod_interactivevideo\tests\fixtures\pt_br_language;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\CoversFunction;
 
@@ -187,6 +189,39 @@ final class video_report_test extends \advanced_testcase {
         $this->assertStringContainsString(rule_set::mode_label(rule_set::MODE_INFORMATIVE), $lines[0]);
         $this->assertSame('10:00', video_report::clock(video_report::duration($rows[(int) $warn->id])));
         $this->assertNull(video_report::duration($rows[(int) $unmeasured->id]));
+    }
+
+    /**
+     * The violations column reads in the viewer's language: the values, the rule, the mode and the unit.
+     *
+     * @return void
+     */
+    public function test_the_violation_lines_read_in_the_viewers_language(): void {
+        $this->resetAfterTest();
+        pt_br_language::activate();
+        $stored = [
+            [
+                'rule' => 'indexfirst', 'mode' => rule_set::MODE_REQUIRED, 'passed' => false,
+                'actual' => 'no', 'expected' => 'yes',
+            ],
+            [
+                'rule' => 'videoformat', 'mode' => rule_set::MODE_INFORMATIVE, 'passed' => false,
+                'actual' => 'high 10-bit 4:2:0', 'expected' => 'baseline,main,high up to 8-bit 4:2:0',
+            ],
+            [
+                'rule' => 'bitrate', 'mode' => rule_set::MODE_INFORMATIVE, 'passed' => false,
+                'actual' => '9800', 'expected' => '2700',
+            ],
+        ];
+        $verdict = new verdict(['outcome' => verdict::BLOCK, 'rules' => $stored]);
+
+        $lines = video_report::violation_lines($verdict);
+
+        $this->assertCount(3, $lines);
+        $this->assertStringContainsString(': Não; padrão Sim', $lines[0]);
+        $this->assertStringContainsString('High 10 bits 4:2:0; padrão Baseline, Main, High até 8 bits 4:2:0', $lines[1]);
+        $this->assertStringContainsString('9800 kbps', $lines[2]);
+        $this->assertSame($stored, $verdict->rules, 'the stored verdict keeps its English tokens');
     }
 
     /**

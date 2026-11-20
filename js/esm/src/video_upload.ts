@@ -31,6 +31,7 @@
 
 import {
     ackCovers,
+    chunkFailure,
     formatBytes,
     formatDuration,
     formatRelative,
@@ -39,9 +40,10 @@ import {
     percent,
     showCost,
     stageForState,
+    verdictBadge,
     verdictStep,
 } from './upload_logic';
-import type {ChunkAction, Stage, Tone, Verdict} from './upload_logic';
+import type {ChunkAction, Stage, Tone, Verdict, VerdictBadgeState} from './upload_logic';
 import {
     acknowledgeUpload,
     CHANNEL,
@@ -376,8 +378,9 @@ export class Panel {
             });
             cost.hidden = false;
         }
+        const badge = verdictBadge(verdict);
+        this.show('check', badge.tone, this.badgeLabel(badge.state));
         if (step === 'stop') {
-            this.show('check', 'danger', str('uploadpanel_status_stopped'));
             return;
         }
         this.shownverdict = verdict;
@@ -387,7 +390,52 @@ export class Panel {
             this.region<HTMLInputElement>('ackbox').checked = false;
             this.region('ack').hidden = false;
             start.disabled = true;
-            this.show('check', 'warning', str('uploadpanel_status_checking'));
+        }
+    }
+
+    /**
+     * The badge's text once the verdict is in, as a literal string per state.
+     *
+     * @param state The state {@link verdictBadge} gave.
+     * @returns The label.
+     */
+    private badgeLabel(state: VerdictBadgeState): string {
+        switch (state) {
+            case 'notchecked':
+                return str('uploadpanel_status_notchecked');
+            case 'instandard':
+                return str('uploadpanel_status_instandard');
+            case 'outside':
+                return str('uploadpanel_status_outside');
+            case 'blocked':
+                return str('uploadpanel_status_blocked');
+            default:
+                return str('uploadpanel_status_notaccepted');
+        }
+    }
+
+    /**
+     * Why an upload failed, in words: a literal string per reason, never the raw error code.
+     *
+     * @param code The error code.
+     * @returns The reason.
+     */
+    private failureReason(code: string): string {
+        switch (chunkFailure(code)) {
+            case 'access':
+                return str('uploadpanel_failreason_access');
+            case 'busy':
+                return str('uploadpanel_failreason_busy');
+            case 'integrity':
+                return str('uploadpanel_failreason_integrity');
+            case 'origin':
+                return str('uploadpanel_failreason_origin');
+            case 'storage':
+                return str('uploadpanel_failreason_storage');
+            case 'toolarge':
+                return str('uploadpanel_failreason_toolarge');
+            default:
+                return str('uploadpanel_failreason_unknown');
         }
     }
 
@@ -654,7 +702,7 @@ export class Panel {
                 this.follow(this.uploadid);
                 return;
             default:
-                this.message(str('uploadpanel_failed', String(body?.error ?? action)), 'danger', stopped);
+                this.message(str('uploadpanel_failed', this.failureReason(String(body?.error ?? ''))), 'danger', stopped);
         }
         this.block(str('uploadpanel_savedisabled'));
     }

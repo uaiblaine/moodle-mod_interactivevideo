@@ -27,6 +27,7 @@ import {
     backoffDelay,
     BACKOFF_CAP_MS,
     chunkAction,
+    chunkFailure,
     fingerprintMaterial,
     fingerprintRanges,
     formatBytes,
@@ -42,6 +43,7 @@ import {
     showCost,
     stageForState,
     toHex,
+    verdictBadge,
     verdictStep,
     videoCodecName,
     violations,
@@ -176,6 +178,30 @@ describe('verdicts', () => {
         expect(verdictStep(verdict({outcome: 'block', canbypass: true}))).toBe('ack');
         expect(verdictStep(verdict({outcome: 'block'}))).toBe('stop');
         expect(verdictStep(verdict({outcome: 'reject'}))).toBe('stop');
+    });
+
+    it('states the outcome on the badge once the verdict is in', () => {
+        const on = [rule('bitrate', true)];
+        expect(verdictBadge(verdict({rules: on}))).toEqual({state: 'instandard', tone: 'success'});
+        expect(verdictBadge(verdict({rules: [rule('bitrate', true, 'off')]}))).toEqual({state: 'notchecked', tone: 'neutral'});
+        expect(verdictBadge(verdict())).toEqual({state: 'notchecked', tone: 'neutral'});
+        expect(verdictBadge(verdict({outcome: 'warn', rules: on}))).toEqual({state: 'outside', tone: 'warning'});
+        expect(verdictBadge(verdict({outcome: 'block', canbypass: true}))).toEqual({state: 'outside', tone: 'warning'});
+        expect(verdictBadge(verdict({outcome: 'block'}))).toEqual({state: 'blocked', tone: 'danger'});
+        expect(verdictBadge(verdict({outcome: 'reject'}))).toEqual({state: 'notaccepted', tone: 'danger'});
+    });
+
+    it('turns a chunk error code into a reason, never the raw code', () => {
+        expect(chunkFailure('noaccess')).toBe('access');
+        expect(chunkFailure('nopermission')).toBe('access');
+        expect(chunkFailure('busy')).toBe('busy');
+        expect(chunkFailure('hashmismatch')).toBe('integrity');
+        expect(chunkFailure('badrange')).toBe('integrity');
+        expect(chunkFailure('origin')).toBe('origin');
+        expect(chunkFailure('writefailed')).toBe('storage');
+        expect(chunkFailure('toolarge')).toBe('toolarge');
+        expect(chunkFailure('')).toBe('unknown');
+        expect(chunkFailure('something')).toBe('unknown');
     });
 
     it('counts only the rules that failed while on', () => {

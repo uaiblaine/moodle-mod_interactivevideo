@@ -19,6 +19,7 @@ namespace mod_interactivevideo\external;
 use core_external\external_multiple_structure;
 use core_external\external_single_structure;
 use core_external\external_value;
+use mod_interactivevideo\local\video\rule_display;
 use mod_interactivevideo\local\video\rule_set;
 use mod_interactivevideo\local\video\upload_session;
 use mod_interactivevideo\local\video\verdict;
@@ -67,7 +68,8 @@ final class video_upload_structures {
     }
 
     /**
-     * Fill {@see self::verdict_fields()}.
+     * Fill {@see self::verdict_fields()}. The values of each rule are display text in the current language
+     * ({@see rule_display}); the verdict keeps its stored tokens.
      *
      * @param verdict $verdict The verdict.
      * @param \context $context Where names are formatted.
@@ -86,7 +88,7 @@ final class video_upload_structures {
                 'passed' => $result['passed'],
                 'actual' => $result['actual'],
                 'expected' => $result['expected'],
-            ], $verdict->rules),
+            ], rule_display::results($verdict->rules)),
             'rowindex' => $verdict->rowindex,
             'rowname' => format_string($verdict->rowname, true, ['context' => $context, 'escape' => false]),
             'estimatedbytes' => $verdict->estimatedbytes,
