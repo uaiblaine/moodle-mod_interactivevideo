@@ -12,7 +12,7 @@ var __name = (target, value) => __defProp(target, "name", { value, configurable:
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
-const MAX_BOXES = 32;
+const MAX_BOXES = 1e3;
 const parseBoxHeader = /* @__PURE__ */ __name((bytes) => {
   if (bytes.length < 8) {
     return null;
@@ -41,9 +41,6 @@ const indexFirst = /* @__PURE__ */ __name(async (read, fileSize) => {
   for (let count = 0; count < MAX_BOXES && offset + 8 <= fileSize; count++) {
     const header = parseBoxHeader(await read(offset, 16));
     if (!header) {
-      return -1;
-    }
-    if (count === 0 && header.type !== "ftyp") {
       return -1;
     }
     if (header.type === "moov") {

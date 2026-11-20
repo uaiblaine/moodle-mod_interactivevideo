@@ -30,11 +30,9 @@ define([
     return {
         /**
          * Init function on page loads.
-         * @param {Number} id module id
-         * @param {Number} usercontextid user context id
          * @param {String} videotypes allowed video types
          */
-        'init': function(id, usercontextid, videotypes) {
+        'init': function(videotypes) {
             let totaltime, player;
             let videowrapper = $('#video-wrapper');
             let endinput = $('input[name=endtime]');

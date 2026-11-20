@@ -23,7 +23,7 @@ use completion_info;
  * Completion reconciler for interactivevideo module.
  *
  * @package    mod_interactivevideo
- * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
+ * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 class completion_reconciler {
@@ -1384,7 +1384,8 @@ class completion_reconciler {
                 $createrecord = true;
             }
 
-            $completionitems = \interactivevideo_util::get_completion_items($cmid);
+            $inputs = \interactivevideo_util::get_completion_inputs($cmid);
+            $completionitems = $inputs['items'];
             $evidence = self::progress_evidence($record, $loggedids, $completionitems, $promotefromlogs);
             $completedset = $evidence['completed'];
             $details = $evidence['details'];
@@ -1428,6 +1429,18 @@ class completion_reconciler {
             $record->completeditems = json_encode(array_values($completedset));
             $record->completiondetails = json_encode(array_values($details));
             $record->completionpercentage = $percentage;
+            // As merge_rows() and save_progress() do: the overview's completed count reads it.
+            if (
+                empty($record->timecompleted)
+                && \interactivevideo_util::is_progress_complete(
+                    $completedset,
+                    $completionitems,
+                    $inputs['threshold'],
+                    (int) $percentage
+                )
+            ) {
+                $record->timecompleted = time();
+            }
 
             if ($report) {
                 $report(sprintf(
@@ -1451,6 +1464,7 @@ class completion_reconciler {
                         'completiondetails',
                         'completionpercentage',
                         'xp',
+                        'timecompleted',
                     ]);
                 }
                 $DB->execute(

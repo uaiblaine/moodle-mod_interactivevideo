@@ -37,9 +37,10 @@ class search_sql {
     /**
      * Whether the PostgreSQL `unaccent` extension is installed and usable right now.
      *
-     * Read-only (one pg_extension lookup), so it is safe on a request path. Not cached: on
-     * PostgreSQL, advanced_testcase rolls back each test's transaction, CREATE EXTENSION included,
-     * so a cached flag would outlive the extension.
+     * Read-only (one pg_extension lookup), so it is safe on a request path. Remembered for the request
+     * only, in a request cache: a report page builds dozens of fragments, and on PostgreSQL
+     * advanced_testcase rolls back each test's transaction, CREATE EXTENSION included, which a flag
+     * outliving the request would not see. The test reset drops request caches.
      *
      * @return bool True when unaccent() can be used in SQL (PostgreSQL only).
      */
@@ -50,7 +51,25 @@ class search_sql {
             return false;
         }
 
-        return $DB->record_exists_sql("SELECT 1 FROM pg_extension WHERE extname = 'unaccent'");
+        $cache = self::request_cache();
+        $known = $cache->get('hasunaccent');
+        if ($known === false) {
+            $known = $DB->record_exists_sql("SELECT 1 FROM pg_extension WHERE extname = 'unaccent'") ? 'yes' : 'no';
+            $cache->set('hasunaccent', $known);
+        }
+        return $known === 'yes';
+    }
+
+    /**
+     * The request cache that remembers the extension lookup.
+     *
+     * @return \core_cache\cache A request cache, or the disabled one while caches are off, during install.
+     */
+    private static function request_cache(): \core_cache\cache {
+        return \cache::make_from_params(\cache_store::MODE_REQUEST, 'mod_interactivevideo', 'search_sql', [], [
+            'simplekeys' => true,
+            'simpledata' => true,
+        ]);
     }
 
     /**
@@ -73,6 +92,7 @@ class search_sql {
         }
         try {
             $DB->execute('CREATE EXTENSION IF NOT EXISTS unaccent');
+            self::request_cache()->delete('hasunaccent');
             return true;
         } catch (\Throwable $e) {
             return false;

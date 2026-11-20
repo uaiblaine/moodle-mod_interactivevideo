@@ -16,12 +16,9 @@
 
 namespace mod_interactivevideo\courseformat;
 
-use cm_info;
-use cache;
 use core\output\action_link;
 use core\output\local\properties\text_align;
 use core_courseformat\local\overview\overviewitem;
-use core\output\local\properties\button;
 use core\url;
 
 /**
@@ -48,7 +45,7 @@ class overview extends \core_courseformat\activityoverviewbase {
         \cm_info $cm,
         \core\output\renderer_helper $rendererhelper
     ) {
-        global $DB, $CFG;
+        global $CFG;
         // The interactivevideo_util class lives in locallib.php and is not autoloaded. This
         // overview integration is instantiated by core's activity overview report, which never
         // passes through view.php or another entry point that already require_once()s it.

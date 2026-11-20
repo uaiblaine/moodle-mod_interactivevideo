@@ -119,6 +119,9 @@ class main extends \ivplugin_richtext\main {
             false
         );
         $file = reset($files);
+        if (!$file) {
+            throw new \moodle_exception('videonotuploaded', 'mod_interactivevideo');
+        }
         $data->content = '@@PLUGINFILE@@/' . $file->get_filename();
 
         $data->id = $DB->insert_record('flexbook_items', $data);

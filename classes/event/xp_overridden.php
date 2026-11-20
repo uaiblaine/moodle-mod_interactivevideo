@@ -23,7 +23,7 @@ namespace mod_interactivevideo\event;
  * since "what was it before" is the first thing anyone asks about a changed grade.
  *
  * @package    mod_interactivevideo
- * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
+ * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 class xp_overridden extends \core\event\base {

@@ -39,7 +39,7 @@ use PHPUnit\Framework\Attributes\CoversMethod;
  * and the banks above it.
  *
  * @package    mod_interactivevideo
- * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
+ * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 #[CoversMethod(\ivplugin_contentbank\main::class, 'content_in_course_scope')]

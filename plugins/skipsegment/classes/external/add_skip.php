@@ -122,7 +122,8 @@ class add_skip extends external_api {
         ];
         foreach (self::CALLER_COLUMNS as $column) {
             if (isset($submitted[$column])) {
-                $data[$column] = (float) $submitted[$column];
+                // The intg columns are integers: a fraction would be a database error on PostgreSQL.
+                $data[$column] = str_starts_with($column, 'intg') ? (int) $submitted[$column] : (float) $submitted[$column];
             }
         }
         $data['advanced'] = self::normalise_advanced($submitted['advanced'] ?? null);

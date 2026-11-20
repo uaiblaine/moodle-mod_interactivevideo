@@ -470,4 +470,38 @@ final class delete_progress_test extends \advanced_testcase {
         $after = $DB->get_record('interactivevideo_completion', ['id' => $completionid]);
         $this->assertSame($before->completiondetails, $after->completiondetails);
     }
+
+    /**
+     * A row whose JSON columns are empty or hold no array is cleared without a TypeError.
+     *
+     * The control is the second, well-formed detail: it is kept while the cleared one is tombstoned.
+     *
+     * @return void
+     */
+    public function test_clearing_an_item_tolerates_a_row_without_json_arrays(): void {
+        global $DB;
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        [, $instance, , $context, $item] = $this->setup_activity();
+        $user = $this->getDataGenerator()->create_user();
+        [$completionid] = $this->seed_progress($instance, $context, $item, (int) $user->id);
+        $DB->update_record('interactivevideo_completion', (object) [
+            'id' => $completionid,
+            'completeditems' => null,
+            'completiondetails' => json_encode([
+                'not json',
+                json_encode(['id' => $item->id + 1]),
+                json_encode(['id' => $item->id]),
+            ]),
+        ]);
+
+        \interactivevideo_util::delete_completion_data($completionid, (int) $item->id, (int) $user->id, $context->id);
+
+        $row = $DB->get_record('interactivevideo_completion', ['id' => $completionid], '*', MUST_EXIST);
+        $this->assertEmpty(json_decode((string) $row->completeditems));
+        $details = json_decode($row->completiondetails);
+        $this->assertSame('not json', $details[0]);
+        $this->assertEquals((object) ['id' => $item->id + 1], json_decode($details[1]));
+        $this->assertEquals((object) ['id' => $item->id, 'deleted' => true], json_decode($details[2]));
+    }
 }

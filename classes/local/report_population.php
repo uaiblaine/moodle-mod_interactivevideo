@@ -169,21 +169,4 @@ class report_population {
             throw new \moodle_exception('reporttoolarge', 'mod_interactivevideo', '', self::max_learners());
         }
     }
-
-    /**
-     * The first group the viewer may choose in the activity's group menu.
-     *
-     * Without group mode there is no menu to choose from, so 0 comes back. The report no longer
-     * calls it: above the limit it pages on the server instead ({@see report_page}).
-     *
-     * @param \stdClass|\cm_info $cm The course module of the activity.
-     * @return int A group id, or 0 when there is none to choose.
-     */
-    public static function first_allowed_group($cm): int {
-        if (groups_get_activity_groupmode($cm) == NOGROUPS) {
-            return 0;
-        }
-        $allowed = groups_get_activity_allowed_groups($cm);
-        return $allowed ? (int) array_key_first($allowed) : 0;
-    }
 }

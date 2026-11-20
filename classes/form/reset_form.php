@@ -103,7 +103,8 @@ class reset_form extends \core_form\dynamic_form {
      * @return \stdClass
      */
     public function process_dynamic_submission() {
-        global $DB, $OUTPUT;
+        global $DB, $OUTPUT, $CFG;
+        require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
         $fromform = $this->get_data();
         $courseid = (int) $this->get_context_for_dynamic_submission()->instanceid;
         $modinfo = get_fast_modinfo($courseid);
@@ -147,9 +148,9 @@ class reset_form extends \core_form\dynamic_form {
             'aftercompletionbehavior',
         ];
 
-        $cache = \cache::make('mod_interactivevideo', 'interactivevideo_settings');
-        $defaultsettings = $cache->get($courseid);
-        if (empty($defaultsettings) || !get_config('mod_interactivevideo', 'enablecoursesettings')) {
+        // Through the helper, which reads the database on a cache miss.
+        $defaultsettings = \interactivevideo_util::get_course_settings($courseid);
+        if (empty($defaultsettings->displayoptions) || !get_config('mod_interactivevideo', 'enablecoursesettings')) {
             $defaultsettings = new \stdClass();
             // Put the defaults from site settings.
             $displayoptions = new \stdClass();
@@ -166,11 +167,11 @@ class reset_form extends \core_form\dynamic_form {
                 $displayoptions->$setting = 1;
             }
             $appearanceoptions = [
-                'useoriginalvideocontrols' => $displayoptions->useoriginalvideocontrols,
-                'hidemainvideocontrols' => $displayoptions->hidemainvideocontrols,
-                'interactionbar' => $displayoptions->hideinteractions ? 0 : 1,
+                'useoriginalvideocontrols' => $displayoptions->useoriginalvideocontrols ?? 0,
+                'hidemainvideocontrols' => $displayoptions->hidemainvideocontrols ?? 0,
+                'interactionbar' => empty($displayoptions->hideinteractions) ? 1 : 0,
                 'progressbar' => 1,
-                'chaptertoggle' => $displayoptions->disablechapternavigation ? 0 : 1,
+                'chaptertoggle' => empty($displayoptions->disablechapternavigation) ? 1 : 0,
                 'chaptertitle' => 1,
                 'timestamp' => 1,
                 'rewind' => 0,
@@ -188,10 +189,10 @@ class reset_form extends \core_form\dynamic_form {
             $displayoptions->aftercompletion = $appearanceoptions;
 
             $behavioroptions = [
-                'preventseeking' => $displayoptions->preventseeking,
-                'preventskipping' => $displayoptions->preventskipping,
-                'disableinteractionclick' => $displayoptions->disableinteractionclick,
-                'disableinteractionclickuntilcompleted' => $displayoptions->disableinteractionclickuntilcompleted,
+                'preventseeking' => $displayoptions->preventseeking ?? 0,
+                'preventskipping' => $displayoptions->preventskipping ?? 0,
+                'disableinteractionclick' => $displayoptions->disableinteractionclick ?? 0,
+                'disableinteractionclickuntilcompleted' => $displayoptions->disableinteractionclickuntilcompleted ?? 0,
             ];
 
             $displayoptions->beforecompletionbehavior = $behavioroptions;
@@ -225,7 +226,7 @@ class reset_form extends \core_form\dynamic_form {
                 if ($fromform->resetappearance) {
                     $changed = true;
                     foreach ($appearance as $setting) {
-                        $displayoptions[$setting] = $defaultdisplayoptions[$setting];
+                        $displayoptions[$setting] = $defaultdisplayoptions[$setting] ?? 0;
                     }
 
                     if ($displayoptions['usecustomposterimage']) {
@@ -258,7 +259,7 @@ class reset_form extends \core_form\dynamic_form {
                 if ($fromform->resetbehavior) {
                     $changed = true;
                     foreach ($behavior as $setting) {
-                        $displayoptions[$setting] = $defaultdisplayoptions[$setting];
+                        $displayoptions[$setting] = $defaultdisplayoptions[$setting] ?? 0;
                     }
                 }
 
@@ -374,6 +375,7 @@ class reset_form extends \core_form\dynamic_form {
     public function definition() {
         global $CFG;
         require_once($CFG->dirroot . '/mod/interactivevideo/lib.php');
+        require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
 
         $context = $this->get_context_for_dynamic_submission();
         $courseid = $context->instanceid;
@@ -486,9 +488,8 @@ class reset_form extends \core_form\dynamic_form {
             \interactivevideo_appearanceandbehavior_form($mform, null, ['behavior']);
         }
 
-        $cache = \cache::make('mod_interactivevideo', 'interactivevideo_settings');
-        $settings = $cache->get($courseid);
-        if ($settings && get_config('mod_interactivevideo', 'enablecoursesettings')) {
+        $settings = \interactivevideo_util::get_course_settings($courseid);
+        if (!empty($settings->displayoptions) && get_config('mod_interactivevideo', 'enablecoursesettings')) {
             $displayoptions = json_decode($settings->displayoptions, true);
             $mform->setDefaults($displayoptions);
         }

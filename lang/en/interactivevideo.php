@@ -288,6 +288,7 @@ $string['html5video'] = 'HTML5 video/audio upload';
 $string['id'] = 'ID';
 $string['import'] = 'Import';
 $string['importcontent'] = 'Import contents';
+$string['importnotapackage'] = 'This file is not an interactions package: it holds no readable annotations.json.';
 $string['incomplete'] = 'Incomplete';
 $string['inprogress'] = 'In progress';
 $string['instance'] = 'Instance';

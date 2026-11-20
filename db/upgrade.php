@@ -559,6 +559,22 @@ function xmldb_interactivevideo_upgrade($oldversion) {
         upgrade_mod_savepoint(true, 2026112000, 'interactivevideo');
     }
 
+    if ($oldversion < 2026112002) {
+        /* The 2026073000 step above adds the cmiduserid indexes, but upstream's own steps from 2026080100 on are
+           numbered after it, so a site that installed this plugin over an upstream build at or above 2026073000
+           never ran it, while db/install.xml declares both. The same guarded pair again; a site that has them is
+           unaffected. */
+        foreach (['interactivevideo_completion', 'interactivevideo_log'] as $tablename) {
+            $table = new xmldb_table($tablename);
+            $index = new xmldb_index('cmiduserid', XMLDB_INDEX_NOTUNIQUE, ['cmid', 'userid']);
+            if (!$dbman->index_exists($table, $index)) {
+                $dbman->add_index($table, $index);
+            }
+        }
+
+        upgrade_mod_savepoint(true, 2026112002, 'interactivevideo');
+    }
+
     // Enforcement is otherwise silent: an unactivated content type simply stops appearing. Say so
     // while the administrator is looking at the upgrade output.
     interactivevideo_report_unactivated_contenttypes($OUTPUT);

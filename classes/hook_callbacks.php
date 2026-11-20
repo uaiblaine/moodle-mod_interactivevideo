@@ -47,20 +47,6 @@ class hook_callbacks {
     }
 
     /**
-     * Mark Bootstrap 4 sites with the body class that gates the visually-hidden polyfill.
-     *
-     * Runs on every page because the activity cards render on course pages; the work is one
-     * branch comparison. before_http_headers is dispatched before the header sets the page to
-     * STATE_PRINTING_HEADER, the last point at which a body class can be added.
-     *
-     * @param \core\hook\output\before_http_headers $hook The hook carrying the page's renderer.
-     * @return void
-     */
-    public static function mark_bootstrap_version(\core\hook\output\before_http_headers $hook): void {
-        local\bootstrap::mark_page($hook->renderer->get_page());
-    }
-
-    /**
      * Add messaging widgets after the main region content.
      *
      * @param \core\hook\output\after_standard_main_region_html_generation $hook
@@ -95,9 +81,9 @@ class hook_callbacks {
     /**
      * Delete the video acknowledgements recorded under a course that is about to be deleted.
      *
-     * Those uploaded before an activity existed sit on the course context, and the privacy context lists
-     * join {context}, so once the course is gone no data request can reach them. Every context at or
-     * below the course's, by path, is covered; module contexts are also cleaned by the activity's own deletion.
+     * They are recorded on the course context, and the privacy context lists join {context}, so once the
+     * course is gone no data request can reach them. Every context at or below the course's, by path, is
+     * covered.
      *
      * @param \core_course\hook\before_course_deleted $hook The hook carrying the course being deleted.
      * @return void

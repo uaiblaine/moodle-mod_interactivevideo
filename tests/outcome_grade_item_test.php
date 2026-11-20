@@ -39,7 +39,7 @@ use PHPUnit\Framework\Attributes\CoversClass;
  * that it cannot pass by never having created the sibling row.
  *
  * @package    mod_interactivevideo
- * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
+ * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 #[CoversClass(\interactivevideo_util::class)]
@@ -284,10 +284,20 @@ final class outcome_grade_item_test extends \advanced_testcase {
             $source = file_get_contents($file->getPathname());
             $offset = 0;
             while (($start = strpos($source, 'grade_item::fetch(', $offset)) !== false) {
-                $end = strpos($source, ']);', $start);
-                $this->assertNotFalse($end, 'Unterminated fetch() call in ' . $file->getPathname());
-                $call = substr($source, $start, $end - $start);
                 $line = substr_count($source, "\n", 0, $start) + 1;
+                // The call ends at the parenthesis that closes fetch(, so the scan never reads past it.
+                $open = $start + strlen('grade_item::fetch(');
+                $this->assertMatchesRegularExpression(
+                    '/^\s*\[/',
+                    substr($source, $open, 64),
+                    "grade_item::fetch() at {$file->getPathname()}:{$line} takes no array literal this scan can read"
+                );
+                $depth = 1;
+                for ($end = $open; $end < strlen($source) && $depth > 0; $end++) {
+                    $depth += ['(' => 1, ')' => -1][$source[$end]] ?? 0;
+                }
+                $this->assertSame(0, $depth, 'Unterminated fetch() call in ' . $file->getPathname());
+                $call = substr($source, $start, $end - $start);
                 $sites[] = substr($file->getPathname(), strlen($root) + 1);
                 $this->assertStringContainsString(
                     "'itemnumber'",

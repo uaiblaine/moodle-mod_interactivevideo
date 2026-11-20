@@ -59,7 +59,7 @@ class mod_interactivevideo_mod_form extends moodleform_mod {
      * Defines forms elements
      */
     public function definition() {
-        global $CFG, $PAGE, $USER, $OUTPUT;
+        global $CFG, $PAGE, $OUTPUT;
         $bsaffix = $CFG->branch >= 500 ? '-bs' : '';
         $current = $this->current;
 
@@ -473,11 +473,7 @@ class mod_interactivevideo_mod_form extends moodleform_mod {
         $this->add_action_buttons();
 
         // Add the js.
-        $PAGE->requires->js_call_amd('mod_interactivevideo/mod_form', 'init', [
-            $current->id ?? 0,
-            context_user::instance($USER->id)->id,
-            $videotypes,
-        ]);
+        $PAGE->requires->js_call_amd('mod_interactivevideo/mod_form', 'init', [$videotypes]);
     }
 
     /**

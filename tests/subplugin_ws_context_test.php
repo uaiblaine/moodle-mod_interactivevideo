@@ -43,11 +43,12 @@ require_once($CFG->dirroot . '/contentbank/tests/fixtures/testable_content.php')
  * nothing in and still expects success.
  *
  * @package    mod_interactivevideo
- * @copyright  2026 Anderson Blaine <anderson@blaine.com.br>
+ * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 #[CoversClass(\ivplugin_skipsegment\external\add_skip::class)]
 #[CoversClass(\ivplugin_contentbank\external\getitem::class)]
+#[CoversClass(\ivplugin_contentbank\external\getitems::class)]
 #[CoversMethod(\ivplugin_contentbank\main::class, 'get_item_context')]
 #[CoversMethod(\ivplugin_contentbank\main::class, 'require_view_access')]
 final class subplugin_ws_context_test extends \advanced_testcase {
@@ -216,6 +217,25 @@ final class subplugin_ws_context_test extends \advanced_testcase {
            throws in context::instance_by_id(), so any surviving use of it fails here. */
         $nonsense = $this->call_add_skip($this->skipdata($this->ownvideo), 0);
         $this->assertFalse($nonsense['error'], json_encode($nonsense['exception'] ?? null));
+    }
+
+    /**
+     * A fractional intg value is stored as an integer rather than failing the insert.
+     *
+     * @return void
+     */
+    public function test_add_skip_stores_the_intg_columns_as_integers(): void {
+        global $DB;
+
+        $result = $this->call_add_skip(
+            $this->skipdata($this->ownvideo, ['intg1' => 2.5, 'intg2' => 1.5, 'title' => 15.5]),
+            0
+        );
+
+        $this->assertFalse($result['error'], json_encode($result['exception'] ?? null));
+        $row = $DB->get_record('interactivevideo_items', ['id' => json_decode($result['data']['data'])->id], '*', MUST_EXIST);
+        $this->assertSame([2, 1], [(int) $row->intg1, (int) $row->intg2]);
+        $this->assertEquals(15.5, (float) $row->title, 'the end time keeps its fraction');
     }
 
     /**
@@ -445,6 +465,38 @@ final class subplugin_ws_context_test extends \advanced_testcase {
             'id' => $id,
             'contextid' => $contextid,
         ], false);
+    }
+
+    /**
+     * getitems returns each name formatted as the server-rendered picker shows it, for the client to escape.
+     *
+     * @return void
+     */
+    public function test_getitems_formats_the_names(): void {
+        // An H5P item core cannot deploy here is listed to a user who may manage any content: the admin.
+        $this->setAdminUser();
+        $_POST['sesskey'] = sesskey();
+        $coursecontext = \context_course::instance($this->owncourse->id);
+        $generator = $this->getDataGenerator()->get_plugin_generator('core_contentbank');
+        $generator->generate_contentbank_data(
+            'contenttype_h5p',
+            1,
+            (int) get_admin()->id,
+            $coursecontext,
+            false,
+            'contentfile.h5p',
+            'A <b>bold</b> item',
+            \core_contentbank\content::VISIBILITY_PUBLIC
+        );
+
+        $result = \core_external\external_api::call_external_function('ivplugin_contentbank_getitems', [
+            'contextid' => $coursecontext->id,
+        ], false);
+
+        $this->assertFalse($result['error'], json_encode($result['exception'] ?? null));
+        $names = array_column(json_decode($result['data']['contents'], true), 'name');
+        $this->assertCount(1, $names);
+        $this->assertStringStartsWith('A bold item', $names[0]);
     }
 
     /**
