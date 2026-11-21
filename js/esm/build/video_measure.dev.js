@@ -88,6 +88,7 @@ const measure = /* @__PURE__ */ __name(async (file) => {
         audiocodec,
         audiochannels,
         audiobitrate,
+        videobitrate: Math.round(videostats.averageBitrate),
         indexfirst: await indexFirst(blobReader(file), file.size)
       }
     };

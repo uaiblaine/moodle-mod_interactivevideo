@@ -394,6 +394,8 @@ const AVC_PROFILE_BYTES = {
 };
 const FIRST_TRY_SHARE = 0.75;
 const SECOND_TRY_SHARE = 0.6;
+const FIRST_TRY_SOURCE_SHARE = 1;
+const SECOND_TRY_SOURCE_SHARE = 0.8;
 const SPACE_MARGIN = 1.2;
 const RATE_AFTER_MS = 5e3;
 const LONG_ON_PHONE_SECONDS = 1200;
@@ -447,7 +449,12 @@ const audioTarget = /* @__PURE__ */ __name((sourceChannels, rowChannels) => {
   const channels = Math.max(1, Math.min(2, sourceChannels, rowChannels));
   return { channels, kbps: channels >= 2 ? AUDIO_KBPS_STEREO : AUDIO_KBPS_MONO, sampleRate: AUDIO_SAMPLE_RATE, copy: false };
 }, "audioTarget");
-const videoKbps = /* @__PURE__ */ __name((maxBitrate, audioKbps, share) => Math.max(MIN_VIDEO_KBPS, Math.floor(maxBitrate * share - audioKbps)), "videoKbps");
+const videoKbps = /* @__PURE__ */ __name((maxBitrate, audioKbps, share, sourceKbps = 0) => {
+  const ceiling = maxBitrate * share - audioKbps;
+  const capShare = share < FIRST_TRY_SHARE ? SECOND_TRY_SOURCE_SHARE : FIRST_TRY_SOURCE_SHARE;
+  const target = sourceKbps > 0 ? Math.min(ceiling, sourceKbps * capShare) : ceiling;
+  return Math.max(MIN_VIDEO_KBPS, Math.floor(target));
+}, "videoKbps");
 const estimatedBytes = /* @__PURE__ */ __name((videoRate, audioRate, duration) => Math.round((videoRate + audioRate) * 1e3 / 8 * Math.max(0, duration)), "estimatedBytes");
 const conversionPlan = /* @__PURE__ */ __name((measurement, row, share) => {
   const size = scaledSize(measurement.displaywidth, measurement.displayheight, row.maxlongside, row.maxshortside);
@@ -458,7 +465,7 @@ const conversionPlan = /* @__PURE__ */ __name((measurement, row, share) => {
     sampleRate: 0,
     copy: true
   } : audioTarget(measurement.audiocodec === "" ? 0 : measurement.audiochannels || 2, row.maxaudiochannels);
-  const video = videoKbps(row.maxbitrate, audio?.kbps ?? 0, share);
+  const video = videoKbps(row.maxbitrate, audio?.kbps ?? 0, share, measurement.videobitrate / 1e3);
   return {
     row,
     width: size.width,
@@ -553,6 +560,7 @@ export {
   CONVERTIBLE_RULES,
   FINGERPRINT_SLICE,
   FIRST_TRY_SHARE,
+  FIRST_TRY_SOURCE_SHARE,
   FPS_TOLERANCE,
   KEYFRAME_SECONDS,
   LONG_ON_PHONE_SECONDS,
@@ -565,6 +573,7 @@ export {
   REMUX_RULES,
   REMUX_SPACE_MARGIN,
   SECOND_TRY_SHARE,
+  SECOND_TRY_SOURCE_SHARE,
   SPACE_MARGIN,
   TARGET_CHUNK_MS,
   VALUE_MARK,
