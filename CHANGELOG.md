@@ -3,7 +3,7 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
-### Security
+### Security (version `2026112016`)
 - **Activity and interaction names stay text wherever a page puts them into an attribute or a dialogue.** A quote
   in a name, or a name written with numeric entities such as `&#60;`, could end an attribute or become markup in
   the course card's image text and labels, the course page's report dialogue title, the sidebar's tooltip, the
