@@ -32,9 +32,10 @@ namespace mod_interactivevideo\local\video;
  * and stops the sequence, without fetching, when the file system holding the pool has less free space than the next
  * file plus {@see self::MIN_FREE_BYTES}.
  *
- * A file whose content cannot be made readable, or which throws while being fetched, gets an error row and the
- * batch goes on. A file ffprobe cannot read is a measurement like any other: a reject for an unreadable video,
- * as the finalisation records it. A missing binary stops the batch before any file is touched.
+ * A file whose content cannot be made readable, which throws while being fetched, or on which ffprobe runs out of
+ * time, gets an error row, tried again after {@see self::RETRY_AFTER}, and the batch goes on. A file ffprobe cannot
+ * read is a measurement like any other: a reject for an unreadable video, as the finalisation records it. A missing
+ * binary stops the batch before any file is touched.
  *
  * A measurer given an extractor of embedded captions also extracts them from each file it measured, while the file is
  * local; a failure there is let go, since the view queues the extraction of a video without a manifest.
@@ -116,8 +117,8 @@ class video_measurer {
      * @param int $retrybefore Error rows last written before this time are tried again; a later error row is left.
      * @param int $limit Files to measure at most.
      * @return array Counts: measured, unreadable (a reject recorded), toolarge (a reject on size alone), failed (an
-     *     error row recorded); more (bool: whether more may be left for another batch); and lowdisk (bool: the batch
-     *     stopped for lack of free space, and the sequence must stop with it).
+     *     error row recorded, a timeout included); more (bool: whether more may be left for another batch); and lowdisk
+     *     (bool: the batch stopped for lack of free space, and the sequence must stop with it).
      * @throws \moodle_exception ffprobemissing when the binary is not there: nothing was touched.
      */
     public function measure_batch(int $retrybefore, int $limit = self::BATCH): array {
@@ -182,6 +183,12 @@ class video_measurer {
             } catch (\moodle_exception $e) {
                 if ($e->errorcode === 'ffprobemissing') {
                     throw $e;
+                }
+                if ($e->errorcode === 'ffprobetimeout') {
+                    // A loaded node or a cold container, not a fact about the file: an error row, tried again later.
+                    probe_store::record_error($hash);
+                    $counts['failed']++;
+                    continue;
                 }
                 // What the finalisation records for a file ffprobe cannot read: no video, only its size.
                 $measured = measurement::from_array(['size' => $size]);
