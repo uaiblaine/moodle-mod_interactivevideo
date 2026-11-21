@@ -1133,6 +1133,18 @@ class interactivevideo_util {
     }
 
     /**
+     * Drop the cached course settings, so the next read of get_course_settings() reaches the database.
+     *
+     * For a writer of the settings row other than the settings form, which caches what it writes.
+     *
+     * @param int $courseid The course.
+     * @return void
+     */
+    public static function invalidate_course_settings(int $courseid): void {
+        \cache::make('mod_interactivevideo', 'interactivevideo_settings')->delete($courseid);
+    }
+
+    /**
      * Get the items of an interactive video that count towards completion.
      *
      * Shares one implementation with \mod_interactivevideo\completion\custom_completion::get_state():
