@@ -266,4 +266,27 @@ final class client_sinks_test extends \advanced_testcase {
             $this->assertDoesNotMatchRegularExpression("/\.replace\(\/&\/g, '&amp;'\);/", $source, $path);
         }
     }
+
+    /**
+     * The report's interaction cell rewrites a detail's reportView only when the detail has one.
+     *
+     * A completion detail without reportView (a game's progress entry, for one) threw on the first
+     * replace() and the table never finished loading. The guard is pinned in the source and in the
+     * rebuilt bundle's embedded source; the control is that the rewrites themselves are still there.
+     * Change that must make it fail: test isBS5 alone before the replace() calls again.
+     *
+     * @return void
+     */
+    public function test_a_detail_without_report_view_renders(): void {
+        $guard = "if (isBS5 && typeof details.reportView === 'string') {";
+        $source = $this->source('amd/src/report.js');
+        $at = strpos($source, $guard);
+        $this->assertNotFalse($at, 'reportView is rewritten without checking it is a string');
+        $this->assertSame(5, substr_count($source, 'details.reportView = details.reportView.replace('), 'control');
+        $this->assertGreaterThan($at, strpos($source, 'details.reportView = details.reportView.replace('));
+        $this->assertSame(0, preg_match('/if \\(isBS5\\) \\{\\s*details\\.reportView/', $source));
+
+        $map = json_decode($this->source('amd/build/report.min.js.map'), true);
+        $this->assertStringContainsString($guard, $map['sourcesContent'][0] ?? '', 'the bundle was not rebuilt');
+    }
 }

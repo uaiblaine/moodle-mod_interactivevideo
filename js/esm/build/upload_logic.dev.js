@@ -55,6 +55,9 @@ const chunkAction = /* @__PURE__ */ __name((answer) => {
   if (answer.type === "opaqueredirect" || answer.status >= 300 && answer.status < 400) {
     return "loggedout";
   }
+  if (answer.status === 200 && answer.body === null) {
+    return "retry";
+  }
   const error = typeof answer.body?.error === "string" ? answer.body.error : "";
   const byerror = {
     "400": { badrange: "resync", lengthmismatch: "retry" },

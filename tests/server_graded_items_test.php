@@ -186,6 +186,28 @@ final class server_graded_items_test extends \advanced_testcase {
     }
 
     /**
+     * A row of an undeclared type renders as nothing, for an editor too, rather than as the row's JSON.
+     *
+     * The control is the editor's render of a declared type, which reaches its content type.
+     * Change that must make it fail: return the arguments as JSON again when no class answers.
+     */
+    public function test_a_row_of_an_undeclared_type_renders_empty(): void {
+        $this->resetAfterTest();
+        [, $instance, , $context, $graded, , $student, $editor] = $this->setup_activity();
+        $orphan = $this->getDataGenerator()->get_plugin_generator('mod_interactivevideo')
+            ->create_item($instance, ['type' => 'nosuchtype', 'text2' => self::KEY]);
+        [$orphanrow] = \interactivevideo_util::resolve_interaction_for_render($orphan->id);
+        [$gradedrow] = \interactivevideo_util::resolve_interaction_for_render($graded->id);
+
+        $this->setUser($editor);
+        $this->assertNotSame('', \interactivevideo_util::render_interaction(clone $gradedrow, $context), 'control');
+        $this->assertSame('', \interactivevideo_util::render_interaction(clone $orphanrow, $context));
+
+        $this->setUser($student);
+        $this->assertSame('', \interactivevideo_util::render_interaction(clone $orphanrow, $context));
+    }
+
+    /**
      * The content type's get_content() receives the projection when a learner renders, the row for an editor.
      */
     public function test_the_render_arguments_are_projected_for_the_learner(): void {

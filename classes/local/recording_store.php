@@ -117,7 +117,9 @@ class recording_store {
                 $file->delete();
             }
         }
-        $filename = self::PREFIX . time() . '.' . $extension;
+        // A name of its own for every recording: two saves in one second would otherwise reuse the address
+        // a player may still hold for the earlier one, or collide when both create it.
+        $filename = self::PREFIX . time() . '-' . random_string(8) . '.' . $extension;
         $fs->create_file_from_string([
             'contextid' => $context->id,
             'component' => $component,

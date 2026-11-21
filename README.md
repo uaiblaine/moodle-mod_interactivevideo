@@ -10,8 +10,13 @@ Transform your video/audio content into an interactive learning adventure! Add d
 - Activity Completion: Set activity completion based on the percentage of interaction completed.
 - Experience Points: Award participants experience points after each content/interaction completion.
 - Detailed Reports: Access completion reports with details for each interaction.
+- Learning Outcomes: Rate the activity's outcomes from the interactions linked to them.
 - Mobile Support: Compatible with mobile apps both on Android and iOS.
 - Modular Design: Administrators can add, remove, enable, or disable content types as plugins/subplugins. Developers can extend Interactive Video through custom plugins.
+
+**Outcome ratings need an outcome that has a scale.** An interaction rates an outcome through the
+gradebook, which rates on the outcome's scale; an outcome without a scale is ignored and gets no rating
+(core MDL-88881).
 
 ## Supported Sources: ##
 - Video/audio file upload
@@ -255,7 +260,8 @@ admin pages only for holders of `moodle/site:config`. It reads the tables above 
 stores nothing.
 
 **Notifications.** The message provider _Uploaded video checked_ (`videoupload`; web notification on
-by default, email permitted) tells the uploader that a video is ready, ready but waiting for an
+by default, email permitted; offered to users who hold `mod/interactivevideo:addinstance` somewhere, the
+capability an upload needs) tells the uploader that a video is ready, ready but waiting for an
 acknowledgement, or refused and why. A refusal is sent at once. A ready video is announced at once only when
 the upload panel was not being watched as it became ready (no status poll in the last 30 seconds); when it was,
 nothing is sent then, and an ad hoc task (_Remind the uploader of an unused video_) sends a reminder fifteen
@@ -315,7 +321,7 @@ Each paid content type adds its own `purchaseemail` setting, stored under that c
 | `mod/interactivevideo:addinstance` | Manager, editing teacher | Add an interactive video to a course |
 | `mod/interactivevideo:view` | Guest, student, teacher, editing teacher, manager | Watch the activity and record progress |
 | `mod/interactivevideo:edit` | Manager, editing teacher | Add, change and delete interactions |
-| `mod/interactivevideo:viewreport` | Manager, editing teacher | See the report of learners' progress |
+| `mod/interactivevideo:viewreport` | Manager, editing teacher | See the report of learners' progress, with their names, identity fields and answers (personal-data risk) |
 | `mod/interactivevideo:editreport` | Manager, editing teacher | Delete learners' progress and override their experience points |
 | `mod/interactivevideo:manage` | Manager, editing teacher | Manage every interactive video of a course in bulk, and the course defaults |
 | `mod/interactivevideo:bypassvideorules` | Manager | Go on with an uploaded video that fails a required video rule, after acknowledging it |

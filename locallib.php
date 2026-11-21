@@ -180,7 +180,9 @@ class interactivevideo_util {
             });
         }
         foreach ($items as $key => $item) {
-            $items[$key]->formattedtitle = format_string($items[$key]->title);
+            // A copy: the rows are the cache's own objects, which the next reader in this request would see changed.
+            $items[$key] = clone $item;
+            $items[$key]->formattedtitle = format_string($item->title);
         }
         return $items;
     }
@@ -594,13 +596,13 @@ class interactivevideo_util {
      * only decides what gets rendered, never whether it may be.
      *
      * For a viewer without the edit capability the row goes through its content type's learner_item()
-     * first, so the arguments are built from the projection; such a viewer gets an empty string for a
-     * row whose type no enabled content type declares.
+     * first, so the arguments are built from the projection. A row whose type no enabled content type
+     * declares renders as an empty string for every viewer: the row itself is not content.
      *
      * @param \stdClass $item The interactivevideo_items record, read whole.
      * @param \context $context The module context the interaction belongs to.
      * @param bool $wantseditmode Whether the caller asked for the draft file area.
-     * @return string The rendered content, or the arguments as JSON when no content type answers.
+     * @return string The rendered content, or an empty string when no content type answers.
      */
     public static function render_interaction($item, $context, $wantseditmode = false) {
         $type = (string) $item->type;
@@ -627,7 +629,7 @@ class interactivevideo_util {
         $classmap = self::get_contenttype_class_map();
         $class = $classmap[$type] ?? '';
         if ($class === '' || !class_exists($class)) {
-            return json_encode($arg);
+            return '';
         }
 
         $contenttype = new $class($arg);
@@ -1128,6 +1130,18 @@ class interactivevideo_util {
 
         // A shallow copy, so a caller editing the result cannot corrupt the cached entry.
         return (object) (array) ($settings ?: []);
+    }
+
+    /**
+     * Drop the cached course settings, so the next read of get_course_settings() reaches the database.
+     *
+     * For a writer of the settings row other than the settings form, which caches what it writes.
+     *
+     * @param int $courseid The course.
+     * @return void
+     */
+    public static function invalidate_course_settings(int $courseid): void {
+        \cache::make('mod_interactivevideo', 'interactivevideo_settings')->delete($courseid);
     }
 
     /**
@@ -2946,10 +2960,16 @@ class interactivevideo_util {
      * @param string $data
      * @param int $contextid
      * @param int $replace
-     * @return mixed $record
+     * @return mixed $record The stored row; for the guest user nothing is stored and the row has id 0.
+     * @throws \invalid_parameter_exception When the data is not a JSON object.
      */
     public static function save_log($userid, $annotationid, $cmid, $data, $contextid, $replace) {
         global $DB;
+        /* Every guest is one account, so a log row of theirs would be shared by all of them. Answered
+           rather than refused: preview acts as the guest too, and the content types wait on this answer. */
+        if (isguestuser($userid)) {
+            return (object) ['id' => 0, 'userid' => (int) $userid, 'annotationid' => (int) $annotationid, 'cmid' => (int) $cmid];
+        }
         $submitted = json_decode($data);
         if (!is_object($submitted)) {
             throw new \invalid_parameter_exception('log data must be an object');
@@ -2996,28 +3016,24 @@ class interactivevideo_util {
                before the row existed, and stale once a teacher has deleted that progress or the
                reconciler has merged duplicates. It is also what save_progress looks the row up by,
                so a wrong value there makes it insert a second row beside this one. Resolved inside
-               the lock, with lockheld set, because the lock factory may not be reentrant. A guest
-               has no completion record and must not be given one. */
-            $record->completionid = 0;
-            if (!isguestuser($userid)) {
-                if ($lock) {
-                    $record->completionid = (int) self::get_or_create_completion($cmid, $userid, true)->id;
-                } else {
-                    /* Without the lock, read what is there rather than create a competing row — and
-                       from the primary, or a lagging replica stamps completionid 0 on the draft,
-                       the exact mis-keying the reconciler exists to repair. */
-                    $existingcompletion = self::read_from_primary(
-                        function () use ($DB, $cmid, $userid) {
-                            return $DB->get_record(
-                                'interactivevideo_completion',
-                                ['cmid' => $cmid, 'userid' => $userid],
-                                'id'
-                            );
-                        },
-                        'interactivevideo_completion'
-                    );
-                    $record->completionid = $existingcompletion ? (int) $existingcompletion->id : 0;
-                }
+               the lock, with lockheld set, because the lock factory may not be reentrant. */
+            if ($lock) {
+                $record->completionid = (int) self::get_or_create_completion($cmid, $userid, true)->id;
+            } else {
+                /* Without the lock, read what is there rather than create a competing row — and
+                   from the primary, or a lagging replica stamps completionid 0 on the draft,
+                   the exact mis-keying the reconciler exists to repair. */
+                $existingcompletion = self::read_from_primary(
+                    function () use ($DB, $cmid, $userid) {
+                        return $DB->get_record(
+                            'interactivevideo_completion',
+                            ['cmid' => $cmid, 'userid' => $userid],
+                            'id'
+                        );
+                    },
+                    'interactivevideo_completion'
+                );
+                $record->completionid = $existingcompletion ? (int) $existingcompletion->id : 0;
             }
 
             $existingrecord = false;
@@ -3041,6 +3057,8 @@ class interactivevideo_util {
             }
             if ($existingrecord) {
                 $record->id = $existingrecord->id;
+                // The row keeps when it was created; only its modification time moves.
+                $record->timecreated = $existingrecord->timecreated;
                 $DB->update_record('interactivevideo_log', $record);
             } else if ($lock) {
                 $record->id = $DB->insert_record('interactivevideo_log', $record);
@@ -3249,13 +3267,13 @@ class interactivevideo_util {
     }
 
     /**
-     * Get logs by userids.
+     * Get logs by userids, always of one activity.
      *
      * @param array $userids
-     * @param int $annotationid
+     * @param int $annotationid The interaction, 0 for every interaction of the activity.
      * @param int $contextid
-     * @param string $type
-     * @param int $cmid
+     * @param string $type The content type in char1, empty for any.
+     * @param int $cmid The interactive video instance id the rows must belong to.
      * @return array
      */
     public static function get_logs_by_userids($userids, $annotationid, $contextid, $type, $cmid) {
@@ -3269,16 +3287,16 @@ class interactivevideo_util {
         // so imploding it into the statement puts caller-controlled text straight into the SQL.
         [$insql, $params] = $DB->get_in_or_equal($userids, SQL_PARAMS_NAMED, 'uid');
 
-        $conditions = ["userid $insql"];
+        // Always one activity's rows: without an interaction or a type, the user ids alone would reach every activity's.
+        $conditions = ["userid $insql", 'cmid = :cmid'];
+        $params['cmid'] = $cmid;
         if ($annotationid != 0) {
             $conditions[] = 'annotationid = :annotationid';
             $params['annotationid'] = $annotationid;
         }
         if ($type) {
             $conditions[] = 'char1 = :type';
-            $conditions[] = 'cmid = :cmid';
             $params['type'] = $type;
-            $params['cmid'] = $cmid;
         }
         $sql = 'SELECT * FROM {interactivevideo_log} WHERE ' . implode(' AND ', $conditions)
             . ' ORDER BY timecreated DESC';
@@ -4123,7 +4141,8 @@ class interactivevideo_util {
      * @param int $contextid The context id.
      * @return string
      * @throws \moodle_exception nopermission when the interaction is not one of the record's activity;
-     *         locktimeout when the completion lock cannot be had.
+     *         locktimeout when the completion lock cannot be had; completionrecordnotfound when the
+     *         record was deleted while the lock was awaited.
      */
     public static function delete_completion_data($id, $itemid, $userid, $contextid) {
         global $DB;
@@ -4159,6 +4178,10 @@ class interactivevideo_util {
                 },
                 'interactivevideo_completion'
             );
+            // The row can have been deleted while this request waited for the lock.
+            if (!$completion) {
+                throw new \moodle_exception('completionrecordnotfound', 'mod_interactivevideo');
+            }
             // Both columns are nullable: a row that holds no JSON array is read as empty, not as a TypeError.
             $completeditems = json_decode((string) $completion->completeditems);
             $completeditems = is_array($completeditems) ? $completeditems : [];
@@ -4334,6 +4357,10 @@ class interactivevideo_util {
                 },
                 'interactivevideo_completion'
             );
+            // The row can have been deleted while this request waited for the lock.
+            if (!$record) {
+                return json_encode(['error' => get_string('completionrecordnotfound', 'mod_interactivevideo')]);
+            }
 
             /* Gradable items for this activity (cmid here is the module instance id). Only reachable
                ones count, and the map and the denominator come from one pass over the same rule the

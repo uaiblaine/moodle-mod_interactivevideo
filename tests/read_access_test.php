@@ -309,9 +309,32 @@ final class read_access_test extends \advanced_testcase {
             $item->id,
             $context->id,
             '',
-            0
+            $instance->id
         );
 
         $this->assertCount(2, $logs);
+    }
+
+    /**
+     * Without an interaction or a type, the rows still come from the named activity only.
+     *
+     * The control is the first read: the learner's row in the named activity comes back. Change that
+     * must make it fail: add the cmid condition only when a type is given again.
+     */
+    public function test_get_logs_by_userids_stays_in_the_named_activity(): void {
+        $this->resetAfterTest();
+        [$course, $instance, , $context, $item] = $this->setup_activity();
+        $generator = $this->getDataGenerator()->get_plugin_generator('mod_interactivevideo');
+        $other = $generator->create_instance(['course' => $course->id]);
+        $othercontext = \context_module::instance(get_coursemodule_from_instance('interactivevideo', $other->id)->id);
+        $otheritem = $generator->create_item($other, ['xp' => 10]);
+        $learner = $this->getDataGenerator()->create_and_enrol($course, 'student');
+        $own = $this->seed_log($instance, $context, $item, $learner->id);
+        $foreign = $this->seed_log($other, $othercontext, $otheritem, $learner->id);
+
+        $logs = \interactivevideo_util::get_logs_by_userids([$learner->id], 0, $context->id, '', $instance->id);
+
+        $this->assertSame([$own], array_map(fn($log) => (int) $log->id, $logs), 'control: the named activity\'s row');
+        $this->assertNotContains($foreign, array_map(fn($log) => (int) $log->id, $logs));
     }
 }

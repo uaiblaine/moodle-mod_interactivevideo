@@ -198,6 +198,11 @@ export const chunkAction = (answer: ChunkAnswer): ChunkAction => {
     if (answer.type === 'opaqueredirect' || (answer.status >= 300 && answer.status < 400)) {
         return 'loggedout';
     }
+    // A 200 without the endpoint's JSON came from something in between, a proxy or a captive page, and does not
+    // say the chunk was written: it is sent again, and a server that has it already answers with where it stands.
+    if (answer.status === 200 && answer.body === null) {
+        return 'retry';
+    }
     const error = typeof answer.body?.error === 'string' ? answer.body.error : '';
     const byerror: Record<number, Record<string, ChunkAction>> = {
         "400": {badrange: 'resync', lengthmismatch: 'retry'},

@@ -3,6 +3,38 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Security (version `2026112011`, hardening)
+- An interaction of a type the site does not have renders nothing, instead of its stored row.
+- The guest account no longer stores an interaction log: every guest is one account, so the row was shared. The
+  request is still answered, so a preview, which acts as the guest, goes on.
+- Interaction logs are always read from one activity, whatever the caller leaves out.
+- The report page refuses more filters than it offers, `forcetheme` accepts only a theme name, and the report asks
+  for the login before the capability.
+- `mod/interactivevideo:viewreport` carries the personal data risk, and the _Uploaded video checked_ notification
+  needs `mod/interactivevideo:addinstance`.
+- A CSV list dropped on a course sets only the columns the importer knows.
+
+### Fixed (version `2026112011`)
+- **The report loads when a completion detail has no report view** (the progress a game records, for example). One
+  such row left the whole table loading for ever.
+- **Lists dropped on a course**: a Bunny Stream link takes the duration the provider reports, the grade completion
+  rule follows "use grade", the end screen's draft id is an integer, and the course cache is cleared once per
+  activity rather than rebuilt for every row.
+- Clearing an interaction's data or overriding the XP of a progress row that was deleted meanwhile is refused instead
+  of failing; a replaced log keeps its creation time; two recordings saved in the same second get their own address;
+  a custom profile field with capitals in its short name appears in the report and its export.
+- A restore keeps an empty text empty, writes 0 for a reference it cannot map, and the restored course settings are
+  read at once instead of staying behind a cached empty answer.
+- Cached interaction rows and course settings are no longer changed by the code that reads them.
+- The privacy export leaves out a completion or end time that was never set (it was dated 1970) and covers only
+  this module's contexts.
+- The upload retries a chunk that was answered by something other than the server (a proxy's page with a 200).
+
+### Changed (version `2026112011`)
+- The bundled content types declare Moodle 5.3, as the module does; `local_ivvideotrack`'s catalogue version is
+  corrected; the activity index page opens the course overview.
+- The README says that an outcome rating needs an outcome with a scale (MDL-88881).
+
 ### Security (after version `2026112010`, provider fetches and the upload)
 - **A provider fetch checks the allow list on every redirect, caps the answer and accepts only host names.** Core
   followed redirects checking only its own blocked hosts, so an allowed provider could send the server anywhere. The
