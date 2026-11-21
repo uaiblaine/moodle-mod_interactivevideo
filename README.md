@@ -105,9 +105,10 @@ verdict of the video rules before any byte is sent. The file then goes up in chu
 connection, a closed tab, a new login and a change of browser: the form offers an unfinished upload again,
 and selecting the same file continues it. When the site has an antivirus enabled (_Site administration >
 Plugins > Antivirus plugins_), the received video is scanned on the server before anything else reads it, as
-core scans every other upload: a threat refuses it, and a scan that fails keeps it and tries again later. The
-antivirus runs where cron runs, and its own size limits (clamd's `MaxFileSize`, `MaxScanSize` and
-`StreamMaxLength`) must reach `videomaxbytes` for a video to be scanned whole. Saving the activity is refused for a video that did not arrive
+core scans every other upload: a threat refuses it, and a scan that fails keeps it and tries again for about an
+hour, then refuses it. With ClamAV on its own server (_TCP socket_), Moodle sends the whole video to clamd, which
+refuses a stream above its `StreamMaxLength` (100 MB by default) as a failed scan, so every larger video would be
+refused: set `StreamMaxLength`, `MaxFileSize` and `MaxScanSize` to at least `videomaxbytes`. Saving the activity is refused for a video that did not arrive
 this way, or that is outside the standard and was not acknowledged; a video the activity already holds
 always saves. The same holds for the video of a flexbook page. Replacing the video of an activity that has
 interactions on its timeline also needs a video of the same duration, within one second, since the interactions

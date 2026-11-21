@@ -45,7 +45,10 @@ final class upload_antivirus {
     /** @var string An antivirus found a threat: the upload is refused, with this as its error code. */
     const FOUND = 'virusfound';
 
-    /** @var string The scan failed and took the file with it: the upload is refused, with this as its error code. */
+    /**
+     * @var string The scan failed and took the file with it, or failed on the upload's last attempt: the upload is refused,
+     *     with this as its error code.
+     */
     const FAILED = 'scanfailed';
 
     /**
@@ -64,10 +67,14 @@ final class upload_antivirus {
      * @param int $uploadid The session id.
      * @param string $filename The name the uploader gave the file, which core reports with an incident.
      * @param \stdClass $user The uploader.
+     * @param bool $lastattempt Whether a failed scan that kept the file is refused rather than left to a retry: a failure
+     *     that repeats on every try, such as a video above clamd's StreamMaxLength, would otherwise keep the upload
+     *     processing until it expired, and send the whole file to the scanner on every retry.
      * @return string {@see self::CLEAN}, {@see self::FOUND} or {@see self::FAILED}.
-     * @throws \core\antivirus\scanner_exception When the scan failed and the part file is still there: the task is retried.
+     * @throws \core\antivirus\scanner_exception When the scan failed, the part file is still there and this is not the last
+     *     attempt: the task is retried.
      */
-    public static function scan(int $uploadid, string $filename, \stdClass $user): string {
+    public static function scan(int $uploadid, string $filename, \stdClass $user, bool $lastattempt = false): string {
         global $USER;
         if (!self::enabled()) {
             return self::CLEAN;
@@ -89,7 +96,7 @@ final class upload_antivirus {
             if (self::is_threat($e)) {
                 return self::FOUND;
             }
-            if (is_file($part)) {
+            if (is_file($part) && !$lastattempt) {
                 throw $e;
             }
             return self::FAILED;
