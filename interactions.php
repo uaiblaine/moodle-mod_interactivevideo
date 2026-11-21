@@ -280,7 +280,9 @@ $PAGE->requires->js_call_amd(
     ]
 );
 
-echo '<textarea id="doptions" style="display: none;">' . json_encode($moduleinstance->displayoptions) . '</textarea>';
+// The HEX flags of view.php's blocks: a textarea decodes entities before the editor parses its JSON.
+$inlineflags = JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT;
+echo '<textarea id="doptions" style="display: none;">' . json_encode($moduleinstance->displayoptions, $inlineflags) . '</textarea>';
 // What the editor would otherwise fetch from ajax.php once the player is ready; see editor_initial_data.
 echo \mod_interactivevideo\local\editor_initial_data::html(
     \mod_interactivevideo\local\editor_initial_data::build((int) $cm->instance, $modulecontext)

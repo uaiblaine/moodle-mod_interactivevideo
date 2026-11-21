@@ -1115,6 +1115,8 @@ function interactivevideo_displayinline(cm_info $cm) {
         'baseurl' => $CFG->wwwroot,
         'duration' => $duration,
         'formattedname' => format_string($cm->name),
+        // The same name for attributes: format_string() keeps quotes and numeric entities.
+        'plainname' => \mod_interactivevideo\local\sink_text::plain_name($cm->name),
         'showdescription' => $cm->showdescription,
         'formattedintro' => format_module_intro('interactivevideo', $interactivevideo, $cm->id, false),
         'originalintro' => htmlentities($interactivevideo->intro ?? ''),
@@ -2320,7 +2322,7 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
         }
 
         // Check if it is a bunnystream url.
-        $bunnyregex = '/https?:\/\/iframe|player\.mediadelivery\.net\/(?:embed|watch|play)\/\d+\/([a-zA-Z0-9-]+)/i';
+        $bunnyregex = '/https?:\/\/(?:iframe|player)\.mediadelivery\.net\/(?:embed|watch|play)\/\d+\/([a-zA-Z0-9-]+)/i';
         if (preg_match($bunnyregex, $video->videourl, $matches) && in_array('bunnystream', $videotypes)) {
             $video->type = 'bunnystream';
             $oembedurl = 'https://video.bunnycdn.com/OEmbed?url=' . urlencode($video->videourl);

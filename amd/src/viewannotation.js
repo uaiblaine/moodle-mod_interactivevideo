@@ -1161,7 +1161,9 @@ define([
                             if (i == captions.length - 1) {
                                 const lang = localStorage.getItem(`caption-${userid}`);
                                 if (lang && lang.length) {
-                                    $changecaption.find(`[data-lang="${lang}"]`).trigger('click');
+                                    // Compared, not put in a selector: a quote in a provider's code would throw.
+                                    $changecaption.find('[data-lang]').filter((_, el) => el.getAttribute('data-lang') === lang)
+                                        .trigger('click');
                                 }
                             }
                         });
