@@ -33,6 +33,17 @@ All notable changes to this project will be documented in this file.
 - **The overview and the activity card keep every interaction of an untrimmed video.** An end time of 0 means no trim,
   as it does for grading and completion, instead of dropping every interaction; the overview also matches content
   types exactly rather than by substring.
+### Fixed
+- **The completion repair no longer lowers a learner's XP.** Merging duplicate progress rows or putting back an
+  interaction from its log took the XP from the interactions' details, which older progress keeps without one, so the
+  grade could fall on every run. The XP the learner already had is now the least they keep; an interaction a teacher
+  cleared still loses its XP.
+- **Clearing one interaction of a learner's progress updates their completion at once.** The completion percentage,
+  the completion date and the activity's completion are worked out again, instead of showing a completion the learner
+  no longer has until their next save.
+- **The player's start and end times are checked before they are stored.** A value that is not a number, below zero
+  or over a week is refused and the stored times are kept; a value too large for the database no longer raises an
+  error.
 
 ### Fixed (version `2026112015`)
 - **The conversion in the browser never makes a video bigger than it was for nothing.** A source whose video runs
