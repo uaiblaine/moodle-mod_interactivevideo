@@ -28,6 +28,14 @@ import ModalEvents from 'core/modal_events';
 import {get_string as getString} from 'core/str';
 import {spreadsheetSafe} from 'mod_interactivevideo/spreadsheet_export';
 
+/**
+ * Parse a cell's HTML in a document of its own, where no image loads and no handler runs, to read its text.
+ *
+ * @param {*} html The cell's rendered HTML.
+ * @returns {HTMLElement} The parsed document's body.
+ */
+const parseInert = (html) => new DOMParser().parseFromString(String(html ?? ''), 'text/html').body;
+
 /** The shortest global search that is applied: one character would match nearly every row. */
 const SEARCH_MIN_LENGTH = 2;
 
@@ -378,13 +386,11 @@ export default class ReportBase {
             format: {
                 body: function(data) {
                     // Strip HTML tags to get text only.
-                    const div = document.createElement("div");
-                    div.innerHTML = data;
+                    const div = parseInert(data);
                     return (div.textContent || div.innerText || "").trim();
                 },
                 header: function(data) {
-                    const div = document.createElement("div");
-                    div.innerHTML = data;
+                    const div = parseInert(data);
                     // Remove .controls from the header if they exist.
                     if (div.querySelector('.controls')) {
                         div.querySelector('.controls').remove();
@@ -2213,8 +2219,7 @@ export default class ReportBase {
                         format: {
                             body: function(data) {
                                 // Remove any HTML tags from the data.
-                                const text = document.createElement("div");
-                                text.innerHTML = data;
+                                const text = parseInert(data);
                                 return text.textContent.replace(/\n/g, ' ').replace(/\t/g, ' ').replace(/\r/g, ' ');
                             }
                         }
