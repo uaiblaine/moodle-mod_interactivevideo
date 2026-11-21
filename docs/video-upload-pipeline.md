@@ -831,7 +831,7 @@ Two questions have two answers:
   to a node without the binary; install it on every web and cron node (the check names the ones that
   lack it) rather than lean on one.
 
-### 4.14 Antivirus and the chunk ceiling (version 2026112013)
+### 4.14 Antivirus and the chunk ceiling (versions 2026112013 and 2026112014)
 
 **Antivirus.** Core scans every other upload before the file reaches the pool (`repository/upload`,
 `webservice/upload.php`, `h5p/ajax.php` call `\core\antivirus\manager::scan_file()`); a resumable upload assembles its
@@ -856,10 +856,25 @@ hostile file is itself an attack surface. With no antivirus enabled (`$CFG->anti
   warning from core's `scanner::get_incident_details()`; the test fixture overrides that method, so the suite stays clean.
   The link is removed after the scan and by `upload_store::delete_part()`, so a run cut short leaves nothing behind;
   its name does not end in `.part`, so the cleanup never reads it as a session.
-- **Large files.** clamd's own limits apply (`MaxFileSize`, `MaxScanSize`, `StreamMaxLength`): by default clamd does
-  not scan past them and answers clean, and core's socket method falls back to streaming the file, which a
-  `StreamMaxLength` below the video turns into a scan error. A site that scans uploaded videos sizes those limits to
-  `videomaxbytes`. ClamAV must run on the cron nodes, which is where the finaliser runs.
+- **A failure that repeats is refused after an hour** (version 2026112014). A failed scan that kept the file is retried,
+  but some failures come back on every run: a video above clamd's `StreamMaxLength`, say. Core gives an ad hoc task 12
+  runs, the delays doubling from one minute to a day, so such a video was sent whole to the scanner twelve times over
+  about 2.4 days; the task then stopped and the session stayed processing, its file on the dataroot, until the cleanup
+  expired it three days later, and the uploader was never told why. `finalise_upload` now counts the scan failures in
+  its custom data, which core writes back with a failed run, and passes "last scan" to the finaliser on the
+  `SCAN_ATTEMPTS`th (7, about an hour after the first, the waits being 1, 2, 4, 8, 16 and 32 minutes) and on the task's
+  own last run: a failed last scan refuses the upload with `scanfailed`, deletes the file and tells the uploader. A busy
+  lock or a missing ffprobe counts no scan.
+- **Large files and a remote clamd.** In production clamd usually runs on a server of its own (`runningmethod` _TCP
+  socket_), for its memory and to keep the scan off the NFS dataroot. Core then streams the whole file to it (`INSTREAM`),
+  and clamd refuses a stream above `StreamMaxLength` (100 MB by default) with `INSTREAM size limit exceeded`, which core
+  reports as a failed scan: with that default every video over 100 MB is refused after its hour of retries. Past
+  `MaxFileSize` and `MaxScanSize` clamd stops scanning and answers clean. A site that scans uploaded videos sets all three
+  to at least `videomaxbytes`. With the _Unix socket_ or _command line_ methods clamd runs on every cron node instead.
+  Measured on the mini cluster (2026-11-21, ClamAV 1.4.7 in its own container on the cluster network, the scan in a new
+  cron container each time): a clean video was ready; the EICAR test file was refused as `virusfound`, the incident
+  naming the uploader; a 110 MB file under the default limit failed the scan with its part file kept and the task left
+  for a retry; with `StreamMaxLength 300M` a real 120 MB video was ready, the whole cron run taking 10 seconds.
 
 **Chunk ceiling.** `maxchunkbytes` (_Largest upload chunk_: 1, 2, 4, 8 or 16 MiB, 16 by default) caps the chunk below
 the PHP limits, for a proxy, load balancer or firewall in front of the site that refuses larger bodies (nginx refuses
