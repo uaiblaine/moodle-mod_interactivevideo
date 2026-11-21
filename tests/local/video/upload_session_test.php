@@ -32,9 +32,56 @@ use PHPUnit\Framework\Attributes\CoversClass;
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 #[CoversClass(upload_session::class)]
+#[CoversClass(upload_settings::class)]
 #[CoversClass(upload_store::class)]
 final class upload_session_test extends \advanced_testcase {
     use video_upload_fixtures;
+
+    /**
+     * The ceiling setting bounds a chunk below the PHP limits; a value written outside the page is kept in range.
+     *
+     * @return void
+     */
+    public function test_the_ceiling_setting_bounds_the_chunk(): void {
+        $this->resetAfterTest();
+        $default = upload_session::chunk_limits();
+        $this->assertSame(upload_session::MAX_CHUNK_BYTES, $default['ceiling'], 'unset: the largest');
+        $this->assertSame(upload_session::max_chunk_bytes(), $default['effective']);
+
+        set_config('maxchunkbytes', 1048576, 'mod_interactivevideo');
+        $limits = upload_session::chunk_limits();
+        $this->assertSame(1048576, $limits['ceiling']);
+        $this->assertLessThanOrEqual(1048576, upload_session::max_chunk_bytes());
+        $this->assertSame($limits['effective'] < 1048576, $limits['phpbound']);
+        foreach (['postmaxsize' => 'post_max_size', 'uploadmaxfilesize' => 'upload_max_filesize'] as $key => $setting) {
+            $bytes = (int) get_real_size((string) ini_get($setting));
+            $this->assertSame(max(0, $bytes), $limits[$key], $setting);
+        }
+
+        set_config('maxchunkbytes', 999999999, 'mod_interactivevideo');
+        $this->assertSame(upload_session::MAX_CHUNK_BYTES, upload_settings::max_chunk_bytes(), 'above the range');
+        set_config('maxchunkbytes', 1, 'mod_interactivevideo');
+        $this->assertSame(upload_session::MIN_CHUNK_BYTES, upload_settings::max_chunk_bytes(), 'below the range');
+        set_config('maxchunkbytes', 'x', 'mod_interactivevideo');
+        $this->assertSame(upload_settings::DEFAULT_MAX_CHUNK_BYTES, upload_settings::max_chunk_bytes(), 'not a number');
+    }
+
+    /**
+     * The settings page line names the effective size and the ceiling.
+     *
+     * @return void
+     */
+    public function test_the_status_line_names_the_effective_size(): void {
+        $this->resetAfterTest();
+        set_config('maxchunkbytes', 2097152, 'mod_interactivevideo');
+        $limits = upload_session::chunk_limits();
+
+        $html = (new \mod_interactivevideo\admin_setting_chunkstatus('mod_interactivevideo/chunkstatus', 'x', ''))->output_html('');
+
+        $this->assertStringContainsString(s(display_size($limits['effective'])), $html);
+        $this->assertStringContainsString(s(display_size(2097152)), $html);
+        $this->assertSame($limits['phpbound'], str_contains($html, s(get_string('chunkstatus_phpbound', 'mod_interactivevideo'))));
+    }
 
     /**
      * take_over() and discard() refuse another user's session as a missing one, and act for its owner.

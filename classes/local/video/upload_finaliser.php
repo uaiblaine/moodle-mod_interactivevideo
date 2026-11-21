@@ -30,8 +30,11 @@ namespace mod_interactivevideo\local\video;
  *    (close-to-open). A size other than the announced one is not final: the session goes back to uploading
  *    with the bytes the file holds, nothing is deleted, and the browser resumes from there.
  * 3. The content hash is the file's SHA-1, as the file pool names it, read through the same handle.
- * 4. The probe measures the file; a file it cannot read is refused (unreadable). A missing binary is the
- *    server's fault, not the file's: the exception is let through and the task is retried, unless the site has no
+ * 4. The site's antivirus scans the file first, as core scans every other upload ({@see upload_antivirus}): a threat
+ *    refuses the upload (virusfound), and so does a failed scan that took the file with it (scanfailed); a failed scan
+ *    that left the file is let through and the task is retried. Then the probe measures the file; a file it cannot
+ *    read is refused (unreadable). A missing binary is the server's fault, not the file's: the exception is let
+ *    through and the task is retried, unless the site has no
  *    usable ffprobe at all ({@see self::unmeasurable()}): then nothing is measured and the verdict is a pass "not
  *    checked" ({@see verdict::unchecked()}), the size cap alone applied, no measurements row written, so the report
  *    lists the video as not measured and the measuring task reads it once ffprobe is installed. A probe that runs
@@ -152,6 +155,10 @@ class upload_finaliser {
             fclose($handle);
 
             $this->report(\mod_interactivevideo\task\finalise_upload::STAGE_CHECKING, 100);
+            $scan = $this->scan($row, $user);
+            if ($scan !== upload_antivirus::CLEAN) {
+                return $this->reject($row, $scan, $user, $context);
+            }
             // From the database, as reevaluation reads them: a long-running cron process can hold a stale config cache,
             // and the session keeps this verdict for the save guard.
             $rules = rule_set::load(true);
@@ -254,6 +261,18 @@ class upload_finaliser {
         if ($this->report !== null) {
             ($this->report)($stage, $percent);
         }
+    }
+
+    /**
+     * Scan the part file with the site's antivirus (step 4, before anything reads the file's content).
+     *
+     * @param \stdClass $row The session, under its lock.
+     * @param \stdClass $user The uploader.
+     * @return string An {@see upload_antivirus} result.
+     * @throws \core\antivirus\scanner_exception When the scan failed and the file is still there: the task is retried.
+     */
+    protected function scan(\stdClass $row, \stdClass $user): string {
+        return upload_antivirus::scan((int) $row->id, (string) $row->filename, $user);
     }
 
     /**

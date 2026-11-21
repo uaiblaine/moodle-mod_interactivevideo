@@ -831,6 +831,46 @@ Two questions have two answers:
   to a node without the binary; install it on every web and cron node (the check names the ones that
   lack it) rather than lean on one.
 
+### 4.14 Antivirus and the chunk ceiling (version 2026112013)
+
+**Antivirus.** Core scans every other upload before the file reaches the pool (`repository/upload`,
+`webservice/upload.php`, `h5p/ajax.php` call `\core\antivirus\manager::scan_file()`); a resumable upload assembles its
+file outside them, so until this version it was the one way onto the site that no antivirus saw. The finaliser now scans
+the part file right after hashing it and before ffprobe reads it (`local\video\upload_antivirus`), since ffprobe parsing a
+hostile file is itself an attack surface. With no antivirus enabled (`$CFG->antiviruses` empty) nothing changes.
+
+- **A threat** refuses the upload with the error code `virusfound`: nothing is kept, the uploader is told at once, and
+  core records the incident (`virus_infected_file_detected`, the quarantine when it is on, the administrators' message).
+  Threats are told apart from failures by the virus-found message each enabled scanner declares
+  (`scanner::get_virus_found_message()`), so a third-party scanner is read the same way as ClamAV.
+- **The uploader is `$USER` for the scan.** The finaliser runs in cron, whose user is the administrator; core names
+  `$USER` in the incident and the event's `relateduserid`, so the scan runs with the uploader set and the process's user
+  put back after it.
+- **A failed scan keeps the video.** Core's ClamAV deletes the file it was given when a scan fails under its default
+  failure setting ("try again"), whatever the caller asked. The scanner is therefore given a hard link to the part file
+  (`<id>.part.scan`, beside it on the shared dataroot), which it may delete; the part file stays, the exception is let
+  through and core retries the task, as for a node without ffprobe. Where the file system refuses a hard link the part
+  file itself is scanned, and a failure that deletes it refuses the upload with `scanfailed` ("upload it again later").
+  ClamAV's "act like a virus" setting reports a failure as a threat, which it is meant to; "do nothing" passes it.
+  Core reads the deleted file's size for the incident after ClamAV removed it, so a failed scan also logs one PHP
+  warning from core's `scanner::get_incident_details()`; the test fixture defers its deletion past that read.
+  The link is removed after the scan and by `upload_store::delete_part()`, so a run cut short leaves nothing behind;
+  its name does not end in `.part`, so the cleanup never reads it as a session.
+- **Large files.** clamd's own limits apply (`MaxFileSize`, `MaxScanSize`, `StreamMaxLength`): by default clamd does
+  not scan past them and answers clean, and core's socket method falls back to streaming the file, which a
+  `StreamMaxLength` below the video turns into a scan error. A site that scans uploaded videos sizes those limits to
+  `videomaxbytes`. ClamAV must run on the cron nodes, which is where the finaliser runs.
+
+**Chunk ceiling.** `maxchunkbytes` (_Largest upload chunk_: 1, 2, 4, 8 or 16 MiB, 16 by default) caps the chunk below
+the PHP limits, for a proxy, load balancer or firewall in front of the site that refuses larger bodies (nginx refuses
+bodies over 1 MB unless configured otherwise). The browser already shrinks on a 413 that names no maximum, but only for
+that upload, so every upload paid the refused requests again; with the ceiling set, the session's `maxchunkbytes` starts
+below the proxy's limit and the chunk route refuses anything above it with the same 413. A value written outside the page
+is kept between 256 KiB and 16 MiB. The settings page shows, beside the ffprobe status, the size this web server accepts
+and what sets it (`admin_setting_chunkstatus`): information when the ceiling does, a warning naming `post_max_size` and
+`upload_max_filesize` when the PHP limits do. The PHP limits are the rendering node's own; each node answers a chunk by
+its own limits.
+
 ## 5. Front-end packaging
 
 Read on core 5.3:

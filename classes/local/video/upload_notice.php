@@ -182,6 +182,8 @@ final class upload_notice {
                 display_size(reevaluation::effective_max_bytes())
             ),
             verdict::REASON_UNREADABLE => get_string('videouploadreason_unreadable', 'mod_interactivevideo'),
+            upload_antivirus::FOUND => get_string('videouploadreason_virusfound', 'mod_interactivevideo'),
+            upload_antivirus::FAILED => get_string('videouploadreason_scanfailed', 'mod_interactivevideo'),
             default => get_string('videouploadreason_blocked', 'mod_interactivevideo'),
         };
     }

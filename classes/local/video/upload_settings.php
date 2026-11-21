@@ -40,6 +40,12 @@ final class upload_settings {
     /** @var int Default of browserconvert: on. */
     const DEFAULT_BROWSER_CONVERT = 1;
 
+    /** @var int Default of maxchunkbytes: the largest chunk ever accepted ({@see upload_session::MAX_CHUNK_BYTES}). */
+    const DEFAULT_MAX_CHUNK_BYTES = upload_session::MAX_CHUNK_BYTES;
+
+    /** @var array The ceilings the maxchunkbytes setting offers, in bytes: 1, 2, 4, 8 and 16 MiB. */
+    const MAX_CHUNK_CHOICES = [1048576, 2097152, 4194304, 8388608, 16777216];
+
     /**
      * The largest video an upload may assemble, in bytes; one of the two limits no rule mode turns off.
      *
@@ -68,6 +74,23 @@ final class upload_settings {
     public static function ffprobe_path(): string {
         $value = get_config('mod_interactivevideo', 'pathtoffprobe');
         return is_string($value) && trim($value) !== '' ? trim($value) : self::DEFAULT_FFPROBE_PATH;
+    }
+
+    /**
+     * The ceiling the administrator set on one chunk, in bytes, below the PHP limits that also bound it
+     * ({@see upload_session::max_chunk_bytes()}).
+     *
+     * A value written outside the settings page (admin/cli/cfg.php, a forced setting) is kept within the range the page
+     * offers rather than refused: a proxy that needs a smaller request is served by any value below the largest.
+     *
+     * @return int Bytes, from {@see upload_session::MIN_CHUNK_BYTES} to {@see upload_session::MAX_CHUNK_BYTES}.
+     */
+    public static function max_chunk_bytes(): int {
+        $value = get_config('mod_interactivevideo', 'maxchunkbytes');
+        if (!is_numeric($value) || (int) $value <= 0) {
+            return self::DEFAULT_MAX_CHUNK_BYTES;
+        }
+        return max(upload_session::MIN_CHUNK_BYTES, min(upload_session::MAX_CHUNK_BYTES, (int) $value));
     }
 
     /**
