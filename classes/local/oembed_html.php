@@ -24,6 +24,10 @@ namespace mod_interactivevideo\local;
  * every provider answers with. So the markup is parsed and only what runs script in the page is removed:
  *
  * - the elements script, base and meta, with their content;
+ * - with their content too, every element whose content the parser here (libxml, HTML 4) and a browser's HTML 5 parser
+ *   may read differently, raw text or foreign content: style, svg, math, noscript, template, xmp, plaintext, noembed,
+ *   noframes, title and textarea. libxml reads "<svg><style><img onerror=...></style></svg>" as text inside style, which
+ *   it would leave as it is, while a browser builds the img; and link, which loads stylesheets and imports;
  * - every attribute whose name begins with "on" (event handlers), and srcdoc (a document that runs with the page's
  *   origin);
  * - every attribute whose value, with whitespace and control characters removed, begins with javascript: or vbscript:.
@@ -36,7 +40,10 @@ namespace mod_interactivevideo\local;
  */
 final class oembed_html {
     /** @var string[] Elements removed with their content. */
-    const REMOVED_ELEMENTS = ['script', 'base', 'meta'];
+    const REMOVED_ELEMENTS = [
+        'script', 'base', 'meta', 'link',
+        'style', 'svg', 'math', 'noscript', 'template', 'xmp', 'plaintext', 'noembed', 'noframes', 'title', 'textarea',
+    ];
 
     /** @var string[] URL schemes that run script, as an attribute value may begin with them. */
     const SCRIPT_SCHEMES = ['javascript:', 'vbscript:'];
