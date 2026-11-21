@@ -50,31 +50,66 @@ final class iframe_padding_test extends \advanced_testcase {
     }
 
     /**
-     * A stored padding with a quote stays inside the style attribute of the learner's render.
+     * A stored padding that is no measure never reaches the learner's style attribute.
      *
-     * The row may predate the check on save, or arrive by import or restore.
+     * The row may predate the check on save, or arrive by import or restore: a quote, a second declaration or an
+     * exponent all give the default the renderer uses for an empty value.
      *
      * @return void
      */
-    public function test_the_render_escapes_the_padding(): void {
-        $html = (new \ivplugin_iframe\main())->get_content(['content' => '<iframe></iframe>', 'char1' => self::BREAKOUT]);
-        $this->assertStringNotContainsString('onmouseover="', $html);
-        $this->assertStringContainsString('style="padding-bottom: 1&quot; onmouseover=&quot;steal()', $html);
+    public function test_the_render_checks_the_padding(): void {
+        $default = 'style="padding-bottom: ' . \ivplugin_iframe\helper::DEFAULT_PADDING . ';"';
+        foreach ([self::BREAKOUT, '0;position:fixed;inset:0', '1px; position: fixed', '1e-7%'] as $stored) {
+            $html = (new \ivplugin_iframe\main())->get_content(['content' => '<iframe></iframe>', 'char1' => $stored]);
+            $this->assertStringContainsString($default, $html, $stored);
+            $this->assertStringNotContainsString('onmouseover', $html, $stored);
+            $this->assertStringNotContainsString('position', $html, $stored);
+        }
 
         $html = (new \ivplugin_iframe\main())->get_content(['content' => '<iframe></iframe>', 'char1' => '56.25%']);
         $this->assertStringContainsString('style="padding-bottom: 56.25%;"', $html, 'control');
         $html = (new \ivplugin_iframe\main())->get_content(['content' => '<iframe></iframe>', 'char1' => '']);
-        $this->assertStringContainsString('style="padding-bottom: calc(90dvh - 60px);"', $html, 'the default');
+        $this->assertStringContainsString($default, $html, 'the default');
     }
 
     /**
-     * A posted padding with a quote stays inside the style attribute of the edit form's preview.
+     * A posted padding that is no measure never reaches the edit form's preview.
      *
      * @return void
      */
-    public function test_the_edit_form_escapes_the_padding(): void {
+    public function test_the_edit_form_checks_the_padding(): void {
+        $preview = $this->preview_for(self::BREAKOUT);
+        $this->assertStringContainsString('<div class="preview-iframe', $preview);
+        $this->assertStringNotContainsString('onmouseover', $preview);
+        $this->assertStringContainsString(
+            'style="padding-bottom: ' . \ivplugin_iframe\helper::DEFAULT_PADDING . ';"',
+            $preview
+        );
+        $this->assertStringNotContainsString('position', $this->preview_for('0;position:fixed;inset:0'));
+        $this->assertStringContainsString('style="padding-bottom: 360px;"', $this->preview_for('360px'), 'control');
+    }
+
+    /**
+     * The edit form's preview element for a posted padding.
+     *
+     * @param string $char1 The posted padding.
+     * @return string The element's HTML.
+     */
+    private function preview_for(string $char1): string {
         $mform = new \MoodleQuickForm('iframeform', 'post', '');
-        $forminstance = new class {
+        $forminstance = new class ($char1) {
+            /** @var string The posted padding. */
+            private $char1;
+
+            /**
+             * Constructor.
+             *
+             * @param string $char1 The posted padding.
+             */
+            public function __construct(string $char1) {
+                $this->char1 = $char1;
+            }
+
             /**
              * The posted value of a field.
              *
@@ -84,15 +119,11 @@ final class iframe_padding_test extends \advanced_testcase {
              * @return string
              */
             public function optional_param($name, $default, $type) {
-                return $name === 'content' ? '<iframe src="https://example.com/"></iframe>' : iframe_padding_test::BREAKOUT;
+                return $name === 'content' ? '<iframe src="https://example.com/"></iframe>' : $this->char1;
             }
         };
         \ivplugin_iframe\helper::add_iframe_elements($mform, $forminstance);
-
-        $preview = end($mform->_elements)->toHtml();
-        $this->assertStringContainsString('<div class="preview-iframe', $preview);
-        $this->assertStringNotContainsString('onmouseover="', $preview);
-        $this->assertStringContainsString('style="padding-bottom: 1&quot; onmouseover=&quot;steal();"', $preview);
+        return end($mform->_elements)->toHtml();
     }
 
     /**

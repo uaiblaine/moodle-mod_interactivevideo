@@ -40,6 +40,21 @@ const measure = (value) => {
 };
 
 /**
+ * A number as a CSS length the server accepts, never in exponent notation.
+ *
+ * The server keeps a padding only when it matches ^\d+(\.\d+)?(%|px)$ and replaces anything else with its default, so
+ * "1e-7%" or "1e+21px" would be lost silently; a fixed number of decimals always matches.
+ *
+ * @param {number} number A finite number
+ * @param {string} unit "%" or "px"
+ * @return {string|null} The length, or null when the number is too large for a fixed notation
+ */
+const toLength = (number, unit) => {
+    const text = number.toFixed(4);
+    return /^\d+\.\d+$/.test(text) ? text + unit : null;
+};
+
+/**
  * Sets up the edit form for the iframe plugin.
  *
  * @return {void}
@@ -143,10 +158,10 @@ export const setupEditForm = () => {
 
                             if (!width) {
                                 if (height) {
-                                    ratio = height + 'px';
+                                    ratio = toLength(height, 'px') || ratio;
                                 }
                             } else if (height !== null) {
-                                ratio = (height / width * 100) + '%';
+                                ratio = toLength(height / width * 100, '%') || ratio;
                             }
 
                             $('[name="char1"]').val(ratio);
