@@ -606,6 +606,10 @@ function interactivevideo_pluginfile_forcedownload($filearea, $mimetype) {
  * pluginfile URL with B's log id. The parameter defaults to 0, which skips the confinement, so
  * existing two-argument callers keep working.
  *
+ * A viewreport holder reads another learner's files only where separate groups let them see that
+ * learner. An allocated peer reviewer is asked after that and is not held to groups: the allocation
+ * is the grant.
+ *
  * @param int $logid The interactivevideo_log id used as the file itemid.
  * @param context $context The module context the file lives in.
  * @param int $instanceid The interactivevideo instance the log must belong to, or 0 for no check.
@@ -628,11 +632,14 @@ function interactivevideo_can_access_log_file($logid, $context, $instanceid = 0)
         return true;
     }
 
-    if (has_capability('mod/interactivevideo:viewreport', $context)) {
+    if (
+        has_capability('mod/interactivevideo:viewreport', $context)
+        && \mod_interactivevideo\local\group_visibility::user_visible($context, (int) $log->userid)
+    ) {
         return true;
     }
 
-    // An allocated peer reviewer may read that submission's files.
+    // An allocated peer reviewer may read that submission's files, whatever groups separate the two.
     if (class_exists(\local_ivpeerwork\access::class)) {
         return \local_ivpeerwork\access::reviewer_can_read('interactivevideo', (int) $log->id, (int) $USER->id);
     }

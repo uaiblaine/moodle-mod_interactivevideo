@@ -888,10 +888,15 @@ class interactivevideo_util {
      * capability, and fails loudly: silently substituting the caller's own id would send a write
      * meant for one learner to another learner's record.
      *
+     * Under separate groups the other user must also be one the caller may see
+     * ({@see self::require_user_in_visible_group()}).
+     *
      * @param int $userid The user whose data is being touched.
      * @param \context $context The module context of the activity.
      * @param string $capability The capability required to act on somebody else's data.
      * @return void
+     * @throws \required_capability_exception When the caller lacks the capability.
+     * @throws \moodle_exception groupnotamember when separate groups hide the user from the caller.
      */
     public static function require_user_access($userid, $context, $capability = 'mod/interactivevideo:viewreport') {
         global $USER;
@@ -899,6 +904,54 @@ class interactivevideo_util {
             return;
         }
         require_capability($capability, $context);
+        if ($context instanceof \context_module) {
+            self::require_user_in_visible_group($context, (int) $userid);
+        }
+    }
+
+    /**
+     * Require that the caller may see a user under the activity's separate groups.
+     *
+     * Core's rule ({@see \mod_interactivevideo\local\group_visibility::user_visible()}): without
+     * moodle/site:accessallgroups, a user who shares no group with the caller in the activity's grouping
+     * is out of reach, a learner in no group included. Visible groups and no groups restrict nothing, and
+     * the caller's own data is never restricted. The user is the owner of the data acted on, so a caller
+     * acting on a stored record passes the record's owner, never a user id the request carried.
+     *
+     * @param \context_module $context The activity's module context.
+     * @param int $targetuserid The user whose data is being reached.
+     * @return void
+     * @throws \moodle_exception groupnotamember when separate groups hide the user from the caller.
+     */
+    public static function require_user_in_visible_group(\context_module $context, int $targetuserid): void {
+        if (!\mod_interactivevideo\local\group_visibility::user_visible($context, $targetuserid)) {
+            throw new \moodle_exception('groupnotamember', 'group');
+        }
+    }
+
+    /**
+     * The users whose logs a get_logs_by_userids request may read.
+     *
+     * Without viewreport the list narrows to the caller's own id rather than failing: preview asks for the
+     * guest user's id, and a refusal there would stall the interaction renderer instead of showing no peer
+     * answers. With it, every user must be one the caller may see under separate groups, and one who is not
+     * refuses the whole list, as a group outside the caller's refuses the report
+     * ({@see self::resolve_report_group()}): a list cut down silently would read as learners with no answers.
+     *
+     * @param \context_module $context The activity's module context.
+     * @param array $userids The requested user ids, integers.
+     * @return array The user ids to read.
+     * @throws \moodle_exception groupnotamember when separate groups hide one of them from the caller.
+     */
+    public static function resolve_log_userids(\context_module $context, array $userids): array {
+        global $USER;
+        if (!has_capability('mod/interactivevideo:viewreport', $context)) {
+            return array_values(array_intersect($userids, [(int) $USER->id]));
+        }
+        foreach ($userids as $userid) {
+            self::require_user_in_visible_group($context, (int) $userid);
+        }
+        return array_values($userids);
     }
 
     /**
@@ -1646,13 +1699,15 @@ class interactivevideo_util {
      *
      * Deletions key on a client-supplied record id, so the record has to be fetched and
      * checked before anything is removed: it must belong to the activity the capability
-     * was checked against, and for a self-service call it must belong to the caller.
+     * was checked against, for a self-service call it must belong to the caller, and under
+     * separate groups its owner must be one the caller may see.
      *
      * @param int $recordid The interactivevideo_completion id supplied by the client.
      * @param context $context The context the capability check was made against.
      * @param int|null $requireuserid When set, the record must belong to this user.
      * @return array [stdClass $record, stdClass $cm]
-     * @throws moodle_exception If the record is missing, out of context, or not owned.
+     * @throws moodle_exception If the record is missing, out of context, not owned, or its
+     *     owner is in no group the caller shares (groupnotamember).
      */
     public static function get_owned_completion_record($recordid, $context, $requireuserid = null) {
         global $DB;
@@ -1665,6 +1720,7 @@ class interactivevideo_util {
         if ($requireuserid !== null && (int) $record->userid !== (int) $requireuserid) {
             throw new \moodle_exception('nopermission', 'error');
         }
+        self::require_user_in_visible_group($context, (int) $record->userid);
 
         return [$record, $cm];
     }
@@ -4259,6 +4315,7 @@ class interactivevideo_util {
         $ownercm = get_coursemodule_from_instance('interactivevideo', $cmid, 0, false, MUST_EXIST);
         $context = context_module::instance($ownercm->id);
         require_capability('mod/interactivevideo:editreport', $context);
+        self::require_user_in_visible_group($context, (int) $userid);
         $contextid = $context->id;
         $courseid = $ownercm->course;
 
