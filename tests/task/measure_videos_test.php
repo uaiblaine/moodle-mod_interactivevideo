@@ -23,6 +23,7 @@ require_once(__DIR__ . '/../fixtures/measure_videos_with_probe.php');
 require_once(__DIR__ . '/../fixtures/unavailable_lock_factory.php');
 
 use mod_interactivevideo\local\video\ffprobe;
+use mod_interactivevideo\local\video\ffprobe_status;
 use mod_interactivevideo\local\video\probe_store;
 use mod_interactivevideo\local\video\reevaluation;
 use mod_interactivevideo\local\video\rule_set;
@@ -63,6 +64,8 @@ final class measure_videos_test extends \advanced_testcase {
         $this->resetAfterTest();
         $this->setAdminUser();
         $this->course = $this->getDataGenerator()->create_course();
+        // The site has ffprobe, whatever the machine running the test has: the fakes measure.
+        fake_ffprobe::detected();
     }
 
     /**
@@ -345,6 +348,8 @@ final class measure_videos_test extends \advanced_testcase {
         $this->assertGreaterThan(0, (int) reset($queued)->get_custom_data()->retrybefore);
 
         set_config('pathtoffprobe', '/nonexistent/ffprobe', 'mod_interactivevideo');
+        // What saving the setting does: the new path forgets the answers and the stamp of the old one.
+        ffprobe_status::path_changed();
         $this->activity_video('old bytes');
         ob_start();
         (new measure_unmeasured_videos())->execute();

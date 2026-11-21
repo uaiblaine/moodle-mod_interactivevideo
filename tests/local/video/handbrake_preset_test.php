@@ -81,6 +81,24 @@ final class handbrake_preset_test extends \advanced_testcase {
     }
 
     /**
+     * Every subtitle track passes through, none burned in: "all" with an empty language list, which HandBrake reads as
+     * any language (libhb/preset.c), and no burn-in behaviour, so a tx3g track stays a tx3g track the player reads.
+     *
+     * @return void
+     */
+    public function test_subtitles_pass_through(): void {
+        $this->resetAfterTest();
+        foreach (handbrake_preset::package(rule_set::defaults(), 'Site')['PresetList'] as $preset) {
+            $this->assertSame('all', $preset['SubtitleTrackSelectionBehavior'], $preset['PresetName']);
+            $this->assertSame([], $preset['SubtitleLanguageList']);
+            $this->assertSame('none', $preset['SubtitleBurnBehavior']);
+            $this->assertFalse($preset['SubtitleBurnDVDSub']);
+            $this->assertFalse($preset['SubtitleBurnBDSub']);
+            $this->assertFalse($preset['SubtitleAddForeignAudioSearch']);
+        }
+    }
+
+    /**
      * The rate cap plus the audio stays under the row's ceiling, which counts both.
      *
      * @return void

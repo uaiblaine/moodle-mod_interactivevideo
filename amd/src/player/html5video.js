@@ -194,6 +194,7 @@ class Html5Video {
             // Standard video source.
             player.src = url;
             this.support.quality = false;
+            this.addCaptionTracks(player, opts.captions);
         }
         player.controls = showControls;
         player.currentTime = start;
@@ -310,8 +311,12 @@ class Html5Video {
                 }, _this.node);
                 _this.sendEvent('iv:playerReady', null, _this.node);
             } else { // Standard video source.
+                // A track the file carries in-band (Safari lists a tx3g one) would show under the custom controls.
+                Array.from(player.textTracks).forEach(track => {
+                    track.mode = 'disabled';
+                });
                 _this.sendEvent('iv:playerLoaded', {
-                    tracks: null,
+                    tracks: self.captions || null,
                     reloaded: reloaded,
                 }, _this.node);
                 _this.sendEvent('iv:playerReady', null, _this.node);
@@ -761,12 +766,70 @@ class Html5Video {
     }
 
     /**
+     * Add the caption tracks the page extracted from an uploaded video's embedded captions, as track elements.
+     *
+     * Each is labelled by its language, named in the viewer's language, or by the server's "Captions N" when the file
+     * names none; the code the caption menu sends back is its language when no other track shares it, else its index.
+     *
+     * @param {HTMLVideoElement} player The video element.
+     * @param {Array} captions The tracks: src, srclang (empty when unknown) and label.
+     */
+    addCaptionTracks(player, captions) {
+        this.nativeCaptions = [];
+        // A reload of the same element must not add the tracks twice.
+        player.querySelectorAll('track[data-region="embeddedcaption"]').forEach(element => element.remove());
+        if (!Array.isArray(captions) || captions.length === 0) {
+            return;
+        }
+        let displayNames = null;
+        try {
+            displayNames = new Intl.DisplayNames([`${M.cfg.language}`], {type: 'language'});
+        } catch (e) {
+            displayNames = null;
+        }
+        const languages = captions.map(caption => caption.srclang || '');
+        captions.forEach((caption, i) => {
+            const lang = caption.srclang || '';
+            const unique = lang !== '' && languages.indexOf(lang) === languages.lastIndexOf(lang);
+            let label = caption.label || '';
+            if (lang !== '') {
+                try {
+                    label = (displayNames && displayNames.of(lang)) || lang.toUpperCase();
+                } catch (e) {
+                    label = lang.toUpperCase();
+                }
+            }
+            const element = document.createElement('track');
+            element.kind = 'subtitles';
+            element.src = caption.src;
+            element.label = label;
+            element.dataset.region = 'embeddedcaption';
+            if (lang !== '') {
+                element.srclang = lang;
+            }
+            const crossorigin = player.getAttribute('crossorigin');
+            if (crossorigin !== null) {
+                element.setAttribute('crossorigin', crossorigin);
+            }
+            player.appendChild(element);
+            this.nativeCaptions.push({code: unique ? lang : `caption-${i + 1}`, label, element});
+        });
+        this.captions = this.nativeCaptions.map(caption => ({label: caption.label, code: caption.code}));
+    }
+
+    /**
      * Sets the caption track for the video player.
      * @param {string} track - The caption track to set.
      */
     setCaption(track) {
         if (!playerids[this.node]) {
             return null;
+        }
+        if (this.nativeCaptions && this.nativeCaptions.length > 0) {
+            // Showing one track disables the rest; '' or 'off' disables them all.
+            this.nativeCaptions.forEach(caption => {
+                caption.element.track.mode = caption.code === track ? 'showing' : 'disabled';
+            });
         }
         if (this.dash) {
             if (track === 'off' || track == '') {

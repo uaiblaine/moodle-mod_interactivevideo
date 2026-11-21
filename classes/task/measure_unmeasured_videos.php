@@ -16,7 +16,9 @@
 
 namespace mod_interactivevideo\task;
 
+use mod_interactivevideo\local\video\embedded_captions;
 use mod_interactivevideo\local\video\ffprobe;
+use mod_interactivevideo\local\video\ffprobe_status;
 use mod_interactivevideo\local\video\video_measurer;
 
 /**
@@ -25,7 +27,8 @@ use mod_interactivevideo\local\video\video_measurer;
  * Optional and shipped disabled: the report's "measure the videos not measured" is the on-demand path. Enabled,
  * it catches the videos that arrive later through restore, course copy or import, and tries a file that could
  * not be read again a day after its error row. A query when there is nothing to do. It shares the measuring lock
- * with the ad hoc task, and does nothing without ffprobe but say so.
+ * with the ad hoc task, and does nothing without ffprobe but say so; on a node lacking a binary that another node has it
+ * fails, and core retries it.
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine
@@ -45,8 +48,13 @@ class measure_unmeasured_videos extends \core\task\scheduled_task {
      * Measure one batch.
      *
      * @return void
+     * @throws \moodle_exception ffprobemissing when this node lacks a binary that another node has.
      */
     public function execute() {
+        if (!ffprobe_status::can_run_here()) {
+            mtrace('ffprobe is not available on any node: nothing measured.');
+            return;
+        }
         $probe = $this->probe();
         if (!$probe->is_available()) {
             mtrace('ffprobe is not available: nothing measured.');
@@ -57,7 +65,8 @@ class measure_unmeasured_videos extends \core\task\scheduled_task {
             return;
         }
         try {
-            $counts = (new video_measurer($probe))->measure_batch(time() - video_measurer::RETRY_AFTER);
+            $measurer = new video_measurer($probe, video_measurer::BATCH_BYTES, $this->captions());
+            $counts = $measurer->measure_batch(time() - video_measurer::RETRY_AFTER);
         } finally {
             $lock->release();
         }
@@ -75,5 +84,14 @@ class measure_unmeasured_videos extends \core\task\scheduled_task {
      */
     protected function probe(): ffprobe {
         return ffprobe::from_config();
+    }
+
+    /**
+     * The extractor of the captions embedded in each video measured: the one the site configures.
+     *
+     * @return embedded_captions|null Null to extract none.
+     */
+    protected function captions(): ?embedded_captions {
+        return embedded_captions::from_config();
     }
 }

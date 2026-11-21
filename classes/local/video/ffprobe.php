@@ -58,6 +58,15 @@ class ffprobe {
     }
 
     /**
+     * The path of the binary.
+     *
+     * @return string
+     */
+    public function get_binary(): string {
+        return $this->binary;
+    }
+
+    /**
      * Seconds before the process is killed.
      *
      * @return float
@@ -137,7 +146,33 @@ class ffprobe {
      * @throws \moodle_exception ffprobemissing, ffprobefailed, ffprobetimeout or ffprobenotjson.
      */
     public function run(string $path): array {
-        $command = $this->command($path);
+        $output = $this->capture($this->command($path));
+        $decoded = json_decode($output, true);
+        if (!is_array($decoded)) {
+            throw new \moodle_exception('ffprobenotjson', 'mod_interactivevideo', '', null, $this->first_line($output));
+        }
+        return $decoded;
+    }
+
+    /**
+     * The version line the binary prints, for {@see ffprobe_status}: "ffprobe version 6.1.1-3ubuntu5 ...".
+     *
+     * @return string The version, the word after "version"; empty when the first line names none.
+     * @throws \moodle_exception ffprobemissing, ffprobefailed or ffprobetimeout, as {@see self::run()}.
+     */
+    public function version(): string {
+        $line = strtok(trim($this->capture([$this->binary, '-version'])), "\n") ?: '';
+        return preg_match('/^ffprobe version (\S+)/', $line, $match) ? \core_text::substr($match[1], 0, 100) : '';
+    }
+
+    /**
+     * Run a command of the binary and return what it printed on its standard output.
+     *
+     * @param array $command The binary and its arguments.
+     * @return string The output.
+     * @throws \moodle_exception ffprobemissing, ffprobefailed or ffprobetimeout.
+     */
+    protected function capture(array $command): string {
         if (!$this->is_available()) {
             throw new \moodle_exception('ffprobemissing', 'mod_interactivevideo', '', $this->binary);
         }
@@ -176,7 +211,7 @@ class ffprobe {
                 $slot = $pipe === $pipes[1] ? 0 : 1;
                 $output[$slot] .= (string) fread($pipe, 65536);
             }
-            if (strlen($output[0]) > self::MAX_OUTPUT || strlen($output[1]) > self::MAX_OUTPUT) {
+            if (strlen($output[0]) > static::MAX_OUTPUT || strlen($output[1]) > static::MAX_OUTPUT) {
                 $problem = 'ffprobefailed';
                 break;
             }
@@ -198,12 +233,7 @@ class ffprobe {
         if ($exitcode !== 0) {
             throw new \moodle_exception('ffprobefailed', 'mod_interactivevideo', '', null, $this->first_line($output[1]));
         }
-
-        $decoded = json_decode($output[0], true);
-        if (!is_array($decoded)) {
-            throw new \moodle_exception('ffprobenotjson', 'mod_interactivevideo', '', null, $this->first_line($output[0]));
-        }
-        return $decoded;
+        return $output[0];
     }
 
     /**

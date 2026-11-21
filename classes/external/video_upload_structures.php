@@ -44,7 +44,10 @@ final class video_upload_structures {
     public static function verdict_fields(): array {
         return [
             'outcome' => new external_value(PARAM_ALPHA, 'pass, warn, block or reject'),
-            'reason' => new external_value(PARAM_ALPHA, 'For a reject: toolarge or unreadable; empty otherwise'),
+            'reason' => new external_value(
+                PARAM_ALPHA,
+                'For a reject: toolarge or unreadable; unchecked for a pass the server cannot measure; empty otherwise'
+            ),
             'rules' => new external_multiple_structure(new external_single_structure([
                 'rule' => new external_value(PARAM_ALPHA, 'The rule'),
                 'name' => new external_value(PARAM_TEXT, 'Its name, in the user\'s language'),

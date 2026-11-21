@@ -26,6 +26,7 @@
  */
 
 import {blobReader, indexFirst} from './box_reader';
+import {countSubtitleTracks} from './captions';
 import {
     audioCodecName,
     parseAvcCodecString,
@@ -60,9 +61,12 @@ export const loadSubset = (): Promise<Subset> => {
     return subset;
 };
 
-/** The result of measuring: the measurement, or why there is none. */
+/**
+ * The result of measuring: the measurement, whether the browser decodes the video and how many subtitle tracks the file
+ * carries (which the server's check never sees: they are no rule), or why there is none.
+ */
 export type MeasureResult =
-    | {ok: true; measurement: Measurement; decodable: boolean}
+    | {ok: true; measurement: Measurement; decodable: boolean; captions: number}
     | {ok: false; reason: 'unsupported' | 'novideo' | 'failed'};
 
 /**
@@ -108,9 +112,12 @@ export const measure = async(file: File): Promise<MeasureResult> => {
         }
         const decodable = await video.canDecode().catch(() => false);
 
+        const captions = await countSubtitleTracks(blobReader(file), file.size);
+
         return {
             ok: true,
             decodable,
+            captions,
             measurement: {
                 container: format === mb.QTFF ? 'mov' : 'mp4',
                 videocodec,

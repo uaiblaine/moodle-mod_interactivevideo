@@ -19,9 +19,12 @@ namespace mod_interactivevideo\external;
 defined('MOODLE_INTERNAL') || die();
 
 require_once(__DIR__ . '/../fixtures/pt_br_language.php');
+require_once(__DIR__ . '/../fixtures/fake_ffprobe.php');
 
 use core_external\external_api;
 use mod_interactivevideo\local\video\rule_set;
+use mod_interactivevideo\local\video\ffprobe_status;
+use mod_interactivevideo\tests\fixtures\fake_ffprobe;
 use mod_interactivevideo\tests\fixtures\pt_br_language;
 use PHPUnit\Framework\Attributes\CoversClass;
 
@@ -63,6 +66,8 @@ final class check_video_test extends \advanced_testcase {
         $this->teacher = $generator->create_and_enrol($this->course, 'editingteacher');
         $this->manager = $generator->create_and_enrol($this->course, 'manager');
         $this->student = $generator->create_and_enrol($this->course, 'student');
+        // The site has ffprobe, whatever the machine running the test has: the rules are enforced.
+        fake_ffprobe::detected();
     }
 
     /**
@@ -72,6 +77,7 @@ final class check_video_test extends \advanced_testcase {
      */
     protected function tearDown(): void {
         unset($_POST['sesskey']);
+        ffprobe_status::use_hostname_for_tests(null);
         parent::tearDown();
     }
 
@@ -306,5 +312,45 @@ final class check_video_test extends \advanced_testcase {
         $args = $this->args(2000);
         $args['size'] = -1;
         $this->assertSame('invalidparameter', $this->call($this->teacher, $args)['exception']->errorcode);
+    }
+
+    /**
+     * Without ffprobe on the site the server cannot check the upload, so the browser's word alone blocks nothing: the
+     * required failure is shown as informative and the verdict is a pass "not checked". The control is the block above.
+     *
+     * @return void
+     */
+    public function test_without_ffprobe_nothing_blocks(): void {
+        $this->require_bitrate();
+        fake_ffprobe::detected(ffprobe_status::MISSING);
+        // The setUp's found answer left its stamp; no node has had the binary on this site.
+        unset_config('ffprobeseen', 'mod_interactivevideo');
+
+        $result = $this->call($this->teacher, $this->args(9800));
+
+        $this->assertFalse($result['error'], json_encode($result['exception'] ?? null));
+        $this->assertSame(['pass', 'unchecked'], [$result['data']['outcome'], $result['data']['reason']]);
+        $bitrate = array_values(array_filter($result['data']['rules'], fn($rule) => $rule['rule'] === 'bitrate'))[0];
+        $this->assertFalse($bitrate['passed']);
+        $this->assertSame('informative', $bitrate['mode']);
+        $this->assertSame('', $result['data']['acktext']);
+    }
+
+    /**
+     * A node without ffprobe on a site that has it elsewhere keeps the rules: the verdict stays a block, not an informative
+     * pass, since the finalisation would measure the file on a node that has the binary. The control is the test above.
+     *
+     * @return void
+     */
+    public function test_a_node_without_ffprobe_on_a_site_that_has_it_still_blocks(): void {
+        $this->require_bitrate();
+        ffprobe_status::use_hostname_for_tests('node-a');
+        fake_ffprobe::detected(ffprobe_status::MISSING);
+        ffprobe_status::record_for_tests('node-b', ffprobe_status::FOUND, time(), '6.1');
+
+        $result = $this->call($this->teacher, $this->args(9800));
+
+        $this->assertFalse($result['error'], json_encode($result['exception'] ?? null));
+        $this->assertSame('block', $result['data']['outcome']);
     }
 }
