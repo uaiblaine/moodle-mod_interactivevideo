@@ -38,6 +38,9 @@ final class upload_store {
     /** @var string The part file extension. */
     const EXTENSION = '.part';
 
+    /** @var string Appended to a part file's path for the link the antivirus scans ({@see self::scan_path()}). */
+    const SCAN_SUFFIX = '.scan';
+
     /**
      * The directory, created or not.
      *
@@ -61,6 +64,20 @@ final class upload_store {
     }
 
     /**
+     * The second name of a part file that the antivirus is given to scan, a hard link to it.
+     *
+     * Core's ClamAV deletes the file it was given when the scan fails and its failure setting is "try again", whatever
+     * the caller asked: scanning a second name of the part file keeps a received video when only the scan failed.
+     * The name does not end in {@see self::EXTENSION}, so {@see self::part_ids()} never reads it as a session.
+     *
+     * @param int $uploadid The session id.
+     * @return string An absolute path.
+     */
+    public static function scan_path(int $uploadid): string {
+        return self::part_path($uploadid) . self::SCAN_SUFFIX;
+    }
+
+    /**
      * The part file of a session, with its directory created when missing: the write path only.
      *
      * @param int $uploadid The session id.
@@ -72,15 +89,16 @@ final class upload_store {
     }
 
     /**
-     * Delete the part file of a session, if there is one.
+     * Delete the part file of a session, if there is one, and the antivirus's link to it, which a run cut short leaves.
      *
      * @param int $uploadid The session id.
      * @return void
      */
     public static function delete_part(int $uploadid): void {
-        $path = self::part_path($uploadid);
-        if (is_file($path)) {
-            @unlink($path);
+        foreach ([self::part_path($uploadid), self::scan_path($uploadid)] as $path) {
+            if (is_file($path)) {
+                @unlink($path);
+            }
         }
     }
 

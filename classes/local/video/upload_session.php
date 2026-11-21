@@ -136,22 +136,43 @@ final class upload_session {
     }
 
     /**
-     * The largest chunk the browser may send: below the PHP body limits by a margin, and at most 16 MiB.
+     * The largest chunk the browser may send: the administrator's ceiling, and below the PHP body limits by a margin.
      *
-     * upload_max_filesize binds multipart uploads only, but it is honoured too: a site that lowered it
-     * meant to bound what one request carries.
+     * The ceiling is {@see upload_settings::max_chunk_bytes()}, at most 16 MiB. upload_max_filesize binds multipart
+     * uploads only, but it is honoured too: a site that lowered it meant to bound what one request carries. The PHP
+     * limits are this web server's own; the chunk route checks a chunk against the node that receives it.
      *
      * @return int Bytes.
      */
     public static function max_chunk_bytes(): int {
-        $limits = [self::MAX_CHUNK_BYTES];
-        foreach (['post_max_size', 'upload_max_filesize'] as $setting) {
-            $bytes = get_real_size((string) ini_get($setting));
+        return self::chunk_limits()['effective'];
+    }
+
+    /**
+     * What bounds a chunk on this web server, for {@see self::max_chunk_bytes()} and the settings page.
+     *
+     * @return array Keys ceiling (the setting), postmaxsize and uploadmaxfilesize (the PHP limits in bytes, 0 for none),
+     *     effective (the largest chunk accepted) and phpbound (whether a PHP limit, not the ceiling, sets it).
+     */
+    public static function chunk_limits(): array {
+        $ceiling = upload_settings::max_chunk_bytes();
+        $limits = ['postmaxsize' => 0, 'uploadmaxfilesize' => 0];
+        $effective = $ceiling;
+        foreach (['postmaxsize' => 'post_max_size', 'uploadmaxfilesize' => 'upload_max_filesize'] as $key => $setting) {
+            $bytes = (int) get_real_size((string) ini_get($setting));
             if ($bytes > 0) {
-                $limits[] = $bytes - self::CHUNK_MARGIN;
+                $limits[$key] = $bytes;
+                $effective = min($effective, $bytes - self::CHUNK_MARGIN);
             }
         }
-        return max(self::MIN_CHUNK_BYTES, min($limits));
+        $effective = max(self::MIN_CHUNK_BYTES, $effective);
+        return [
+            'ceiling' => $ceiling,
+            'postmaxsize' => $limits['postmaxsize'],
+            'uploadmaxfilesize' => $limits['uploadmaxfilesize'],
+            'effective' => $effective,
+            'phpbound' => $effective < $ceiling,
+        ];
     }
 
     /**

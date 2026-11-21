@@ -103,7 +103,11 @@ first measures the file (MP4 and MOV are read in the browser with a read-only bu
 declared in `thirdpartylibs.xml`; other files are measured by the server after the upload) and shows the
 verdict of the video rules before any byte is sent. The file then goes up in chunks that survive a lost
 connection, a closed tab, a new login and a change of browser: the form offers an unfinished upload again,
-and selecting the same file continues it. Saving the activity is refused for a video that did not arrive
+and selecting the same file continues it. When the site has an antivirus enabled (_Site administration >
+Plugins > Antivirus plugins_), the received video is scanned on the server before anything else reads it, as
+core scans every other upload: a threat refuses it, and a scan that fails keeps it and tries again later. The
+antivirus runs where cron runs, and its own size limits (clamd's `MaxFileSize`, `MaxScanSize` and
+`StreamMaxLength`) must reach `videomaxbytes` for a video to be scanned whole. Saving the activity is refused for a video that did not arrive
 this way, or that is outside the standard and was not acknowledged; a video the activity already holds
 always saves. The same holds for the video of a flexbook page. Replacing the video of an activity that has
 interactions on its timeline also needs a video of the same duration, within one second, since the interactions
@@ -304,7 +308,9 @@ Site administration > Plugins > Activity modules > Interactive video. Every sett
   `pathtoffprobe` (the ffprobe binary, `/usr/bin/ffprobe` by default), `browserconvert` (_Allow
   conversion in the browser_, on by default: the upload panel offers to convert a video outside the
   standard on the uploader's device, beside the HandBrake presets, when every rule it fails is one a
-  conversion fixes), `videoackmessage` (the text a user ticks to go on with a video outside the standard).
+  conversion fixes), `maxchunkbytes` (_Largest upload chunk_, 16 MiB by default: lower it when a proxy in front of
+  the site refuses larger requests; the page shows beside it the size each request may carry on that server and
+  whether the PHP limits set it), `videoackmessage` (the text a user ticks to go on with a video outside the standard).
 - **Video rules** (its own page, linked from _Uploaded video_): `videorules`, one JSON value holding
   the accepted formats (seeded with 720p and 1080p at 30 and 60 fps, H.264 and AAC-LC in MP4 with the
   index first, average bitrate up to 2700, 3700, 4700 and 6200 kbps), one mode per rule (container,

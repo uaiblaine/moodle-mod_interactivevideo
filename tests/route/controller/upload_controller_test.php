@@ -239,6 +239,28 @@ final class upload_controller_test extends route_testcase {
     }
 
     /**
+     * The administrator's ceiling is the maximum the route enforces and names, for a proxy that refuses larger bodies.
+     *
+     * @return void
+     */
+    public function test_the_ceiling_setting_is_enforced(): void {
+        set_config('maxchunkbytes', 1048576, 'mod_interactivevideo');
+        $this->setUser($this->teacher);
+        $max = upload_session::max_chunk_bytes();
+        $this->assertLessThanOrEqual(1048576, $max);
+        $row = $this->start_session($this->teacher, $this->course, 2097152);
+
+        $response = $this->post_chunk((int) $row->id, 0, 'abcd', $row->leasetoken, ['end' => $max + 1]);
+        $this->assertSame(413, $response->getStatusCode());
+        $this->assertSame($max, self::body($response)['maxchunkbytes']);
+
+        // Control: the same chunk passes the size check once the ceiling is the default again.
+        unset_config('maxchunkbytes', 'mod_interactivevideo');
+        $response = $this->post_chunk((int) $row->id, 0, 'abcd', $row->leasetoken, ['end' => $max + 1]);
+        $this->assertNotSame(413, $response->getStatusCode());
+    }
+
+    /**
      * A part file that lost bytes the row counts (gone from the shared disk) is never written past its end.
      *
      * The row is brought back to what the file holds, and the browser is told to go on from there.
