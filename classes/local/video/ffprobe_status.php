@@ -204,6 +204,31 @@ final class ffprobe_status {
                 return true;
             }
         }
+        return self::seen_recently();
+    }
+
+    /**
+     * Whether the site has ffprobe, from what is already recorded alone: the same answer as {@see self::site_has_ffprobe()}
+     * without this node's detection, so a page request never runs "-version". A site where ffprobe was never recorded
+     * reads as without it until a task records a node ({@see \mod_interactivevideo\task\record_ffprobe_status}, hourly).
+     *
+     * @return bool
+     */
+    public static function site_has_ffprobe_recorded(): bool {
+        foreach (self::read(upload_settings::ffprobe_path()) as $entry) {
+            if ($entry['status'] === self::FOUND && self::is_fresh($entry)) {
+                return true;
+            }
+        }
+        return self::seen_recently();
+    }
+
+    /**
+     * Whether the durable stamp of a found answer is under {@see self::SEEN_WINDOW} seconds old.
+     *
+     * @return bool
+     */
+    private static function seen_recently(): bool {
         return (int) get_config('mod_interactivevideo', 'ffprobeseen') > self::now() - self::SEEN_WINDOW;
     }
 

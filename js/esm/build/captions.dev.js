@@ -5,12 +5,12 @@ var __name = (target, value) => __defProp(target, "name", { value, configurable:
  *
  * Mediabunny reads no tx3g track (its subtitle codecs are WebVTT only), so its conversion drops the timed text a screen
  * recorder writes. The subtitle tracks are read here instead, from the file's own sample tables: the moov box is read
- * once, each trak whose handler is 'sbtl', 'text' or 'subt' gives its codec (the stsd entry), its language (mdhd) and
- * where and when each sample is (stts, stsc, stsz, stco or co64), and only the samples' bytes are then read, through
- * File.slice(). A tx3g sample is a 16-bit length and that much text; a wvtt sample is a vttc box whose payl box is the
- * cue text. The cues are written as WebVTT, which Mediabunny's TextSubtitleSource turns into a wvtt track of the copy
- * (video_convert). The server reads the same two formats from the uploaded file with ffprobe
- * (classes/local/video/embedded_captions.php); the two must agree on the escaping.
+ * once, each trak whose handler is 'sbtl', 'text' or 'subt' (the first 16, as the server reads) gives its codec (the
+ * stsd entry), its language (mdhd) and where and when each sample is (stts, stsc, stsz, stco or co64), and only the
+ * samples' bytes are then read, through File.slice(). A tx3g sample is a 16-bit length and that much text; a wvtt
+ * sample is a vttc box whose payl box is the cue text. The cues are written as WebVTT, which Mediabunny's
+ * TextSubtitleSource turns into a wvtt track of the copy (video_convert). The server reads the same two formats from
+ * the uploaded file with ffprobe (classes/local/video/embedded_captions.php); the two must agree on the escaping.
  *
  * @module     mod_interactivevideo/captions
  * @copyright  2026 Anderson Blaine
@@ -20,7 +20,8 @@ import { MAX_BOXES, parseBoxHeader } from "./box_reader";
 const READABLE_CODECS = ["tx3g", "wvtt"];
 const SUBTITLE_HANDLERS = ["sbtl", "text", "subt"];
 const MAX_MOOV_BYTES = 64 * 1024 * 1024;
-const MAX_CUES = 5e4;
+const MAX_CUES = 2e4;
+const MAX_TRACKS = 16;
 const MAX_SAMPLE_BYTES = 65536;
 const childBoxes = /* @__PURE__ */ __name((bytes, start, end) => {
   const boxes = [];
@@ -61,13 +62,12 @@ const mdhdLanguage = /* @__PURE__ */ __name((packed) => {
   const code = letter(1024) + letter(32) + letter(1);
   return /^[a-z]{3}$/.test(code) && code !== "und" ? code : null;
 }, "mdhdLanguage");
-const parseSubtitleTracks = /* @__PURE__ */ __name((moov) => {
-  const view = new DataView(moov.buffer, moov.byteOffset, moov.byteLength);
+const subtitleTraks = /* @__PURE__ */ __name((moov) => {
   const top = childBoxes(moov, 0, moov.length).find((box) => box.type === "moov");
   if (!top) {
     return [];
   }
-  const tracks = [];
+  const traks = [];
   for (const trak of childBoxes(moov, top.body, top.end).filter((box) => box.type === "trak")) {
     const mdia = child(moov, trak, "mdia");
     const hdlr = child(moov, mdia, "hdlr");
@@ -84,6 +84,14 @@ const parseSubtitleTracks = /* @__PURE__ */ __name((moov) => {
     if (!stbl || !stsd) {
       continue;
     }
+    traks.push({ mdhd, stbl, stsd });
+  }
+  return traks;
+}, "subtitleTraks");
+const parseSubtitleTracks = /* @__PURE__ */ __name((moov) => {
+  const view = new DataView(moov.buffer, moov.byteOffset, moov.byteLength);
+  const tracks = [];
+  for (const { mdhd, stbl, stsd } of subtitleTraks(moov).slice(0, MAX_TRACKS)) {
     const version = moov[mdhd.body];
     const timescaleAt = mdhd.body + (version === 1 ? 20 : 12);
     const languageAt = mdhd.body + (version === 1 ? 32 : 20);
@@ -115,7 +123,7 @@ const sampleTable = /* @__PURE__ */ __name((bytes, view, stbl) => {
   const result = [];
   let sample = 0;
   let chunk = 1;
-  const runs = chunkRuns(stsc, u32);
+  const runs = chunkRuns(stsc, u32, offsets.length);
   for (const [run, [first, perChunk]] of runs.entries()) {
     const next = runs[run + 1]?.[0] ?? offsets.length + 1;
     for (chunk = Math.max(chunk, first); chunk < next && chunk <= offsets.length && sample < sizes.length; chunk++) {
@@ -145,11 +153,14 @@ const chunkOffsets = /* @__PURE__ */ __name((box, u32, most) => {
 }, "chunkOffsets");
 const sampleTimes = /* @__PURE__ */ __name((stts, u32, most) => {
   const times = [];
-  const count = u32(stts.body + 4, stts);
+  const count = Math.min(u32(stts.body + 4, stts), Math.floor((stts.end - stts.body - 8) / 8));
   let time = 0;
   for (let i = 0; i < count && times.length < most; i++) {
     const samples = u32(stts.body + 8 + 8 * i, stts);
     const delta = u32(stts.body + 12 + 8 * i, stts);
+    if (!Number.isFinite(samples) || !Number.isFinite(delta)) {
+      break;
+    }
     for (let j = 0; j < samples && times.length < most; j++) {
       times.push([time, delta]);
       time += delta;
@@ -157,8 +168,8 @@ const sampleTimes = /* @__PURE__ */ __name((stts, u32, most) => {
   }
   return times;
 }, "sampleTimes");
-const chunkRuns = /* @__PURE__ */ __name((stsc, u32) => {
-  const count = Math.min(u32(stsc.body + 4, stsc), (stsc.end - stsc.body) / 12);
+const chunkRuns = /* @__PURE__ */ __name((stsc, u32, most) => {
+  const count = Math.min(u32(stsc.body + 4, stsc), (stsc.end - stsc.body - 8) / 12, most);
   return Array.from(
     { length: Number.isFinite(count) ? Math.floor(count) : 0 },
     (_, i) => [u32(stsc.body + 8 + 12 * i, stsc), u32(stsc.body + 12 + 12 * i, stsc)]
@@ -219,17 +230,20 @@ const readTrackCues = /* @__PURE__ */ __name(async (read, track) => {
 }, "readTrackCues");
 const readEmbeddedCaptions = /* @__PURE__ */ __name(async (read, fileSize) => {
   let infos;
+  let found;
   try {
     const moov = await findMoov(read, fileSize);
     if (!moov || moov.size > MAX_MOOV_BYTES) {
       return { found: 0, unreadable: 0, tracks: [] };
     }
-    infos = parseSubtitleTracks(await read(moov.offset, moov.size));
+    const bytes = await read(moov.offset, moov.size);
+    found = subtitleTraks(bytes).length;
+    infos = parseSubtitleTracks(bytes);
   } catch {
     return { found: 0, unreadable: 0, tracks: [] };
   }
   const tracks = [];
-  let unreadable = 0;
+  let unreadable = found - infos.length;
   for (const info of infos) {
     if (!READABLE_CODECS.includes(info.codec)) {
       unreadable++;
@@ -244,7 +258,7 @@ const readEmbeddedCaptions = /* @__PURE__ */ __name(async (read, fileSize) => {
       unreadable++;
     }
   }
-  return { found: infos.length, unreadable, tracks };
+  return { found, unreadable, tracks };
 }, "readEmbeddedCaptions");
 const captionsOutcome = /* @__PURE__ */ __name((captions, attached) => {
   if (captions.found === 0) {
@@ -261,7 +275,7 @@ const countSubtitleTracks = /* @__PURE__ */ __name(async (read, fileSize) => {
     if (!moov || moov.size > MAX_MOOV_BYTES) {
       return 0;
     }
-    return parseSubtitleTracks(await read(moov.offset, moov.size)).length;
+    return subtitleTraks(await read(moov.offset, moov.size)).length;
   } catch {
     return 0;
   }
@@ -270,6 +284,7 @@ export {
   MAX_CUES,
   MAX_MOOV_BYTES,
   MAX_SAMPLE_BYTES,
+  MAX_TRACKS,
   READABLE_CODECS,
   SUBTITLE_HANDLERS,
   captionsOutcome,
