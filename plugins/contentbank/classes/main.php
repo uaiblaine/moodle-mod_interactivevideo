@@ -321,14 +321,18 @@ class main extends \ivplugin_richtext\main {
             return $annotation;
         }
         // Copy content bank item to the destination course using contentid from annotation.
+        $copied = false;
         try {
             $record = $DB->get_record('contentbank_content', ['id' => $annotation->contentid], '*', MUST_EXIST);
             $cb = new contentbank();
             $content = $cb->get_content_from_id($record->id);
             $contenttype = $content->get_content_type_instance();
             $context = \context::instance_by_id($record->contextid, MUST_EXIST);
+            // The copy is created in the destination course's bank, which can_copy() never looks at.
+            $destinationclass = get_class($contenttype);
+            $destination = new $destinationclass($newcoursecontext);
             // Check capability.
-            if ($contenttype->can_copy($content)) {
+            if ($contenttype->can_copy($content) && $destination->can_upload()) {
                 // This content can be copied.
                 $crecord = $content->get_content();
                 unset($crecord->id);
@@ -358,6 +362,7 @@ class main extends \ivplugin_richtext\main {
 
                     // Change the context of the content.
                     $content->set_contextid($newcoursecontext->id);
+                    $copied = true;
                 } else {
                     $warnings[] = [
                         'item' => $annotation->contentid,
@@ -380,6 +385,13 @@ class main extends \ivplugin_richtext\main {
                 'warningcode' => 'exception',
                 'message' => $e->getMessage(),
             ];
+        }
+        if (!$copied) {
+            // The inserted row still names the source course's item, which the destination may not use.
+            $annotation->contentid = null;
+            $DB->set_field('interactivevideo_items', 'contentid', null, ['id' => $annotation->id]);
+            require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
+            \interactivevideo_util::invalidate_items_cache($annotation->annotationid);
         }
         return $annotation;
     }
