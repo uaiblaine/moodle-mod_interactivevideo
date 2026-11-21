@@ -33,7 +33,11 @@ import {
 } from "./upload_logic";
 const PREFIX = "mod_interactivevideo_";
 const call = /* @__PURE__ */ __name((name, args) => fetchOne({ methodname: PREFIX + name, args }), "call");
-const checkVideo = /* @__PURE__ */ __name((courseid, measurement) => call("check_video", { courseid, ...measurement }), "checkVideo");
+const checkVideo = /* @__PURE__ */ __name((courseid, measurement) => {
+  const { videobitrate: ignored, ...sent } = measurement;
+  void ignored;
+  return call("check_video", { courseid, ...sent });
+}, "checkVideo");
 const startUpload = /* @__PURE__ */ __name((courseid, file, fingerprint2, converted = false, origin = { cmid: 0, section: -1 }) => call("start_upload", {
   courseid,
   filename: file.name,

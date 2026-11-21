@@ -82,6 +82,7 @@ const measurement = (overrides: Partial<Measurement> = {}): Measurement => ({
     audiocodec: 'aac-lc',
     audiochannels: 2,
     audiobitrate: 128000,
+    videobitrate: 0,
     indexfirst: 0,
     ...overrides,
 });
