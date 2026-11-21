@@ -29,7 +29,8 @@ namespace mod_interactivevideo\local\video;
  *   mod/interactivevideo:bypassvideorules, needs an interactivevideo_videoack row of that user, that course's
  *   context and that hash, recorded no earlier than the session's last change (which is when it became ready,
  *   or the acknowledgement itself: {@see \mod_interactivevideo\external\acknowledge_upload}). An older session's
- *   pass or acknowledgement never covers a newer verdict.
+ *   pass or acknowledgement never covers a newer verdict, and a verdict given under other rules or another size cap
+ *   is judged again from the stored measurement ({@see self::current_verdict()}).
  *
  * Replacing an activity's video keeps its duration (section 3.5): when the activity has interactions on its timeline
  * (an interactivevideo_items row with a timestamp of 0 or more), a new file must last the duration of the video the
@@ -321,6 +322,36 @@ class save_guard {
     }
 
     /**
+     * The session's verdict as the rules in force judge it.
+     *
+     * The verdict snapshotted on the session was given under the rules and the size cap of its finalisation. When
+     * either has changed since, the stored measurement of the bytes (interactivevideo_videoprobe) is judged again under
+     * the current ones, as the re-evaluation judges the report's rows; nothing is measured here. Without a usable
+     * measurement the snapshot stands, except that an unchecked verdict (no ffprobe when it was given) has the current
+     * size cap applied to the size it recorded: it enforced nothing else, so a change of rules leaves nothing else to
+     * apply.
+     *
+     * @param verdict $verdict The session's snapshot.
+     * @param string $hash The file's SHA-1.
+     * @return verdict
+     */
+    private static function current_verdict(verdict $verdict, string $hash): verdict {
+        $rules = rule_set::load();
+        $maxbytes = reevaluation::effective_max_bytes();
+        if ($verdict->rulesrevision === $rules->revision && $verdict->maxbytes === $maxbytes) {
+            return $verdict;
+        }
+        $measurement = probe_store::measurement($hash);
+        if ($measurement !== null) {
+            return evaluator::evaluate($measurement, $rules, $maxbytes);
+        }
+        if ($verdict->reason === verdict::REASON_UNCHECKED) {
+            return verdict::unchecked($verdict->size, $maxbytes, $rules->revision);
+        }
+        return $verdict;
+    }
+
+    /**
      * Decide one content hash the target does not already hold, on the uploader's most recent ready session.
      *
      * @param int $userid The uploader.
@@ -344,7 +375,7 @@ class save_guard {
         if (!is_array($values) || !isset($values['outcome'])) {
             return self::NOT_UPLOADED;
         }
-        $verdict = new verdict($values);
+        $verdict = self::current_verdict(new verdict($values), $hash);
         $coursecontext = \context_course::instance($courseid);
         switch ($verdict->outcome) {
             case verdict::PASS:
