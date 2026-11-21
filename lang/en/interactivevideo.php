@@ -313,6 +313,7 @@ $string['html5video'] = 'HTML5 video/audio upload';
 $string['id'] = 'ID';
 $string['import'] = 'Import';
 $string['importcontent'] = 'Import contents';
+$string['importmissingfile'] = 'This interactions package is incomplete: a content bank interaction names a file the package does not hold.';
 $string['importnotapackage'] = 'This file is not an interactions package: it holds no readable annotations.json.';
 $string['incomplete'] = 'Incomplete';
 $string['inprogress'] = 'In progress';

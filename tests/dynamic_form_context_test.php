@@ -660,10 +660,13 @@ final class dynamic_form_context_test extends \advanced_testcase {
      * The control for the tests below: it points contextid at an activity the actor may not edit
      * while naming their own, so it can only pass if that parameter stopped deciding anything.
      *
+     * These tests build the richtext form, the default content type's, which inherits all of this:
+     * base_form itself is refused (base_form_registered_form_test).
+     *
      * @return void
      */
     public function test_base_form_authorises_the_named_activity_not_the_named_context(): void {
-        $form = $this->build(\mod_interactivevideo\form\base_form::class, [
+        $form = $this->build(\ivplugin_richtext\form::class, [
             'contextid' => \context_module::instance($this->othervideo->cmid)->id,
             'id' => 0,
             'annotationid' => $this->ownvideo->id,
@@ -687,7 +690,7 @@ final class dynamic_form_context_test extends \advanced_testcase {
      */
     public function test_base_form_refuses_an_activity_the_actor_cannot_edit(): void {
         $this->expectException(\required_capability_exception::class);
-        $this->build(\mod_interactivevideo\form\base_form::class, [
+        $this->build(\ivplugin_richtext\form::class, [
             'contextid' => \context_module::instance($this->ownvideo->cmid)->id,
             'id' => 0,
             'annotationid' => $this->othervideo->id,
@@ -708,7 +711,7 @@ final class dynamic_form_context_test extends \advanced_testcase {
     public function test_base_form_editing_takes_its_target_from_the_row(): void {
         $ownitem = $this->create_item($this->ownvideo);
 
-        $form = $this->build(\mod_interactivevideo\form\base_form::class, [
+        $form = $this->build(\ivplugin_richtext\form::class, [
             'contextid' => \context_module::instance($this->othervideo->cmid)->id,
             'id' => $ownitem,
             'annotationid' => $this->othervideo->id,
@@ -724,7 +727,7 @@ final class dynamic_form_context_test extends \advanced_testcase {
         // And the other way round: the row is in the activity the actor may not edit.
         $otheritem = $this->create_item($this->othervideo);
         $this->expectException(\required_capability_exception::class);
-        $this->build(\mod_interactivevideo\form\base_form::class, [
+        $this->build(\ivplugin_richtext\form::class, [
             'contextid' => \context_module::instance($this->ownvideo->cmid)->id,
             'id' => $otheritem,
             'annotationid' => $this->ownvideo->id,
@@ -756,7 +759,7 @@ final class dynamic_form_context_test extends \advanced_testcase {
         $this->assertFalse(has_capability('mod/interactivevideo:edit', $context));
 
         $this->expectException(\required_capability_exception::class);
-        $this->build(\mod_interactivevideo\form\base_form::class, [
+        $this->build(\ivplugin_richtext\form::class, [
             'contextid' => $context->id,
             'id' => 0,
             'annotationid' => $this->ownvideo->id,
@@ -776,7 +779,7 @@ final class dynamic_form_context_test extends \advanced_testcase {
      * @return void
      */
     public function test_base_form_derives_the_fields_that_decide_where_the_row_lands(): void {
-        $form = $this->build(\mod_interactivevideo\form\base_form::class, [
+        $form = $this->build(\ivplugin_richtext\form::class, [
             'contextid' => \context_module::instance($this->othervideo->cmid)->id,
             'id' => 0,
             'annotationid' => $this->ownvideo->id,
@@ -805,7 +808,7 @@ final class dynamic_form_context_test extends \advanced_testcase {
            set_data_default(): creating an interaction re-derives after the course-defaults merge, so
            the create case would still pass with that derivation removed. Editing skips the merge. */
         $ownitem = $this->create_item($this->ownvideo);
-        $editform = $this->build(\mod_interactivevideo\form\base_form::class, [
+        $editform = $this->build(\ivplugin_richtext\form::class, [
             'contextid' => \context_module::instance($this->othervideo->cmid)->id,
             'id' => $ownitem,
             'annotationid' => $this->othervideo->id,

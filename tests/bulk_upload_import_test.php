@@ -289,6 +289,45 @@ final class bulk_upload_import_test extends \advanced_testcase {
     }
 
     /**
+     * A content bank interaction whose packed file the package does not hold refuses the whole import.
+     *
+     * The second interaction names, as its packed file, the name the first one's rename creates, so the check
+     * before any row is written cannot judge it, and it would be created under a name nobody judged. The control
+     * imports the first interaction alone, which creates its item.
+     *
+     * @return void
+     */
+    public function test_a_missing_packed_file_refuses_the_import(): void {
+        global $CFG, $DB;
+        $h5p = file_get_contents($CFG->dirroot . '/h5p/tests/fixtures/filltheblanks.h5p');
+        $first = $this->contentbank_row(null, [
+            (object) ['formattedfilename' => '1_filltheblanks.h5p', 'filename' => 'renamed.h5p'],
+        ]);
+        $second = $this->contentbank_row(null, [
+            (object) ['formattedfilename' => 'renamed.h5p', 'filename' => 'renamed.notatype'],
+        ]);
+        $coursecontext = \context_course::instance($this->course->id);
+
+        try {
+            $this->submit($this->package([
+                'annotations.json' => json_encode([$first, $second]),
+                '1_filltheblanks.h5p' => $h5p,
+            ]));
+            $this->fail('A package naming a packed file it does not hold was imported.');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('importmissingfile', $e->errorcode);
+        }
+        $this->assertSame([], $this->imported_rows(), 'rows were written before the refusal');
+        $this->assertSame(0, $DB->count_records('contentbank_content', ['contextid' => $coursecontext->id]));
+
+        $this->submit($this->package([
+            'annotations.json' => json_encode([$first]),
+            '1_filltheblanks.h5p' => $h5p,
+        ]));
+        $this->assertSame(1, $DB->count_records('contentbank_content', ['contextid' => $coursecontext->id]), 'control');
+    }
+
+    /**
      * A package places files only in an interaction's own areas.
      *
      * The public and video areas are the activity's, served and listed apart from any interaction, so a
