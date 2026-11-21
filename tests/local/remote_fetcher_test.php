@@ -178,7 +178,8 @@ final class remote_fetcher_test extends \advanced_testcase {
     }
 
     /**
-     * Every hop asks for an identity transfer, so the bytes the progress callback counts are the bytes the body holds;
+     * Every hop asks for an identity transfer and turns content decoding off, so the bytes the progress callback counts are
+     * the bytes the body holds;
      * the after-the-fact length check stays for what arrives anyway.
      *
      * @return void
@@ -192,6 +193,7 @@ final class remote_fetcher_test extends \advanced_testcase {
         $this->assertCount(2, $fetcher::$options);
         foreach ($fetcher::$options as $options) {
             $this->assertSame('identity', $options['CURLOPT_ENCODING'] ?? null);
+            $this->assertSame(0, $options['CURLOPT_HTTP_CONTENT_DECODING'] ?? null, 'a gzip answer is not inflated');
         }
     }
 
@@ -233,5 +235,131 @@ final class remote_fetcher_test extends \advanced_testcase {
         $this->assertFalse(remote_fetcher::url_is_allowed('http://evil.com\.panopto.com/x', ['*.panopto.com']));
         $this->assertTrue(remote_fetcher::url_is_allowed('https://myorg.hosted.panopto.com/x', ['*.panopto.com']));
         $this->assertTrue(remote_fetcher::url_is_allowed('https://panopto.com/x', ['*.panopto.com']));
+    }
+
+    /**
+     * A federated fetch refuses a redirect to an IP literal, whatever the address, and requests nothing further; the
+     * control is the same redirect to an ordinary https domain, which is followed.
+     *
+     * @return void
+     */
+    public function test_a_federated_redirect_to_an_ip_literal_is_refused(): void {
+        $start = 'https://peertube.example/api/v1/videos/abc';
+        foreach (['http://[::]/', 'http://169.254.170.2/', 'http://[fd00:ec2::254]/'] as $target) {
+            $fetcher = $this->fetcher([
+                [302, $target, '', null],
+                [200, '', 'secret', null],
+            ]);
+            $this->assertSame('', $fetcher::fetch_federated($start), $target);
+            $this->assertSame([$start], $fetcher::$requested, $target . ' is never requested');
+        }
+
+        $fetcher = $this->fetcher([
+            [302, 'https://other.example/api/v1/videos/abc', '', null],
+            [200, '', '{"name":"ok"}', null],
+        ]);
+        $this->assertSame('{"name":"ok"}', $fetcher::fetch_federated($start));
+        $this->assertSame([$start, 'https://other.example/api/v1/videos/abc'], $fetcher::$requested);
+    }
+
+    /**
+     * A federated fetch refuses an IP literal as its first URL, and a port, credentials or a scheme outside the web.
+     *
+     * @return void
+     */
+    public function test_a_federated_first_url_must_be_fetchable(): void {
+        foreach (
+            [
+                'https://169.254.170.2/x',
+                'https://[::1]/x',
+                'https://peertube.example:8080/x',
+                'https://user@peertube.example/x',
+                'ftp://peertube.example/x',
+            ] as $url
+        ) {
+            $fetcher = $this->fetcher([[200, '', 'body', null]]);
+            $this->assertSame('', $fetcher::fetch_federated($url), $url);
+            $this->assertSame([], $fetcher::$requested, $url);
+        }
+        $fetcher = $this->fetcher([[200, '', 'body', null]]);
+        $this->assertSame('body', $fetcher::fetch_federated('https://peertube.example/x'));
+    }
+
+    /**
+     * A redirect to an IP literal is refused on an allow-listed fetch as well, even when the list holds the address.
+     *
+     * @return void
+     */
+    public function test_an_allow_listed_redirect_to_an_ip_literal_is_refused(): void {
+        $start = 'https://vimeo.com/api/oembed.json?url=x';
+        $fetcher = $this->fetcher([
+            [302, 'http://169.254.170.2/', '', null],
+            [200, '', 'secret', null],
+        ]);
+        $this->assertSame('', $fetcher::fetch($start, ['vimeo.com', '169.254.170.2']));
+        $this->assertSame([$start], $fetcher::$requested);
+    }
+
+    /**
+     * A Location Guzzle cannot parse ends the fetch with an empty string instead of throwing; the control is a
+     * well-formed one.
+     *
+     * @return void
+     */
+    public function test_a_malformed_location_returns_an_empty_string(): void {
+        $start = 'https://peertube.example/api/v1/videos/abc';
+        $fetcher = $this->fetcher([
+            [302, 'http://:80', '', null],
+            [200, '', 'secret', null],
+        ]);
+        $this->assertSame('', $fetcher::fetch_federated($start));
+        $this->assertSame([$start], $fetcher::$requested);
+
+        $fetcher = $this->fetcher([
+            [302, 'http://:80', '', null],
+            [200, '', 'secret', null],
+        ]);
+        $this->assertSame('', $fetcher::fetch('https://vimeo.com/a', ['vimeo.com']));
+    }
+
+    /**
+     * A body that starts with the gzip magic bytes is refused with a developer notice naming the host, not relayed or
+     * inflated; the control is an ordinary body.
+     *
+     * @return void
+     */
+    public function test_a_compressed_answer_is_refused_loudly(): void {
+        $fetcher = $this->fetcher([[200, '', "\x1f\x8b\x08\x00compressed", null]]);
+        $this->assertSame('', $fetcher::fetch('https://vimeo.com/a', ['vimeo.com']));
+        $this->assertDebuggingCalled('mod_interactivevideo refused a compressed answer from vimeo.com', DEBUG_DEVELOPER);
+
+        $fetcher = $this->fetcher([[200, '', '{"title":"ok"}', null]]);
+        $this->assertSame('{"title":"ok"}', $fetcher::fetch('https://vimeo.com/a', ['vimeo.com']));
+        $this->assertDebuggingNotCalled();
+    }
+
+    /**
+     * A URL with a backslash, whitespace or a control character is refused before it is parsed, on both fetch paths;
+     * the control is a plain URL.
+     *
+     * @return void
+     */
+    public function test_a_url_with_a_backslash_whitespace_or_control_character_is_refused(): void {
+        foreach (
+            [
+                'https://good.example\\@evil.example/',
+                "https://good.example/a b",
+                "https://good.example/a\tb",
+                "https://good.example/a\nb",
+                "https://good.example/a\x00b",
+            ] as $url
+        ) {
+            $this->assertFalse(remote_fetcher::url_is_fetchable($url), json_encode($url));
+            $this->assertFalse(remote_fetcher::url_is_allowed($url, ['good.example']), json_encode($url));
+            $fetcher = $this->fetcher([[200, '', 'body', null]]);
+            $this->assertSame('', $fetcher::fetch_federated($url), json_encode($url));
+            $this->assertSame([], $fetcher::$requested, json_encode($url));
+        }
+        $this->assertTrue(remote_fetcher::url_is_fetchable('https://good.example/a?b=c'));
     }
 }
