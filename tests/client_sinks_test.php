@@ -302,17 +302,20 @@ final class client_sinks_test extends \advanced_testcase {
      * The link's data-title is the raw name through s(), which keeps a numeric entity; the attribute
      * decodes it into a tag, and core/modal's title is HTML.
      *
-     * Change that must make it fail: pass `$(this).data('title')` to the language string unescaped again.
+     * Change that must make it fail: pass `$(this).data('title')` to the language string unescaped again, or read the
+     * name with `.data('title')`, which coerces `123`, `null` and `{"a":1}`.
      *
      * @return void
      */
     public function test_report_modal_title_is_escaped(): void {
         $source = $this->source('amd/src/launch.js');
         $this->assertStringNotContainsString("getString('reportfor', 'mod_interactivevideo', \$(this).data('title'))", $source);
+        $this->assertDoesNotMatchRegularExpression("/\\.data\\('title'\\)/", $source);
+        $this->assertStringContainsString("let activitytitle = \$card.attr('data-title');", $source);
         $this->assertSame(1, substr_count(
             $source,
-            "getString('reportfor', 'mod_interactivevideo', \$('<div>').text(String(\$(this).data('title') ?? ''))\n"
-                . "                    .html())"
+            "getString('reportfor', 'mod_interactivevideo', \$('<div>')\n"
+                . "                    .text(String(\$(this).attr('data-title') ?? '')).html())"
         ));
     }
 
@@ -357,9 +360,7 @@ final class client_sinks_test extends \advanced_testcase {
         $block = substr($source, $start, $end - $start);
         $this->assertDoesNotMatchRegularExpression('/\$\{\s*(x|label|element\.text)\s*\}/', $block);
         $this->assertSame(5, substr_count($block, '${escapeHtml('), 'control: the escaped interpolations');
-        $this->assertMatchesRegularExpression("/const escapeHtml = \\(text\\) => String\\(text \\?\\? ''\\)\\s*"
-            . "\\.replace\\(\\/&\\/g, '&amp;'\\)\\s*\\.replace\\(\\/<\\/g, '&lt;'\\)\\s*\\.replace\\(\\/>\\/g, '&gt;'\\)\\s*"
-            . "\\.replace\\(\\/\"\\/g, '&quot;'\\)\\s*\\.replace\\(\\/'\\/g, '&#39;'\\);/", $source);
+        $this->assertStringContainsString("import {escapeHtml} from 'mod_interactivevideo/sink_text';", $source);
     }
 
     /**
@@ -367,7 +368,9 @@ final class client_sinks_test extends \advanced_testcase {
      *
      * format_string() keeps quotes, so a quote in an interaction's title ended the title attribute.
      *
-     * Change that must make it fail: write `title="<i class='${prop.icon} ...` into the item's markup again.
+     * Change that must make it fail: write `title="<i class='${prop.icon} ...` into the item's markup again, or
+     * join `annotation.formattedtitle` to the icon markup without decoding it to text and escaping it: the
+     * tooltip is HTML, and a title stored as `&#60;img ...&#62;` decodes into a tag there.
      *
      * @return void
      */
@@ -376,8 +379,59 @@ final class client_sinks_test extends \advanced_testcase {
         $this->assertDoesNotMatchRegularExpression('/title="[^"]*\$\{\s*annotation\.formattedtitle/', $source);
         $this->assertSame(1, substr_count(
             $source,
-            "\$navitem.attr('title', \x60<i class='\${prop.icon} iv-mr-2'></i>\${annotation.formattedtitle}\x60);"
+            "\$navitem.attr('title', \x60<i class='\${prop.icon} iv-mr-2'></i>"
+                . "\${escapeHtml(plainText(annotation.formattedtitle))}\x60);"
         ));
+    }
+
+    /**
+     * The manage page's table builds its cells from the activity name as escaped plain text.
+     *
+     * format_string() keeps quotes and numeric entities: raw in `data-title`, `title` or `alt` a quote ends
+     * the attribute, and in a cell, a numeric entity decodes into a tag. The name is decoded to text, then
+     * escaped, wherever it, or another author-set field of the row, reaches markup.
+     *
+     * Change that must make it fail: interpolate `${row.title}` again in any cell, drop the escaping from the
+     * `alt`, or group the rows on the raw `sectionname`.
+     *
+     * @return void
+     */
+    public function test_manage_table_escapes_the_name(): void {
+        $source = $this->source('amd/src/manage.js');
+        $this->assertDoesNotMatchRegularExpression('/\$\{\s*row\.title\s*\}/', $source);
+        $this->assertSame(5, substr_count($source, '${escapeHtml(plainText(row.title))}'), 'control: the escaped cells');
+        $this->assertSame(1, substr_count($source, "return plainText(row.title);"));
+        $this->assertStringContainsString('alt="${escapeHtml(plainText(row.title))}"', $source);
+        $this->assertStringContainsString('data-title="${escapeHtml(plainText(row.title))}"', $source);
+        $this->assertStringContainsString("dataSrc: (row) => escapeHtml(plainText(row.sectionname)),", $source);
+        $this->assertDoesNotMatchRegularExpression(
+            '/\$\{\s*(section|type|data|row\.posterimage|row\.editurl)\s*\}/',
+            $source
+        );
+        $this->assertStringContainsString(
+            "import {escapeHtml, plainText} from 'mod_interactivevideo/sink_text';",
+            $this->source('amd/src/displaycontent.js')
+        );
+    }
+
+    /**
+     * The shared text helpers escape the five markup characters and decode through an inert document.
+     *
+     * Change that must make it fail: drop the quote replacements from escapeHtml(), or decode with innerHTML
+     * on a live element, which loads an image and runs its handler.
+     *
+     * @return void
+     */
+    public function test_sink_text_helpers(): void {
+        $source = $this->source('amd/src/sink_text.js');
+        $this->assertMatchesRegularExpression("/export const escapeHtml = \\(text\\) => String\\(text \\?\\? ''\\)\\s*"
+            . "\\.replace\\(\\/&\\/g, '&amp;'\\)\\s*\\.replace\\(\\/<\\/g, '&lt;'\\)\\s*\\.replace\\(\\/>\\/g, '&gt;'\\)\\s*"
+            . "\\.replace\\(\\/\"\\/g, '&quot;'\\)\\s*\\.replace\\(\\/'\\/g, '&#39;'\\);/", $source);
+        $this->assertStringContainsString(
+            "new DOMParser().parseFromString(String(html ?? ''), 'text/html').body.textContent",
+            $source
+        );
+        $this->assertStringNotContainsString('innerHTML', $source);
     }
 
     /**

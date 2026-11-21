@@ -9,6 +9,9 @@ All notable changes to this project will be documented in this file.
   the course card's image text and labels, the course page's report dialogue title, the sidebar's tooltip, the
   import dialogue's fields and the report's filters. The JSON a page hands its script in a hidden field is encoded
   so no entity in it decodes into markup, and the start screen's poster address can no longer end its `url()`.
+- The manage page's table and the player's sidebar tooltip decode an activity name to text and escape it before it
+  reaches markup, so a quote or a numeric-entity name no longer ends an attribute or becomes a tag there; the course
+  page reads a card's name with `attr()`, so a name such as `123` or `null` is no longer coerced.
 - A caption language whose code holds a quote no longer stops the player from starting, and a Bunny Stream link
   dropped on a course page is recognised only from its two video hosts.
 

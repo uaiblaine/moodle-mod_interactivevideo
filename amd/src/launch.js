@@ -280,7 +280,7 @@ export default {
                 history.pushState(null, null, M.cfg.wwwroot + '/mod/interactivevideo/view.php?id=' + id);
                 // Update the title of tab to the activity name.
                 if ($card) {
-                    let activitytitle = $card.data('title');
+                    let activitytitle = $card.attr('data-title');
                     document.title = activitytitle;
                 } else {
                     document.title = $('li[data-id="' + id + '"] .activityname').text();
@@ -617,8 +617,8 @@ export default {
                          style="z-index:1050;"></iframe>`,
                 // The attribute holds the name as text (s() keeps a numeric entity, which the attribute then
                 // decodes into a tag), and the modal title is HTML: escape it as manage.js does.
-                title: await getString('reportfor', 'mod_interactivevideo', $('<div>').text(String($(this).data('title') ?? ''))
-                    .html()),
+                title: await getString('reportfor', 'mod_interactivevideo', $('<div>')
+                    .text(String($(this).attr('data-title') ?? '')).html()),
                 large: true,
                 show: false,
                 removeOnClose: true,

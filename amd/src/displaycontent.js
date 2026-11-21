@@ -27,6 +27,7 @@ import {dispatchEvent} from 'core/event_dispatcher';
 import ModalEvents from 'core/modal_events';
 import Templates from 'core/templates';
 import {get_string as getString} from 'core/str';
+import {escapeHtml, plainText} from 'mod_interactivevideo/sink_text';
 
 let ModalFactory;
 /**
@@ -483,8 +484,9 @@ const defaultDisplayContent = async function(annotation, player) {
             data${isBS5 ? '-bs' : ''}-html="true"
             data-id="${annotation.id}" data-timestamp="${annotation.timestamp}"></div>`);
             // The tooltip's HTML is set as the attribute's value, not written into markup: format_string() keeps
-            // quotes, so a quote in the formatted title would otherwise end the attribute.
-            $navitem.attr('title', `<i class='${prop.icon} iv-mr-2'></i>${annotation.formattedtitle}`);
+            // quotes, so a quote in the formatted title would otherwise end the attribute. The tooltip itself is
+            // HTML, so the title is decoded to text first (a numeric entity would become a tag) and escaped.
+            $navitem.attr('title', `<i class='${prop.icon} iv-mr-2'></i>${escapeHtml(plainText(annotation.formattedtitle))}`);
             $sidebar.find('#sidebar-nav').append($navitem);
 
             // Set the tooltip.

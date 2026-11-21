@@ -27,6 +27,7 @@ import {add as addToast} from 'core/toast';
 import ModalEvents from 'core/modal_events';
 import {get_string as getString} from 'core/str';
 import {spreadsheetSafe} from 'mod_interactivevideo/spreadsheet_export';
+import {escapeHtml} from 'mod_interactivevideo/sink_text';
 
 /**
  * Parse a cell's HTML in a document of its own, where no image loads and no handler runs, to read its text.
@@ -35,22 +36,6 @@ import {spreadsheetSafe} from 'mod_interactivevideo/spreadsheet_export';
  * @returns {HTMLElement} The parsed document's body.
  */
 const parseInert = (html) => new DOMParser().parseFromString(String(html ?? ''), 'text/html').body;
-
-/**
- * Text escaped for HTML content and for a quoted attribute value.
- *
- * The filter box is built as a string: its option values and labels are learners' profile values and
- * its label a column heading, all plain text, so each one is escaped here, quotes included.
- *
- * @param {*} text The plain text.
- * @returns {string} The escaped text.
- */
-const escapeHtml = (text) => String(text ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
 
 /** The shortest global search that is applied: one character would match nearly every row. */
 const SEARCH_MIN_LENGTH = 2;
