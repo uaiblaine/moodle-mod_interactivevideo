@@ -535,9 +535,13 @@ Written when P4 was built (version 2026112000). It is offered beside HandBrake, 
   the only rate the WebCodecs encoder is told, and without it Chromium's rate control assumed 30, so a 60 fps copy came
   out at twice its target (measured on m503: 9,114 kbps for a 4,550 target, 4,567 with the rate named). A
   variable-rate phone video is therefore paced to its average rate; AAC at 48 kHz, stereo at 96 kbps or mono at 64; video at 0.75 of the row's ceiling
-  less the audio, never below 300 kbps. The estimate is the two bitrates over the duration. A copy whose server
-  verdict still fails the bitrate rule while on, or is still over the limit, is converted once more at 0.60; a copy
-  that fails again is shown with a notice pointing to HandBrake.
+  less the audio, and never above the source's own video bitrate (the average of its packets, `videobitrate` in the
+  measurement, kept in the browser and not sent to the check), never below 300 kbps. The cap holds when the frame is
+  scaled down too: a smaller frame needs fewer bits, so the source's rate is an upper bound, never a target to reach.
+  An unknown source rate leaves the target as it was. The estimate is the two bitrates over the duration, so it
+  follows the capped target. A copy whose server verdict still fails the bitrate rule while on, or is still over the
+  limit, is converted once more at 0.60 of the ceiling and at most 0.80 of the source's rate; a copy that fails again
+  is shown with a notice pointing to HandBrake.
 - **Availability** (`probeConversion()`, run only when the block shows, again on a change of row):
   `canEncodeVideo('avc', ...)` and `canEncodeAudio('aac', ...)` at the plan's size, channels, rate and bitrate (passed
   as a `Quality`, the non-deprecated spelling of the same bitrate); `canDecode()` on the primary video and audio
@@ -837,7 +841,7 @@ the CPU cost on the cluster and does not shrink the upload, which is the constra
 | 8 | Default mode of each rule | Off | 3.2 |
 | P4-1 | A site setting turns the conversion in the browser on? | Yes, `browserconvert`, a checkbox on by default; only an explicit `0` turns it off | 4.10 |
 | P4-2 | Can the target format be chosen? | Yes, among the rows that do not raise the resolution or the frame rate, starting on the verdict's closest row | 4.10 |
-| P4-3 | Bitrate target | 75 % of the row's ceiling less the audio; one automatic second try at 60 %, then HandBrake | 4.10 |
+| P4-3 | Bitrate target | 75 % of the row's ceiling less the audio, and never above the source's own video bitrate; one automatic second try at 60 % and at most 80 % of the source's; then HandBrake. The owner refined it on 2026-11-20: on real 1080p30 screen recordings (677 and 1310 kbps of video) the 75 % target made copies 1.7 to 2.9 times the original at the same SSIM | 4.10 |
 | P4-4 | Offered on a phone? | Yes, with the screen-on hint and the HandBrake card as a line for the computer; over 20 min, a computer is recommended and converting still allowed | 4.10 |
 | P4-5 | Record in the report that the video was converted in the browser? | Yes, an "Origin" column; the browser's word, no decision on it, no personal data | 4.10 |
 | P4-6 | "Download a copy" of the converted video | Yes: who converted it can keep the file and reuse it in another course | 4.10 |

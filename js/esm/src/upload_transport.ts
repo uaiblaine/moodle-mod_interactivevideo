@@ -106,8 +106,12 @@ const PREFIX = 'mod_interactivevideo_';
 const call = <T>(name: string, args: Record<string, unknown>): Promise<T> =>
     fetchOne<T>({methodname: PREFIX + name, args});
 
-export const checkVideo = (courseid: number, measurement: Measurement): Promise<Verdict> =>
-    call<Verdict>('check_video', {courseid, ...measurement});
+export const checkVideo = (courseid: number, measurement: Measurement): Promise<Verdict> => {
+    // The service rejects keys it does not declare, and the source's video bitrate is the browser's own planning input.
+    const {videobitrate: ignored, ...sent} = measurement;
+    void ignored;
+    return call<Verdict>('check_video', {courseid, ...sent});
+};
 
 /** The form the panel is in, recorded with the session for the notification's link. */
 export interface UploadOrigin {

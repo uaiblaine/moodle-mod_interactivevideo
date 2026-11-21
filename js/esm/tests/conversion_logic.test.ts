@@ -93,6 +93,7 @@ const measurement = (overrides: Partial<Measurement> = {}): Measurement => ({
     audiocodec: 'aac-lc',
     audiochannels: 2,
     audiobitrate: 128000,
+    videobitrate: 0,
     indexfirst: 0,
     ...overrides,
 });
@@ -246,6 +247,46 @@ describe('the size estimate', () => {
         expect(estimatedBytes(4554, 96, 480)).toBe(279000000);
         expect(conversionPlan(measurement({audiobitrate: 256000}), ROWS[3], FIRST_TRY_SHARE).estimatedBytes).toBe(279000000);
         expect(estimatedBytes(1000, 0, 0)).toBe(0);
+    });
+});
+
+describe('the source cap on the video target', () => {
+    // The 128 kbps audio is copied, so the uncapped targets are 4522 (75 %) and 3592 (60 %) on the 6200 kbps row.
+    it('caps the first try at the source\'s own video rate when it is below the target', () => {
+        const plan = conversionPlan(measurement({videobitrate: 1310400}), ROWS[3], FIRST_TRY_SHARE);
+        expect(plan.videoKbps).toBe(1310);
+    });
+
+    it('caps a downscaled copy too: the source\'s rate bounds it, a smaller frame needs fewer bits', () => {
+        const plan = conversionPlan(measurement({videobitrate: 677000}), ROWS[0], FIRST_TRY_SHARE);
+        expect(plan).toMatchObject({width: 1280, height: 720, videoKbps: 677});
+    });
+
+    it('leaves the target alone when the source is above it', () => {
+        expect(conversionPlan(measurement({videobitrate: 9000000}), ROWS[3], FIRST_TRY_SHARE).videoKbps).toBe(4522);
+        expect(conversionPlan(measurement({videobitrate: 9000000}), ROWS[3], SECOND_TRY_SHARE).videoKbps).toBe(3592);
+    });
+
+    it('uses the old rule when the source\'s rate is unknown', () => {
+        expect(conversionPlan(measurement({videobitrate: 0}), ROWS[3], FIRST_TRY_SHARE).videoKbps).toBe(4522);
+        expect(conversionPlan(measurement({videobitrate: 0}), ROWS[3], SECOND_TRY_SHARE).videoKbps).toBe(3592);
+        expect(videoKbps(6200, 128, FIRST_TRY_SHARE)).toBe(4522);
+    });
+
+    it('caps the second try at 80 % of the source\'s rate', () => {
+        expect(conversionPlan(measurement({videobitrate: 1310400}), ROWS[3], SECOND_TRY_SHARE).videoKbps).toBe(1048);
+        expect(videoKbps(6200, 128, SECOND_TRY_SHARE, 1000)).toBe(800);
+    });
+
+    it('keeps the 300 kbps floor under the cap', () => {
+        expect(conversionPlan(measurement({videobitrate: 200000}), ROWS[3], FIRST_TRY_SHARE).videoKbps).toBe(300);
+        expect(conversionPlan(measurement({videobitrate: 300000}), ROWS[3], SECOND_TRY_SHARE).videoKbps).toBe(300);
+    });
+
+    it('estimates the size from the capped target', () => {
+        const plan = conversionPlan(measurement({videobitrate: 1310400}), ROWS[3], FIRST_TRY_SHARE);
+        expect(plan.estimatedBytes).toBe(estimatedBytes(1310, 128, 480));
+        expect(plan.estimatedBytes).toBeLessThan(conversionPlan(measurement(), ROWS[3], FIRST_TRY_SHARE).estimatedBytes);
     });
 });
 
