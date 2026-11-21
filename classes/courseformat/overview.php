@@ -65,7 +65,15 @@ class overview extends \core_courseformat\activityoverviewbase {
 
         // The same reachable items grading and completion use: enabled types matched exactly, an unusable
         // window (end of 0, or not after the start) meaning untrimmed, and skipped segments left out.
-        $this->ivitems = \interactivevideo_util::get_reachable_gradable_items($cm->instance, $cm->context->id);
+        // The window comes from the cm's custom data (written by lib.php from the instance row), so the
+        // helper does not read the instance from the primary once per activity on the overview page.
+        $customdata = $cm->get_custom_data();
+        [$starttime, $endtime] = array_pad(explode('-', (string) ($customdata['startendtime'] ?? '')), 2, '0');
+        $this->ivitems = \interactivevideo_util::get_reachable_gradable_items(
+            $cm->instance,
+            $cm->context->id,
+            (object) ['starttime' => $starttime, 'endtime' => $endtime]
+        );
     }
 
     /**
@@ -88,7 +96,12 @@ class overview extends \core_courseformat\activityoverviewbase {
     }
 
     /**
-     * Count the distinct learners with a completion row whose given time column is set.
+     * Count the distinct enrolled users with a completion row whose given time column is set.
+     *
+     * The population is the one the denominator counts, {@see count_enrolled_users()} with the same
+     * group list and every enrolment state: users enrolled in the course (everyone, on the site course),
+     * not deleted, and under separate groups members of the viewer's groups. It is not the report's
+     * gradebook-role population, and a leftover row of a user no longer enrolled is not counted.
      *
      * @param string $column One of timecreated, timecompleted or timeended.
      * @return int
@@ -96,19 +109,16 @@ class overview extends \core_courseformat\activityoverviewbase {
     private function count_learners(string $column): int {
         global $DB;
 
-        $params = ['cmid' => $this->cm->instance];
-        $join = '';
-        if ($this->groupids !== null) {
-            if (!$this->groupids) {
-                return 0;
-            }
-            [$insql, $inparams] = $DB->get_in_or_equal($this->groupids, SQL_PARAMS_NAMED, 'ovgrp');
-            $join = "JOIN {groups_members} gm ON gm.userid = c.userid AND gm.groupid $insql";
-            $params += $inparams;
+        if ($this->groupids === null) {
+            [$enrolledsql, $params] = get_enrolled_sql($this->cm->context);
+        } else if (!$this->groupids) {
+            return 0;
+        } else {
+            [$enrolledsql, $params] = get_enrolled_sql($this->cm->context, '', $this->groupids);
         }
+        $params['cmid'] = $this->cm->instance;
         $sql = "SELECT COUNT(DISTINCT c.userid) FROM {interactivevideo_completion} c
-                $join
-                WHERE c.cmid = :cmid AND c.$column > 0";
+                WHERE c.cmid = :cmid AND c.$column > 0 AND c.userid IN ($enrolledsql)";
         return (int) $DB->count_records_sql($sql, $params);
     }
 

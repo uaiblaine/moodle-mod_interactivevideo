@@ -162,6 +162,51 @@ final class overview_groups_test extends \advanced_testcase {
     }
 
     /**
+     * A user with a completion row who is not enrolled is not counted, as the denominator does not count them.
+     *
+     * @return void
+     */
+    public function test_users_not_enrolled_are_not_counted(): void {
+        global $DB;
+        $generator = $this->getDataGenerator();
+        $cm = $this->activity(SEPARATEGROUPS);
+        $groupa = $DB->get_record('groups_members', ['userid' => $this->tutor->id], 'groupid', MUST_EXIST)->groupid;
+
+        // A member of the tutor's group whose enrolment is gone, and a never-enrolled user, both with rows.
+        $leaver = $generator->create_user();
+        $generator->enrol_user($leaver->id, $this->course->id);
+        $generator->create_group_member(['groupid' => $groupa, 'userid' => $leaver->id]);
+        $stranger = $generator->create_user();
+        foreach ([$leaver, $stranger] as $user) {
+            $DB->insert_record('interactivevideo_completion', (object) [
+                'cmid' => $cm->instance,
+                'userid' => $user->id,
+                'timecreated' => time(),
+                'timecompleted' => time(),
+                'timeended' => time(),
+                'completeditems' => '[]',
+                'completiondetails' => '[]',
+                'completionpercentage' => 0,
+                'xp' => 0,
+            ]);
+        }
+        $plugin = enrol_get_plugin('manual');
+        $instance = $DB->get_record('enrol', ['courseid' => $this->course->id, 'enrol' => 'manual'], '*', MUST_EXIST);
+        $plugin->unenrol_user($instance, $leaver->id);
+        // Unenrolling removes the group membership too; put it back so the row is a member without an enrolment.
+        $generator->create_group_member(['groupid' => $groupa, 'userid' => $leaver->id]);
+
+        $this->assertSame(
+            ['started' => '2 / 3', 'completed' => '2 / 3', 'ended' => '2 / 3'],
+            $this->counts($cm, $this->tutor)
+        );
+        $this->assertSame(
+            ['started' => '4 / 6', 'completed' => '3 / 6', 'ended' => '3 / 6'],
+            $this->counts($cm, $this->manager)
+        );
+    }
+
+    /**
      * A tutor in no group sees zero, not everyone.
      *
      * @return void
