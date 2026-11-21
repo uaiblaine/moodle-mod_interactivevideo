@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Fixed (version `2026112012`, the report with a detail that has no view, again)
+- **The report loads when a completion detail has no report view, whatever content type renders the cell.** Version
+  `2026112011` guarded the report's own rewrite of that text; the content type's renderer read it next and failed
+  the same way (a game's progress entry, seen on a site with Rajab's Games). The report now gives every renderer an
+  empty text.
+
 ### Security (version `2026112011`, hardening)
 - An interaction of a type the site does not have renders nothing, instead of its stored row.
 - The guest account no longer stores an interaction log: every guest is one account, so the row was shared. The
