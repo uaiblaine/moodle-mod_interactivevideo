@@ -207,7 +207,7 @@ const verdictStep = /* @__PURE__ */ __name((verdict) => {
     case "pass":
       return "go";
     case "warn":
-      return "ack";
+      return verdict.reason === "unchecked" ? "go" : "ack";
     case "block":
       return verdict.canbypass ? "ack" : "stop";
     default:

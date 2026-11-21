@@ -508,10 +508,21 @@ final class ffprobe_status_test extends \advanced_testcase {
             ],
         ]);
         $informative = $block->informative();
-        $this->assertSame([verdict::PASS, verdict::REASON_UNCHECKED], [$informative->outcome, $informative->reason]);
+        $this->assertSame([verdict::WARN, verdict::REASON_UNCHECKED], [$informative->outcome, $informative->reason]);
         $this->assertSame([rule_set::MODE_INFORMATIVE, rule_set::MODE_OFF], array_column($informative->rules, 'mode'));
         $this->assertFalse($informative->needs_acknowledgement(false));
+        $this->assertFalse($informative->needs_acknowledgement(true), 'the bypass makes no difference');
         $this->assertFalse($informative->rules[0]['passed'], 'the failure is still shown');
+
+        // Control: the same warning without the reason asks for the acknowledgement.
+        $this->assertTrue((new verdict(['outcome' => verdict::WARN]))->needs_acknowledgement(false));
+
+        // A failure of a rule that is off does not warn; with every rule met it is a pass.
+        $off = new verdict(['outcome' => verdict::PASS, 'rules' => [
+            ['rule' => 'fps', 'mode' => rule_set::MODE_OFF, 'passed' => false, 'actual' => '60'],
+            ['rule' => 'videocodec', 'mode' => rule_set::MODE_REQUIRED, 'passed' => true, 'actual' => 'h264'],
+        ]]);
+        $this->assertSame([verdict::PASS, verdict::REASON_UNCHECKED], [$off->informative()->outcome, $off->informative()->reason]);
 
         $toolarge = new verdict(['outcome' => verdict::REJECT, 'reason' => verdict::REASON_TOO_LARGE]);
         $this->assertSame(verdict::REJECT, $toolarge->informative()->outcome);

@@ -5,7 +5,7 @@
         "src/box_reader.ts": "c1ffb697dac4c33f88e48ac8380f8d4d84f4ced0",
         "src/captions.ts": "b6190aab75765f475ae18c7bd723d67d29e065b7",
         "src/mediabunny_subset.ts": "6bf91cfbfb4cad3dc7abe9fe37e5b9f86f801b6c",
-        "src/upload_logic.ts": "244cc4bff870a32975829cf7ab6c18321562cd98",
+        "src/upload_logic.ts": "587aa43516033c16fb6cedfc0c9bc1317f700b88",
         "src/upload_transport.ts": "4b06d10f483026b4c54ca551af9ea0b9adca3654",
         "src/video_convert.ts": "59932b2b3d2686f19aa0fd1f59a9b8f66b3435c9",
         "src/video_measure.ts": "7eb26aeca0cd50bca1c0f5691bc5909d1afba060",
