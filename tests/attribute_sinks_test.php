@@ -1,0 +1,146 @@
+<?php
+// This file is part of Moodle - http://moodle.org/
+//
+// Moodle is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Moodle is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
+
+namespace mod_interactivevideo;
+
+use mod_interactivevideo\local\sink_text;
+use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\CoversFunction;
+use PHPUnit\Framework\Attributes\DataProvider;
+
+defined('MOODLE_INTERNAL') || die();
+
+global $CFG;
+require_once($CFG->dirroot . '/mod/interactivevideo/lib.php');
+
+/**
+ * Tests for the values printed into attributes and CSS, and for the activity card that prints them.
+ *
+ * @package    mod_interactivevideo
+ * @copyright  2026 Anderson Blaine
+ * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ */
+#[CoversClass(sink_text::class)]
+#[CoversFunction('interactivevideo_displayinline')]
+final class attribute_sinks_test extends \advanced_testcase {
+    /** @var string A name whose quote ends an attribute it is printed raw into. */
+    const QUOTE_NAME = 'Lava" onmouseover="alert(1)';
+
+    /** @var string A name format_string() and s() both keep as a numeric entity. */
+    const ENTITY_NAME = '&#60;img src=x onerror=alert(1)&#62;';
+
+    /**
+     * A plain name is the text a reader sees: entities decoded, tags stripped, quotes kept.
+     *
+     * @return void
+     */
+    public function test_plain_name_is_text(): void {
+        $this->resetAfterTest();
+        $this->assertSame('Rocks & minerals', sink_text::plain_name('Rocks & minerals'));
+        $this->assertSame('Rocks & minerals', sink_text::plain_name('Rocks &amp; minerals'));
+        $this->assertSame(self::QUOTE_NAME, sink_text::plain_name(self::QUOTE_NAME));
+        $this->assertSame('<img src=x onerror=alert(1)>', sink_text::plain_name(self::ENTITY_NAME));
+        $this->assertSame('Bold name', sink_text::plain_name('<b>Bold</b> name'));
+    }
+
+    /**
+     * A CSS url keeps no character that ends a quoted url() or its string.
+     *
+     * @return void
+     */
+    public function test_css_url_encodes_what_ends_a_url(): void {
+        $this->assertSame(
+            'https://example.com/a%281%29.jpg?x=%27y%22%20z%5C%0A',
+            sink_text::css_url("https://example.com/a(1).jpg?x='y\" z\\\n")
+        );
+        // Control: an ordinary URL comes back unchanged.
+        $plain = 'https://example.com/pluginfile.php/12/mod_interactivevideo/posterimage/0/poster.jpg?v=2&s=1';
+        $this->assertSame($plain, sink_text::css_url($plain));
+    }
+
+    /**
+     * The two card designs and the two hostile names.
+     *
+     * @return array Design flag and name.
+     */
+    public static function card_provider(): array {
+        return [
+            'default card, quote' => [0, self::QUOTE_NAME],
+            'default card, numeric entity' => [0, self::ENTITY_NAME],
+            'card only, quote' => [1, self::QUOTE_NAME],
+            'card only, numeric entity' => [1, self::ENTITY_NAME],
+        ];
+    }
+
+    /**
+     * The card keeps the activity name inside its attributes and adds no element.
+     *
+     * The name arrives in the alt text, the data-title the launch reads and the aria-labels; each must
+     * hold exactly the plain name, and the poster must be the only image.
+     *
+     * @param int $cardonly Whether the card-only design is used.
+     * @param string $name The activity name.
+     * @return void
+     */
+    #[DataProvider('card_provider')]
+    public function test_card_keeps_the_name_inside_its_attributes(int $cardonly, string $name): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+
+        $course = $this->getDataGenerator()->create_course();
+        $instance = $this->getDataGenerator()->get_plugin_generator('mod_interactivevideo')->create_instance([
+            'course' => $course->id,
+            'name' => $name,
+            'displayinline' => 1,
+            'cardsize' => 'large',
+            'cardonly' => $cardonly,
+            'showposterimage' => 1,
+            'showname' => 1,
+            'launchinpopup' => 1,
+        ]);
+        $cm = get_fast_modinfo($course)->get_cm($instance->cmid);
+
+        $html = interactivevideo_displayinline($cm);
+
+        $plain = sink_text::plain_name($name);
+        $doc = new \DOMDocument();
+        $previous = libxml_use_internal_errors(true);
+        $doc->loadHTML('<?xml encoding="utf-8"?><div>' . $html . '</div>');
+        libxml_clear_errors();
+        libxml_use_internal_errors($previous);
+        $xpath = new \DOMXPath($doc);
+
+        // No handler attribute anywhere, and no element the name could have opened.
+        $this->assertSame(0, $xpath->query('//@*[starts-with(name(), "on")]')->length, $html);
+        $this->assertSame(1, $xpath->query('//img')->length, $html);
+
+        $alts = $xpath->query('//img/@alt');
+        $this->assertSame(1, $alts->length);
+        $this->assertSame($plain, $alts->item(0)->value);
+
+        $titles = $xpath->query('//a[contains(@class, "launch-interactivevideo")]/@data-title');
+        $this->assertSame(1, $titles->length, 'control: the launch link is drawn');
+        $this->assertSame($plain, $titles->item(0)->value);
+        $this->assertSame($plain, $xpath->query('//*[contains(@class, "interactivevideo-card")]/@data-title')->item(0)->value);
+
+        $openlabel = get_string('openvideo', 'mod_interactivevideo', $plain);
+        $labels = [];
+        foreach ($xpath->query('//@aria-label') as $attribute) {
+            $labels[] = $attribute->value;
+        }
+        $this->assertContains($openlabel, $labels);
+    }
+}
