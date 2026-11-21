@@ -800,9 +800,11 @@ Two questions have two answers:
   save guard reads an unchecked pass as any pass; the report lists the video as not measured, and the measuring task
   reads it once ffprobe is installed. Replacing the video of an activity with interactions still needs a measured
   duration, so it is refused meanwhile.
-- **The browser's check** (`check_video`) turns the rules that are on into informative ones and the outcome into a pass
-  `unchecked` (a size reject stays), and the panel says the server cannot check videos, only when `site_has_ffprobe()` is
-  false. It is advisory either way: the finalisation decides again from the same record, so a teacher without
+- **The browser's check** (`check_video`) turns the rules that are on into informative ones and gives the reason
+  `unchecked` (a size reject stays): the outcome is a warning when a rule that is on fails and a pass otherwise, neither
+  asking for an acknowledgement, and the panel says the server cannot check videos, only when `site_has_ffprobe()` is
+  false. Without ffprobe the panel therefore shows a failing file as "Outside the standard", with the failing chips as
+  information and the plain upload action, never as "In the standard" (version 2026112009). It is advisory either way: the finalisation decides again from the same record, so a teacher without
   `mod/interactivevideo:bypassvideorules` gets no video past a required rule on a site that has ffprobe.
 - **Recording.** The scheduled task `record_ffprobe_status` (hourly) calls `ffprobe_status::get()` and nothing else, so
   every node that runs cron keeps its own entry on the record: a cache read while it is fresh, one `-version` under the

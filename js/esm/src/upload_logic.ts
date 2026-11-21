@@ -533,7 +533,8 @@ export const ackCovers = (shown: Verdict | null, server: Verdict): boolean => {
 export type VerdictStep = 'go' | 'ack' | 'stop';
 
 /**
- * What a verdict lets the person do: go on, go on after the acknowledgement, or stop.
+ * What a verdict lets the person do: go on, go on after the acknowledgement, or stop. A warning the server could not check
+ * (reason 'unchecked') lets them go on at once.
  *
  * @param verdict The verdict.
  * @returns The step.
@@ -543,7 +544,8 @@ export const verdictStep = (verdict: Verdict): VerdictStep => {
         case 'pass':
             return 'go';
         case 'warn':
-            return 'ack';
+            // A server without ffprobe could not measure the file: the failures are information, nothing to acknowledge.
+            return verdict.reason === 'unchecked' ? 'go' : 'ack';
         case 'block':
             return verdict.canbypass ? 'ack' : 'stop';
         default:

@@ -316,7 +316,8 @@ final class check_video_test extends \advanced_testcase {
 
     /**
      * Without ffprobe on the site the server cannot check the upload, so the browser's word alone blocks nothing: the
-     * required failure is shown as informative and the verdict is a pass "not checked". The control is the block above.
+     * required failure is shown as informative and the verdict is a warning "not checked" that asks for no
+     * acknowledgement. The control is the block above.
      *
      * @return void
      */
@@ -329,11 +330,45 @@ final class check_video_test extends \advanced_testcase {
         $result = $this->call($this->teacher, $this->args(9800));
 
         $this->assertFalse($result['error'], json_encode($result['exception'] ?? null));
-        $this->assertSame(['pass', 'unchecked'], [$result['data']['outcome'], $result['data']['reason']]);
+        $this->assertSame(['warn', 'unchecked'], [$result['data']['outcome'], $result['data']['reason']]);
         $bitrate = array_values(array_filter($result['data']['rules'], fn($rule) => $rule['rule'] === 'bitrate'))[0];
         $this->assertFalse($bitrate['passed']);
         $this->assertSame('informative', $bitrate['mode']);
         $this->assertSame('', $result['data']['acktext']);
+    }
+
+    /**
+     * A 4:2:2 file on a site without ffprobe is outside the standard, shown as such and information only: a warning with
+     * the reason "unchecked", the failing rule informative, and no acknowledgement text. The control is the same call on a
+     * site that has ffprobe, which blocks it; and a 4:2:0 file, which is a pass.
+     *
+     * @return void
+     */
+    public function test_without_ffprobe_a_422_file_warns_without_an_acknowledgement(): void {
+        $values = rule_set::defaults()->to_array();
+        $values['modes']['videoformat'] = rule_set::MODE_REQUIRED;
+        rule_set::from_array($values)->save();
+        $args = $this->args(2000);
+        $args['chroma'] = '4:2:2';
+
+        $control = $this->call($this->teacher, $args);
+        $this->assertFalse($control['error'], json_encode($control['exception'] ?? null));
+        $this->assertSame('block', $control['data']['outcome']);
+
+        fake_ffprobe::detected(ffprobe_status::MISSING);
+        unset_config('ffprobeseen', 'mod_interactivevideo');
+        $result = $this->call($this->manager, $args);
+
+        $this->assertFalse($result['error'], json_encode($result['exception'] ?? null));
+        $this->assertSame(['warn', 'unchecked', ''], [
+            $result['data']['outcome'], $result['data']['reason'], $result['data']['acktext'],
+        ]);
+        $format = array_values(array_filter($result['data']['rules'], fn($rule) => $rule['rule'] === 'videoformat'))[0];
+        $this->assertFalse($format['passed']);
+        $this->assertSame('informative', $format['mode']);
+
+        $passing = $this->call($this->teacher, $this->args(2000));
+        $this->assertSame(['pass', 'unchecked'], [$passing['data']['outcome'], $passing['data']['reason']]);
     }
 
     /**
