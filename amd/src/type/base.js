@@ -888,11 +888,12 @@ class Base {
                 classes += 'no-completion ';
             }
             let title = annotation.formattedtitle;
-            title = title.replace(/'/g, '&apos;')
+            // The title is already HTML; this escapes it once for the single-quoted attribute, ampersands first.
+            title = title.replace(/&/g, '&amp;')
+                .replace(/'/g, '&apos;')
                 .replace(/"/g, '&quot;')
                 .replace(/</g, '&lt;')
-                .replace(/>/g, '&gt;')
-                .replace(/&/g, '&amp;');
+                .replace(/>/g, '&gt;');
             if (this.isEditMode()) {
                 $("#video-nav ul").append(`<li class="${classes}" data-timestamp="${annotation.timestamp}"
         data-id="${annotation.id}" style="left: calc(${percentage}% - 5px)">
