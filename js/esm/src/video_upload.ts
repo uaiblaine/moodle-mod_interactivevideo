@@ -2124,6 +2124,10 @@ export class Panel {
                 return str('videouploadreason_toolarge', formatBytes(status.verdict?.maxbytes ?? this.maxbytes, this.lang));
             case 'unreadable':
                 return str('videouploadreason_unreadable');
+            case 'virusfound':
+                return str('videouploadreason_virusfound');
+            case 'scanfailed':
+                return str('videouploadreason_scanfailed');
             default:
                 return str('videouploadreason_blocked');
         }

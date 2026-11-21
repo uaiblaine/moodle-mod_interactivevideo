@@ -407,6 +407,12 @@ $uploadsettings->add(new \mod_interactivevideo\admin_setting_ffprobestatus(
     ''
 ));
 
+$uploadsettings->add(new \mod_interactivevideo\admin_setting_chunkstatus(
+    'mod_interactivevideo/chunkstatus',
+    get_string('chunkstatus', 'mod_interactivevideo'),
+    ''
+));
+
 $setting = new admin_setting_configexecutable(
     'mod_interactivevideo/pathtoffprobe',
     get_string('pathtoffprobe', 'mod_interactivevideo'),
@@ -416,6 +422,19 @@ $setting = new admin_setting_configexecutable(
 // The cached answer to "is ffprobe usable" is about the old path.
 $setting->set_updatedcallback('mod_interactivevideo\local\video\ffprobe_status::path_changed');
 $uploadsettings->add($setting);
+
+// A ceiling below the PHP limits, for a proxy or firewall in front of the site that refuses large requests.
+$chunkchoices = [];
+foreach (\mod_interactivevideo\local\video\upload_settings::MAX_CHUNK_CHOICES as $bytes) {
+    $chunkchoices[$bytes] = display_size($bytes);
+}
+$uploadsettings->add(new admin_setting_configselect(
+    'mod_interactivevideo/maxchunkbytes',
+    get_string('maxchunkbytes', 'mod_interactivevideo'),
+    get_string('maxchunkbytes_desc', 'mod_interactivevideo'),
+    \mod_interactivevideo\local\video\upload_settings::DEFAULT_MAX_CHUNK_BYTES,
+    $chunkchoices
+));
 
 $uploadsettings->add(new admin_setting_configcheckbox(
     'mod_interactivevideo/browserconvert',

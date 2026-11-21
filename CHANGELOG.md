@@ -3,6 +3,14 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Security (version `2026112013`)
+- **Uploaded videos go through the site's antivirus**, as every other upload does. A threat refuses the video and
+  tells the uploader; a scan that fails keeps the received video and tries again later.
+
+### Added (version `2026112013`)
+- _Largest upload chunk_ (`maxchunkbytes`), a ceiling on each request of a video upload for sites behind a proxy that
+  refuses large requests, and a line on the _Uploaded video_ settings page with the size this server accepts.
+
 ### Fixed (version `2026112012`, the report with a detail that has no view, again)
 - **The report loads when a completion detail has no report view, whatever content type renders the cell.** Version
   `2026112011` guarded the report's own rewrite of that text; the content type's renderer read it next and failed
