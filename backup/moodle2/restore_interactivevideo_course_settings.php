@@ -94,6 +94,8 @@ class restore_interactivevideo_course_settings extends restore_activity_structur
         $data->timecreated = time();
         $data->timemodified = time();
         $DB->insert_record('interactivevideo_settings', $data);
+        // A read of the course before the restore cached that it had no settings; that answer is now wrong.
+        \cache::make('mod_interactivevideo', 'interactivevideo_settings')->delete($data->courseid);
         $this->set_mapping('interactivevideosetting', $oldid, $data->courseid);
     }
 

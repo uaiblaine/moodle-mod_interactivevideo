@@ -38,6 +38,7 @@ require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
  */
 #[CoversMethod(\interactivevideo_util::class, 'get_recording_log_id')]
 #[CoversMethod(\interactivevideo_util::class, 'save_progress')]
+#[CoversMethod(\mod_interactivevideo\local\recording_store::class, 'save')]
 final class recording_upload_test extends \advanced_testcase {
     /**
      * A course, an activity with one gradable interaction, and an enrolled learner.
@@ -197,5 +198,28 @@ final class recording_upload_test extends \advanced_testcase {
         $this->assertDoesNotMatchRegularExpression('/\$context\b/', $body, 'the posted context is consulted');
         $this->assertStringNotContainsString("required_param('cmid'", $body);
         $this->assertStringNotContainsString('recording_store::get_log_id(', $body);
+    }
+
+    /**
+     * Two recordings saved in the same second get two addresses, and the second replaces the first.
+     *
+     * Change that must make it fail: name the file by the second alone again, which gives the second save
+     * the first one's address.
+     *
+     * @return void
+     */
+    public function test_recordings_in_one_second_get_their_own_address(): void {
+        [$instance, , $context, $item, $student] = $this->setup_activity();
+        $this->setUser($student);
+        $logid = \interactivevideo_util::get_recording_log_id($instance->id, $student->id, $item->id);
+        $webm = base64_encode("\x1A\x45\xDF\xA3" . 'recorded audio');
+
+        $first = \mod_interactivevideo\local\recording_store::save($context, 'mod_interactivevideo', $logid, 'webm', $webm);
+        $second = \mod_interactivevideo\local\recording_store::save($context, 'mod_interactivevideo', $logid, 'webm', $webm);
+
+        $this->assertNotSame($first, $second);
+        $files = get_file_storage()->get_area_files($context->id, 'mod_interactivevideo', 'text1', $logid, 'id', false);
+        $this->assertCount(1, $files, 'control: the second recording replaced the first');
+        $this->assertStringEndsWith('/' . reset($files)->get_filename(), $second);
     }
 }

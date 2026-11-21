@@ -283,13 +283,24 @@ class provider implements
         self::export_video_acknowledgements($contextlist);
         self::export_video_uploads($contextlist);
 
-        // Remove contexts different from CONTEXT_MODULE.
+        // Only this module's contexts: another module's would get a generic export of its own context data here.
         $contexts = array_reduce($contextlist->get_contexts(), function ($carry, $context) {
             if ($context->contextlevel == CONTEXT_MODULE) {
                 $carry[] = $context->id;
             }
             return $carry;
         }, []);
+        if (!empty($contexts)) {
+            [$ctxsql, $ctxparams] = $DB->get_in_or_equal($contexts, SQL_PARAMS_NAMED);
+            $contexts = array_keys($DB->get_records_sql_menu(
+                "SELECT c.id, c.id AS contextid
+                   FROM {context} c
+                   JOIN {course_modules} cm ON cm.id = c.instanceid AND c.contextlevel = :modulelevel
+                   JOIN {modules} m ON m.id = cm.module AND m.name = :name
+                  WHERE c.id $ctxsql",
+                $ctxparams + ['modulelevel' => CONTEXT_MODULE, 'name' => 'interactivevideo']
+            ));
+        }
 
         if (empty($contexts)) {
             return;
@@ -332,15 +343,22 @@ class provider implements
         $alldata = [];
         $completiondata = $DB->get_recordset_sql($sql, $params);
         foreach ($completiondata as $data) {
+            $row = [
+                'userid' => $data->userid,
+                'timecreated' => transform::datetime($data->timecreated),
+            ];
+            // Not completed and not ended are absent, not dated 1 January 1970.
+            if (!empty($data->timecompleted)) {
+                $row['timecompleted'] = transform::datetime($data->timecompleted);
+            }
+            if (!empty($data->timeended)) {
+                $row['timeended'] = transform::datetime($data->timeended);
+            }
             $alldata[$data->contextid][] = (object)[
                 'contextid' => $data->contextid,
                 'component' => 'mod_interactivevideo',
                 'itemid' => $data->id,
-                'data' => [
-                    'userid' => $data->userid,
-                    'timecreated' => transform::datetime($data->timecreated),
-                    'timecompleted' => transform::datetime($data->timecompleted),
-                    'timeended' => transform::datetime($data->timeended),
+                'data' => $row + [
                     'xp' => $data->xp,
                     'completeditems' => $data->completeditems,
                     'completionpercentage' => $data->completionpercentage,
