@@ -17,13 +17,10 @@
 namespace antivirus_ivfailing;
 
 /**
- * An antivirus whose scan fails the way core's ClamAV does under its "try again" failure setting: the file it was given
- * is deleted and ClamAV's antivirusfailed is thrown.
+ * An antivirus whose scan fails the way core's ClamAV does under its "try again" failure setting: it deletes the file it
+ * was given and throws ClamAV's antivirusfailed.
  *
- * ClamAV deletes the file before it throws, and core's manager then reads the file's size for the incident, a PHP warning
- * on the missing file that fails the suite. Here the deletion waits for the scanner to be destroyed, which happens as the
- * exception leaves the manager, after the incident and before the caller's catch: the caller sees what it sees after
- * ClamAV. The file name decides what else goes. "gone.mp4" also deletes the part file the scanned name links to, which is
+ * The file name decides what else it deletes. "gone.mp4" also deletes the part file the scanned name links to, which is
  * what a scan of the part file itself does where the file system refused the link; any other name deletes only the name
  * it was given. Core's testable antivirus (lib/tests/fixtures/testable_antivirus.php) answers OK and FOUND.
  *
@@ -32,9 +29,6 @@ namespace antivirus_ivfailing;
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 class scanner extends \core\antivirus\scanner {
-    /** @var array The paths deleted when the scanner is destroyed. */
-    private array $todelete = [];
-
     /**
      * Always configured, so the manager runs it.
      *
@@ -45,7 +39,7 @@ class scanner extends \core\antivirus\scanner {
     }
 
     /**
-     * Fail the scan, deleting what ClamAV deletes once the manager is done with the file.
+     * Fail the scan, deleting what ClamAV deletes.
      *
      * @param string $file The path given to scan.
      * @param string $filename The uploader's file name.
@@ -53,21 +47,28 @@ class scanner extends \core\antivirus\scanner {
      * @throws \core\antivirus\scanner_exception Always.
      */
     public function scan_file($file, $filename) {
-        $this->todelete[] = $file;
+        @unlink($file);
         $suffix = \mod_interactivevideo\local\video\upload_store::SCAN_SUFFIX;
         if ($filename === 'gone.mp4' && str_ends_with($file, $suffix)) {
-            $this->todelete[] = substr($file, 0, -strlen($suffix));
+            @unlink(substr($file, 0, -strlen($suffix)));
         }
         throw new \core\antivirus\scanner_exception('antivirusfailed', '', ['item' => $filename], null, 'antivirus_clamav');
     }
 
     /**
-     * Delete what the failed scan took.
+     * The incident text, without the file's size.
+     *
+     * Core's version reads the size of the file it was given, which ClamAV has just deleted: a PHP warning in production,
+     * a failed suite here. The upload's code never reads this text.
+     *
+     * @param string $file The path given to scan.
+     * @param string $filename The uploader's file name.
+     * @param string $notice The scanner's notice.
+     * @param bool $virus Whether a threat was found.
+     * @return string
      */
-    public function __destruct() {
-        foreach ($this->todelete as $path) {
-            @unlink($path);
-        }
+    public function get_incident_details($file = '', $filename = '', $notice = '', $virus = true) {
+        return 'Scan failed: ' . $filename;
     }
 
     /**

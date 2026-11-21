@@ -853,7 +853,7 @@ hostile file is itself an attack surface. With no antivirus enabled (`$CFG->anti
   file itself is scanned, and a failure that deletes it refuses the upload with `scanfailed` ("upload it again later").
   ClamAV's "act like a virus" setting reports a failure as a threat, which it is meant to; "do nothing" passes it.
   Core reads the deleted file's size for the incident after ClamAV removed it, so a failed scan also logs one PHP
-  warning from core's `scanner::get_incident_details()`; the test fixture defers its deletion past that read.
+  warning from core's `scanner::get_incident_details()`; the test fixture overrides that method, so the suite stays clean.
   The link is removed after the scan and by `upload_store::delete_part()`, so a run cut short leaves nothing behind;
   its name does not end in `.part`, so the cleanup never reads it as a session.
 - **Large files.** clamd's own limits apply (`MaxFileSize`, `MaxScanSize`, `StreamMaxLength`): by default clamd does
