@@ -1557,6 +1557,55 @@ class interactivevideo_util {
     }
 
     /**
+     * Store the playback window the player reports, within what the caller may change.
+     *
+     * An editor writes both values. Anyone else may only fill an end that was never set, with a value
+     * that keeps every interaction inside the window, and never moves the start: an end of 1 on an
+     * empty window would otherwise drop every later interaction from the grade and completion
+     * denominator of the whole class. A stored start beyond the real length needs no write from a
+     * learner, as the player clamps it locally and get_reachable_gradable_items() reads an end below
+     * the start as "not trimmed".
+     *
+     * @param stdClass $cm The activity's course module, resolved from the instance.
+     * @param \context_module $context Its module context, against which the capability is checked.
+     * @param float $start The start time the player reports.
+     * @param float $end The end time the player reports.
+     * @return array ['id' => instance id, 'start' => stored start, 'end' => stored end] after the call.
+     */
+    public static function store_video_window($cm, \context_module $context, $start, $end) {
+        global $DB;
+
+        $id = (int) $cm->instance;
+        if (has_capability('mod/interactivevideo:edit', $context)) {
+            $DB->set_field('interactivevideo', 'starttime', $start, ['id' => $id]);
+            $DB->set_field('interactivevideo', 'endtime', $end, ['id' => $id]);
+            \course_modinfo::purge_course_module_cache($cm->course, $cm->id);
+            return ['id' => $id, 'start' => $start, 'end' => $end];
+        }
+
+        $current = $DB->get_record('interactivevideo', ['id' => $id], 'id, starttime, endtime', MUST_EXIST);
+        $lastinteraction = (float) $DB->get_field_sql(
+            'SELECT MAX(timestamp) FROM {interactivevideo_items} WHERE annotationid = :id',
+            ['id' => $id]
+        );
+        // A float test, not empty(): the decimal column reads back as the string "0.00".
+        if ((float) $current->endtime > 0 || (float) $end <= 0 || (float) $end < $lastinteraction) {
+            return ['id' => $id, 'start' => $current->starttime, 'end' => $current->endtime];
+        }
+
+        // Conditional, so that of two first viewers posting at once only one end is stored.
+        $DB->execute(
+            'UPDATE {interactivevideo} SET endtime = :endtime WHERE id = :id AND (endtime IS NULL OR endtime = 0)',
+            ['endtime' => $end, 'id' => $id]
+        );
+        $stored = $DB->get_record('interactivevideo', ['id' => $id], 'id, starttime, endtime', MUST_EXIST);
+        if ((float) $stored->endtime !== (float) $current->endtime) {
+            \course_modinfo::purge_course_module_cache($cm->course, $cm->id);
+        }
+        return ['id' => $id, 'start' => $stored->starttime, 'end' => $stored->endtime];
+    }
+
+    /**
      * Assert that a learner is permitted to reset their own progress on this activity.
      *
      * The reset control is offered only when the activity enables allowdeleteprogress and
