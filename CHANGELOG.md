@@ -3,6 +3,15 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Security
+- **Activity and interaction names stay text wherever a page puts them into an attribute or a dialogue.** A quote
+  in a name, or a name written with numeric entities such as `&#60;`, could end an attribute or become markup in
+  the course card's image text and labels, the course page's report dialogue title, the sidebar's tooltip, the
+  import dialogue's fields and the report's filters. The JSON a page hands its script in a hidden field is encoded
+  so no entity in it decodes into markup, and the start screen's poster address can no longer end its `url()`.
+- A caption language whose code holds a quote no longer stops the player from starting, and a Bunny Stream link
+  dropped on a course page is recognised only from its two video hosts.
+
 ### Fixed (version `2026112015`)
 - **The conversion in the browser never makes a video bigger than it was for nothing.** A source whose video runs
   below 300 kbps was aimed at 300; it is now aimed at its own rate. When the browser could not read the video's own

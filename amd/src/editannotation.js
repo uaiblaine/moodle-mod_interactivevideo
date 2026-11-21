@@ -2372,17 +2372,19 @@ export default {
                         let courses = JSON.parse(data);
                         // Sort courses by name.
                         courses.sort((a, b) => a.fullname.localeCompare(b.fullname));
-                        let courseSelect = `<select class="${isBS5 ? 'form' : 'custom'}-select w-100" id="importcourse">`;
+                        const $courseSelect = $(`<select class="${isBS5 ? 'form' : 'custom'}-select w-100" id="importcourse">`);
                         courses.forEach(course => {
-                            courseSelect += `<option value="${course.id}">${course.fullname} (${course.shortname})</option>`;
+                            // The full name arrives through format_string(), the short name raw: both become option text.
+                            const fullname = new DOMParser().parseFromString(String(course.fullname ?? ''), 'text/html')
+                                .body.textContent;
+                            $courseSelect.append(new Option(`${fullname} (${course.shortname})`, course.id));
                         });
-                        courseSelect += `</select>`;
-                        let selectfield = `<div class="iv-form-group selectcourse">
+                        let $selectfield = $(`<div class="iv-form-group selectcourse">
                             <label class="iv-font-weight-bold form-label" for="importcourse">
-                            ${M.util.get_string('selectcourse', 'mod_interactivevideo')}</label>
-                            ${courseSelect}</div>`;
+                            ${M.util.get_string('selectcourse', 'mod_interactivevideo')}</label></div>`);
+                        $selectfield.append($courseSelect);
                         root.find('.modal-body').empty();
-                        root.find('.modal-body').append(selectfield);
+                        root.find('.modal-body').append($selectfield);
 
                         // Default current course.
                         root.find('#importcourse').val(course);
@@ -2488,9 +2490,9 @@ export default {
                 });
 
                 interactions.sort((a, b) => a.timestamp - b.timestamp);
-                let inputs = '';
+                const $list = root.find('.select-interaction');
                 interactions.forEach(int => {
-                    const inputgroup = `<div class="input-group mb-1 w-100 flex-nowrap align-items-center"
+                    const $inputgroup = $(`<div class="input-group mb-1 w-100 flex-nowrap align-items-center"
                         data-id="${int.id}">
                         <div class="input-group-prepend">
                             <label class="input-group-text">
@@ -2498,16 +2500,16 @@ export default {
                                 <i class="${int.icon} iv-ml-3 fs-unset"></i>
                             </label>
                         </div>
-                        <input type="text" class="form-control name" ${int.timestamp < 0 ? 'readonly' : ''}
-                        value="${int.title}">
+                        <input type="text" class="form-control name" ${int.timestamp < 0 ? 'readonly' : ''}>
                         <input type="text" style="max-width: 50px;" ${int.timestamp < 0 || int.hascompletion == 0 ? 'readonly' : ''}
                         class="form-control xp" value="${int.xp}">
                         <input type="text" placeholder="00:00:00" style="max-width: 150px;" ${int.timestamp < 0 ? 'readonly' : ''}
                         class="form-control timestamp-input ${int.outside ? 'is-invalid' : ''}"
-                        value="${int.timestamp < 0 ? int.timestamp : convertSecondsToHMS(int.timestamp, false, false)}"></div>`;
-                    inputs += inputgroup;
+                        value="${int.timestamp < 0 ? int.timestamp : convertSecondsToHMS(int.timestamp, false, false)}"></div>`);
+                    // The title is the other activity's text, so it is set as the field's value, never parsed as markup.
+                    $inputgroup.find('.name').val(int.title);
+                    $list.append($inputgroup);
                 });
-                root.find('.select-interaction').append(inputs);
 
                 root.off('click', '#importcontentbutton').on('click', '#importcontentbutton',
                     async function(e) {

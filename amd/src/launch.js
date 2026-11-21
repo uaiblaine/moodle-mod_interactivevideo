@@ -615,7 +615,10 @@ export default {
                          class="w-100 position-absolute h-100 border-0"
                          allow="autoplay"
                          style="z-index:1050;"></iframe>`,
-                title: await getString('reportfor', 'mod_interactivevideo', $(this).data('title')),
+                // The attribute holds the name as text (s() keeps a numeric entity, which the attribute then
+                // decodes into a tag), and the modal title is HTML: escape it as manage.js does.
+                title: await getString('reportfor', 'mod_interactivevideo', $('<div>').text(String($(this).data('title') ?? ''))
+                    .html()),
                 large: true,
                 show: false,
                 removeOnClose: true,

@@ -83,7 +83,9 @@ echo $OUTPUT->header();
 echo $OUTPUT->render_from_template('mod_interactivevideo/pagenav', $data['pagenav']);
 echo $OUTPUT->render_from_template('mod_interactivevideo/blocksettingshack', []);
 
-echo '<textarea class="d-none" id="itemsdata">' . json_encode($allitems) . '</textarea>';
+// The HEX flags of view.php's blocks: a textarea decodes entities, and the report inserts titles as markup.
+$inlineflags = JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT;
+echo '<textarea class="d-none" id="itemsdata">' . json_encode($allitems, $inlineflags) . '</textarea>';
 
 echo $OUTPUT->render_from_template('mod_interactivevideo/reporttable', $data['reporttable']);
 

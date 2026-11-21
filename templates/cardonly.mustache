@@ -22,13 +22,28 @@
 
     Example context (json):
     {
+        "cardonly": true,
+        "interactivevideo": {"posterimage": "https://example.com/poster.jpg"},
+        "cm": {"id": 12, "instance": 3, "course": 2, "uservisible": true, "context": {"id": 40} },
+        "baseurl": "https://example.com",
+        "launchinpopup": true,
+        "duration": "04:10",
+        "formattedname": "Volcanoes &amp; plates",
+        "plainname": "Volcanoes & plates",
+        "showname": true,
+        "usercompletion": {"completionpercentage": 50, "xp": 10},
+        "completeditems": 1,
+        "totalitems": 2,
+        "totalxp": 20,
+        "showcompletion": true,
+        "completion": ""
     }
 }}
 
 {{#cardonly}}
 <div class="image-container card-only {{#hasanalytics}}hasanalytics{{/hasanalytics}}">
     <div class="poster position-relative {{#posterimagesquare}}square{{/posterimagesquare}}">
-        <img src="{{interactivevideo.posterimage}}" loading="lazy" alt="{{{formattedname}}}">
+        <img src="{{interactivevideo.posterimage}}" loading="lazy" alt="{{plainname}}">
         {{#new}}
         <span class="badge iv-badge-primary new-badge" aria-label="{{#str}}new,interactivevideo{{/str}}">
             {{#str}}new,interactivevideo{{/str}}
@@ -38,7 +53,7 @@
         {{#cm.uservisible}}
         <a href="{{^launchinpopup}}{{baseurl}}/mod/interactivevideo/view.php?id={{cm.id}}{{/launchinpopup}}{{#launchinpopup}}javascript:void(0){{/launchinpopup}}"
            class="{{#launchinpopup}}launch-interactivevideo{{/launchinpopup}} overlay"
-           {{#launchinpopup}} data-id="{{cm.id}}" data-contextid="{{cm.context.id}}" data-instance="{{cm.instance}}" data-course="{{cm.course}}" data-title="{{formattedname}}"{{/launchinpopup}}
+           {{#launchinpopup}} data-id="{{cm.id}}" data-contextid="{{cm.context.id}}" data-instance="{{cm.instance}}" data-course="{{cm.course}}" data-title="{{plainname}}"{{/launchinpopup}}
            role="button"
            aria-label="{{#str}}launchvideo,mod_interactivevideo{{/str}}">
             <i class="fa fa-play" aria-hidden="true"></i>
@@ -82,7 +97,7 @@
     <div class="info p-2 w-100 position-absolute small">
         <a href="{{baseurl}}/mod/interactivevideo/view.php?id={{cm.id}}"
            class="title iv-font-weight-bold nolink no-pointer text-decoration-none text-white"
-           aria-label="{{#str}}openvideo, mod_interactivevideo, {{{formattedname}}}{{/str}}">
+           aria-label="{{#str}}openvideo, mod_interactivevideo, {{plainname}}{{/str}}">
            {{{formattedname}}}
         </a>
 
@@ -138,11 +153,11 @@
     {{#cm.uservisible}}
     <a href="{{baseurl}}/mod/interactivevideo/view.php?id={{cm.id}}"
        class="clamp-2 text-dark h5 text-decoration-none mb-1"
-       aria-label="{{#str}}openvideo, mod_interactivevideo, {{{formattedname}}}{{/str}}">{{{formattedname}}}</a>
+       aria-label="{{#str}}openvideo, mod_interactivevideo, {{plainname}}{{/str}}">{{{formattedname}}}</a>
     {{/cm.uservisible}}
 
     {{^cm.uservisible}}
-    <span class="clamp-2 text-dark h5 mb-1" aria-label="{{{formattedname}}}">{{{formattedname}}}</span>
+    <span class="clamp-2 text-dark h5 mb-1" aria-label="{{plainname}}">{{{formattedname}}}</span>
     {{/cm.uservisible}}
 </div>
 {{/showname}}

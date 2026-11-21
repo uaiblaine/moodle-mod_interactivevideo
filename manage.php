@@ -258,7 +258,9 @@ if ($tab === 'settings' && get_config('mod_interactivevideo', 'enablecoursesetti
             $list[] = $item;
         }
     }
-    echo '<textarea id="listdata" style="display: none;">' . json_encode($list) . '</textarea>';
+    // The HEX flags of view.php's blocks: a textarea decodes entities before the list parses its JSON.
+    $inlineflags = JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT;
+    echo '<textarea id="listdata" style="display: none;">' . json_encode($list, $inlineflags) . '</textarea>';
     echo '<div id="list">';
     echo $OUTPUT->render_from_template('mod_interactivevideo/managelist', [
         'type' => $activitytypes,
