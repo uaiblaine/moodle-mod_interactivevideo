@@ -441,6 +441,79 @@ final class completion_reconciler_test extends \advanced_testcase {
     }
 
     /**
+     * A merge whose details mix xp-bearing and legacy entries keeps the highest XP a row stored.
+     *
+     * The legacy detail (no xp) sums as zero, so the details alone say 10 where the first row stored 20. The
+     * control is the second row's own stored 10, which the details do reach: the merge must not take the
+     * lower of the two rows either.
+     * Change that must make it fail: take the details' sum whenever any detail carries an xp.
+     *
+     * @return void
+     */
+    public function test_a_merge_keeps_the_stored_xp_over_legacy_details(): void {
+        $this->resetAfterTest();
+        [, $instance, , [$legacy, $scored]] = $this->activity();
+        $id = (int) $instance->id;
+        $userid = (int) $this->getDataGenerator()->create_user()->id;
+        $this->insert_completion(
+            $id,
+            $userid,
+            [$legacy, $scored],
+            [['id' => $legacy, 'hasDetails' => true], ['id' => $scored, 'hasDetails' => true, 'xp' => 10]],
+            ['xp' => 20, 'completionpercentage' => 100]
+        );
+        $this->insert_completion(
+            $id,
+            $userid,
+            [$scored],
+            [['id' => $scored, 'hasDetails' => true, 'xp' => 10]],
+            ['xp' => 10, 'completionpercentage' => 50]
+        );
+
+        completion_reconciler::run();
+
+        [$row, $details] = $this->merged($id, $userid);
+        $this->assertCount(2, $details, 'control: the rows were merged');
+        $this->assertObjectNotHasProperty('xp', $details[$legacy], 'control: the legacy detail kept no xp');
+        $this->assertEquals(20, (float) $row->xp, 'the merge lowered the XP to what the details carry');
+    }
+
+    /**
+     * A log repair of a legacy row keeps the stored XP its details without an xp cannot account for.
+     *
+     * The row stored 20 for two interactions whose details carry no xp; the repaired third interaction's
+     * detail carries 10. The details alone sum to 10, which would lower the grade on every run.
+     * Change that must make it fail: overwrite the stored XP with the details' sum.
+     *
+     * @return void
+     */
+    public function test_a_log_repair_keeps_the_stored_xp_of_a_legacy_row(): void {
+        $this->resetAfterTest();
+        [, $instance, , [$one, $two, $three]] = $this->activity([], 3);
+        $id = (int) $instance->id;
+        $userid = (int) $this->getDataGenerator()->create_user()->id;
+        $completionid = $this->insert_completion(
+            $id,
+            $userid,
+            [$one, $two],
+            [
+                ['id' => $one, 'hasDetails' => true],
+                ['id' => $two, 'hasDetails' => true],
+                ['id' => $three, 'hasDetails' => true, 'xp' => 10],
+            ],
+            ['xp' => 20, 'completionpercentage' => 67]
+        );
+        $this->insert_log($id, $userid, $three, $completionid, time(), '');
+
+        completion_reconciler::reconcile([]);
+
+        [$row] = $this->merged($id, $userid);
+        $this->assertContains((string) $three, json_decode($row->completeditems), 'control: the row was repaired');
+        $this->assertEquals(100, (int) $row->completionpercentage);
+        $this->assertEquals(20, (float) $row->xp, 'the repair lowered the stored XP to the details\' sum');
+    }
+
+    /**
      * Logs for one interaction on both rows survive the merge, and every single-log reader takes the newest.
      *
      * @return void

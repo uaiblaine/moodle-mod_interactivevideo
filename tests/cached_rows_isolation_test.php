@@ -109,4 +109,61 @@ final class cached_rows_isolation_test extends \advanced_testcase {
             $this->assertObjectNotHasProperty('contextid', $settings, "{$case}: the form's values reached the cache");
         }
     }
+
+    /**
+     * Saving the course settings hands back a copy of what it cached.
+     *
+     * The control is the cached value itself, which must be the one the save wrote.
+     * Change that must make it fail: return the object given to the cache.
+     *
+     * @return void
+     */
+    public function test_saving_the_settings_returns_a_copy_of_the_cached_row(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        $course = $this->getDataGenerator()->create_course();
+        $form = new class (
+            null,
+            null,
+            'post',
+            '',
+            null,
+            true,
+            ['courseid' => $course->id],
+            true
+        ) extends \mod_interactivevideo\form\settings_form {
+            /** @var \stdClass Stands in for the submitted values. */
+            public $stubbeddata;
+
+            /**
+             * Return the stubbed submission instead of parsing a real one.
+             *
+             * @return \stdClass The stubbed submitted values.
+             */
+            public function get_data() {
+                return $this->stubbeddata;
+            }
+        };
+        $form->stubbeddata = (object) [
+            'posterimagefile' => 0,
+            'showdescription' => 0,
+            'source' => 'url',
+            'completionview' => 0,
+            'grade' => 100,
+            'gradepass' => 0,
+            'gradecat' => 0,
+            'completionusegrade' => 0,
+            'endscreentext' => ['text' => '<p>Saved</p>', 'format' => FORMAT_HTML, 'itemid' => 0],
+            'displayasstartscreen' => 0,
+            'completionpercentage' => 0,
+            'watchtillend' => 0,
+        ];
+
+        $saved = $form->process_dynamic_submission();
+        $saved->endscreentext = 'changed by the caller';
+
+        $cached = \cache::make('mod_interactivevideo', 'interactivevideo_settings')->get((int) $course->id);
+        $this->assertIsObject($cached, 'control: the save cached the settings');
+        $this->assertSame('<p>Saved</p>', $cached->endscreentext, 'the caller changed the cached settings');
+    }
 }

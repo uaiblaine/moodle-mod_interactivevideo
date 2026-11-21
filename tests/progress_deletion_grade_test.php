@@ -234,6 +234,62 @@ final class progress_deletion_grade_test extends \advanced_testcase {
     }
 
     /**
+     * The reconciler's XP floor does not give back what a teacher cleared from a legacy row.
+     *
+     * The floor holds the stored XP against details without an xp, so it is only safe because the clear lowers
+     * the stored XP itself. The reconciler has work to do here (a third interaction to put back from its log),
+     * so it writes the row; the cleared interaction's 10 stays off the total, and the repaired one's 5 is not
+     * added on top of a stored total that may already count it.
+     */
+    public function test_a_log_repair_after_a_clear_keeps_the_xp_lowered(): void {
+        global $DB;
+        $this->resetAfterTest();
+        [$course, $instance, $context, $ten, $twenty] = $this->setup_activity();
+        $five = $this->getDataGenerator()->get_plugin_generator('mod_interactivevideo')
+            ->create_item($instance, ['xp' => 5, 'timestamp' => 15]);
+        $student = $this->getDataGenerator()->create_and_enrol($course, 'student');
+        $recordid = $DB->insert_record('interactivevideo_completion', (object) [
+            'cmid' => $instance->id,
+            'userid' => $student->id,
+            'timecreated' => time(),
+            'timecompleted' => 0,
+            'xp' => 30,
+            'completeditems' => json_encode([(string) $ten->id, (string) $twenty->id]),
+            'completionpercentage' => 67,
+            'completiondetails' => json_encode([
+                json_encode(['id' => $ten->id, 'hasDetails' => true]),
+                json_encode(['id' => $twenty->id, 'hasDetails' => true]),
+                json_encode(['id' => $five->id, 'hasDetails' => true, 'xp' => 5]),
+            ]),
+        ]);
+        foreach ([$ten, $five] as $item) {
+            $DB->insert_record('interactivevideo_log', (object) [
+                'userid' => $student->id,
+                'cmid' => $instance->id,
+                'annotationid' => $item->id,
+                'completionid' => $recordid,
+                'timecreated' => time(),
+                'timemodified' => time(),
+                'text1' => '',
+            ]);
+        }
+
+        $this->setAdminUser();
+        \interactivevideo_util::delete_completion_data($recordid, $ten->id, $student->id, $context->id);
+        $this->assertEqualsWithDelta(20.0, (float) $this->completion($instance, $student->id)->xp, 0.001);
+
+        \interactivevideo_util::reconcile_completion_from_log(0, false);
+
+        $row = $this->completion($instance, $student->id);
+        $this->assertEqualsCanonicalizing(
+            [(string) $twenty->id, (string) $five->id],
+            json_decode($row->completeditems),
+            'control: the reconciler put the logged interaction back and not the cleared one'
+        );
+        $this->assertEqualsWithDelta(20.0, (float) $row->xp, 0.001, 'the cleared interaction\'s XP came back');
+    }
+
+    /**
      * The instance row as the gradebook callbacks receive it.
      *
      * @param \stdClass $instance The instance.

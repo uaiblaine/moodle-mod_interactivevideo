@@ -318,7 +318,9 @@ class settings_form extends \core_form\dynamic_form {
         $cache = \cache::make('mod_interactivevideo', 'interactivevideo_settings');
         $cache->set($courseid, $data);
 
-        return $data;
+        /* A copy: with static acceleration and simple data the cache keeps this very object, so a caller
+           changing what it was handed would change what every later reader of the request gets. */
+        return clone $data;
     }
 
     /**
