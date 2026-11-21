@@ -137,6 +137,8 @@ final class pluginfile_disposition_test extends \advanced_testcase {
             'learner html in attachments' => ['attachments', 'answer.html', true],
             'learner pdf in attachments' => ['attachments', 'answer.pdf', true],
             'learner image in text2' => ['text2', 'answer.png', true],
+            'html in the public area' => ['public', 'page.html', true],
+            'office file in the public area' => ['public', 'slides.pptx', true],
             'html in content is framed on purpose' => ['content', 'page.html', false],
             'html in the video area' => ['video', 'page.html', true],
             'svg in the video area' => ['video', 'page.svg', true],
