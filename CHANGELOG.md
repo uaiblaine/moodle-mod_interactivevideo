@@ -3,6 +3,14 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Fixed (version `2026112015`)
+- **The conversion in the browser never makes a video bigger than it was for nothing.** A source whose video runs
+  below 300 kbps was aimed at 300; it is now aimed at its own rate. When the browser could not read the video's own
+  rate, the whole file's rate less its audio caps the target instead of leaving it uncapped.
+- **A report that names a learner outside the teacher's groups says why it shows no answers.** The server refuses
+  such a list whole (separate groups); the content types got core's error object instead of answers and showed
+  nothing, or broke. The page now asks the teacher to reload it, since group memberships changed since it opened.
+
 ### Fixed (version `2026112014`)
 - **A video the antivirus can never check is refused after about an hour**, with a message to the uploader, instead of
   being sent to the scanner again for two days and then left processing until it expired. With ClamAV on its own

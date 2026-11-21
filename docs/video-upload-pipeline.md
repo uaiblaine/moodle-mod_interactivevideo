@@ -119,8 +119,12 @@ a Mac) stereo 96 kbps. The x264 strings the owner used before set `8x8dct=0` (wh
 3.1 and 4.0 (which forbid 720p60 and 1080p60), and VBV caps of 14000 and 20000 kbps, the levels' maxima
 rather than targets.
 
-To be measured before the numbers are final: two or three real lessons encoded with each preset, average
-bitrate and size per hour.
+Measured on the owner's lessons on 2026-11-20 (1080p30 screen recordings at 817 and 1450 kbps): they use 17 to 31 % of
+the 1080p30 ceiling, so the four ceilings stay as maxima, not targets; a file below them passes the bitrate rule as it
+is. The presets never scale the picture up (`PictureAllowUpscaling` off) nor raise the frame rate (a peak, not a
+constant rate). Constant quality has no notion of the source's bitrate, though: RF 22 made one lesson 7 % larger
+(351 to 377 MB per hour). HandBrake is offered for a file that must be re-encoded anyway (codec, profile, chroma, bit
+depth, picture or frame rate); a file failing only the container or the index is remuxed in the browser, losslessly.
 
 ## 3. Rules
 
@@ -535,10 +539,14 @@ Written when P4 was built (version 2026112000). It is offered beside HandBrake, 
   the only rate the WebCodecs encoder is told, and without it Chromium's rate control assumed 30, so a 60 fps copy came
   out at twice its target (measured on m503: 9,114 kbps for a 4,550 target, 4,567 with the rate named). A
   variable-rate phone video is therefore paced to its average rate; AAC at 48 kHz, stereo at 96 kbps or mono at 64; video at 0.75 of the row's ceiling
-  less the audio, and never above the source's own video bitrate (the average of its packets, `videobitrate` in the
-  measurement, kept in the browser and not sent to the check), never below 300 kbps. The cap holds when the frame is
-  scaled down too: a smaller frame needs fewer bits, so the source's rate is an upper bound, never a target to reach.
-  An unknown source rate leaves the target as it was. The estimate is the two bitrates over the duration, so it
+  less the audio, never below 300 kbps, and never above the source's own video bitrate (the average of its packets,
+  `videobitrate` in the measurement, kept in the browser and not sent to the check), that floor included: a source
+  below 300 kbps is aimed at its own rate, since a copy at the floor would grow without looking better (version
+  2026112015; before it the floor won). The cap holds when the frame is scaled down too: a smaller frame needs fewer
+  bits, so the source's rate is an upper bound, never a target to reach. When the packets were not measured, the
+  whole file's rate less the audio's stands in for it, an upper bound of the video's; only a file of unknown size or
+  duration leaves the target uncapped. The picture is never scaled up and the frame rate never raised, so no copy is
+  made bigger for nothing. The estimate is the two bitrates over the duration, so it
   follows the capped target. A copy whose server verdict still fails the bitrate rule while on, or is still over the
   limit, is converted once more at 0.60 of the ceiling and at most 0.80 of the source's rate; a copy that fails again
   is shown with a notice pointing to HandBrake.
