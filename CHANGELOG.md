@@ -3,6 +3,17 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Security (after version `2026112008`, file serving)
+- **A learner's upload is sent as a download.** Files in the `attachments`, `text1`, `text2` and `text3` areas (what a
+  learner attaches or writes in an interaction) were rendered by the browser on the site's own address, so an HTML file
+  ran as a page of the site for the teacher or reviewer who opened it. They are now sent as attachments; images and
+  audio embedded in a page still show.
+- **The copies made for the office and document viewers are sent as downloads too** (`public` area). The external
+  viewers fetch the file themselves and are not affected.
+- **The video area renders only video and audio.** Any other file stored there is sent as a download.
+- **`pluginfile.php` no longer serves the transient `unpacked` import area**, refuses directories, and reads the item
+  id as an integer.
+
 ### Added (version `2026112008`, embedded captions and the video tools without ffprobe)
 - **The captions embedded in an uploaded MP4 play in the player.** A screen recorder's timed text track (tx3g, which
   ffprobe calls mov_text) or a WebVTT track is read on the server with ffprobe and written as one WebVTT file per track
