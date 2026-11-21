@@ -184,6 +184,7 @@ final class upload_notice {
             verdict::REASON_UNREADABLE => get_string('videouploadreason_unreadable', 'mod_interactivevideo'),
             upload_antivirus::FOUND => get_string('videouploadreason_virusfound', 'mod_interactivevideo'),
             upload_antivirus::FAILED => get_string('videouploadreason_scanfailed', 'mod_interactivevideo'),
+            upload_finaliser::ERROR_NOT_CHECKED => get_string('videouploadreason_notchecked', 'mod_interactivevideo'),
             default => get_string('videouploadreason_blocked', 'mod_interactivevideo'),
         };
     }

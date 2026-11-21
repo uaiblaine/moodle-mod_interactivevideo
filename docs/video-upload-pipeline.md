@@ -731,7 +731,10 @@ built:
   alone, `-select_streams <index> -read_intervals %+#40000 -show_entries packet=stream_index,pts_time,duration_time,
   size,data -show_data`, its output capped at 16 MB (a 20,000-cue track printed 10.9 MB), decoded, written as its
   WebVTT file and freed before the next. A packet over 64 KB gives no cue, as in the browser. A stream that fails is
-  left out and the manifest says `error` with the tracks that were read, so the video is read again after a day. A
+  left out and the manifest says `error` with the tracks that were read, so the video is read again after a day. One
+  deadline holds the whole extraction, `embedded_captions::DEADLINE` (300 s, listing included): each stream's read gets
+  at most the time left, and once it has passed no further stream is read and the manifest says `error` with what was
+  read (sixteen streams at 60 s each would otherwise hold a cron task and the content hash's lock for sixteen minutes). A
   3.1 KB file whose sample table repeats one 2-byte sample 150,000 times made the old two-run read print 31.5 MB and
   peak at 179 MiB in PHP; the new read prints 6.7 MB and peaks at 50 MiB (measured with ffprobe 5.1.9, PHP 8.4). Each packet's hex dump is read from its hex columns; a tx3g sample is a 16-bit length and UTF-8 text (UTF-16
   after a byte order mark), line breaks kept, a length of 0 a gap; a wvtt sample is `vttc` boxes whose `payl` is the cue
@@ -752,7 +755,12 @@ built:
   reads only the recorded ffprobe status (`ffprobe_status::site_has_ffprobe_recorded()`). The two measuring tasks
   extract from each file they measure while it is local. Every extraction writes an error manifest before ffprobe runs
   and replaces it when the read ends, so a process that dies reading a video leaves it standing for a day and the video
-  is not queued again meanwhile.
+  is not queued again meanwhile. That marker replaces the manifest alone: a video read again after an error keeps the
+  tracks the earlier read wrote, listed in the marker and served while ffprobe runs or after it dies; a stream that
+  fails this time keeps its earlier track; only once the new manifest is written are the files it does not name
+  deleted. A missing binary or a listing that timed out puts the earlier manifest back as it was (still due), or empties
+  the path when there was none. All of it under the content hash's lock, from the pool and the `embeddedcaptions`
+  cache alone, so a cold node reads the earlier manifest the same way.
 - **Cleanup.** The daily `cleanup_videoprobe` calls `embedded_captions::cleanup()`: manifests older than a day whose
   content hash no file of the `mod_interactivevideo`/`video` area has lose their whole path, each under its lock (one
   held elsewhere is skipped). The day covers a ready upload whose video still waits in a draft area.
@@ -812,10 +820,16 @@ Two questions have two answers:
   `-version` that timed out once, cannot make the site look as if it had none.
 
 - **Finalisation.** Accepted unmeasured (a pass with reason `unchecked`, `verdict::unchecked()`, only the size cap applied
-  from the file's own size, no acknowledgement, no measurements row) only when this node has no binary **and**
-  `site_has_ffprobe()` is false. On a node without the binary while another node has it, the run throws `ffprobemissing`,
-  no verdict is written, the upload stays in processing and core retries the task, possibly on a node that has it. The
-  save guard reads an unchecked pass as any pass; the report lists the video as not measured, and the measuring task
+  from the file's own size, no acknowledgement, no measurements row) only when this node's recorded answer says the
+  binary is absent, `missing` or `notexecutable` (`ffprobe_status::is_absence()`), **and** `site_has_ffprobe()` is false.
+  On a node without the binary while another node has it, the run throws `ffprobemissing`, no verdict is written, the
+  upload stays in processing and core retries the task, possibly on a node that has it. A binary that is there but
+  answered `failed` (`-version` timed out under load, crashed, printed no version; the answer stands ten minutes) is a
+  fault, not an absence: the run throws `ffprobemissing` whatever the record and the stamp say, so a single-node site
+  whose binary hiccups never lets a file past a required rule unmeasured. On the task's last run (core allows 12, the
+  waits doubling from a minute) an ffprobe that still cannot be run refuses the upload with `notchecked` ("the server
+  could not check it with ffprobe; upload it again later"), deletes the part file and tells the uploader, instead of
+  leaving it "waiting in the queue" until the cleanup expires it silently after `uploadretentiondays`. The save guard reads an unchecked pass as any pass; the report lists the video as not measured, and the measuring task
   reads it once ffprobe is installed. Replacing the video of an activity with interactions still needs a measured
   duration, so it is refused meanwhile.
 - **The browser's check** (`check_video`) turns the rules that are on into informative ones and gives the reason
@@ -827,7 +841,7 @@ Two questions have two answers:
 - **Recording.** The scheduled task `record_ffprobe_status` (hourly) calls `ffprobe_status::get()` and nothing else, so
   every node that runs cron keeps its own entry on the record: a cache read while it is fresh, one `-version` under the
   lock when not. The finaliser also reads this node's own answer first, and accepts unmeasured only when that entry
-  does not say `found` and no node does either.
+  says `missing` or `notexecutable` and no node has `found`.
 - **Tasks.** `measure_videos`, `measure_unmeasured_videos` and `extract_captions` call `ffprobe_status::can_run_here()`:
   true on a node with the binary; false, with one `mtrace` line, no exception and no next run, when no node of the site
   has it; and an `ffprobemissing` exception, which core retries, on a node without it while another node has it.

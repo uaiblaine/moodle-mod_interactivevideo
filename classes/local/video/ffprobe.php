@@ -107,18 +107,28 @@ class ffprobe {
     }
 
     /**
-     * Whether the binary runs on this node: it exists, may be executed and prints its version ({@see ffprobe_status}).
+     * What this node knows of the binary ({@see ffprobe_status}): found, missing, not executable, or failed (it exists and
+     * may be executed, but "-version" did not answer in time or printed no version line).
      *
-     * A binary that exists but cannot run (another architecture, a missing library) is available but not usable. The
-     * configured binary is answered from this node's recorded entry, so "-version" runs at most once per entry's life.
+     * The configured binary is answered from this node's recorded entry, so "-version" runs at most once per entry's life;
+     * any other path is detected now.
+     *
+     * @return string One of ffprobe_status's FOUND, MISSING, NOT_EXECUTABLE or FAILED.
+     */
+    public function status_here(): string {
+        if ($this->binary === upload_settings::ffprobe_path()) {
+            return ffprobe_status::get()['status'];
+        }
+        return ffprobe_status::detect($this)['status'];
+    }
+
+    /**
+     * Whether the binary runs on this node: it exists, may be executed and prints its version ({@see self::status_here()}).
      *
      * @return bool
      */
     public function usable_here(): bool {
-        if ($this->binary === upload_settings::ffprobe_path()) {
-            return ffprobe_status::available_here();
-        }
-        return ffprobe_status::detect($this)['status'] === ffprobe_status::FOUND;
+        return $this->status_here() === ffprobe_status::FOUND;
     }
 
     /**

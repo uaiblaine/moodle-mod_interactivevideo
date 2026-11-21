@@ -38,7 +38,10 @@ namespace mod_interactivevideo\local\video;
  * transient). The extraction runs under a core lock keyed by the content hash, and checks for the
  * manifest again under it, so two nodes never write the same tracks. The error marker is written before ffprobe runs,
  * and replaced when the read ends: a process that dies reading a video (out of memory, killed) leaves the marker, so the
- * video is not queued again for a day instead of on every view. The manifest is also kept in a MUC application
+ * video is not queued again for a day instead of on every view. The marker replaces the manifest alone: a video read
+ * again after an error keeps the tracks an earlier read wrote, listed in the marker, until the new manifest is written;
+ * only then are the files it does not name deleted, and a stream that fails this time keeps its earlier track. The whole
+ * extraction is held to {@see self::DEADLINE}. The manifest is also kept in a MUC application
  * cache ({@see self::CACHE}), since with tool_objectfs reading it from the pool can mean a request to the bucket.
  *
  * Everything here is derived from the video and is rebuilt from it when deleted: the cleanup ({@see self::cleanup()})
@@ -79,6 +82,14 @@ class embedded_captions {
 
     /** @var int Seconds an error manifest stands before the video is extracted again: the failure may have been transient. */
     const ERROR_RETRY_AFTER = 86400;
+
+    /**
+     * @var int Seconds one extraction may spend, its listing and every stream's read together. It runs in one cron task
+     *     under the content hash's lock, and {@see self::MAX_TRACKS} streams at {@see caption_probe::DEFAULT_TIMEOUT} each
+     *     would hold both for sixteen minutes: past it no further stream is read, each read is given at most the time left,
+     *     and the manifest says error with the tracks read.
+     */
+    const DEADLINE = 300;
 
     /** @var array The subtitle codecs, as ffprobe names them, that are turned into WebVTT. */
     const CODECS = ['mov_text', 'webvtt'];
@@ -171,6 +182,25 @@ class embedded_captions {
      *     video was never extracted, or only failed more than {@see self::ERROR_RETRY_AFTER} seconds ago.
      */
     public static function manifest(string $contenthash): ?array {
+        $manifest = self::stored_manifest($contenthash);
+        // An error manifest carries its time and stands for a day; one with no time (an older write) stands for none.
+        if (
+            $manifest !== null
+            && ($manifest['status'] ?? '') === self::STATUS_ERROR
+            && (int) ($manifest['time'] ?? 0) <= self::now() - self::ERROR_RETRY_AFTER
+        ) {
+            return null;
+        }
+        return $manifest;
+    }
+
+    /**
+     * The manifest the pool holds for a video, whatever its age: the cache, else the file.
+     *
+     * @param string $contenthash The video's content hash.
+     * @return array|null The manifest, or null when there is none or it is malformed.
+     */
+    protected static function stored_manifest(string $contenthash): ?array {
         if (!self::is_hash($contenthash)) {
             return null;
         }
@@ -193,13 +223,6 @@ class embedded_captions {
         }
         $manifest = json_decode((string) $json, true);
         if (!is_array($manifest) || !isset($manifest['tracks']) || !is_array($manifest['tracks'])) {
-            return null;
-        }
-        // An error manifest carries its time and stands for a day; one with no time (an older write) stands for none.
-        if (
-            ($manifest['status'] ?? '') === self::STATUS_ERROR
-            && (int) ($manifest['time'] ?? 0) <= self::now() - self::ERROR_RETRY_AFTER
-        ) {
             return null;
         }
         return $manifest;
@@ -260,10 +283,14 @@ class embedded_captions {
      *
      * Under the content hash's lock the manifest is looked for again, so a second node waiting for the first finds its
      * work done. Then an error manifest is written before ffprobe runs, the evidence a process that dies leaves; the read
-     * replaces it. A file whose streams ffprobe cannot list keeps that error manifest when $recordfailure is set, so it is
-     * not read again on every view; a missing binary or a listing that timed out records nothing and is thrown, since
-     * either may pass. A caption stream that cannot be read is left out, and the manifest then says error with the
-     * tracks that could be read, so the video is read again after {@see self::ERROR_RETRY_AFTER}.
+     * replaces it. The marker replaces only the manifest: it lists the tracks an earlier read left (an error manifest past
+     * its day), whose files stay and are served until the new manifest is written, and only then are the files it does
+     * not name deleted ({@see self::prune()}). A file whose streams ffprobe cannot list keeps that error manifest when
+     * $recordfailure is set, so it is not read again on every view; a missing binary or a listing that timed out records
+     * nothing and is thrown, since either may pass: the earlier manifest is put back as it was, or the path emptied when
+     * there was none. A caption stream that cannot be read is left out, or keeps its earlier track, and the manifest then
+     * says error, so the video is read again after {@see self::ERROR_RETRY_AFTER}. So does an extraction that reaches
+     * {@see self::DEADLINE}: no further stream is read, and each read is given at most the time left.
      *
      * @param string $contenthash The video's content hash, as the pool names it.
      * @param string $path A readable local path of the video.
@@ -285,15 +312,19 @@ class embedded_captions {
             if ($existing !== null) {
                 return $existing;
             }
-            $marker = $this->store($contenthash, self::STATUS_ERROR, []);
+            // What an earlier read left, an error manifest past its day: its tracks stay listed and served meanwhile.
+            $previous = self::stored_manifest($contenthash);
+            $kept = self::listed_tracks($previous);
+            $marker = $this->write_manifest($contenthash, self::STATUS_ERROR, array_values($kept));
             if ($unreadable) {
                 return $marker;
             }
+            $deadline = self::now() + self::DEADLINE;
             try {
                 $streams = self::caption_streams($this->probe->streams($path));
             } catch (\moodle_exception $e) {
                 if (in_array($e->errorcode, ['ffprobemissing', 'ffprobetimeout'], true) || !$recordfailure) {
-                    self::delete_files($contenthash);
+                    $this->put_back($contenthash, $previous);
                     throw $e;
                 }
                 return $marker;
@@ -301,15 +332,26 @@ class embedded_captions {
             $status = self::STATUS_OK;
             $listed = [];
             foreach ($streams as $stream) {
+                $left = $deadline - self::now();
+                if ($left <= 0) {
+                    // Out of time: the streams not read yet are lost this time, and read again in a day.
+                    $status = self::STATUS_ERROR;
+                    break;
+                }
                 try {
-                    $packets = $this->probe->packets($path, $stream['stream']);
+                    $runner = $left < $this->probe->get_timeout() ? $this->probe->with_timeout((float) $left) : $this->probe;
+                    $packets = $runner->packets($path, $stream['stream']);
                 } catch (\moodle_exception $e) {
                     if ($e->errorcode === 'ffprobemissing') {
-                        self::delete_files($contenthash);
+                        $this->put_back($contenthash, $previous);
                         throw $e;
                     }
-                    // Past its output cap, unreadable or too slow: this stream alone is lost, and read again in a day.
+                    // Past its output cap, unreadable or too slow: this stream alone is lost, and read again in a day. The
+                    // track an earlier read wrote for it stays.
                     $status = self::STATUS_ERROR;
+                    if (isset($kept[$stream['stream']])) {
+                        $listed[] = $kept[$stream['stream']];
+                    }
                     continue;
                 }
                 $cues = self::track_cues($stream, $packets);
@@ -319,27 +361,73 @@ class embedded_captions {
                 }
                 unset($cues);
             }
-            return $this->write_manifest($contenthash, $status, $listed);
+            $manifest = $this->write_manifest($contenthash, $status, $listed);
+            self::prune($contenthash, $manifest['tracks']);
+            return $manifest;
         } finally {
             $lock->release();
         }
     }
 
     /**
-     * Write the tracks, then the manifest, replacing whatever the path held.
+     * The tracks a stored manifest lists, by stream, each kept only when its entry is whole.
+     *
+     * @param array|null $manifest From {@see self::stored_manifest()}.
+     * @return array Stream index => the track's entry in the manifest.
+     */
+    protected static function listed_tracks(?array $manifest): array {
+        $tracks = [];
+        foreach ($manifest['tracks'] ?? [] as $track) {
+            if (
+                is_array($track) && is_numeric($track['stream'] ?? null)
+                && is_string($track['filename'] ?? null) && $track['filename'] !== ''
+            ) {
+                $tracks[(int) $track['stream']] = $track;
+            }
+        }
+        return $tracks;
+    }
+
+    /**
+     * Undo an extraction that records nothing: the earlier manifest written back as it was, so it stays as due as it was,
+     * and the files it does not name deleted; or, without one, the whole path emptied.
      *
      * @param string $contenthash The video's content hash.
-     * @param string $status STATUS_OK or STATUS_ERROR.
-     * @param array $tracks From {@see self::tracks_from_probe()}.
-     * @return array The manifest.
+     * @param array|null $previous The manifest the path held before the marker, from {@see self::stored_manifest()}.
+     * @return void
      */
-    protected function store(string $contenthash, string $status, array $tracks): array {
-        self::delete_files($contenthash);
-        $listed = [];
-        foreach ($tracks as $track) {
-            $listed[] = $this->write_track($contenthash, $track, $track['cues']);
+    protected function put_back(string $contenthash, ?array $previous): void {
+        if ($previous === null) {
+            self::delete_files($contenthash);
+            return;
         }
-        return $this->write_manifest($contenthash, $status, $listed);
+        $this->put_manifest($contenthash, $previous);
+        self::prune($contenthash, array_values(self::listed_tracks($previous)));
+    }
+
+    /**
+     * Delete the files of a video's path that a manifest does not name, the manifest itself aside.
+     *
+     * @param string $contenthash The video's content hash.
+     * @param array $tracks The manifest's tracks.
+     * @return void
+     */
+    protected static function prune(string $contenthash, array $tracks): void {
+        $named = array_flip(array_merge([self::MANIFEST], array_column($tracks, 'filename')));
+        $files = get_file_storage()->get_directory_files(
+            \context_system::instance()->id,
+            'mod_interactivevideo',
+            self::FILEAREA,
+            0,
+            self::filepath($contenthash),
+            false,
+            false
+        );
+        foreach ($files as $file) {
+            if (!isset($named[$file->get_filename()])) {
+                $file->delete();
+            }
+        }
     }
 
     /**
@@ -359,7 +447,7 @@ class embedded_captions {
     }
 
     /**
-     * Write one track as a WebVTT file.
+     * Write one track as a WebVTT file, replacing the one an earlier read wrote under the same name.
      *
      * @param string $contenthash The video's content hash.
      * @param array $stream From {@see self::caption_streams()}: stream, codec and lang.
@@ -368,7 +456,20 @@ class embedded_captions {
      */
     protected function write_track(string $contenthash, array $stream, array $cues): array {
         $filename = $stream['stream'] . '-' . ($stream['lang'] !== '' ? $stream['lang'] : 'und') . '.vtt';
-        get_file_storage()->create_file_from_string(
+        $record = self::file_record($contenthash);
+        $fs = get_file_storage();
+        $old = $fs->get_file(
+            $record['contextid'],
+            $record['component'],
+            $record['filearea'],
+            $record['itemid'],
+            $record['filepath'],
+            $filename
+        );
+        if ($old) {
+            $old->delete();
+        }
+        $fs->create_file_from_string(
             self::file_record($contenthash) + ['filename' => $filename, 'mimetype' => 'text/vtt'],
             self::webvtt($cues)
         );
@@ -390,6 +491,19 @@ class embedded_captions {
      * @return array The manifest.
      */
     protected function write_manifest(string $contenthash, string $status, array $listed): array {
+        $manifest = ['version' => self::MANIFEST_VERSION, 'status' => $status, 'time' => self::now(), 'tracks' => $listed];
+        $this->put_manifest($contenthash, $manifest);
+        return $manifest;
+    }
+
+    /**
+     * Store a manifest as it is, replacing the one the path held, and cache it.
+     *
+     * @param string $contenthash The video's content hash.
+     * @param array $manifest The manifest.
+     * @return void
+     */
+    protected function put_manifest(string $contenthash, array $manifest): void {
         $fs = get_file_storage();
         $record = self::file_record($contenthash);
         $old = $fs->get_file(
@@ -403,11 +517,9 @@ class embedded_captions {
         if ($old) {
             $old->delete();
         }
-        $manifest = ['version' => self::MANIFEST_VERSION, 'status' => $status, 'time' => self::now(), 'tracks' => $listed];
         $json = json_encode($manifest);
         $fs->create_file_from_string($record + ['filename' => self::MANIFEST, 'mimetype' => 'application/json'], $json);
         \cache::make('mod_interactivevideo', self::CACHE)->set($contenthash, $json);
-        return $manifest;
     }
 
     /**

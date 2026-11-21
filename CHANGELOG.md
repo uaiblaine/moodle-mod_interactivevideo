@@ -85,9 +85,15 @@ All notable changes to this project will be documented in this file.
   later, not on every view. The player page no longer runs ffprobe's version check. Cues are capped at 20,000 per
   track on both sides (was 50,000), and the browser reads at most 16 subtitle tracks and no longer walks a sample
   table's counts past the box that holds them.
-- An ffprobe that is installed but cannot run now lets uploads through unchecked, as a missing one does, instead of
-  refusing them as unreadable; a stored name whose extension the server replaced is cut to fit 255 characters; and a
-  caption time the file gives is written within 99:59:59.999.
+- An ffprobe that is installed but fails to run (its version check timed out, crashed or printed nothing) no longer
+  refuses uploads as unreadable, and never lets them through unchecked either: the upload is retried, and if ffprobe
+  still cannot be run on the task's last attempt the upload is refused as not checked and the uploader told to try again
+  later, instead of waiting in the queue until it expires. Only a missing or non-executable ffprobe, on a site where no
+  server has one, lets uploads through unchecked, as before. A stored name whose extension the server replaced is cut
+  to fit 255 characters, and a caption time the file gives is written within 99:59:59.999.
+- A video whose captions are read again after an error keeps the tracks the earlier read found until the new read has
+  finished, and keeps a track whose stream fails this time; only tracks the new read no longer finds are deleted. The
+  whole caption read of one video is held to five minutes.
 
 ### Fixed (version `2026112015`)
 - **The conversion in the browser never makes a video bigger than it was for nothing.** A source whose video runs
