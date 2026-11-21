@@ -46,10 +46,12 @@ switch ($action) {
         // Only the oEmbed endpoints named in providers.json may be fetched, through Moodle's curl
         // wrapper, so $CFG->curlsecurityblockedhosts and the allowed-port list apply on top of the
         // allowlist.
-        echo \mod_interactivevideo\local\remote_fetcher::fetch(
+        $response = \mod_interactivevideo\local\remote_fetcher::fetch(
             $url,
             \mod_interactivevideo\local\remote_fetcher::get_oembed_provider_hosts()
         );
+        // The editor stores the answer's html as the interaction's embed code, so what runs script goes here.
+        echo \mod_interactivevideo\local\oembed_html::clean_response($response);
         break;
     case 'getproviders':
         // Absolute path: a relative one resolves against the process working directory, which need not
