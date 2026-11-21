@@ -142,27 +142,9 @@ switch ($action) {
         require_capability('mod/interactivevideo:view', $modulecontext);
         $start = required_param('start', PARAM_FLOAT);
         $end = required_param('end', PARAM_FLOAT);
-        if (!has_capability('mod/interactivevideo:edit', $modulecontext)) {
-            // The player backfills the duration on first view, because providers do not always report
-            // it at creation time. A viewer may establish a window that was never set, but may not
-            // change one an author already chose.
-            $current = $DB->get_record('interactivevideo', ['id' => $id], 'id, starttime, endtime', MUST_EXIST);
-            // Even that first write may only widen: a start the author already chose stays where it is.
-            if (
-                !empty($current->endtime)
-                || $end <= 0
-                || !interactivevideo_util::videotime_change_is_widening($current->starttime, $current->endtime, $start, $end)
-            ) {
-                echo json_encode(['id' => $id, 'start' => $current->starttime, 'end' => $current->endtime]);
-                break;
-            }
-            $start = max(0, min($start, $end));
-        }
-        $DB->set_field('interactivevideo', 'starttime', $start, ['id' => $id]);
-        $DB->set_field('interactivevideo', 'endtime', $end, ['id' => $id]);
-        // Purge the course module cache after update action.
-        \course_modinfo::purge_course_module_cache($cm->course, $cm->id);
-        echo json_encode(['id' => $id, 'start' => $start, 'end' => $end]);
+        // The player backfills the duration on first view, because providers do not always report it at
+        // creation time; what a viewer without edit rights may write is decided in the helper.
+        echo json_encode(interactivevideo_util::store_video_window($cm, $modulecontext, $start, $end));
         break;
     case 'get_items':
         $id = required_param('id', PARAM_INT);
