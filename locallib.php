@@ -180,7 +180,9 @@ class interactivevideo_util {
             });
         }
         foreach ($items as $key => $item) {
-            $items[$key]->formattedtitle = format_string($items[$key]->title);
+            // A copy: the rows are the cache's own objects, which the next reader in this request would see changed.
+            $items[$key] = clone $item;
+            $items[$key]->formattedtitle = format_string($item->title);
         }
         return $items;
     }
@@ -3043,6 +3045,8 @@ class interactivevideo_util {
             }
             if ($existingrecord) {
                 $record->id = $existingrecord->id;
+                // The row keeps when it was created; only its modification time moves.
+                $record->timecreated = $existingrecord->timecreated;
                 $DB->update_record('interactivevideo_log', $record);
             } else if ($lock) {
                 $record->id = $DB->insert_record('interactivevideo_log', $record);
@@ -4125,7 +4129,8 @@ class interactivevideo_util {
      * @param int $contextid The context id.
      * @return string
      * @throws \moodle_exception nopermission when the interaction is not one of the record's activity;
-     *         locktimeout when the completion lock cannot be had.
+     *         locktimeout when the completion lock cannot be had; completionrecordnotfound when the
+     *         record was deleted while the lock was awaited.
      */
     public static function delete_completion_data($id, $itemid, $userid, $contextid) {
         global $DB;
@@ -4161,6 +4166,10 @@ class interactivevideo_util {
                 },
                 'interactivevideo_completion'
             );
+            // The row can have been deleted while this request waited for the lock.
+            if (!$completion) {
+                throw new \moodle_exception('completionrecordnotfound', 'mod_interactivevideo');
+            }
             // Both columns are nullable: a row that holds no JSON array is read as empty, not as a TypeError.
             $completeditems = json_decode((string) $completion->completeditems);
             $completeditems = is_array($completeditems) ? $completeditems : [];
@@ -4336,6 +4345,10 @@ class interactivevideo_util {
                 },
                 'interactivevideo_completion'
             );
+            // The row can have been deleted while this request waited for the lock.
+            if (!$record) {
+                return json_encode(['error' => get_string('completionrecordnotfound', 'mod_interactivevideo')]);
+            }
 
             /* Gradable items for this activity (cmid here is the module instance id). Only reachable
                ones count, and the map and the denominator come from one pass over the same rule the

@@ -131,7 +131,7 @@ class report_export {
      * @return void
      */
     protected function load_identity(): void {
-        global $CFG, $DB;
+        global $CFG;
 
         $fields = report_field_visibility::filter($this->module->report_fields(), $this->context);
         $shortnames = [];
@@ -146,11 +146,11 @@ class report_export {
         if (!$shortnames) {
             return;
         }
-        [$insql, $params] = $DB->get_in_or_equal(array_values($shortnames), SQL_PARAMS_NAMED, 'pf');
-        $metadata = $DB->get_records_select('user_info_field', "shortname $insql", $params, '', 'id, shortname, datatype');
-        foreach ($metadata as $field) {
-            $name = 'profile_field_' . strtolower($field->shortname);
-            if (!isset($shortnames[$name])) {
+        require_once($CFG->dirroot . '/user/profile/lib.php');
+        foreach ($shortnames as $name => $shortname) {
+            // The setting is lower-cased; the field is found as core finds it, ignoring case.
+            $field = profile_get_custom_field_data_by_shortname($shortname, false);
+            if (!$field) {
                 continue;
             }
             require_once($CFG->dirroot . '/user/profile/field/' . $field->datatype . '/field.class.php');

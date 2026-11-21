@@ -24,6 +24,7 @@ require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
 use core_privacy\local\metadata\collection;
 use core_privacy\local\metadata\types\database_table;
 use core_privacy\local\request\approved_contextlist;
+use core_privacy\local\request\transform;
 use core_privacy\local\request\writer;
 use mod_interactivevideo\privacy\provider;
 use PHPUnit\Framework\Attributes\CoversClass;
@@ -146,6 +147,75 @@ final class privacy_export_test extends \core_privacy\tests\provider_testcase {
 
         $completion = $writer->get_data(['completion'])->completion[0]->data;
         $this->assertEquals(42, $completion['lastviewed']);
+    }
+
+    /**
+     * A completion not yet completed or ended exports without those dates; one that is carries both.
+     *
+     * Change that must make it fail: export a zero or NULL time through transform::datetime() again, which
+     * dates it 1 January 1970.
+     *
+     * @return void
+     */
+    public function test_unset_completion_times_are_absent(): void {
+        global $DB;
+        $this->resetAfterTest();
+        $generator = $this->getDataGenerator();
+        $course = $generator->create_course();
+        $learner = $generator->create_and_enrol($course, 'student');
+        $contexts = [];
+        foreach (['open' => [0, null], 'done' => [1700000000, 1700000100]] as $name => [$completed, $ended]) {
+            $video = $generator->create_module('interactivevideo', ['course' => $course->id]);
+            $contexts[$name] = \context_module::instance($video->cmid);
+            $DB->insert_record('interactivevideo_completion', (object) [
+                'userid' => $learner->id,
+                'cmid' => $video->id,
+                'completeditems' => '[]',
+                'completiondetails' => '[]',
+                'timecreated' => 1690000000,
+                'timecompleted' => $completed,
+                'timeended' => $ended,
+            ]);
+        }
+
+        provider::export_user_data(new approved_contextlist(
+            $learner,
+            'mod_interactivevideo',
+            array_map(fn($context) => $context->id, array_values($contexts))
+        ));
+
+        $open = writer::with_context($contexts['open'])->get_data(['completion'])->completion[0]->data;
+        $this->assertArrayHasKey('timecreated', $open, 'control: a set time is exported');
+        $this->assertArrayNotHasKey('timecompleted', $open);
+        $this->assertArrayNotHasKey('timeended', $open);
+
+        $done = writer::with_context($contexts['done'])->get_data(['completion'])->completion[0]->data;
+        $this->assertSame(transform::datetime(1700000000), $done['timecompleted']);
+        $this->assertSame(transform::datetime(1700000100), $done['timeended']);
+    }
+
+    /**
+     * Another module's context in the approved list gets nothing from this provider; the activity's own does.
+     *
+     * Change that must make it fail: keep every module context, which writes the generic context data of the
+     * forum.
+     *
+     * @return void
+     */
+    public function test_another_modules_context_is_not_exported(): void {
+        $this->resetAfterTest();
+        $generator = $this->getDataGenerator();
+        $course = $generator->create_course();
+        $learner = $generator->create_and_enrol($course, 'student');
+        $video = $generator->create_module('interactivevideo', ['course' => $course->id]);
+        $forum = $generator->create_module('forum', ['course' => $course->id]);
+        $own = \context_module::instance($video->cmid);
+        $other = \context_module::instance($forum->cmid);
+
+        provider::export_user_data(new approved_contextlist($learner, 'mod_interactivevideo', [$own->id, $other->id]));
+
+        $this->assertTrue(writer::with_context($own)->has_any_data(), 'control: the activity is exported');
+        $this->assertFalse(writer::with_context($other)->has_any_data(), 'the forum got an export from this provider');
     }
 
     /**

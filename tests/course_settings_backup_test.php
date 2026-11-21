@@ -24,6 +24,7 @@ global $CFG;
 require_once($CFG->dirroot . '/backup/util/includes/backup_includes.php');
 require_once($CFG->dirroot . '/backup/util/includes/restore_includes.php');
 require_once($CFG->dirroot . '/course/lib.php');
+require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
 
 /**
  * Tests that the course-level settings survive a second backup in the same process.
@@ -329,5 +330,43 @@ final class course_settings_backup_test extends \advanced_testcase {
             $DB->get_records('interactivevideo_defaults', ['courseid' => $secondtarget->id]),
             'the second course restored in this process silently lost its per-type defaults'
         );
+    }
+
+    /**
+     * Restored course settings are read at once, though the target course was read before the restore.
+     *
+     * Reading a course without settings caches that it has none. The restore must drop that answer, or the
+     * restored settings stay hidden from drag-and-drop and the new activity form until the cache is purged.
+     * The database row is the control: it is there either way.
+     * Change that must make it fail: drop the cache delete after the restore inserts the row.
+     *
+     * @return void
+     */
+    public function test_restored_settings_are_not_hidden_by_a_cached_empty_answer(): void {
+        global $DB, $USER;
+
+        $source = $this->create_course_with_settings(71);
+        [$backupid] = $this->run_backup((int) $source->id, \backup::TYPE_1COURSE, (int) $source->id);
+        $target = $this->getDataGenerator()->create_course();
+        $this->assertSame([], get_object_vars(\interactivevideo_util::get_course_settings((int) $target->id)));
+
+        $rc = new \restore_controller(
+            $backupid,
+            $target->id,
+            \backup::INTERACTIVE_NO,
+            \backup::MODE_GENERAL,
+            $USER->id,
+            \backup::TARGET_CURRENT_ADDING
+        );
+        $this->assertTrue($rc->execute_precheck());
+        $rc->execute_plan();
+        $rc->destroy();
+
+        $this->assertEquals(
+            71,
+            $DB->get_field('interactivevideo_settings', 'completionpercentage', ['courseid' => $target->id]),
+            'control: the restore created the settings'
+        );
+        $this->assertEquals(71, \interactivevideo_util::get_course_settings((int) $target->id)->completionpercentage ?? null);
     }
 }

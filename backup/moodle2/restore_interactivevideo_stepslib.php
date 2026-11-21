@@ -299,44 +299,46 @@ class restore_interactivevideo_activity_structure_step extends restore_activity_
     /**
      * Decodes the given text.
      *
+     * A reference to something this restore did not bring (a user without user data, a log of another
+     * activity) becomes 0, which names nothing, rather than an empty id the consumers cannot parse.
+     *
      * @param string|null $text The text to be decoded.
-     * @return string The decoded text.
+     * @return string|null The decoded text; null stays null.
      */
     protected function decode_text($text) {
-        // Backup XML may omit optional text fields. Do not pass null to the PCRE
-        // callbacks on newer PHP versions.
+        // Backup XML may omit optional text fields: a NULL column stays NULL.
         if ($text === null) {
-            return '';
+            return null;
         }
         // Annotation id.
         $search = '/@@ANNOID#([0-9]+)/';
         $text = preg_replace_callback($search, function ($matches) {
-            return '@@ANNOID#' . $this->get_mappingid('annotationitems', $matches[1]);
+            return '@@ANNOID#' . (int) $this->get_mappingid('annotationitems', $matches[1]);
         }, $text);
         // Interactive video instance id.
         $search = '/@@INSTANCEID#([0-9]+)/';
         $text = preg_replace_callback($search, function ($matches) {
-            return '@@INSTANCEID#' . $this->get_mappingid('interactivevideo', $matches[1]);
+            return '@@INSTANCEID#' . (int) $this->get_mappingid('interactivevideo', $matches[1]);
         }, $text);
         // Course module id.
         $search = '/@@CMID#([0-9]+)/';
         $text = preg_replace_callback($search, function ($matches) {
-            return '@@CMID#' . $this->get_mappingid('course_module', $matches[1]);
+            return '@@CMID#' . (int) $this->get_mappingid('course_module', $matches[1]);
         }, $text);
         // Course id.
         $search = '/@@COURSEID#([0-9]+)/';
         $text = preg_replace_callback($search, function ($matches) {
-            return '@@COURSEID#' . $this->get_mappingid('course', $matches[1]);
+            return '@@COURSEID#' . (int) $this->get_mappingid('course', $matches[1]);
         }, $text);
         // User id.
         $search = '/@@UID#([0-9]+)/';
         $text = preg_replace_callback($search, function ($matches) {
-            return '@@UID#' . $this->get_mappingid('user', $matches[1]);
+            return '@@UID#' . (int) $this->get_mappingid('user', $matches[1]);
         }, $text);
         // Log id.
         $search = '/@@LOGID#([0-9]+)/';
         $text = preg_replace_callback($search, function ($matches) {
-            return '@@LOGID#' . $this->get_mappingid('logdata', $matches[1]);
+            return '@@LOGID#' . (int) $this->get_mappingid('logdata', $matches[1]);
         }, $text);
 
         return $text;

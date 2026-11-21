@@ -240,6 +240,45 @@ final class save_log_test extends \advanced_testcase {
     }
 
     /**
+     * A replace keeps the row's creation time and moves only its modification time.
+     *
+     * Change that must make it fail: write timecreated on the update again.
+     */
+    public function test_replace_keeps_timecreated(): void {
+        global $DB;
+        $this->resetAfterTest();
+        [$course, $instance, , $context, $item] = $this->setup_activity();
+        $student = $this->getDataGenerator()->create_and_enrol($course, 'student');
+        $this->setUser($student);
+
+        $first = \interactivevideo_util::save_log(
+            $student->id,
+            $item->id,
+            $instance->id,
+            json_encode(['text1' => 'first']),
+            $context->id,
+            1
+        );
+        $DB->update_record('interactivevideo_log', (object) ['id' => $first->id, 'timecreated' => 1000, 'timemodified' => 1000]);
+
+        $second = \interactivevideo_util::save_log(
+            $student->id,
+            $item->id,
+            $instance->id,
+            json_encode(['text1' => 'second']),
+            $context->id,
+            1
+        );
+
+        $this->assertEquals($first->id, $second->id, 'control: the replace updated the same row');
+        $stored = $DB->get_record('interactivevideo_log', ['id' => $first->id]);
+        $this->assertSame('second', $stored->text1);
+        $this->assertEquals(1000, $stored->timecreated, 'the replace rewrote when the row was created');
+        $this->assertGreaterThan(1000, (int) $stored->timemodified, 'control: the modification time moved');
+        $this->assertEquals(1000, $second->timecreated, 'the answer reports a creation time the row does not have');
+    }
+
+    /**
      * A learner may not write a log for a peer.
      */
     public function test_peer_userid_rejected(): void {
