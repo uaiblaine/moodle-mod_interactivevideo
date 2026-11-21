@@ -132,8 +132,11 @@ switch ($action) {
         $url = required_param('url', PARAM_URL);
         /* The helper applies Moodle's curl security checks and the provider host allow list, sets a
            total timeout, and caches the answer so a cohort opening the same video makes one request
-           to the provider. See interactivevideo_util::fetch_remote_metadata(). */
-        echo interactivevideo_util::fetch_remote_metadata($url);
+           to the provider. See interactivevideo_util::fetch_remote_metadata().
+           Several players build their embed from an answer's html, so a JSON answer is cleaned on the way out
+           (a fresh one and a cached one alike); a body that is not a JSON object passes as it is, since some
+           providers answer with a page the player reads itself. */
+        echo \mod_interactivevideo\local\oembed_html::clean_json_body(interactivevideo_util::fetch_remote_metadata($url));
         break;
     case 'update_videotime':
         $id = required_param('id', PARAM_INT);

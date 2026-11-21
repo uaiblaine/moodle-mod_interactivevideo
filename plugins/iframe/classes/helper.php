@@ -24,6 +24,27 @@ namespace ivplugin_iframe;
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 class helper {
+    /** @var string The padding the iframe content type renders with when the interaction stores none. */
+    const DEFAULT_PADDING = 'calc(90dvh - 60px)';
+
+    /**
+     * The padding an interaction stores in char1, as a CSS length the content type may print.
+     *
+     * The editor writes it from the provider's oEmbed width and height ("56.25%", "360px") or leaves it empty, and the
+     * value is printed inside a style attribute. Anything else (a quote, a second declaration, an exponent) becomes
+     * the default the renderer would have used for an empty value.
+     *
+     * @param mixed $value The submitted value.
+     * @return string The value when it is a non-negative number of % or px, empty or the default; else the default.
+     */
+    public static function clean_padding($value): string {
+        $value = trim((string) $value);
+        if ($value === '' || $value === self::DEFAULT_PADDING || preg_match('/^\d+(\.\d+)?(%|px)$/', $value)) {
+            return $value;
+        }
+        return self::DEFAULT_PADDING;
+    }
+
     /**
      * Adds the iframe elements to a moodleform.
      *
@@ -57,7 +78,7 @@ class helper {
 
         if ($forminstance->optional_param('content', '', PARAM_RAW) !== '') {
             $iframe = $forminstance->optional_param('content', '', PARAM_RAW);
-            $padding = 'style="padding-bottom: ' . $forminstance->optional_param('char1', 0, PARAM_TEXT) . ';"';
+            $padding = 'style="padding-bottom: ' . s($forminstance->optional_param('char1', 0, PARAM_TEXT)) . ';"';
         } else {
             $iframe = '';
             $padding = '';

@@ -61,6 +61,14 @@ All notable changes to this project will be documented in this file.
 - The cleanup task also removes an antivirus link left without its upload part file.
 - The report shows the alternative full name by the viewer's capability in the activity, on both report modes.
 - The player and the poster image read only files, never the directory entry of an empty area.
+### Security
+- **A video provider's answer can no longer run script in the activity.** The oEmbed cleaner now also removes
+  comments, processing instructions and anything inside an iframe (a browser and the server's parser read those
+  differently), allows only http and https in `src`, `href` and `data`, and keeps an answer's width and height only
+  as numbers. The players' metadata lookup cleans the JSON answers it relays, cached ones included; the Bunny,
+  SoundCloud, Rumble, Rutube, DynTube and SproutVideo players read the provider's embed without building its markup
+  and make their own iframe. The iframe content type checks the padding it stores and escapes it where it prints it,
+  and the Rutube, Wistia and SproutVideo players check the video id taken from the link.
 
 ### Fixed (version `2026112015`)
 - **The conversion in the browser never makes a video bigger than it was for nothing.** A source whose video runs

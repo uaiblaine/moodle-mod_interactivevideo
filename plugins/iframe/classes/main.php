@@ -58,7 +58,8 @@ class main extends \ivplugin_richtext\main {
      */
     public function get_content($arg) {
         $code = $arg["content"];
-        $padding = $arg["char1"] && $arg["char1"] != "null" ? $arg["char1"] : "calc(90dvh - 60px)";
-        return '<div class="preview-iframe w-100" style="padding-bottom: ' . $padding . ';" >' . $code . '</div>';
+        $padding = $arg["char1"] && $arg["char1"] != "null" ? $arg["char1"] : helper::DEFAULT_PADDING;
+        // Escaped as well as checked on save: rows saved before the check, imported or restored never passed it.
+        return '<div class="preview-iframe w-100" style="padding-bottom: ' . s($padding) . ';" >' . $code . '</div>';
     }
 }

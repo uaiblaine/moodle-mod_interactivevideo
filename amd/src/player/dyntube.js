@@ -25,6 +25,16 @@ import $ from 'jquery';
 import {dispatchEvent} from 'core/event_dispatcher';
 import allowAutoplay from 'mod_interactivevideo/player/checkautoplay';
 import fetchOembed from 'mod_interactivevideo/player/oembed';
+import {iframeFromHtml, buildIframe} from 'mod_interactivevideo/player/embediframe';
+
+/** The player iframe's attributes, set by the player rather than taken from the answer. */
+const IFRAME_ATTRIBUTES = {
+    allow: 'autoplay; fullscreen',
+    frameborder: '0',
+    webkitallowfullscreen: '',
+    mozallowfullscreen: '',
+    allowfullscreen: '',
+};
 
 let player = {};
 class Dyntube {
@@ -84,8 +94,12 @@ class Dyntube {
         self.posterImage = data.thumbnail_url;
         self.aspectratio = data.width / data.height;
         self.duration = data.duration; // Duration in seconds.
-        let $iframe = $(data.html);
-        self.iframesrc = $iframe.attr('src');
+        const embed = iframeFromHtml(data.html);
+        if (!embed) {
+            _this.sendEvent('iv:playerError', {error: data}, _this.node);
+            return;
+        }
+        self.iframesrc = embed.src;
         // Load the Dyntube API script.
         var tag = document.createElement('script');
         tag.src = "https://embed.dyntube.com/player/v1/player-1.0.3.js";
@@ -96,10 +110,7 @@ class Dyntube {
         firstScriptTag.parentNode.insertBefore(tag, firstScriptTag);
 
         if ($(`#${node}`).length > 0) {
-            $(`#${node}`).replaceWith(`
-            <iframe id="${node}" allow="autoplay; fullscreen" frameborder="0"
-             webkitallowfullscreen mozallowfullscreen allowfullscreen
-              src="${self.iframesrc}"></iframe>`);
+            $(`#${node}`).replaceWith(buildIframe(node, self.iframesrc, IFRAME_ATTRIBUTES));
         }
 
         /**
@@ -186,8 +197,12 @@ class Dyntube {
         self.posterImage = data.thumbnail_url;
         self.aspectratio = data.width / data.height;
         self.duration = data.duration; // Duration in seconds.
-        let $iframe = $(data.html);
-        self.iframesrc = $iframe.attr('src');
+        const embed = iframeFromHtml(data.html);
+        if (!embed) {
+            this.sendEvent('iv:playerError', {error: data}, this.node);
+            return;
+        }
+        self.iframesrc = embed.src;
 
         // Load the Dyntube API script.
         var tag = document.createElement('script');
@@ -198,10 +213,8 @@ class Dyntube {
         var firstScriptTag = document.getElementsByTagName('script')[0];
         firstScriptTag.parentNode.insertBefore(tag, firstScriptTag);
 
-        $(`#${node}`).replaceWith(`
-            <iframe id="${node}" allow="autoplay; fullscreen" frameborder="0"
-             webkitallowfullscreen mozallowfullscreen allowfullscreen
-              src="${self.iframesrc}?${showControls ? "" : "controls=hidden"}&start=${start}&end=${end}"></iframe>`);
+        const src = `${self.iframesrc}?${showControls ? "" : "controls=hidden"}&start=${start}&end=${end}`;
+        $(`#${node}`).replaceWith(buildIframe(node, src, IFRAME_ATTRIBUTES));
 
         /**
          * Waits for the Dyntube API to be available before initializing the player.

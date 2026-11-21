@@ -168,6 +168,151 @@ final class oembed_html_test extends \advanced_testcase {
     }
 
     /**
+     * Comments and processing instructions go: libxml and a browser end them in different places.
+     *
+     * "<!-->" and "<!--->" are whole comments to a browser, which then builds the img after them, and a comment to
+     * libxml up to the next "-->"; "<?...>" is a comment to a browser up to the first ">".
+     *
+     * @return void
+     */
+    public function test_comments_and_processing_instructions_go(): void {
+        foreach (
+            [
+                '<!--><img src=x onerror=alert(1)>-->',
+                '<!---><img src=x onerror=alert(1)>-->',
+                '<!-- <img src=x onerror=alert(1)> -->',
+                '<p><!--><img src=x onerror=alert(1)>--></p>',
+            ] as $payload
+        ) {
+            $clean = oembed_html::clean('<p>before</p>' . $payload);
+            $this->assertStringNotContainsString('onerror', $clean, $payload);
+            $this->assertStringNotContainsString('<!--', $clean, $payload);
+            $this->assertStringContainsString('<p>before</p>', $clean, 'the rest stays: ' . $payload);
+        }
+
+        $clean = oembed_html::clean('<p>before</p><?php echo 1; ?><iframe src="https://player.vimeo.com/video/1"></iframe>');
+        $this->assertStringNotContainsString('<?', $clean);
+        $this->assertStringNotContainsString('echo', $clean);
+        $this->assertStringContainsString('<iframe src="https://player.vimeo.com/video/1"></iframe>', $clean);
+    }
+
+    /**
+     * An iframe comes out empty: a browser reads its content as text up to the first "</iframe>", libxml as markup.
+     *
+     * @return void
+     */
+    public function test_an_iframe_loses_its_children(): void {
+        $clean = oembed_html::clean('<iframe src="https://player.vimeo.com/video/1" width="640"><p>Fallback</p>text</iframe>');
+        $this->assertSame('<iframe src="https://player.vimeo.com/video/1" width="640"></iframe>', $clean);
+
+        $clean = oembed_html::clean(
+            '<iframe src="https://a.example/"><!--</iframe><img src=x onerror=alert(1)>--></iframe><p>after</p>'
+        );
+        $this->assertStringNotContainsString('onerror', $clean);
+        $this->assertStringStartsWith('<iframe src="https://a.example/"></iframe>', $clean);
+    }
+
+    /**
+     * An address attribute keeps only an http or https scheme; a relative or protocol-relative address stays.
+     *
+     * @return void
+     */
+    public function test_address_attributes_keep_only_http_schemes(): void {
+        $clean = oembed_html::clean(
+            '<iframe src="data:text/html,&lt;b&gt;x&lt;/b&gt;" title="one"></iframe>'
+            . '<a href=" DA&#9;TA:text/html,x" title="two">x</a>'
+            . '<object data="data:application/pdf,x" title="three"></object>'
+            . '<a href="mailto:a@example.com" title="four">m</a>'
+        );
+        $this->assertStringNotContainsString('src=', $clean);
+        $this->assertStringNotContainsString('href=', $clean);
+        $this->assertStringNotContainsString('data=', $clean);
+        foreach (['one', 'two', 'three', 'four'] as $title) {
+            $this->assertStringContainsString('title="' . $title . '"', $clean, 'the element and its other attributes stay');
+        }
+
+        $kept = '<iframe src="//player.vimeo.com/video/1"></iframe><a href="/relative/path">r</a>'
+            . '<a href="HTTPS://example.com/a">s</a><img src="http://example.com/a.png">'
+            . '<object data="https://cdn.example/a.swf"></object>';
+        $clean = oembed_html::clean($kept);
+        $this->assertStringContainsString('src="//player.vimeo.com/video/1"', $clean);
+        $this->assertStringContainsString('href="/relative/path"', $clean);
+        $this->assertStringContainsString('href="HTTPS://example.com/a"', $clean);
+        $this->assertStringContainsString('src="http://example.com/a.png"', $clean);
+        $this->assertStringContainsString('data="https://cdn.example/a.swf"', $clean);
+    }
+
+    /**
+     * Width and height are kept as finite non-negative numbers, width also as "100%", and dropped otherwise.
+     *
+     * The iframe content type writes them into a style attribute.
+     *
+     * @return void
+     */
+    public function test_width_and_height_become_numbers(): void {
+        $decode = fn(array $answer): array => json_decode(oembed_html::clean_response(json_encode($answer)), true);
+
+        $data = $decode(['html' => '<p>x</p>', 'width' => 640, 'height' => 360.5]);
+        $this->assertSame(640, $data['width']);
+        $this->assertSame(360.5, $data['height']);
+
+        $data = $decode(['width' => ' 640 ', 'height' => '360']);
+        $this->assertSame(640, $data['width'], 'a numeric string becomes a number');
+        $this->assertSame(360, $data['height']);
+
+        $data = $decode(['width' => '100%', 'height' => '100%']);
+        $this->assertSame('100%', $data['width']);
+        $this->assertArrayNotHasKey('height', $data, 'only the width may be 100%');
+
+        foreach (['1" onmouseover="steal()', '1;position:fixed', '-5', '1e999', 'auto', '', true, null, [1]] as $value) {
+            $data = $decode(['title' => 'Kept', 'width' => $value, 'height' => $value]);
+            $this->assertArrayNotHasKey('width', $data, var_export($value, true));
+            $this->assertArrayNotHasKey('height', $data, var_export($value, true));
+            $this->assertSame('Kept', $data['title']);
+        }
+    }
+
+    /**
+     * The player's lookup cleans a JSON object and passes any other body through byte for byte.
+     *
+     * @return void
+     */
+    public function test_a_relayed_body_is_cleaned_only_when_it_is_a_json_object(): void {
+        $page = "<!DOCTYPE html><html><body><script>var x = 1;</script><img src=x onerror=alert(1)></body></html>";
+        $this->assertSame($page, oembed_html::clean_json_body($page), 'a page reaches the player as it came');
+        $this->assertSame('[{"html":"<b>x</b>"}]', oembed_html::clean_json_body('[{"html":"<b>x</b>"}]'));
+        $this->assertSame('', oembed_html::clean_json_body(''));
+
+        $body = '{"title":"T","html":"<iframe src=\\"https://a.example/\\" onload=\\"steal()\\"></iframe>",'
+            . '"height":"1\\" onmouseover=\\"steal()","meta":{}}';
+        $clean = oembed_html::clean_json_body($body);
+        $this->assertStringNotContainsString('steal', $clean);
+        $data = json_decode($clean, true);
+        $this->assertSame('<iframe src="https://a.example/"></iframe>', $data['html']);
+        $this->assertSame('T', $data['title']);
+        $this->assertArrayNotHasKey('height', $data);
+        $this->assertStringContainsString('"meta":{}', $clean, 'an empty object stays an object');
+    }
+
+    /**
+     * The player's metadata lookup in ajax.php relays the answer through the JSON cleaner, cached or not.
+     *
+     * @return void
+     */
+    public function test_the_metadata_action_cleans_json_answers(): void {
+        global $CFG;
+        $source = file_get_contents($CFG->dirroot . '/mod/interactivevideo/ajax.php');
+        $case = substr($source, strpos($source, "case 'get_from_url':"));
+        $case = substr($case, 0, strpos($case, 'break;'));
+        $this->assertMatchesRegularExpression(
+            '/echo\s+\\\\mod_interactivevideo\\\\local\\\\oembed_html::clean_json_body\(\s*'
+                . 'interactivevideo_util::fetch_remote_metadata\(/',
+            $case
+        );
+        $this->assertSame(1, preg_match_all('/\becho\b/', $case), 'one answer, and it is the cleaned one');
+    }
+
+    /**
      * The iframe content type's oEmbed action cleans what it relays.
      *
      * @return void
