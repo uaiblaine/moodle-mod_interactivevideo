@@ -84,6 +84,17 @@ class interactivevideo_util {
     public const LOG_LOCK_TIMEOUT = 2;
 
     /**
+     * The longest start or end, in seconds, the player's window write may store: one week.
+     *
+     * The starttime and endtime columns are number(10,2) and hold up to 99999999.99, about three years, so
+     * the column alone accepts values no video has; a viewer's write of one would fix the window there for
+     * every later viewer. A week stays well above the longest single recording any supported provider keeps
+     * (YouTube caps an upload at 12 hours, Twitch a past broadcast at 48) while staying far below what the
+     * column can hold.
+     */
+    public const VIDEO_WINDOW_MAX_SECONDS = 604800;
+
+    /**
      * The database columns of interactivevideo_completion.
      *
      * Used to strip the transient properties callers attach to a completion record before it is
@@ -1631,7 +1642,8 @@ class interactivevideo_util {
      * empty window would otherwise drop every later interaction from the grade and completion
      * denominator of the whole class. A stored start beyond the real length needs no write from a
      * learner, as the player clamps it locally and get_reachable_gradable_items() reads an end below
-     * the start as "not trimmed".
+     * the start as "not trimmed". Neither writes a value outside {@see self::video_window_is_storable()}:
+     * the stored window is returned instead.
      *
      * @param stdClass $cm The activity's course module, resolved from the instance.
      * @param \context_module $context Its module context, against which the capability is checked.
@@ -1643,6 +1655,12 @@ class interactivevideo_util {
         global $DB;
 
         $id = (int) $cm->instance;
+        // Before either branch writes: a value the columns cannot hold throws in the write, and one they can hold
+        // but no video has would lock a learner's window at it.
+        if (!self::video_window_is_storable($start, $end)) {
+            $current = $DB->get_record('interactivevideo', ['id' => $id], 'id, starttime, endtime', MUST_EXIST);
+            return ['id' => $id, 'start' => $current->starttime, 'end' => $current->endtime];
+        }
         if (has_capability('mod/interactivevideo:edit', $context)) {
             $DB->set_field('interactivevideo', 'starttime', $start, ['id' => $id]);
             $DB->set_field('interactivevideo', 'endtime', $end, ['id' => $id]);
@@ -1655,11 +1673,9 @@ class interactivevideo_util {
             'SELECT MAX(timestamp) FROM {interactivevideo_items} WHERE annotationid = :id',
             ['id' => $id]
         );
-        // A float test, not empty(): the decimal column reads back as the string "0.00". PARAM_FLOAT lets
-        // an infinity through, which the column cannot hold.
+        // A float test, not empty(): the decimal column reads back as the string "0.00".
         if (
             (float) $current->endtime > 0
-            || !is_finite((float) $end)
             || (float) $end <= 0
             || (float) $end < $lastinteraction
         ) {
@@ -1676,6 +1692,26 @@ class interactivevideo_util {
             \course_modinfo::purge_course_module_cache($cm->course, $cm->id);
         }
         return ['id' => $id, 'start' => $stored->starttime, 'end' => $stored->endtime];
+    }
+
+    /**
+     * Whether a reported start and end are values a video window can have.
+     *
+     * Both must be finite and within zero and {@see self::VIDEO_WINDOW_MAX_SECONDS}. PARAM_FLOAT lets an
+     * infinity and any magnitude through, and the number(10,2) columns refuse anything from 1e8 up with a
+     * write exception. An end of zero stays storable: it is how a window with no end reads.
+     *
+     * @param float $start The start time reported.
+     * @param float $end The end time reported.
+     * @return bool
+     */
+    private static function video_window_is_storable($start, $end): bool {
+        foreach ([(float) $start, (float) $end] as $value) {
+            if (!is_finite($value) || $value < 0 || $value > self::VIDEO_WINDOW_MAX_SECONDS) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**
@@ -4135,6 +4171,10 @@ class interactivevideo_util {
     /**
      * Delete completion data for a given itemid and userid.
      *
+     * The interaction leaves the completed list, its XP leaves the stored total, the percentage and the
+     * completion instant are derived again as save_progress() derives them, and the grade and core's
+     * activity completion follow. Both the teacher's clear and the learner's own go through here.
+     *
      * @param int $id The completion id.
      * @param int $itemid The item id.
      * @param int $userid The user id.
@@ -4145,7 +4185,7 @@ class interactivevideo_util {
      *         record was deleted while the lock was awaited.
      */
     public static function delete_completion_data($id, $itemid, $userid, $contextid) {
-        global $DB;
+        global $CFG, $DB;
         // Confirm the record belongs to this activity before rewriting it. Ownership for
         // self-service calls is asserted by the caller, which knows whose request it is.
         [$completion, $cm] = self::get_owned_completion_record(
@@ -4159,6 +4199,10 @@ class interactivevideo_util {
         if (!$DB->record_exists('interactivevideo_items', ['id' => $itemid, 'annotationid' => $completion->cmid])) {
             throw new \moodle_exception('nopermission', 'error');
         }
+
+        // What the percentage, the completion instant and the grade are computed against, read before the
+        // lock as save_progress() reads them.
+        $inputs = self::get_completion_inputs((int) $completion->cmid);
 
         // This is a read-modify-write of completeditems and completiondetails, so it has to serialise
         // against save_progress; otherwise the write-back silently erases whatever the learner
@@ -4216,7 +4260,33 @@ class interactivevideo_util {
                 array_values($completeditems)
             );
             $completion->xp = max($remainingxp, (float) $completion->xp - $removedxp, 0.0);
-            self::write_owned_completion_fields($completion, ['completeditems', 'completiondetails', 'xp']);
+            /* The percentage and the completion instant follow the cleared list the way save_progress()
+               derives them on an un-mark; left as they were, the report and the overview's completed count
+               would show a completion the learner no longer has until their next save. */
+            $completion->completionpercentage = self::calculate_completion_percentage(
+                array_values($completeditems),
+                $inputs['items'],
+                $completion->completionpercentage
+            );
+            $iscomplete = self::is_progress_complete(
+                array_values($completeditems),
+                $inputs['items'],
+                $inputs['threshold'],
+                (int) $completion->completionpercentage
+            );
+            /* Only ever taken away: a clear never completes an activity. The completion inputs are read as they
+               are now, so a row saved under a higher threshold can read complete here without a stamp, and
+               stamping it would hand core a completion the learner did not just earn. */
+            if (!$iscomplete) {
+                $completion->timecompleted = 0;
+            }
+            self::write_owned_completion_fields($completion, [
+                'completeditems',
+                'completiondetails',
+                'xp',
+                'completionpercentage',
+                'timecompleted',
+            ]);
             self::set_userprogress_cache($completion);
 
             // The interaction no longer counts, so the outcomes it fed are recomputed.
@@ -4255,7 +4325,6 @@ class interactivevideo_util {
         }
 
         // Outside the lock, as in save_progress(): the gradebook write can take seconds.
-        $inputs = self::get_completion_inputs((int) $completion->cmid);
         self::update_grade_from_xp(
             (int) $completion->cmid,
             (int) $cm->course,
@@ -4263,6 +4332,17 @@ class interactivevideo_util {
             (float) $completion->xp,
             array_sum($inputs['items'])
         );
+
+        /* After the grade, which a grade condition reads, and the way delete_progress_by_id() does it: core
+           re-derives the activity's completion from the row written above. UNKNOWN, because a clear can
+           only move a criterion away from complete, so the early exit a COMPLETE hint allows is wrong here. */
+        require_once($CFG->libdir . '/completionlib.php');
+        if ($cm->completion == COMPLETION_TRACKING_AUTOMATIC) {
+            $completioninfo = new completion_info(get_course($cm->course));
+            // For core's read of the stored state it compares against; the plugin's rules pin their own reads.
+            self::pin_tables_to_primary('interactivevideo_completion', 'course_modules_completion');
+            $completioninfo->update_state($cm, COMPLETION_UNKNOWN, (int) $completion->userid);
+        }
         return json_encode(['id' => $id, 'itemid' => $itemid]);
     }
 

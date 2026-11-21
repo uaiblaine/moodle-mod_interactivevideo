@@ -129,6 +129,44 @@ final class video_window_test extends \advanced_testcase {
     }
 
     /**
+     * Values the columns cannot hold, or no video has, are refused from a learner and an editor alike.
+     *
+     * 1e9 does not fit number(10,2) and threw a write exception; 99999999.99 fits and would fix a learner's
+     * window there. Each call answers with the stored window and writes nothing, for the start as well as the
+     * end. The control is the editor's sane write at the end, which is stored.
+     * Change that must make it fail: drop the check before the writes, its ceiling or its lower bound.
+     *
+     * @return void
+     */
+    public function test_a_window_out_of_bounds_is_refused_for_every_caller(): void {
+        $this->resetAfterTest();
+        [$instance, $cm, $context, $student, $teacher] = $this->setup_activity(10, 0);
+        $refused = [
+            [0, 1e9],
+            [0, 99999999.99],
+            [1e9, 120],
+            [99999999.99, 120],
+            [0, \interactivevideo_util::VIDEO_WINDOW_MAX_SECONDS + 1],
+            [-5, 120],
+            [0, -INF],
+            [NAN, 120],
+        ];
+        foreach (['learner' => $student, 'editor' => $teacher] as $who => $user) {
+            $this->setUser($user);
+            foreach ($refused as [$start, $end]) {
+                $result = \interactivevideo_util::store_video_window($cm, $context, $start, $end);
+                $this->assertSame([10.0, 0.0], $this->window($instance), "{$who}: {$start}/{$end} was stored");
+                $this->assertEquals(10, $result['start'], "{$who}: {$start}/{$end} answered another start");
+                $this->assertEquals(0, $result['end'], "{$who}: {$start}/{$end} answered another end");
+            }
+        }
+
+        // The control: the ceiling itself is a value the editor may store.
+        \interactivevideo_util::store_video_window($cm, $context, 0, \interactivevideo_util::VIDEO_WINDOW_MAX_SECONDS);
+        $this->assertSame([0.0, (float) \interactivevideo_util::VIDEO_WINDOW_MAX_SECONDS], $this->window($instance));
+    }
+
+    /**
      * Once an end is stored, a learner can change neither value; an editor still can.
      */
     public function test_learner_cannot_change_a_set_window_and_an_editor_can(): void {

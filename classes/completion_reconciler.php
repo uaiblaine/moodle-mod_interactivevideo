@@ -1046,7 +1046,8 @@ class completion_reconciler {
      *
      * The oldest row survives. Completed items are unioned; for an interaction both rows carry a
      * detail for, the one showing more progress wins ({@see self::detail_shows_more_progress()}). XP
-     * and the percentage are recomputed from the union, and the earliest completion instant and the
+     * and the percentage are recomputed from the union, the XP never below the highest a row stored,
+     * and the earliest completion instant and the
      * earliest reached-the-end instant survive, because dropping either revokes a completion already
      * awarded. When the union meets the completion rule and no row has an instant, one is stamped as
      * save_progress() stamps it. The resume point stays the survivor's: no write time is recorded for
@@ -1163,8 +1164,10 @@ class completion_reconciler {
 
             $inputs = \interactivevideo_util::get_completion_inputs($interactivevideo);
             $earnedxp = \mod_interactivevideo\report_helper::sum_earned_xp($decodeddetails, $items);
-            // Kept as a decimal: the column is number(10,2) and save_progress stores fractions.
-            $keep->xp = $earnedxp > 0 ? $earnedxp : $fallbackxp;
+            /* The highest stored XP is a floor, as in save_progress(): a detail without an xp (a legacy one,
+               or one the reconciler wrote before details carried it) sums as zero, so the details alone
+               undercount. Kept as a decimal: the column is number(10,2) and save_progress stores fractions. */
+            $keep->xp = max($earnedxp, $fallbackxp);
             $keep->completeditems = json_encode($items);
             $keep->completiondetails = json_encode($detailstrings);
             $keep->completionpercentage = \interactivevideo_util::calculate_completion_percentage(
@@ -1425,7 +1428,13 @@ class completion_reconciler {
             $decodeddetails = array_map(function ($entry) {
                 return json_decode($entry);
             }, $details);
-            $record->xp = \mod_interactivevideo\report_helper::sum_earned_xp($decodeddetails, $completedset);
+            /* The stored XP is a floor, as in save_progress() and merge_rows(): details without an xp sum as
+               zero, so a recompute alone would lower the grade of a legacy row. A cleared interaction does not
+               come back through it, because delete_completion_data() lowers the stored XP itself. */
+            $record->xp = max(
+                (float) ($record->xp ?? 0),
+                \mod_interactivevideo\report_helper::sum_earned_xp($decodeddetails, $completedset)
+            );
             $record->completeditems = json_encode(array_values($completedset));
             $record->completiondetails = json_encode(array_values($details));
             $record->completionpercentage = $percentage;
