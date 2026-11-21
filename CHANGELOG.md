@@ -3,6 +3,18 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Security (after version `2026112010`, separate groups on one learner's data)
+- **Separate groups now apply to every action on one learner's data**: progress, logs, completion, the XP override,
+  the deletion of progress and of one interaction's data, and the files a learner attached. The report already kept
+  to the groups a tutor may see; these actions took a learner's id or a record's id and asked only for the
+  capability. A role without `moodle/site:accessallgroups` now reaches only the learners it shares a group with, and a
+  learner in no group is out of its reach, as in core. A request for the logs of several learners is refused whole
+  when one of them is out of reach.
+- A learner's own data, visible groups and no groups are unchanged, and so is the preview. An allocated peer reviewer
+  still reads the files of the submission they review, whatever groups separate the two.
+- The content types that ask through `interactivevideo_util::require_user_access()` (analytics, video track) follow
+  the same rule.
+
 ### Security (after version `2026112010`, the content bank and the interactions package)
 - **An export packs a content bank file only for an item the activity's own interaction names and the exporting user
   may see.** The item id came from the request, and a `false` there packed every item of the course's bank. The
