@@ -1,8 +1,6 @@
-# OVD_counts_ignore_groups: the three counts read the whole activity.
+# OVD_counts_ignore_groups: the three counts read every enrolled user, not the viewer's groups.
 BEGIN {
-    $from = q~if ($this->groupids !== null) {
-            if (!$this->groupids) {~;
-    $to = q~if (false) {
-            if (!$this->groupids) {~;
+    $from = q~get_enrolled_sql($this->cm->context, '', $this->groupids)~;
+    $to = q~get_enrolled_sql($this->cm->context)~;
 }
 s/\Q$from\E/$to/;
