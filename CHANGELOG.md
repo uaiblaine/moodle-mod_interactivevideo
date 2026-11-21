@@ -33,7 +33,8 @@ All notable changes to this project will be documented in this file.
 - **The overview and the activity card keep every interaction of an untrimmed video.** An end time of 0 means no trim,
   as it does for grading and completion, instead of dropping every interaction; the overview also matches content
   types exactly rather than by substring.
-### Fixed
+
+### Fixed (version `2026112019`)
 - **The completion repair no longer lowers a learner's XP.** Merging duplicate progress rows or putting back an
   interaction from its log took the XP from the interactions' details, which older progress keeps without one, so the
   grade could fall on every run. The XP the learner already had is now the least they keep; an interaction a teacher
