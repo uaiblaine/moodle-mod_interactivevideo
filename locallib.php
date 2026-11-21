@@ -3755,14 +3755,25 @@ class interactivevideo_util {
      * @return string The URL to download the annotations.
      */
     public static function download_annotations($annotations, $cmid, $courseid, $contextid) {
-        global $USER, $CFG;
+        global $USER, $CFG, $DB;
         $fs = get_file_storage();
         // First create a json file with the annotations in draft area.
         $usercontext = \context_user::instance($USER->id);
         $coursecontextid = context_course::instance($courseid)->id;
+        // The posted rows only select which interactions to export: a content bank item is the one
+        // the activity's own row names, since a posted contentid of false makes get_area_files()
+        // return every item in the course's bank.
+        $cm = get_coursemodule_from_id('interactivevideo', $cmid, $courseid, false, MUST_EXIST);
+        $contentids = $DB->get_records_menu(
+            'interactivevideo_items',
+            ['annotationid' => $cm->instance, 'type' => 'contentbank'],
+            '',
+            'id, contentid'
+        );
         $annotations = json_decode($annotations);
-        $annotations = array_map(function ($annotation) use ($contextid, $fs, $coursecontextid) {
+        $annotations = array_map(function ($annotation) use ($contextid, $fs, $coursecontextid, $contentids, $courseid) {
             $annotation = (object) $annotation;
+            $annotation->id = (int) ($annotation->id ?? 0);
             $annotation->files = [];
             $files = $fs->get_area_files($contextid, 'mod_interactivevideo', 'content', $annotation->id, false, false);
             foreach ($files as $file) {
@@ -3821,10 +3832,13 @@ class interactivevideo_util {
             }
 
             // Handle contentbank items.
-            if ($annotation->type == 'contentbank') {
-                $contentid = $annotation->contentid;
+            if (($annotation->type ?? '') === 'contentbank') {
+                $contentid = (int) ($contentids[$annotation->id] ?? 0);
+                $annotation->contentid = $contentid ?: null;
+                // An unlisted item stays out of the package for anyone the content bank would not show it to.
+                $usable = $contentid > 0 && \ivplugin_contentbank\main::can_use_content($contentid, (int) $courseid);
                 // File is in contentbank.
-                $contentbankfiles = $fs->get_area_files($coursecontextid, 'contentbank', 'public', $contentid);
+                $contentbankfiles = $usable ? $fs->get_area_files($coursecontextid, 'contentbank', 'public', $contentid) : [];
                 foreach ($contentbankfiles as $file) {
                     if ($file->get_filename() == '.') {
                         continue;
@@ -3867,32 +3881,42 @@ class interactivevideo_util {
         $jsonfile = $fs->get_file($usercontext->id, 'user', 'draft', $draftitemid, '/', 'annotations.json');
 
         $zipper = new zip_packer();
-        $tempzip = tempnam($CFG->tempdir, $cmid) . '.ivz';
+        // The name tempnam() reserves is a file of its own, so both it and the zip need removing.
+        $tempbase = tempnam($CFG->tempdir, $cmid);
+        $tempzip = $tempbase . '.ivz';
 
-        $archieved = [];
-        foreach ($files as $file) {
-            $name = $file->get_filename();
-            $name = '$$' . $file->get_itemid() . '$$' . $name;
-            $name = clean_param($name, PARAM_FILE);
-            $archieved[$name] = $file;
+        try {
+            $archieved = [];
+            foreach ($files as $file) {
+                $name = $file->get_filename();
+                $name = '$$' . $file->get_itemid() . '$$' . $name;
+                $name = clean_param($name, PARAM_FILE);
+                $archieved[$name] = $file;
+            }
+            // Also add the json file to the zip.
+            $archieved['annotations.json'] = $jsonfile;
+            $zipper->archive_to_pathname($archieved, $tempzip);
+
+            $draftitemid = file_get_unused_draft_itemid();
+            $fileinfo = [
+                'contextid' => $usercontext->id,
+                'component' => 'user',
+                'filearea'  => 'draft',
+                'itemid'    => $draftitemid,
+                'filepath'  => '/',
+                'filename'  => $cmid . '.ivz',
+            ];
+
+            // Save the zip file in the user's draft area.
+            $fs->delete_area_files($usercontext->id, 'user', 'draft', $draftitemid);
+            $fs->create_file_from_pathname($fileinfo, $tempzip);
+        } finally {
+            foreach ([$tempzip, $tempbase] as $temppath) {
+                if (is_string($temppath) && file_exists($temppath)) {
+                    unlink($temppath);
+                }
+            }
         }
-        // Also add the json file to the zip.
-        $archieved['annotations.json'] = $jsonfile;
-        $zipper->archive_to_pathname($archieved, $tempzip);
-
-        $draftitemid = file_get_unused_draft_itemid();
-        $fileinfo = [
-            'contextid' => $usercontext->id,
-            'component' => 'user',
-            'filearea'  => 'draft',
-            'itemid'    => $draftitemid,
-            'filepath'  => '/',
-            'filename'  => $cmid . '.ivz',
-        ];
-
-        // Save the zip file in the user's draft area.
-        $fs->delete_area_files($usercontext->id, 'user', 'draft', $draftitemid);
-        $fs->create_file_from_pathname($fileinfo, $tempzip);
 
         // Generate a download link to the stored draft file.
         $url = moodle_url::make_draftfile_url($draftitemid, '/', $cmid . '.ivz');
