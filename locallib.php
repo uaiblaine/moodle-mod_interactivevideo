@@ -1588,8 +1588,14 @@ class interactivevideo_util {
             'SELECT MAX(timestamp) FROM {interactivevideo_items} WHERE annotationid = :id',
             ['id' => $id]
         );
-        // A float test, not empty(): the decimal column reads back as the string "0.00".
-        if ((float) $current->endtime > 0 || (float) $end <= 0 || (float) $end < $lastinteraction) {
+        // A float test, not empty(): the decimal column reads back as the string "0.00". PARAM_FLOAT lets
+        // an infinity through, which the column cannot hold.
+        if (
+            (float) $current->endtime > 0
+            || !is_finite((float) $end)
+            || (float) $end <= 0
+            || (float) $end < $lastinteraction
+        ) {
             return ['id' => $id, 'start' => $current->starttime, 'end' => $current->endtime];
         }
 
