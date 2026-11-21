@@ -128,8 +128,8 @@ class main extends \ivplugin_richtext\main {
 
         /* The pass/fail feedback travels with the fragment, already formatted, so the player needs no
            request of its own when the learner answers. It is appended here rather than inside
-           get_contentbank_content(), whose str_replace('component', …) would rewrite it along with the
-           H5P markup. mod_flexbook's fragment resolves this same class and its player never reads it. */
+           get_contentbank_content(), which rewrites the H5P markup it returns. mod_flexbook's fragment
+           resolves this same class and its player never reads it. */
         $carrier = '';
         if (($arg['plugin'] ?? 'interactivevideo') === 'interactivevideo') {
             require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
@@ -282,8 +282,16 @@ class main extends \ivplugin_richtext\main {
         $content = $cb->get_content_from_id($id);
         $type = $content->get_content_type_instance();
         $contenthtml = $type->get_view_content($content);
-        // Replace &component with the current component.
-        $contenthtml = str_replace('component', 'component=mod_interactivevideo', $contenthtml);
+        // Replace &component with the current component. Core's player leaves the parameter bare in the iframe's
+        // src, so only that query key is rewritten: the word can also be part of the file's name or the item's.
+        $contenthtml = preg_replace_callback(
+            '/(<iframe\b[^>]*\bsrc=")([^"]*)/',
+            function ($match) {
+                $key = '/(?<=[?&;])component(=[^&#]*)?(?=[&#]|$)/';
+                return $match[1] . preg_replace($key, 'component=mod_interactivevideo', $match[2]);
+            },
+            $contenthtml
+        );
         return $contenthtml;
     }
 
