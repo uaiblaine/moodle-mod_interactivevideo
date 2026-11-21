@@ -5,7 +5,8 @@ All notable changes to this project will be documented in this file.
 
 ### Security (version `2026112011`, hardening)
 - An interaction of a type the site does not have renders nothing, instead of its stored row.
-- The guest account can no longer write an interaction log: every guest is one account, so the row was shared.
+- The guest account no longer stores an interaction log: every guest is one account, so the row was shared. The
+  request is still answered, so a preview, which acts as the guest, goes on.
 - Interaction logs are always read from one activity, whatever the caller leaves out.
 - The report page refuses more filters than it offers, `forcetheme` accepts only a theme name, and the report asks
   for the login before the capability.
