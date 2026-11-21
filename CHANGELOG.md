@@ -15,6 +15,17 @@ All notable changes to this project will be documented in this file.
 - A caption language whose code holds a quote no longer stops the player from starting, and a Bunny Stream link
   dropped on a course page is recognised only from its two video hosts.
 
+### Security (version `2026112017`)
+- **The provider fetcher checks every redirect hop of a PeerTube fetch too.** A redirect to an IP literal (`::`,
+  `fd00:ec2::254`, `169.254.170.2`, ...) is refused, as is any hop with credentials, a port other than 80 and 443, or a
+  scheme outside http(s). A gzip answer is no longer inflated in memory before the size cap applies, and a redirect
+  with a malformed `Location` ends the fetch with an empty result instead of an exception.
+  A compressed answer (a server that ignored `Accept-Encoding: identity`) is refused with a developer notice naming
+  the host, and a URL containing a backslash, whitespace or a control character is refused before it is parsed.
+  What is refused is an IP literal; a host _name_ that resolves to such an address still passes, and only the
+  site's `curlsecurityblockedhosts` stops that. Add `::`, `fe80::/10`, `fc00::/7`, `169.254.0.0/16` and
+  `100.64.0.0/10` to it.
+
 ### Fixed (version `2026112015`)
 - **The conversion in the browser never makes a video bigger than it was for nothing.** A source whose video runs
   below 300 kbps was aimed at 300; it is now aimed at its own rate. When the browser could not read the video's own
@@ -141,6 +152,7 @@ All notable changes to this project will be documented in this file.
 - A Bunny Stream link on `iframe.mediadelivery.net` resolves its video id, in the player and in the activity form.
 - An interaction's tooltip escapes the ampersand first, so a title with `&` is no longer escaped twice (chapters
   included).
+
 ### Fixed (version `2026112009`, a file outside the standard is shown as such without ffprobe)
 - **Without ffprobe the upload panel no longer says a failing video meets the standard.** The browser's check kept the
   failures but forced the verdict to a pass, so the panel read "Meets all 8 checks" and "In the standard" over a 4:2:2
@@ -153,6 +165,7 @@ All notable changes to this project will be documented in this file.
   is stored as its ISO 639-1 code, which the player names ("English") instead of printing "ENG". Other three-letter codes are
   kept and `und` stays "no language". A manifest already extracted keeps the old code until it is extracted again (the
   cleanup task followed by the next view, or a new upload).
+
 ### Security (after version `2026112008`, the playback window)
 - **A viewer without edit rights can no longer narrow an activity's playback window.** The player stores the video's
   length on a first view, and that request let any viewer set an end of one second while none was stored, which took
@@ -905,6 +918,7 @@ All notable changes to this project will be documented in this file.
   everything else it colours is unchanged.
 
 ## [2.4] - 2026-11-10
+
 ### Added
 - New appearance setting: Show start screen only, open video on play. Outside distraction-free mode, the activity page shows the start screen in a 16:9 frame without loading the video. Play opens the video in a full-viewport popup, and the view is recorded when the popup opens.
 - Design system for side panels: colour and size tokens, `iv-panel-*` components and the `mod_interactivevideo/sidepanel_head` template, documented in `docs/design-system.md`. Works with Bootstrap 4 and 5, light, dark and distraction-free modes.
@@ -926,11 +940,13 @@ All notable changes to this project will be documented in this file.
 - Side panel segmented controls: an icon and its count or label sit on one centre line.
 
 ## [2.3.0] - 2026-10-26
+
 ### Added
 - New behavior setting: Disable right-clicking and devTools detection to safeguard the video.
 - New setting on Richtext interaction type: Upload an audio file to accompany the text.
 
 ## [2.2.0] - 2026-10-01
+
 ### Added
 - **Moodle 5.3 compatibility:** The plugin now supports Moodle 5.3 including BS5's dark mode. The plugin is now compatible with Moodle 5.3's new external plugins API.
 
@@ -1046,6 +1062,7 @@ All notable changes to this project will be documented in this file.
   longer breaks file-type detection. Example: https://myvideo.com/photosynthesis.m3u8?token=xyz321
 
 ## [1.9.4] - 2026-08-11
+
 ### Fixed
 - Videos were paused on start due to recent changed behavior to prevent learners from playing videos outside the video tab.
 
@@ -1055,6 +1072,7 @@ All notable changes to this project will be documented in this file.
 
 ## [1.9.3] - 2026-08-01
 https://buymeacoffee.com/tsmakara/interactive-video-1-9-3
+
 ### Added
 - **Pro content type activation:** Establish a shared helper to activate/deactivate paid content types. You can use the paid plugins without activation until Interactive video 2.0 (September 2026).
 
@@ -1062,6 +1080,7 @@ https://buymeacoffee.com/tsmakara/interactive-video-1-9-3
 - **Content type manager:** A single modal to enable/disable installed content types and explore available content types.
 
 ## [1.9.2] - 2026-07-12
+
 ### Updated
 - **Play guard:** Prevent video from playing using browser or OS media controls when the tab is invisible. **Previous behavior:** when learners switched the Interactive Video tab in the browser to a different tab, the video was paused automatically if the "Pause video when tab is inactive" was checked. Learners could still use the media controls, such as those on Chrome, to play the video in the background. **New behavior:** When the play event is triggered, the player will first check if the tab is active; if not, the video is paused (still contingent upon the "Pause video when tab is inactive" setting). **Require stronger guards?** Check out the Analytics extension. 😉
 
