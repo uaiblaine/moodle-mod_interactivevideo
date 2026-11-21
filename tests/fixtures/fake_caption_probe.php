@@ -45,6 +45,9 @@ class fake_caption_probe extends caption_probe {
     /** @var array The stream indexes whose packets were read, in order. */
     public array $streamsread = [];
 
+    /** @var array The timeout each packets() call ran with, in seconds, in order. */
+    public array $timeouts = [];
+
     /**
      * A fake.
      *
@@ -57,6 +60,17 @@ class fake_caption_probe extends caption_probe {
         $this->answer = $answer;
         $this->errorcode = $errorcode;
         $this->failing = $failing;
+    }
+
+    /**
+     * The fake itself with the new timeout, so its record of calls stays in one place.
+     *
+     * @param float $timeout Seconds before the process would be killed.
+     * @return static
+     */
+    public function with_timeout(float $timeout): static {
+        $this->timeout = $timeout;
+        return $this;
     }
 
     /**
@@ -93,6 +107,7 @@ class fake_caption_probe extends caption_probe {
      */
     public function packets(string $path, int $index): array {
         $this->streamsread[] = $index;
+        $this->timeouts[] = $this->timeout;
         if (isset($this->failing[$index])) {
             throw new \moodle_exception($this->failing[$index], 'mod_interactivevideo', '', '/nonexistent/ffprobe');
         }

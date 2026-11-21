@@ -9,6 +9,6 @@
         "src/upload_transport.ts": "4b06d10f483026b4c54ca551af9ea0b9adca3654",
         "src/video_convert.ts": "59932b2b3d2686f19aa0fd1f59a9b8f66b3435c9",
         "src/video_measure.ts": "7eb26aeca0cd50bca1c0f5691bc5909d1afba060",
-        "src/video_upload.ts": "b88cf76290e354db425ce2a033b2fec7ba128a50"
+        "src/video_upload.ts": "d457f405b2d59d20b100ce6f85e0a53ae2cfac00"
     }
 }

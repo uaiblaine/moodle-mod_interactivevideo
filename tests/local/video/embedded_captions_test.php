@@ -689,6 +689,148 @@ final class embedded_captions_test extends \advanced_testcase {
     }
 
     /**
+     * A video read again after an error keeps the tracks the earlier read wrote until its new manifest is written: the
+     * marker lists them while ffprobe runs, so a read that dies leaves them listed and served; a listing that fails
+     * leaves them listed under the new error manifest; a stream that fails keeps its earlier track; and a missing binary
+     * puts the earlier manifest back as it was, its files kept.
+     *
+     * @return void
+     */
+    public function test_a_failed_reread_keeps_the_earlier_tracks(): void {
+        $this->resetAfterTest();
+        $clock = $this->mock_clock_with_frozen();
+        $fixture = fake_caption_probe::fixture('captions_tx3g');
+        $first = (new embedded_captions(new fake_caption_probe($fixture, 'ffprobefailed', [2 => 'ffprobefailed'])))
+            ->extract(self::HASH, '/file');
+        $this->assertSame([embedded_captions::STATUS_ERROR, [1]], [$first['status'], array_column($first['tracks'], 'stream')]);
+        $vtt = embedded_captions::track_file(self::HASH, 1)->get_content();
+
+        // The read dies: the marker written before it lists the earlier track, whose file is still there.
+        $clock->bump(embedded_captions::ERROR_RETRY_AFTER);
+        $this->assertNull(embedded_captions::manifest(self::HASH), 'due again');
+        $dying = new class (null) extends fake_caption_probe {
+            /**
+             * Die the way an exhausted memory limit does.
+             *
+             * @param string $path The file.
+             * @return array
+             * @throws \Error Always.
+             */
+            public function streams(string $path): array {
+                throw new \Error('Allowed memory size exhausted');
+            }
+        };
+        try {
+            (new embedded_captions($dying))->extract(self::HASH, '/file');
+            $this->fail('the reader did not die');
+        } catch (\Error $e) {
+            $this->assertSame('Allowed memory size exhausted', $e->getMessage());
+        }
+        \cache::make('mod_interactivevideo', embedded_captions::CACHE)->purge();
+        $marker = embedded_captions::manifest(self::HASH);
+        $this->assertSame([embedded_captions::STATUS_ERROR, [1]], [$marker['status'], array_column($marker['tracks'], 'stream')]);
+        $this->assertSame($vtt, embedded_captions::track_file(self::HASH, 1)->get_content(), 'served from the pool');
+
+        // The listing fails: the error manifest still lists the earlier track.
+        $clock->bump(embedded_captions::ERROR_RETRY_AFTER);
+        $failed = (new embedded_captions(new fake_caption_probe(null, 'ffprobefailed')))->extract(self::HASH, '/file');
+        $this->assertSame([embedded_captions::STATUS_ERROR, [1]], [$failed['status'], array_column($failed['tracks'], 'stream')]);
+        $this->assertSame($vtt, embedded_captions::track_file(self::HASH, 1)->get_content());
+
+        // The stream that worked fails this time and the other is read: both are listed, the first from the earlier read.
+        $clock->bump(embedded_captions::ERROR_RETRY_AFTER);
+        $swapped = (new embedded_captions(new fake_caption_probe($fixture, 'ffprobefailed', [1 => 'ffprobefailed'])))
+            ->extract(self::HASH, '/file');
+        $this->assertSame([1, 2], array_column($swapped['tracks'], 'stream'));
+        $this->assertSame($vtt, embedded_captions::track_file(self::HASH, 1)->get_content());
+        $this->assertSame(3, $this->count_caption_files(self::HASH), 'the manifest and two tracks');
+
+        // A missing binary records nothing: the earlier manifest is back as it was, still due, and its files stay.
+        $clock->bump(embedded_captions::ERROR_RETRY_AFTER);
+        try {
+            (new embedded_captions(new fake_caption_probe(null, 'ffprobemissing')))->extract(self::HASH, '/file');
+            $this->fail('a missing binary was recorded');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('ffprobemissing', $e->errorcode);
+        }
+        \cache::make('mod_interactivevideo', embedded_captions::CACHE)->purge();
+        $this->assertNull(embedded_captions::manifest(self::HASH), 'still due, as before the attempt');
+        $this->assertSame(3, $this->count_caption_files(self::HASH), 'nothing deleted');
+        $clock->bump(-1);
+        $this->assertSame([1, 2], array_column(embedded_captions::manifest(self::HASH)['tracks'], 'stream'), 'the same manifest');
+    }
+
+    /**
+     * A read after an error that finds fewer tracks deletes the files its manifest does not name, once it is written.
+     *
+     * @return void
+     */
+    public function test_a_reread_with_fewer_tracks_deletes_the_orphan(): void {
+        $this->resetAfterTest();
+        $clock = $this->mock_clock_with_frozen();
+        $fixture = fake_caption_probe::fixture('captions_tx3g');
+        $three = $fixture;
+        $three['streams'][] = ['index' => 3, 'codec_name' => 'mov_text', 'tags' => ['language' => 'eng']];
+        $first = (new embedded_captions(new fake_caption_probe($three, 'ffprobefailed', [3 => 'ffprobefailed'])))
+            ->extract(self::HASH, '/file');
+        $this->assertSame([1, 2], array_column($first['tracks'], 'stream'));
+        $this->assertSame(3, $this->count_caption_files(self::HASH));
+
+        $clock->bump(embedded_captions::ERROR_RETRY_AFTER);
+        $one = $fixture;
+        $one['streams'] = [$fixture['streams'][0]];
+        $second = (new embedded_captions(new fake_caption_probe($one)))->extract(self::HASH, '/file');
+
+        $this->assertSame([embedded_captions::STATUS_OK, [1]], [$second['status'], array_column($second['tracks'], 'stream')]);
+        $this->assertSame(2, $this->count_caption_files(self::HASH), 'the manifest and the one track');
+        $this->assertFalse(get_file_storage()->get_file(
+            \context_system::instance()->id,
+            'mod_interactivevideo',
+            embedded_captions::FILEAREA,
+            0,
+            '/' . self::HASH . '/',
+            '2-und.vtt'
+        ), 'the orphan is gone');
+        $this->assertNotNull(embedded_captions::track_file(self::HASH, 1));
+    }
+
+    /**
+     * One deadline holds the whole extraction: each stream's read gets at most the time left, and once it has passed no
+     * further stream is read and the manifest says error with the tracks read. Each read here takes 280 seconds of the
+     * clock; the control is the first read, which keeps the runner's own timeout.
+     *
+     * @return void
+     */
+    public function test_the_extraction_has_one_deadline(): void {
+        $this->resetAfterTest();
+        $this->mock_clock_with_frozen();
+        $data = fake_caption_probe::fixture('captions_tx3g');
+        $data['streams'][] = ['index' => 3, 'codec_name' => 'mov_text', 'tags' => ['language' => 'eng']];
+        $probe = new class ($data) extends fake_caption_probe {
+            /**
+             * Read the stream's packets, taking 280 seconds of the clock.
+             *
+             * @param string $path The file.
+             * @param int $index The stream.
+             * @return array
+             */
+            public function packets(string $path, int $index): array {
+                \core\di::get(\core\clock::class)->bump(280);
+                return parent::packets($path, $index);
+            }
+        };
+        $this->assertLessThan(embedded_captions::DEADLINE, 280);
+        $own = $probe->get_timeout();
+
+        $manifest = (new embedded_captions($probe))->extract(self::HASH, '/file');
+
+        $this->assertSame([1, 2], $probe->streamsread, 'the third stream is never read');
+        $this->assertSame([$own, (float) (embedded_captions::DEADLINE - 280)], $probe->timeouts);
+        $this->assertSame(embedded_captions::STATUS_ERROR, $manifest['status']);
+        $this->assertSame([1, 2], array_column($manifest['tracks'], 'stream'));
+    }
+
+    /**
      * The player's tracks never run ffprobe's "-version" in the page: with nothing recorded, nothing is detected and
      * nothing queued; another node's recorded answer queues the extraction, still without detecting this node.
      *

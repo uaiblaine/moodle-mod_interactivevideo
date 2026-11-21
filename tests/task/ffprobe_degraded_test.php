@@ -31,6 +31,7 @@ use mod_interactivevideo\local\video\probe_store;
 use mod_interactivevideo\local\video\rule_set;
 use mod_interactivevideo\local\video\upload_finaliser;
 use mod_interactivevideo\local\video\upload_session;
+use mod_interactivevideo\local\video\upload_store;
 use mod_interactivevideo\local\video\verdict;
 use mod_interactivevideo\tests\fixtures\fake_caption_probe;
 use mod_interactivevideo\tests\fixtures\fake_ffprobe;
@@ -40,8 +41,9 @@ use PHPUnit\Framework\Attributes\CoversClass;
 /**
  * What runs without ffprobe (docs/video-upload-pipeline.md, 4.13): the finalisation accepts the video unmeasured and the
  * save takes it; the tasks that need the binary return at once; with ffprobe on the site but not on the node, the
- * finalisation is still retried; a binary that cannot run counts as none. And the caption extraction task with
- * ffprobe, which the finaliser queues.
+ * finalisation is still retried; a binary that may not be executed counts as none, one that fails its version check is
+ * retried and, on the task's last run, refused as not checked. And the caption extraction task with ffprobe, which the
+ * finaliser queues.
  *
  * @package    mod_interactivevideo
  * @category   test
@@ -49,6 +51,9 @@ use PHPUnit\Framework\Attributes\CoversClass;
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 #[CoversClass(upload_finaliser::class)]
+#[CoversClass(finalise_upload::class)]
+#[CoversClass(ffprobe::class)]
+#[CoversClass(ffprobe_status::class)]
 #[CoversClass(measure_videos::class)]
 #[CoversClass(extract_captions::class)]
 #[CoversClass(cleanup_videoprobe::class)]
@@ -173,23 +178,33 @@ final class ffprobe_degraded_test extends \advanced_testcase {
     }
 
     /**
-     * A binary that exists but cannot run (here a program that prints no version) is no ffprobe: with no other node
-     * having one, the upload is accepted unmeasured instead of refused as unreadable; with another node having one, the
-     * run fails to be retried.
+     * A binary that exists but fails "-version" (here a program that prints no version; a timeout under load records the
+     * same answer, for ten minutes) is a fault to retry, never the absence the unchecked pass is for: with no other node
+     * and no stamp saying the site has ffprobe, the run still fails with ffprobemissing, writes no verdict and leaves the
+     * upload processing, so a file a required rule rejects never becomes ready unmeasured. With a stamp, the same.
      *
      * @return void
      */
-    public function test_a_binary_that_cannot_run_is_not_a_reason_to_refuse(): void {
+    public function test_a_binary_that_fails_is_retried_not_passed_unchecked(): void {
+        global $DB;
         set_config('pathtoffprobe', '/bin/true', 'mod_interactivevideo');
         ffprobe_status::purge();
         $this->assertTrue((new ffprobe('/bin/true'))->is_available(), 'the file exists and may be executed');
+        $this->assertSame(ffprobe_status::FAILED, ffprobe::from_config()->status_here(), 'recorded as failed');
+        $this->assertFalse(ffprobe_status::site_has_ffprobe(), 'no node and no stamp say the site has ffprobe');
         $row = $this->received_session($this->teacher, $this->course, self::BYTES);
 
-        $state = (new upload_finaliser(ffprobe::from_config()))->finalise((int) $row->id);
-
-        $this->assertSame(upload_session::STATE_READY, $state);
-        $stored = json_decode(upload_session::get((int) $row->id)->verdict, true);
-        $this->assertSame([verdict::PASS, verdict::REASON_UNCHECKED], [$stored['outcome'], $stored['reason']]);
+        try {
+            (new upload_finaliser(ffprobe::from_config()))->finalise((int) $row->id);
+            $this->fail('a binary that failed its version check let the upload through');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('ffprobemissing', $e->errorcode);
+        }
+        $stored = upload_session::get((int) $row->id);
+        $this->assertSame(upload_session::STATE_PROCESSING, $stored->state);
+        $this->assertEmpty($stored->verdict, 'no unchecked verdict was written');
+        $usercontext = \context_user::instance((int) $this->teacher->id);
+        $this->assertSame(0, $DB->count_records('files', ['contextid' => $usercontext->id, 'filearea' => 'draft']), 'no draft');
 
         ffprobe_status::use_hostname_for_tests('node-a');
         ffprobe_status::record_for_tests('node-b', ffprobe_status::FOUND, time(), '6.1');
@@ -201,6 +216,125 @@ final class ffprobe_degraded_test extends \advanced_testcase {
             $this->assertSame('ffprobemissing', $e->errorcode);
         }
         $this->assertSame(upload_session::STATE_PROCESSING, upload_session::get((int) $other->id)->state);
+    }
+
+    /**
+     * A file at the path that may not be executed is the documented absence, as a missing one is: with no node having
+     * ffprobe the upload is accepted unmeasured, a pass "not checked".
+     *
+     * @return void
+     */
+    public function test_a_binary_that_may_not_be_executed_is_absent(): void {
+        $path = make_request_directory() . '/ffprobe';
+        file_put_contents($path, "#!/bin/sh\n");
+        chmod($path, 0644);
+        set_config('pathtoffprobe', $path, 'mod_interactivevideo');
+        ffprobe_status::purge();
+        $this->assertSame(ffprobe_status::NOT_EXECUTABLE, ffprobe::from_config()->status_here());
+        $row = $this->received_session($this->teacher, $this->course, self::BYTES);
+
+        $state = (new upload_finaliser(ffprobe::from_config()))->finalise((int) $row->id);
+
+        $this->assertSame(upload_session::STATE_READY, $state);
+        $stored = json_decode(upload_session::get((int) $row->id)->verdict, true);
+        $this->assertSame([verdict::PASS, verdict::REASON_UNCHECKED], [$stored['outcome'], $stored['reason']]);
+    }
+
+    /**
+     * A binary that keeps failing ends the upload on the task's last run: refused as not checked, its part file deleted,
+     * its stored progress gone and the uploader told why, instead of waiting in the queue until the cleanup expires it.
+     * The run before the last still fails to be retried.
+     *
+     * @return void
+     */
+    public function test_the_last_run_refuses_what_ffprobe_never_checked(): void {
+        $this->setAdminUser();
+        set_config('pathtoffprobe', '/bin/true', 'mod_interactivevideo');
+        ffprobe_status::purge();
+        $row = $this->received_session($this->teacher, $this->course, self::BYTES);
+        $part = upload_store::part_path((int) $row->id);
+        finalise_upload::queue((int) $row->id);
+        $messages = $this->redirectMessages();
+
+        self::set_attempts(2);
+        $e = $this->run_finalise_as_cron();
+        $this->assertSame('ffprobemissing', $e->errorcode ?? null, 'not yet the last run');
+        $this->assertSame(upload_session::STATE_PROCESSING, upload_session::get((int) $row->id)->state);
+        $this->assertFileExists($part);
+
+        self::set_attempts(1);
+        $this->assertNull($this->run_finalise_as_cron());
+        $row = upload_session::get((int) $row->id);
+        $this->assertSame(upload_session::STATE_REJECTED, $row->state);
+        $this->assertSame(upload_finaliser::ERROR_NOT_CHECKED, $row->errorcode);
+        $this->assertFileDoesNotExist($part);
+        $this->assertSame(['', -1], finalise_upload::progress((int) $row->id), 'no longer waiting in the queue');
+        $tellsuploader = array_values(array_filter(
+            $messages->get_messages(),
+            fn($m) => (int) $m->useridto === (int) $this->teacher->id && $m->eventtype === 'videoupload'
+        ));
+        $this->assertCount(1, $tellsuploader);
+        $this->assertStringContainsString(
+            get_string('videouploadreason_notchecked', 'mod_interactivevideo'),
+            $tellsuploader[0]->fullmessage
+        );
+    }
+
+    /**
+     * A binary found by the detection but gone when the file is measured is a fault too: retried before the last run,
+     * refused as not checked on it.
+     *
+     * @return void
+     */
+    public function test_a_binary_gone_while_measuring_is_refused_on_the_last_run(): void {
+        $row = $this->received_session($this->teacher, $this->course, self::BYTES);
+        $gone = new fake_ffprobe(fake_ffprobe::measurement(), 'ffprobemissing', 10);
+        $this->assertSame(ffprobe_status::FOUND, $gone->status_here());
+
+        try {
+            (new upload_finaliser($gone))->finalise((int) $row->id);
+            $this->fail('a binary gone while measuring ended the upload before the last run');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('ffprobemissing', $e->errorcode);
+        }
+        $this->assertSame(upload_session::STATE_PROCESSING, upload_session::get((int) $row->id)->state);
+
+        $state = (new upload_finaliser($gone))->finalise((int) $row->id, false, true);
+
+        $this->assertSame(upload_session::STATE_REJECTED, $state);
+        $this->assertSame(upload_finaliser::ERROR_NOT_CHECKED, upload_session::get((int) $row->id)->errorcode);
+    }
+
+    /**
+     * Run the queued finalise task the way cron does, recording a failure as core would.
+     *
+     * @return \Throwable|null What the run threw, if anything.
+     */
+    private function run_finalise_as_cron(): ?\Throwable {
+        global $DB;
+        $record = $DB->get_record('task_adhoc', ['classname' => '\\' . finalise_upload::class], '*', MUST_EXIST);
+        $task = \core\task\manager::adhoc_task_from_record($record);
+        $task->set_lock($this->createStub(\core\lock\lock::class));
+        try {
+            $task->execute();
+        } catch (\Throwable $e) {
+            \core\task\manager::adhoc_task_failed($task, false);
+            return $e;
+        }
+        \core\task\manager::adhoc_task_complete($task);
+        return null;
+    }
+
+    /**
+     * Set the attempts core still allows the queued finalise task, and make it due.
+     *
+     * @param int $attempts The attempts left, this run's included.
+     * @return void
+     */
+    private static function set_attempts(int $attempts): void {
+        global $DB;
+        $id = $DB->get_field('task_adhoc', 'id', ['classname' => '\\' . finalise_upload::class], MUST_EXIST);
+        $DB->update_record('task_adhoc', (object) ['id' => $id, 'nextruntime' => 0, 'attemptsavailable' => $attempts]);
     }
 
     /**

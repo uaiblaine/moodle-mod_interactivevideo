@@ -67,8 +67,8 @@ final class upload_page {
         'uploadpanel_status_ready', 'uploadpanel_status_remuxing', 'uploadpanel_status_stopped',
         'uploadpanel_status_uploading',
         'uploadpanel_stopblock', 'uploadpanel_timeleft', 'uploadpanel_toolarge', 'uploadpanel_upto', 'videobitratekbps',
-        'videouploadreason_blocked', 'videouploadreason_scanfailed', 'videouploadreason_toolarge',
-        'videouploadreason_unreadable', 'videouploadreason_virusfound',
+        'videouploadreason_blocked', 'videouploadreason_notchecked', 'videouploadreason_scanfailed',
+        'videouploadreason_toolarge', 'videouploadreason_unreadable', 'videouploadreason_virusfound',
     ];
 
     /**

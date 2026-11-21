@@ -37,8 +37,10 @@ namespace mod_interactivevideo\local\video;
  *    refuses the upload (virusfound), and so does a failed scan that took the file with it or failed on the last scan
  *    the task allows (scanfailed); any other failed scan is let through and the task is retried. Then the probe
  *    measures the file; a file it cannot read is refused (unreadable). A binary missing here, or present but unable to
- *    run, is the server's fault, not the file's: the task fails with ffprobemissing and is retried, unless the site has
- *    no usable ffprobe at all ({@see self::unmeasurable()}): then nothing is measured and the verdict is a pass "not checked"
+ *    run, is the server's fault, not the file's: the task fails with ffprobemissing and is retried, and on the task's
+ *    last run the upload is refused as not checked ({@see self::ERROR_NOT_CHECKED}) rather than left processing. Only
+ *    when the binary is absent here (missing or not executable) and no node of the site has a usable one
+ *    ({@see self::unmeasurable()}) is nothing measured and the verdict a pass "not checked"
  *    ({@see verdict::unchecked()}), the size cap alone applied, no measurements row written, so the report
  *    lists the video as not measured and the measuring task reads it once ffprobe is installed. A probe that runs
  *    out of time is tried once more with {@see self::TIMEOUT_RETRY_FACTOR} times as long, because ffprobe reads
@@ -74,6 +76,12 @@ namespace mod_interactivevideo\local\video;
 class upload_finaliser {
     /** @var string Rejected: a required rule failed and the uploader may not bypass it. */
     const ERROR_BLOCKED = 'blocked';
+
+    /**
+     * @var string Rejected on the task's last run: ffprobe could not be run for it on any attempt, so nothing was measured
+     *     and nothing may pass unmeasured ({@see self::unmeasurable()}). The uploader is told to try again later.
+     */
+    const ERROR_NOT_CHECKED = 'notchecked';
 
     /** @var float How many times the probe's timeout the one retry after a timeout gets. */
     const TIMEOUT_RETRY_FACTOR = 3.0;
@@ -111,13 +119,16 @@ class upload_finaliser {
      * @param int $uploadid The session id.
      * @param bool $lastscan Whether a failed antivirus scan refuses the upload rather than leaving it to the task's retry;
      *     the task says so on the last scan it allows ({@see \mod_interactivevideo\task\finalise_upload::SCAN_ATTEMPTS}).
+     * @param bool $lastrun Whether this is the task's last run: an ffprobe that cannot be run refuses the upload as not
+     *     checked ({@see self::ERROR_NOT_CHECKED}) instead of failing the run, which would leave the session processing
+     *     until the cleanup expires it.
      * @return string The state it ended in: ready, rejected, or uploading when the file is not whole; empty
      *     when there was nothing to do.
-     * @throws \moodle_exception uploadbusy when the lock is held, ffprobemissing without a usable binary while the site has
-     *     one: the task is retried.
+     * @throws \moodle_exception uploadbusy when the lock is held, ffprobemissing when ffprobe cannot be run here and the
+     *     file may not pass unmeasured, before the last run: the task is retried.
      * @throws \core\antivirus\scanner_exception When a scan that is not the last fails and leaves the file: the task is retried.
      */
-    public function finalise(int $uploadid, bool $lastscan = false): string {
+    public function finalise(int $uploadid, bool $lastscan = false, bool $lastrun = false): string {
         global $DB;
 
         $pending = [upload_session::STATE_RECEIVED, upload_session::STATE_PROCESSING];
@@ -169,13 +180,23 @@ class upload_finaliser {
             // From the database, as reevaluation reads them: a long-running cron process can hold a stale config cache,
             // and the session keeps this verdict for the save guard.
             $rules = rule_set::load(true);
-            $unchecked = $this->unmeasurable();
+            try {
+                $unchecked = $this->unmeasurable();
+            } catch (\moodle_exception $e) {
+                if ($lastrun && $e->errorcode === 'ffprobemissing') {
+                    return $this->reject($row, self::ERROR_NOT_CHECKED, $user, $context);
+                }
+                throw $e;
+            }
             if ($unchecked) {
                 $verdict = verdict::unchecked($held, reevaluation::effective_max_bytes(), $rules->revision);
             } else {
                 try {
                     $measured = $this->measure($path);
                 } catch (\moodle_exception $e) {
+                    if ($lastrun && $e->errorcode === 'ffprobemissing') {
+                        return $this->reject($row, self::ERROR_NOT_CHECKED, $user, $context);
+                    }
                     if ($e->errorcode === 'ffprobemissing') {
                         throw $e;
                     }
@@ -285,24 +306,29 @@ class upload_finaliser {
     }
 
     /**
-     * Whether the file is accepted unmeasured (step 4): the binary does not run on this node ({@see ffprobe::usable_here()},
-     * this node's recorded answer: missing, not executable, or present and failing "-version") and no node of the site
-     * has reported a usable ffprobe ({@see ffprobe_status::site_has_ffprobe()}), this node's own answer included. A binary
-     * that does not run here while another node has one is this node's fault, so the run fails with ffprobemissing and
-     * the task is retried, possibly on another node: a node's lack never lets a teacher past a required rule, and a
-     * broken binary never refuses a file as unreadable.
+     * Whether the file is accepted unmeasured (step 4): this node's recorded answer says the binary is absent, missing or
+     * not executable ({@see ffprobe::status_here()}, {@see ffprobe_status::is_absence()}), and no node of the site has
+     * reported a usable ffprobe ({@see ffprobe_status::site_has_ffprobe()}), this node's own answer included. That is the
+     * documented "no ffprobe" case. Anything else that keeps this node from probing is a fault to retry, so the run fails
+     * with ffprobemissing and the task is retried, possibly on another node: a binary missing here while another node has
+     * one, and a binary that exists but failed "-version" (it timed out under load, crashed, printed no version), whatever
+     * the site's record says, since that answer stands ten minutes and a single node would otherwise pass every upload in
+     * them unmeasured. A node's lack or a binary's hiccup never lets a teacher past a required rule, and a broken binary
+     * never refuses a file as unreadable; one that keeps failing ends the upload on the task's last run instead
+     * ({@see self::ERROR_NOT_CHECKED}).
      *
      * @return bool
-     * @throws \moodle_exception ffprobemissing when the binary does not run here and another node of the site has one.
+     * @throws \moodle_exception ffprobemissing when this node cannot probe and the case is not the documented absence.
      */
     protected function unmeasurable(): bool {
-        if ($this->probe->usable_here()) {
+        $status = $this->probe->status_here();
+        if ($status === ffprobe_status::FOUND) {
             return false;
         }
-        if (ffprobe_status::site_has_ffprobe()) {
-            throw new \moodle_exception('ffprobemissing', 'mod_interactivevideo', '', $this->probe->get_binary());
+        if (ffprobe_status::is_absence($status) && !ffprobe_status::site_has_ffprobe()) {
+            return true;
         }
-        return true;
+        throw new \moodle_exception('ffprobemissing', 'mod_interactivevideo', '', $this->probe->get_binary());
     }
 
     /**

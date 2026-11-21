@@ -26,7 +26,8 @@ use mod_interactivevideo\local\video\upload_finaliser;
  * Queued once per session by the request that writes its last chunk ({@see self::queue()}), so no web request carries
  * the reading and copying of a whole video. It may run on any node, in a cron container started for it; ffprobe must
  * be installed there. A run that cannot take the session's lock, or finds no ffprobe, fails and is retried by core's
- * ad hoc task backoff.
+ * ad hoc task backoff; on the last run core allows, an ffprobe that still cannot be run refuses the upload as not checked
+ * ({@see upload_finaliser::ERROR_NOT_CHECKED}) and the uploader is told.
  *
  * Its progress is core's stored progress (the stored_progress table, shared by every node), named after the upload
  * session rather than the task id, so upload_status finds it from the session alone: pending from the moment the task
@@ -157,8 +158,11 @@ class finalise_upload extends \core\task\adhoc_task {
         // or a missing ffprobe does not use up the scans. The task's own last run is a last scan as well.
         $scanfailures = (int) ($data->scanfailures ?? 0);
         $lastscan = $scanfailures + 1 >= self::SCAN_ATTEMPTS || $this->get_attempts_available() <= 1;
+        // On the last run core allows, an ffprobe that cannot be run refuses the upload as not checked, so the uploader is
+        // told instead of watching it wait in the queue until the cleanup expires it.
+        $lastrun = $this->get_attempts_available() <= 1;
         try {
-            (new upload_finaliser($this->probe(), $report))->finalise($uploadid, $lastscan);
+            (new upload_finaliser($this->probe(), $report))->finalise($uploadid, $lastscan, $lastrun);
         } catch (\Throwable $e) {
             if ($e instanceof \core\antivirus\scanner_exception) {
                 $data->scanfailures = $scanfailures + 1;
