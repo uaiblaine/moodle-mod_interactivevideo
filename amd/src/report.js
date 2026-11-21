@@ -551,9 +551,13 @@ const init = async(cmid, groupid, grademax, itemids, completionpercentage, video
                                 return '-';
                             }
                         }
-                        // Convert tooltip bs4 to bs5 for reportView. Some details carry none, such as a game's
-                        // progress entry, and render through the fallbacks below.
-                        if (isBS5 && typeof details.reportView === 'string') {
+                        // Some details carry no reportView, such as a game's progress entry. Every renderer
+                        // below, a content type's included, reads it as a string.
+                        if (typeof details.reportView !== 'string') {
+                            details.reportView = '';
+                        }
+                        // Convert tooltip bs4 to bs5 for reportView.
+                        if (isBS5) {
                             details.reportView = details.reportView.replace(/data-toggle="tooltip"/g, 'data-bs-toggle="tooltip"');
                             details.reportView = details.reportView.replace(/data-original-title/g, 'data-bs-original-title');
                             details.reportView = details.reportView.replace(/data-title/g, 'title');
