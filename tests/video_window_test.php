@@ -1,0 +1,165 @@
+<?php
+// This file is part of Moodle - http://moodle.org/
+//
+// Moodle is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Moodle is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
+
+/**
+ * Tests for what the player's window write may store, by capability.
+ *
+ * @package    mod_interactivevideo
+ * @copyright  2026 Anderson Blaine
+ * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ */
+
+namespace mod_interactivevideo;
+
+use PHPUnit\Framework\Attributes\CoversMethod;
+
+defined('MOODLE_INTERNAL') || die();
+
+global $CFG;
+require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
+
+/**
+ * The start/end window decides which interactions count for everyone, and the first viewer may be a learner.
+ *
+ * @package    mod_interactivevideo
+ * @category   test
+ * @copyright  2026 Anderson Blaine
+ * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ */
+#[CoversMethod(\interactivevideo_util::class, 'store_video_window')]
+final class video_window_test extends \advanced_testcase {
+    /**
+     * An activity with interactions at 20 and 50 seconds, a student and a teacher.
+     *
+     * @param float $starttime The stored start.
+     * @param float $endtime The stored end; 0 when the provider never reported a duration.
+     * @return array [instance, cm, context, student, teacher]
+     */
+    private function setup_activity(float $starttime, float $endtime): array {
+        $course = $this->getDataGenerator()->create_course();
+        $generator = $this->getDataGenerator()->get_plugin_generator('mod_interactivevideo');
+        $instance = $generator->create_instance([
+            'course' => $course->id,
+            'starttime' => $starttime,
+            'endtime' => $endtime,
+        ]);
+        $generator->create_item($instance, ['timestamp' => 20]);
+        $generator->create_item($instance, ['timestamp' => 50]);
+        $cm = get_coursemodule_from_instance('interactivevideo', $instance->id, 0, false, MUST_EXIST);
+        $student = $this->getDataGenerator()->create_and_enrol($course, 'student');
+        $teacher = $this->getDataGenerator()->create_and_enrol($course, 'editingteacher');
+
+        return [$instance, $cm, \context_module::instance($cm->id), $student, $teacher];
+    }
+
+    /**
+     * The stored window, as floats.
+     *
+     * @param \stdClass $instance The instance.
+     * @return array [start, end]
+     */
+    private function window(\stdClass $instance): array {
+        global $DB;
+        $row = $DB->get_record('interactivevideo', ['id' => $instance->id], 'starttime, endtime', MUST_EXIST);
+
+        return [(float) $row->starttime, (float) $row->endtime];
+    }
+
+    /**
+     * A learner cannot store an end that cuts off an interaction, nor move the start.
+     */
+    public function test_learner_cannot_narrow_an_unset_window_or_move_the_start(): void {
+        $this->resetAfterTest();
+        [$instance, $cm, $context, $student] = $this->setup_activity(10, 0);
+        $this->setUser($student);
+
+        \interactivevideo_util::store_video_window($cm, $context, 0, 1);
+        $this->assertSame([10.0, 0.0], $this->window($instance), 'An end of 1 would drop both interactions');
+
+        \interactivevideo_util::store_video_window($cm, $context, 0, 30);
+        $this->assertSame([10.0, 0.0], $this->window($instance), 'An end before the last interaction drops it');
+
+        // The legitimate first write: the end is stored, the author's start is not touched.
+        $result = \interactivevideo_util::store_video_window($cm, $context, 0, 120);
+        $this->assertSame([10.0, 120.0], $this->window($instance));
+        $this->assertEquals(10, $result['start']);
+        $this->assertEquals(120, $result['end']);
+    }
+
+    /**
+     * A learner's end exactly at the last interaction is accepted.
+     */
+    public function test_learner_end_at_the_last_interaction_is_stored(): void {
+        $this->resetAfterTest();
+        [$instance, $cm, $context, $student] = $this->setup_activity(0, 0);
+        $this->setUser($student);
+
+        \interactivevideo_util::store_video_window($cm, $context, 0, 50);
+
+        $this->assertSame([0.0, 50.0], $this->window($instance));
+    }
+
+    /**
+     * An end the column cannot hold is not written: the window stays unset for the next real value.
+     */
+    public function test_learner_end_that_is_not_finite_is_refused(): void {
+        $this->resetAfterTest();
+        [$instance, $cm, $context, $student] = $this->setup_activity(0, 0);
+        $this->setUser($student);
+
+        \interactivevideo_util::store_video_window($cm, $context, 0, INF);
+        $this->assertSame([0.0, 0.0], $this->window($instance));
+
+        // The control: a finite end on the same activity is stored.
+        \interactivevideo_util::store_video_window($cm, $context, 0, 120);
+        $this->assertSame([0.0, 120.0], $this->window($instance));
+    }
+
+    /**
+     * Once an end is stored, a learner can change neither value; an editor still can.
+     */
+    public function test_learner_cannot_change_a_set_window_and_an_editor_can(): void {
+        $this->resetAfterTest();
+        [$instance, $cm, $context, $student, $teacher] = $this->setup_activity(10, 120);
+
+        $this->setUser($student);
+        \interactivevideo_util::store_video_window($cm, $context, 0, 55);
+        \interactivevideo_util::store_video_window($cm, $context, 0, 600);
+        $this->assertSame([10.0, 120.0], $this->window($instance));
+
+        // Control: the same narrowing from an editor is written, start and end.
+        $this->setUser($teacher);
+        \interactivevideo_util::store_video_window($cm, $context, 0, 30);
+        $this->assertSame([0.0, 30.0], $this->window($instance));
+    }
+
+    /**
+     * A start beyond the real length stays stored, and still drops no interaction from the grade.
+     *
+     * The player clamps such a start locally; the server reads an end below the start as no window.
+     */
+    public function test_a_start_beyond_the_video_drops_nothing_after_a_learner_write(): void {
+        $this->resetAfterTest();
+        [$instance, $cm, $context, $student] = $this->setup_activity(500, 0);
+        $this->setUser($student);
+
+        \interactivevideo_util::store_video_window($cm, $context, 0, 300);
+
+        $this->assertSame([500.0, 300.0], $this->window($instance));
+        $reachable = \interactivevideo_util::get_reachable_gradable_items($instance->id, $context->id);
+        $this->assertCount(2, $reachable);
+    }
+}

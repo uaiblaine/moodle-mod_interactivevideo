@@ -3,6 +3,21 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Security (after version `2026112008`, the playback window)
+- **A viewer without edit rights can no longer narrow an activity's playback window.** The player stores the video's
+  length on a first view, and that request let any viewer set an end of one second while none was stored, which took
+  every later interaction out of the grade and the completion of the whole class. A viewer may now only fill an end
+  that was never set, with a finite value at or beyond the last interaction, and never changes the start. An editor
+  writes both as before.
+
+### Fixed (after version `2026112008`, grades and completion)
+- **Deleting a learner's progress clears their grade**, and clearing one interaction's data takes that interaction's
+  XP off the learner's total and grade. The stored XP was kept as a floor, so the grade stayed. A grade a teacher
+  overrode in the gradebook is kept, as core keeps it.
+- A guest's first progress save no longer fails.
+- An activity created by CSV import with a completion percentage and no extended completion condition no longer fails
+  when its completion conditions are shown.
+
 ### Security (after version `2026112008`, ids from the browser decide nothing)
 - **Clearing one interaction's data reaches only its own activity.** The report's action took the interaction id from
   the request and deleted the learner's log rows for it whatever activity it belonged to. The interaction now has to
