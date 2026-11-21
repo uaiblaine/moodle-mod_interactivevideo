@@ -1229,9 +1229,13 @@ function interactivevideo_displayinline(cm_info $cm) {
     $analytics = false;
     if ($includeanalytics) {
         $analytics = array_filter($items, function ($item) use ($interactivevideo) {
+            // An end that is not after the start is no trim at all, as in get_reachable_gradable_items().
+            $trimmed = (float) $interactivevideo->endtime > (float) $interactivevideo->starttime;
             return $item->type === 'analytics'
-                && ((($item->timestamp >= $interactivevideo->starttime
-                    && $item->timestamp <= $interactivevideo->endtime)) || $item->timestamp < 0);
+                && (!$trimmed
+                    || ($item->timestamp >= $interactivevideo->starttime
+                        && $item->timestamp <= $interactivevideo->endtime)
+                    || $item->timestamp < 0);
         });
         $analytics = reset($analytics);
     }
