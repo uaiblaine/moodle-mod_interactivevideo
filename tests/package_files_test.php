@@ -186,4 +186,66 @@ final class package_files_test extends \basic_testcase {
         }
         $this->assertGreaterThan(0, $others, 'No subplugin carries a non-English pack to check.');
     }
+
+    /**
+     * Read a version.php into its $plugin object.
+     *
+     * @param string $path Absolute path of the file.
+     * @return \stdClass
+     */
+    private function version_of(string $path): \stdClass {
+        $plugin = new \stdClass();
+        include($path);
+        return $plugin;
+    }
+
+    /**
+     * Every bundled subplugin declares the parent's supported range, so the subplugins never claim a branch
+     * the activity does not run on.
+     *
+     * Change that must make it fail: give a subplugin a range of its own again.
+     *
+     * @return void
+     */
+    public function test_subplugins_support_the_parents_range(): void {
+        $parent = $this->version_of($this->root() . '/version.php')->supported;
+        $files = glob($this->root() . '/plugins/*/version.php');
+        $this->assertCount(5, $files, 'control: the five bundled subplugins are read');
+        foreach ($files as $file) {
+            $this->assertSame($parent, $this->version_of($file)->supported, basename(dirname($file)));
+        }
+    }
+
+    /**
+     * Every version in the bundled catalogue is a ten-digit version number, as version.php declares one.
+     *
+     * Change that must make it fail: an entry with a digit too many, which compares above every real version.
+     *
+     * @return void
+     */
+    public function test_the_catalogue_versions_are_version_numbers(): void {
+        $catalogue = json_decode(file_get_contents($this->root() . '/plugins.json'), true);
+        $this->assertNotEmpty($catalogue['subplugins'] ?? [], 'control: the catalogue is read');
+        foreach ($catalogue['subplugins'] as $entry) {
+            $version = (string) ($entry['version'] ?? '');
+            $this->assertMatchesRegularExpression('/^\d{10}$/', $version, $entry['component'] ?? '?');
+        }
+    }
+
+    /**
+     * index.php sends the course's list of interactive videos to core's course overview page, as core's own
+     * modules do on 5.3, rather than drawing a table of its own.
+     *
+     * Structural: index.php is a page script. Change that must make it fail: draw the table again.
+     *
+     * @return void
+     */
+    public function test_index_sends_to_the_overview_page(): void {
+        $index = file_get_contents($this->root() . '/index.php');
+        $this->assertStringContainsString(
+            '\\core_courseformat\\activityoverviewbase::redirect_to_overview_page($id, \'interactivevideo\');',
+            $index
+        );
+        $this->assertStringNotContainsString('html_table', $index);
+    }
 }
