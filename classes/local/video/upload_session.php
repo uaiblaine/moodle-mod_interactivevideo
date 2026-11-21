@@ -618,19 +618,30 @@ final class upload_session {
     /**
      * Whether $USER may enter a course, as require_login() decides it for the course, without its side effects.
      *
-     * Mirrors the course half of require_login(): in a login-as session the real user must be enrolled, be
-     * viewing or be a site administrator; then the course must be visible to the user, and the user viewing
-     * it, actively enrolled in it or granted temporary guest access ({@see can_access_course()}).
+     * Mirrors the course half of require_login(): a login-as session opened from a course enters only that course,
+     * and in a login-as session the real user must be enrolled, be viewing or be a site administrator; then the
+     * course must be visible to the user, and the user viewing it, actively enrolled in it or granted temporary
+     * guest access ({@see can_access_course()}).
      *
      * @param \stdClass $course The course record.
      * @return bool
      */
     private static function can_enter_course(\stdClass $course): bool {
+        global $USER;
         if ((int) $course->id === SITEID) {
             return true;
         }
         $context = \context_course::instance((int) $course->id);
         if (\core\session\manager::is_loggedinas()) {
+            // A login-as session opened from a course is held to that course, as require_login() holds it.
+            $loginascontext = $USER->loginascontext ?? null;
+            if (
+                $loginascontext instanceof \context
+                && (int) $loginascontext->contextlevel === CONTEXT_COURSE
+                && (int) $loginascontext->instanceid !== (int) $course->id
+            ) {
+                return false;
+            }
             $realuser = \core\session\manager::get_realuser();
             if (
                 !is_enrolled($context, $realuser->id, '', true)

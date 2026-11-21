@@ -1,0 +1,237 @@
+<?php
+// This file is part of Moodle - http://moodle.org/
+//
+// Moodle is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Moodle is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
+
+namespace mod_interactivevideo\local;
+
+use PHPUnit\Framework\Attributes\CoversClass;
+
+/**
+ * The provider fetcher's limits: the allow list on every redirect hop, the body cap, and host names only.
+ *
+ * Nothing here touches the network. Core's \curl::mock_response() answers a plain 200 and never runs a curl option, so
+ * the redirect and progress cases go through a fetcher whose \curl is scripted ({@see self::fetcher()}), and the
+ * progress callback is also called directly.
+ *
+ * @package    mod_interactivevideo
+ * @category   test
+ * @copyright  2026 Anderson Blaine
+ * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ */
+#[CoversClass(remote_fetcher::class)]
+final class remote_fetcher_test extends \advanced_testcase {
+    /**
+     * A fetcher whose \curl answers from a script, one answer per request, recording each URL requested and its options.
+     *
+     * An answer is an array: http code, redirect target (or ''), body, and the downloaded byte count to report to the
+     * progress callback (or null to report nothing). A callback that asks to abort leaves errno 42, as cURL does.
+     *
+     * @param array $answers The answers, in order.
+     * @return string The fetcher's class name, to call its static methods on.
+     */
+    private function fetcher(array $answers): string {
+        global $CFG;
+        require_once($CFG->libdir . '/filelib.php');
+        $fetcher = new class extends remote_fetcher {
+            /** @var array The answers still to give. */
+            public static array $answers = [];
+
+            /** @var array The URLs requested, in order. */
+            public static array $requested = [];
+
+            /** @var array The curl options of each request, in order. */
+            public static array $options = [];
+
+            /**
+             * A \curl that gives the next scripted answer.
+             *
+             * @return \curl
+             */
+            protected static function new_curl(): \curl {
+                $answer = array_shift(static::$answers);
+                $record = function (string $url, array $options): void {
+                    static::$requested[] = $url;
+                    static::$options[] = $options;
+                };
+                return new class ($answer, $record) extends \curl {
+                    /** @var array The answer. */
+                    private array $answer;
+
+                    /** @var \Closure Told each URL requested. */
+                    private \Closure $record;
+
+                    /**
+                     * A scripted \curl.
+                     *
+                     * @param array $answer The answer.
+                     * @param \Closure $record Told each URL requested.
+                     */
+                    public function __construct(array $answer, \Closure $record) {
+                        parent::__construct();
+                        $this->answer = $answer;
+                        $this->record = $record;
+                    }
+
+                    /**
+                     * Answer from the script, running the progress callback the request was given.
+                     *
+                     * @param string $url The URL.
+                     * @param array $params Unused.
+                     * @param array $options The curl options.
+                     * @return string
+                     */
+                    public function get($url, $params = [], $options = []) {
+                        ($this->record)($url, $options);
+                        [$code, $location, $body, $downloaded] = $this->answer;
+                        $this->errno = 0;
+                        $this->info = ['http_code' => $code];
+                        if ($location !== '') {
+                            $this->info['redirect_url'] = $location;
+                        }
+                        if ($downloaded !== null && ($options['CURLOPT_NOPROGRESS'] ?? true) === false) {
+                            $callback = $options['CURLOPT_PROGRESSFUNCTION'] ?? null;
+                            if ($callback && call_user_func($callback, null, 0, $downloaded, 0, 0)) {
+                                $this->errno = 42;
+                            }
+                        }
+                        return $body;
+                    }
+                };
+            }
+        };
+        $class = get_class($fetcher);
+        $class::$answers = $answers;
+        $class::$requested = [];
+        $class::$options = [];
+        return $class;
+    }
+
+    /**
+     * A redirect from an allowed host to one off the list is refused, and the second host is never requested; the
+     * control is the same redirect within the list, which is followed to its body.
+     *
+     * @return void
+     */
+    public function test_a_redirect_off_the_allow_list_is_refused(): void {
+        $start = 'https://vimeo.com/api/oembed.json?url=x';
+
+        $fetcher = $this->fetcher([
+            [302, 'https://evil.example/latest/meta-data', '', null],
+            [200, '', 'secret', null],
+        ]);
+        $this->assertSame('', $fetcher::fetch($start, ['vimeo.com']));
+        $this->assertSame([$start], $fetcher::$requested, 'the host off the list is never requested');
+
+        $fetcher = $this->fetcher([
+            [302, 'https://vimeo.com/api/oembed.json?url=y', '', null],
+            [200, '', '{"title":"ok"}', null],
+        ]);
+        $this->assertSame('{"title":"ok"}', $fetcher::fetch($start, ['vimeo.com']));
+        $this->assertSame([$start, 'https://vimeo.com/api/oembed.json?url=y'], $fetcher::$requested);
+    }
+
+    /**
+     * A relative redirect is resolved against the URL that answered it, and a chain longer than the limit is given up.
+     *
+     * @return void
+     */
+    public function test_relative_redirects_resolve_and_a_long_chain_stops(): void {
+        $fetcher = $this->fetcher([
+            [301, '/other?x=1', '', null],
+            [200, '', 'body', null],
+        ]);
+        $this->assertSame('body', $fetcher::fetch('https://vimeo.com/a/b', ['vimeo.com']));
+        $this->assertSame('https://vimeo.com/other?x=1', $fetcher::$requested[1]);
+
+        $loop = array_fill(0, 10, [302, 'https://vimeo.com/again', '', null]);
+        $fetcher = $this->fetcher($loop);
+        $this->assertSame('', $fetcher::fetch('https://vimeo.com/a', ['vimeo.com']));
+        $this->assertCount(4, $fetcher::$requested, 'the first request and three redirects');
+    }
+
+    /**
+     * A transfer whose body grows past the cap is aborted by the progress callback the request carries; the control is
+     * a body under the cap, returned whole.
+     *
+     * @return void
+     */
+    public function test_an_oversized_body_is_aborted(): void {
+        $url = 'https://vimeo.com/api/oembed.json?url=x';
+
+        $fetcher = $this->fetcher([[200, '', 'partial', remote_fetcher::MAX_BYTES + 1]]);
+        $this->assertSame('', $fetcher::fetch($url, ['vimeo.com']));
+
+        $fetcher = $this->fetcher([[200, '', 'whole', remote_fetcher::MAX_BYTES]]);
+        $this->assertSame('whole', $fetcher::fetch($url, ['vimeo.com']));
+    }
+
+    /**
+     * Every hop asks for an identity transfer, so the bytes the progress callback counts are the bytes the body holds;
+     * the after-the-fact length check stays for what arrives anyway.
+     *
+     * @return void
+     */
+    public function test_every_hop_asks_for_an_identity_transfer(): void {
+        $fetcher = $this->fetcher([
+            [302, 'https://vimeo.com/api/oembed.json?url=y', '', null],
+            [200, '', '{"title":"ok"}', 10],
+        ]);
+        $this->assertSame('{"title":"ok"}', $fetcher::fetch('https://vimeo.com/api/oembed.json?url=x', ['vimeo.com']));
+        $this->assertCount(2, $fetcher::$options);
+        foreach ($fetcher::$options as $options) {
+            $this->assertSame('identity', $options['CURLOPT_ENCODING'] ?? null);
+        }
+    }
+
+    /**
+     * The progress callback itself: it aborts past the cap, on the bytes received or on the size the server announced.
+     *
+     * @return void
+     */
+    public function test_the_progress_callback(): void {
+        $this->assertSame(0, remote_fetcher::progress(null, 0, remote_fetcher::MAX_BYTES, 0, 0));
+        $this->assertSame(1, remote_fetcher::progress(null, 0, remote_fetcher::MAX_BYTES + 1, 0, 0));
+        $this->assertSame(1, remote_fetcher::progress(null, remote_fetcher::MAX_BYTES + 1, 10, 0, 0));
+    }
+
+    /**
+     * Through core's own \curl and its mocked answer, which skips every curl option: a body over the cap is still not
+     * relayed, and one under it is.
+     *
+     * @return void
+     */
+    public function test_an_oversized_mocked_body_is_not_relayed(): void {
+        global $CFG;
+        require_once($CFG->libdir . '/filelib.php');
+        $url = 'https://vimeo.com/api/oembed.json?url=x';
+
+        \curl::mock_response(str_repeat('a', remote_fetcher::MAX_BYTES + 1));
+        $this->assertSame('', remote_fetcher::fetch($url, ['vimeo.com']));
+
+        \curl::mock_response('{"title":"ok"}');
+        $this->assertSame('{"title":"ok"}', remote_fetcher::fetch($url, ['vimeo.com']));
+    }
+
+    /**
+     * A host carrying a backslash is not a host name, so no wildcard matches it; the control is a real subdomain.
+     *
+     * @return void
+     */
+    public function test_a_host_that_is_not_a_name_is_refused(): void {
+        $this->assertFalse(remote_fetcher::url_is_allowed('http://evil.com\.panopto.com/x', ['*.panopto.com']));
+        $this->assertTrue(remote_fetcher::url_is_allowed('https://myorg.hosted.panopto.com/x', ['*.panopto.com']));
+        $this->assertTrue(remote_fetcher::url_is_allowed('https://panopto.com/x', ['*.panopto.com']));
+    }
+}
