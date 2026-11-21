@@ -273,18 +273,19 @@ final class client_sinks_test extends \advanced_testcase {
      * A completion detail without reportView (a game's progress entry, for one) threw on the first
      * replace() and the table never finished loading. The guard is pinned in the source and in the
      * rebuilt bundle's embedded source; the control is that the rewrites themselves are still there.
-     * Change that must make it fail: test isBS5 alone before the replace() calls again.
+     * Change that must make it fail: drop the empty-text default, or move it below a renderer.
      *
      * @return void
      */
     public function test_a_detail_without_report_view_renders(): void {
-        $guard = "if (isBS5 && typeof details.reportView === 'string') {";
+        $guard = "if (typeof details.reportView !== 'string') {\n                            details.reportView = '';";
         $source = $this->source('amd/src/report.js');
         $at = strpos($source, $guard);
-        $this->assertNotFalse($at, 'reportView is rewritten without checking it is a string');
+        $this->assertNotFalse($at, 'a detail without a reportView reaches the renderers as undefined');
         $this->assertSame(5, substr_count($source, 'details.reportView = details.reportView.replace('), 'control');
+        // Before the Bootstrap rewrite and before a content type's own renderer, which read it as a string too.
         $this->assertGreaterThan($at, strpos($source, 'details.reportView = details.reportView.replace('));
-        $this->assertSame(0, preg_match('/if \\(isBS5\\) \\{\\s*details\\.reportView/', $source));
+        $this->assertGreaterThan($at, strpos($source, 'module.renderReportView('));
 
         $map = json_decode($this->source('amd/build/report.min.js.map'), true);
         $this->assertStringContainsString($guard, $map['sourcesContent'][0] ?? '', 'the bundle was not rebuilt');
