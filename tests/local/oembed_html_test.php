@@ -81,12 +81,58 @@ final class oembed_html_test extends \advanced_testcase {
     }
 
     /**
+     * Raw text and foreign content, which libxml and a browser read differently, go with their content: an img that
+     * libxml takes for the text of a style inside svg or math never reaches the output; and so do link and style.
+     *
+     * @return void
+     */
+    public function test_containers_the_parsers_read_differently_go(): void {
+        foreach (
+            [
+                '<svg><style><img src=x onerror=alert(1)></style></svg>',
+                '<math><mtext><style><img src=x onerror=alert(1)></style></mtext></math>',
+                '<noscript><img src=x onerror=alert(1)></noscript>',
+                '<template><img src=x onerror=alert(1)></template>',
+                '<title><img src=x onerror=alert(1)></title>',
+                '<textarea><img src=x onerror=alert(1)></textarea>',
+                '<xmp><img src=x onerror=alert(1)></xmp>',
+                '<noembed><img src=x onerror=alert(1)></noembed>',
+                '<noframes><img src=x onerror=alert(1)></noframes>',
+                '<plaintext><img src=x onerror=alert(1)>',
+            ] as $payload
+        ) {
+            $clean = oembed_html::clean('<p>before</p>' . $payload);
+            $this->assertStringNotContainsString('onerror', $clean, $payload);
+            $this->assertStringNotContainsString('<img', $clean, $payload);
+            $this->assertStringContainsString('<p>before</p>', $clean, 'the rest stays: ' . $payload);
+        }
+
+        $clean = oembed_html::clean('<link rel="import" href="https://evil.example/x.html">'
+            . '<style>@import url(https://evil.example/x.css);</style><iframe src="https://player.vimeo.com/video/1"></iframe>');
+        $this->assertStringNotContainsString('evil.example', $clean);
+        $this->assertStringNotContainsString('<link', $clean);
+        $this->assertStringNotContainsString('<style', $clean);
+        $this->assertStringContainsString('<iframe src="https://player.vimeo.com/video/1"></iframe>', $clean);
+    }
+
+    /**
      * The embeds that are not a lone iframe come through: a blockquote (its loader script goes), a video with its
      * sources, and object and embed.
      *
      * @return void
      */
     public function test_other_embed_shapes_are_kept(): void {
+        $blockquote = '<blockquote class="instagram-media" style="max-width:540px; min-width:326px;">'
+            . '<a href="https://www.instagram.com/p/abc/">A post</a></blockquote>'
+            . '<script async src="//www.instagram.com/embed.js"></script>';
+        $clean = oembed_html::clean($blockquote);
+        $this->assertStringContainsString(
+            '<blockquote class="instagram-media" style="max-width:540px; min-width:326px;">',
+            $clean,
+            'an inline style attribute stays'
+        );
+        $this->assertStringNotContainsString('<script', $clean);
+
         $blockquote = '<blockquote class="twitter-tweet"><p lang="en">Hello</p>&mdash; Someone '
             . '<a href="https://twitter.com/x/status/1">May 1, 2026</a></blockquote>'
             . '<script async src="https://platform.twitter.com/widgets.js" charset="utf-8"></script>';
