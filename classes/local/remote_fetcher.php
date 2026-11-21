@@ -22,8 +22,9 @@ namespace mod_interactivevideo\local;
  * The endpoints that relay provider metadata back to the browser must never act as a
  * general purpose HTTP proxy, so every request made here is constrained twice: the
  * target host must appear on a caller-supplied allow list, on the first URL and on every
- * redirect hop, and the request itself goes
- * through Moodle's \curl wrapper with curl_security_helper left enabled, which re-checks
+ * redirect hop (a federated fetch has no list but is held to the URL shape, with no IP literal, on every
+ * hop), and
+ * the request itself goes through Moodle's \curl wrapper with curl_security_helper left enabled, which re-checks
  * the site blocked-hosts and allowed-ports policy on the initial URL and on every
  * redirect hop.
  *
@@ -154,13 +155,17 @@ class remote_fetcher {
     }
 
     /**
-     * Whether a URL may be fetched.
+     * Whether a URL has the shape of a fetchable one: an http(s) URL for a host name, with no credentials and no port
+     * other than 80 and 443.
+     *
+     * Holds on every hop of every fetch, the federated ones included; it says nothing about which host may be asked.
+     * An IP literal (IPv4 or bracketed IPv6) is refused because core's blocked-hosts default lets addresses such as
+     * `::`, `fd00:ec2::254` and `169.254.170.2` through, and a name is what every legitimate provider has.
      *
      * @param string $url The URL to test.
-     * @param array $allowedhosts Allowed host patterns.
      * @return bool
      */
-    public static function url_is_allowed(string $url, array $allowedhosts): bool {
+    public static function url_is_fetchable(string $url): bool {
         $parts = parse_url($url);
         if (empty($parts['host']) || empty($parts['scheme'])) {
             return false;
@@ -177,14 +182,26 @@ class remote_fetcher {
             return false;
         }
 
-        $host = \core_text::strtolower($parts['host']);
         // Strip the trailing dot of a fully qualified name so it cannot dodge the comparison.
-        $host = rtrim($host, '.');
+        $host = rtrim(\core_text::strtolower($parts['host']), '.');
         // Only a host name may match a pattern: parse_url() keeps characters such as a backslash in the host, and
         // "evil.com\.panopto.com" ends with ".panopto.com" while a client resolves it to evil.com.
-        if (!\core\ip_utils::is_domain_name($host)) {
+        return \core\ip_utils::is_domain_name($host);
+    }
+
+    /**
+     * Whether a URL may be fetched from the allow list.
+     *
+     * @param string $url The URL to test.
+     * @param array $allowedhosts Allowed host patterns.
+     * @return bool
+     */
+    public static function url_is_allowed(string $url, array $allowedhosts): bool {
+        if (!self::url_is_fetchable($url)) {
             return false;
         }
+
+        $host = rtrim(\core_text::strtolower((string) parse_url($url, PHP_URL_HOST)), '.');
 
         foreach ($allowedhosts as $pattern) {
             $pattern = \core_text::strtolower(trim($pattern));
@@ -269,17 +286,7 @@ class remote_fetcher {
      * @return string The response body, or an empty string if the request failed.
      */
     public static function fetch_federated(string $url): string {
-        $parts = parse_url($url);
-        if (empty($parts['host']) || empty($parts['scheme'])) {
-            return '';
-        }
-        if (!in_array(\core_text::strtolower($parts['scheme']), ['http', 'https'], true)) {
-            return '';
-        }
-        if (isset($parts['user']) || isset($parts['pass'])) {
-            return '';
-        }
-        if (isset($parts['port']) && !in_array((int) $parts['port'], [80, 443], true)) {
+        if (!self::url_is_fetchable($url)) {
             return '';
         }
 
@@ -304,8 +311,12 @@ class remote_fetcher {
         require_once($CFG->libdir . '/filelib.php');
 
         for ($hop = 0; $hop <= self::MAXREDIRS; $hop++) {
-            if ($hop > 0 && $allowedhosts !== null && !self::url_is_allowed($url, $allowedhosts)) {
-                return '';
+            if ($hop > 0) {
+                // The shape on every hop, federated or not; the allow list too where there is one.
+                $allowed = $allowedhosts === null ? self::url_is_fetchable($url) : self::url_is_allowed($url, $allowedhosts);
+                if (!$allowed) {
+                    return '';
+                }
             }
             // No 'ignoresecurity' here: curl_security_helper must stay active so the site's
             // blocked hosts and allowed ports apply to every hop.
@@ -317,12 +328,15 @@ class remote_fetcher {
             // A write callback would leave \curl with no body to return, so the body is capped by
             // aborting from the progress callback instead.
             // Core asks for any encoding and libcurl inflates it, so the progress callback would count compressed bytes
-            // while the inflated body grew past the cap; an identity transfer makes the bytes counted the bytes kept.
+            // while the inflated body grew past the cap. 'identity' only stops this request offering an encoding: a
+            // server may still answer gzip, which libcurl inflates in memory unless content decoding is off, so both
+            // are set and the bytes counted are the bytes kept.
             $response = $curl->get($url, [], [
                 'CURLOPT_TIMEOUT' => self::TIMEOUT,
                 'CURLOPT_CONNECTTIMEOUT' => self::TIMEOUT,
                 'CURLOPT_FOLLOWLOCATION' => 0,
                 'CURLOPT_ENCODING' => 'identity',
+                'CURLOPT_HTTP_CONTENT_DECODING' => 0,
                 'CURLOPT_NOPROGRESS' => false,
                 'CURLOPT_PROGRESSFUNCTION' => [self::class, 'progress'],
             ]);
@@ -390,9 +404,14 @@ class remote_fetcher {
         if ($location === '') {
             return '';
         }
-        return (string) \GuzzleHttp\Psr7\UriResolver::resolve(
-            \GuzzleHttp\Psr7\Utils::uriFor($current),
-            \GuzzleHttp\Psr7\Utils::uriFor($location)
-        );
+        try {
+            return (string) \GuzzleHttp\Psr7\UriResolver::resolve(
+                \GuzzleHttp\Psr7\Utils::uriFor($current),
+                \GuzzleHttp\Psr7\Utils::uriFor($location)
+            );
+        } catch (\InvalidArgumentException $e) {
+            // A Location Guzzle cannot parse, such as "http://:80", is a failed redirect, not an error to the caller.
+            return '';
+        }
     }
 }

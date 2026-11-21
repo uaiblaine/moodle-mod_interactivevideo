@@ -14,6 +14,11 @@ All notable changes to this project will be documented in this file.
   page reads a card's name with `attr()`, so a name such as `123` or `null` is no longer coerced.
 - A caption language whose code holds a quote no longer stops the player from starting, and a Bunny Stream link
   dropped on a course page is recognised only from its two video hosts.
+### Security
+- **The provider fetcher checks every redirect hop of a PeerTube fetch too.** A redirect to an IP literal (`::`,
+  `fd00:ec2::254`, `169.254.170.2`, ...) is refused, as is any hop with credentials, a port other than 80 and 443, or a
+  scheme outside http(s). A gzip answer is no longer inflated in memory before the size cap applies, and a redirect
+  with a malformed `Location` ends the fetch with an empty result instead of an exception.
 
 ### Fixed (version `2026112015`)
 - **The conversion in the browser never makes a video bigger than it was for nothing.** A source whose video runs
