@@ -217,7 +217,7 @@ final class save_log_test extends \advanced_testcase {
      *
      * The control is the learner's save of the same payload, which is written.
      */
-    public function test_guest_log_refused(): void {
+    public function test_guest_log_is_not_stored(): void {
         global $DB;
         $this->resetAfterTest();
         [$course, $instance, , $context, $item] = $this->setup_activity();
@@ -230,12 +230,8 @@ final class save_log_test extends \advanced_testcase {
 
         $this->setGuestUser();
         $guestid = (int) guest_user()->id;
-        try {
-            \interactivevideo_util::save_log($guestid, $item->id, $instance->id, $payload, $context->id, 1);
-            $this->fail('a guest wrote a log');
-        } catch (\moodle_exception $e) {
-            $this->assertSame('guestsarenotallowed', $e->errorcode);
-        }
+        $answer = \interactivevideo_util::save_log($guestid, $item->id, $instance->id, $payload, $context->id, 1);
+        $this->assertSame(0, $answer->id, 'answered, so a preview that waits on it goes on');
         $this->assertFalse($DB->record_exists('interactivevideo_log', ['userid' => $guestid]));
     }
 

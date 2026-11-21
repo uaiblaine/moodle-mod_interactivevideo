@@ -2960,15 +2960,15 @@ class interactivevideo_util {
      * @param string $data
      * @param int $contextid
      * @param int $replace
-     * @return mixed $record
-     * @throws \moodle_exception guestsarenotallowed for the guest user.
+     * @return mixed $record The stored row; for the guest user nothing is stored and the row has id 0.
      * @throws \invalid_parameter_exception When the data is not a JSON object.
      */
     public static function save_log($userid, $annotationid, $cmid, $data, $contextid, $replace) {
         global $DB;
-        // Every guest is one account, so a log row of theirs would be shared by all of them.
+        /* Every guest is one account, so a log row of theirs would be shared by all of them. Answered
+           rather than refused: preview acts as the guest too, and the content types wait on this answer. */
         if (isguestuser($userid)) {
-            throw new \moodle_exception('guestsarenotallowed', 'error');
+            return (object) ['id' => 0, 'userid' => (int) $userid, 'annotationid' => (int) $annotationid, 'cmid' => (int) $cmid];
         }
         $submitted = json_decode($data);
         if (!is_object($submitted)) {
