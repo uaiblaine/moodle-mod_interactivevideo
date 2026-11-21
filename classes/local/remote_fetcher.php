@@ -159,13 +159,21 @@ class remote_fetcher {
      * other than 80 and 443.
      *
      * Holds on every hop of every fetch, the federated ones included; it says nothing about which host may be asked.
-     * An IP literal (IPv4 or bracketed IPv6) is refused because core's blocked-hosts default lets addresses such as
-     * `::`, `fd00:ec2::254` and `169.254.170.2` through, and a name is what every legitimate provider has.
+     * A URL containing a backslash, whitespace or a control character is refused first, because parse_url() and libcurl
+     * read such forms differently.
+     *
+     * What is refused is an IP literal (IPv4 or bracketed IPv6), because core's blocked-hosts default lets addresses
+     * such as `::`, `fd00:ec2::254` and `169.254.170.2` through. A NAME that resolves to such an address still
+     * passes here: only the site's `curlsecurityblockedhosts` stops that, so a site should add `::`, `fe80::/10`,
+     * `fc00::/7`, `169.254.0.0/16` and `100.64.0.0/10` to it.
      *
      * @param string $url The URL to test.
      * @return bool
      */
     public static function url_is_fetchable(string $url): bool {
+        if (preg_match('/[\\\\\s\x00-\x1f\x7f]/', $url)) {
+            return false;
+        }
         $parts = parse_url($url);
         if (empty($parts['host']) || empty($parts['scheme'])) {
             return false;
@@ -348,7 +356,20 @@ class remote_fetcher {
                 return '';
             }
             if ($code === 200) {
-                return strlen((string) $response) > self::MAX_BYTES ? '' : (string) $response;
+                $body = (string) $response;
+                if (strlen($body) > self::MAX_BYTES) {
+                    return '';
+                }
+                // The request offers 'identity' and keeps content decoding off, so a gzip body comes from a server that
+                // ignored the header. It is refused, never inflated here.
+                if (strncmp($body, "\x1f\x8b", 2) === 0) {
+                    debugging(
+                        'mod_interactivevideo refused a compressed answer from ' . (string) parse_url($url, PHP_URL_HOST),
+                        DEBUG_DEVELOPER
+                    );
+                    return '';
+                }
+                return $body;
             }
             if (!in_array($code, self::REDIRECT_CODES, true)) {
                 return '';
