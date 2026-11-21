@@ -145,4 +145,37 @@ final class clear_interaction_completion_test extends \advanced_testcase {
         $this->assertSame($completedat, (int) $row->timecompleted, 'the original completion instant was replaced');
         $this->assertSame(COMPLETION_COMPLETE, $state);
     }
+
+    /**
+     * A clear never stamps the completion instant: a row that reads complete without one stays unstamped.
+     *
+     * The completion inputs are read as they are now, so a threshold lowered since the row was saved makes an
+     * unstamped row read complete. Stamping it here would hand core a completion that no save earned. Core's
+     * state is asserted as core returns it: its own re-derivation after the clear runs through the plugin's
+     * custom completion rule, which reads the same lowered threshold and the same cleared list, so a state of
+     * complete is core recomputing what the rule already grants, not the clear completing the activity.
+     *
+     * Change that must make it fail: stamp the completion instant when the progress reads complete.
+     *
+     * @return void
+     */
+    public function test_clearing_never_stamps_a_row_that_reads_complete_unstamped(): void {
+        global $DB;
+        $this->resetAfterTest();
+        [$instance, $cm, $context, $student, $item, $record] = $this->completed_learner(100);
+        // The threshold is lowered after the learner's last save, and the row never carried an instant.
+        $DB->set_field('interactivevideo', 'completionpercentage', 50, ['id' => $instance->id]);
+        $DB->set_field('interactivevideo_completion', 'timecompleted', 0, ['id' => $record->id]);
+        \cache_helper::purge_all();
+        get_fast_modinfo($cm->course, 0, true);
+        $cm = get_fast_modinfo($cm->course)->get_cm($cm->id);
+
+        $this->setAdminUser();
+        \interactivevideo_util::delete_completion_data($record->id, $item->id, $student->id, $context->id);
+
+        [$row, $state] = $this->state($instance, $cm, (int) $student->id);
+        $this->assertEquals(50, (int) $row->completionpercentage, 'the percentage is still recomputed');
+        $this->assertSame(0, (int) $row->timecompleted, 'a clear stamped a completion instant');
+        $this->assertSame(COMPLETION_COMPLETE, $state, 'core recomputes what the lowered threshold already grants');
+    }
 }

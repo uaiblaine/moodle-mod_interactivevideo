@@ -4274,10 +4274,11 @@ class interactivevideo_util {
                 $inputs['threshold'],
                 (int) $completion->completionpercentage
             );
+            /* Only ever taken away: a clear never completes an activity. The completion inputs are read as they
+               are now, so a row saved under a higher threshold can read complete here without a stamp, and
+               stamping it would hand core a completion the learner did not just earn. */
             if (!$iscomplete) {
                 $completion->timecompleted = 0;
-            } else if (empty($completion->timecompleted)) {
-                $completion->timecompleted = time();
             }
             self::write_owned_completion_fields($completion, [
                 'completeditems',

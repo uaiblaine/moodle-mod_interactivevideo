@@ -3,8 +3,10 @@
 BEGIN {
     $from = q~            if (!$iscomplete) {
                 $completion->timecompleted = 0;
-            } else if~;
+            }
+            self::write_owned~;
     $to = q~            if (!$iscomplete) {
-            } else if~;
+            }
+            self::write_owned~;
 }
 s/\Q$from\E/$to/;
