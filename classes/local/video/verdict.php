@@ -48,8 +48,9 @@ final class verdict {
     const REASON_UNREADABLE = 'unreadable';
 
     /**
-     * @var string Pass reason: the server has no ffprobe ({@see ffprobe_status}), so no rule was applied to what it
-     *     cannot measure. The size cap, read from the file itself, still is.
+     * @var string Reason of a pass, or of a warning that is information only: the server has no ffprobe
+     *     ({@see ffprobe_status}), so no rule was enforced on what it cannot measure. The size cap, read from the file
+     *     itself, still is.
      */
     const REASON_UNCHECKED = 'unchecked';
 
@@ -118,8 +119,10 @@ final class verdict {
 
     /**
      * This verdict as the browser's check shows it while the server has no ffprobe: the rules still compared and shown,
-     * each that is on as informative only, and the outcome a pass "not checked", since nothing the browser measured may
-     * block alone. A reject for the size cap stays: the finalisation applies the same cap to the file's own size.
+     * each that is on as informative only. The outcome is a warning when a rule that is on failed, so the page shows the
+     * file as outside the standard, else a pass; the reason is "not checked" either way, and that reason needs no
+     * acknowledgement ({@see self::needs_acknowledgement()}), since nothing the browser measured may block alone. A reject
+     * for the size cap stays: the finalisation applies the same cap to the file's own size.
      *
      * @return self
      */
@@ -128,12 +131,14 @@ final class verdict {
             return $this;
         }
         $values = $this->to_array();
+        $failed = false;
         foreach ($values['rules'] as $i => $result) {
             if ($result['mode'] !== rule_set::MODE_OFF) {
                 $values['rules'][$i]['mode'] = rule_set::MODE_INFORMATIVE;
+                $failed = $failed || !$result['passed'];
             }
         }
-        $values['outcome'] = self::PASS;
+        $values['outcome'] = $failed ? self::WARN : self::PASS;
         $values['reason'] = self::REASON_UNCHECKED;
         return new self($values);
     }
@@ -176,12 +181,16 @@ final class verdict {
      * Whether going on with this file needs the user to acknowledge the warning.
      *
      * A warning always does; a block does for a user who may bypass it, since nobody else may go on; a
-     * pass and a reject never do.
+     * pass and a reject never do. Neither does an "unchecked" verdict ({@see self::REASON_UNCHECKED}), whatever its outcome:
+     * the server could not measure the file, so there is nothing to acknowledge.
      *
      * @param bool $canbypass Whether the user holds mod/interactivevideo:bypassvideorules where the video goes.
      * @return bool
      */
     public function needs_acknowledgement(bool $canbypass): bool {
+        if ($this->reason === self::REASON_UNCHECKED) {
+            return false;
+        }
         return $this->outcome === self::WARN || ($this->outcome === self::BLOCK && $canbypass);
     }
 }

@@ -44,6 +44,13 @@ namespace mod_interactivevideo\local\video;
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 class embedded_captions {
+    /** @var array The ISO 639-2 codes (both the bibliographic and terminologic forms) ffprobe reports, as ISO 639-1. */
+    private const ISO639_2_TO_1 = [
+        'eng' => 'en', 'por' => 'pt', 'spa' => 'es', 'fra' => 'fr', 'fre' => 'fr', 'deu' => 'de', 'ger' => 'de',
+        'ita' => 'it', 'jpn' => 'ja', 'zho' => 'zh', 'chi' => 'zh', 'rus' => 'ru', 'ara' => 'ar', 'nld' => 'nl',
+        'dut' => 'nl', 'kor' => 'ko',
+    ];
+
     /** @var string The file area, in the system context. */
     const FILEAREA = 'embeddedcaptions';
 
@@ -710,7 +717,8 @@ class embedded_captions {
 
     /**
      * A language tag as a file names it, kept only when it is a language: two or three letters, optionally a region,
-     * lower case; "und" and the other codes that name no language are unknown.
+     * lower case; "und" and the other codes that name no language are unknown. The common ISO 639-2 codes become their
+     * ISO 639-1 form, which the player's Intl.DisplayNames can name; other codes stay as they are.
      *
      * @param string $tag The tag.
      * @return string The tag, or empty when unknown.
@@ -719,6 +727,10 @@ class embedded_captions {
         $tag = strtolower(trim($tag));
         if (!preg_match('/^[a-z]{2,3}(-[a-z0-9]{2,8})?$/', $tag) || in_array($tag, ['und', 'mul', 'zxx', 'mis'], true)) {
             return '';
+        }
+        [$primary, $region] = array_pad(explode('-', $tag, 2), 2, '');
+        if (isset(self::ISO639_2_TO_1[$primary])) {
+            $tag = self::ISO639_2_TO_1[$primary] . ($region !== '' ? '-' . $region : '');
         }
         return $tag;
     }
