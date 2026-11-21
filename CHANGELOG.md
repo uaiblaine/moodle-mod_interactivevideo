@@ -25,6 +25,13 @@ All notable changes to this project will be documented in this file.
   What is refused is an IP literal; a host _name_ that resolves to such an address still passes, and only the
   site's `curlsecurityblockedhosts` stops that. Add `::`, `fe80::/10`, `fc00::/7`, `169.254.0.0/16` and
   `100.64.0.0/10` to it.
+### Fixed (no version bump)
+- **The activity overview counts only the learners a group tutor may see.** Under separate groups, a viewer of the
+  reports without access to all groups now gets the started, completed and ended counts, and the enrolled total they
+  are measured against, for their own groups only; one in no group sees zero. Visible groups and no groups are unchanged.
+- **The overview and the activity card keep every interaction of an untrimmed video.** An end time of 0 means no trim,
+  as it does for grading and completion, instead of dropping every interaction; the overview also matches content
+  types exactly rather than by substring.
 
 ### Fixed (version `2026112015`)
 - **The conversion in the browser never makes a video bigger than it was for nothing.** A source whose video runs
