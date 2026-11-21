@@ -33,7 +33,7 @@ use PHPUnit\Framework\Attributes\CoversClass;
 #[CoversClass(remote_fetcher::class)]
 final class remote_fetcher_test extends \advanced_testcase {
     /**
-     * A fetcher whose \curl answers from a script, one answer per request, recording each URL requested.
+     * A fetcher whose \curl answers from a script, one answer per request, recording each URL requested and its options.
      *
      * An answer is an array: http code, redirect target (or ''), body, and the downloaded byte count to report to the
      * progress callback (or null to report nothing). A callback that asks to abort leaves errno 42, as cURL does.
@@ -51,6 +51,9 @@ final class remote_fetcher_test extends \advanced_testcase {
             /** @var array The URLs requested, in order. */
             public static array $requested = [];
 
+            /** @var array The curl options of each request, in order. */
+            public static array $options = [];
+
             /**
              * A \curl that gives the next scripted answer.
              *
@@ -58,8 +61,9 @@ final class remote_fetcher_test extends \advanced_testcase {
              */
             protected static function new_curl(): \curl {
                 $answer = array_shift(static::$answers);
-                $record = function (string $url): void {
+                $record = function (string $url, array $options): void {
                     static::$requested[] = $url;
+                    static::$options[] = $options;
                 };
                 return new class ($answer, $record) extends \curl {
                     /** @var array The answer. */
@@ -89,7 +93,7 @@ final class remote_fetcher_test extends \advanced_testcase {
                      * @return string
                      */
                     public function get($url, $params = [], $options = []) {
-                        ($this->record)($url);
+                        ($this->record)($url, $options);
                         [$code, $location, $body, $downloaded] = $this->answer;
                         $this->errno = 0;
                         $this->info = ['http_code' => $code];
@@ -110,6 +114,7 @@ final class remote_fetcher_test extends \advanced_testcase {
         $class = get_class($fetcher);
         $class::$answers = $answers;
         $class::$requested = [];
+        $class::$options = [];
         return $class;
     }
 
@@ -170,6 +175,24 @@ final class remote_fetcher_test extends \advanced_testcase {
 
         $fetcher = $this->fetcher([[200, '', 'whole', remote_fetcher::MAX_BYTES]]);
         $this->assertSame('whole', $fetcher::fetch($url, ['vimeo.com']));
+    }
+
+    /**
+     * Every hop asks for an identity transfer, so the bytes the progress callback counts are the bytes the body holds;
+     * the after-the-fact length check stays for what arrives anyway.
+     *
+     * @return void
+     */
+    public function test_every_hop_asks_for_an_identity_transfer(): void {
+        $fetcher = $this->fetcher([
+            [302, 'https://vimeo.com/api/oembed.json?url=y', '', null],
+            [200, '', '{"title":"ok"}', 10],
+        ]);
+        $this->assertSame('{"title":"ok"}', $fetcher::fetch('https://vimeo.com/api/oembed.json?url=x', ['vimeo.com']));
+        $this->assertCount(2, $fetcher::$options);
+        foreach ($fetcher::$options as $options) {
+            $this->assertSame('identity', $options['CURLOPT_ENCODING'] ?? null);
+        }
     }
 
     /**

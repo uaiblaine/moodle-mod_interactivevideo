@@ -316,10 +316,13 @@ class remote_fetcher {
             $curl->setHeader('Accept: application/json, text/html;q=0.9, */*;q=0.8');
             // A write callback would leave \curl with no body to return, so the body is capped by
             // aborting from the progress callback instead.
+            // Core asks for any encoding and libcurl inflates it, so the progress callback would count compressed bytes
+            // while the inflated body grew past the cap; an identity transfer makes the bytes counted the bytes kept.
             $response = $curl->get($url, [], [
                 'CURLOPT_TIMEOUT' => self::TIMEOUT,
                 'CURLOPT_CONNECTTIMEOUT' => self::TIMEOUT,
                 'CURLOPT_FOLLOWLOCATION' => 0,
+                'CURLOPT_ENCODING' => 'identity',
                 'CURLOPT_NOPROGRESS' => false,
                 'CURLOPT_PROGRESSFUNCTION' => [self::class, 'progress'],
             ]);
