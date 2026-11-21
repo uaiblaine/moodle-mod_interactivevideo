@@ -129,6 +129,7 @@ export const measure = async(file: File): Promise<MeasureResult> => {
                 audiocodec,
                 audiochannels,
                 audiobitrate,
+                videobitrate: Math.round(videostats.averageBitrate),
                 indexfirst: await indexFirst(blobReader(file), file.size),
             },
         };

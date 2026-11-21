@@ -3,6 +3,14 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Changed (version `2026112007`, the conversion never aims above the source)
+- **The browser conversion's video target is capped at the source's own video bitrate.** The first try aims at the
+  lower of 75 % of the row's ceiling less the audio and the source's average video bitrate; the second, at the lower of
+  60 % and 80 % of the source's; both keep the 300 kbps floor. Lessons recorded at 1080p30 with 677 and 1310 kbps of
+  video used to come out 1.7 to 2.9 times larger than the original at the same quality. The cap applies when the frame
+  is scaled down as well, and the size estimate follows it. A file whose video rate cannot be read keeps the old
+  target. No upgrade step.
+
 ### Added (version `2026112006`, a lossless fix in the browser)
 - **A video that fails only the container or "index first" is fixed without re-encoding.** When the check finds an
   H.264 video, with AAC-LC audio or none, whose only faults are being a MOV or having its index at the end, the

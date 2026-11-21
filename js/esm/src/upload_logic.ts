@@ -359,6 +359,8 @@ export interface Measurement {
     audiocodec: string;
     audiochannels: number;
     audiobitrate: number;
+    /** The video track's average bitrate in bits per second, from its packets; 0 when unknown. Not sent to the server. */
+    videobitrate: number;
     indexfirst: number;
 }
 
@@ -1031,6 +1033,12 @@ export const FIRST_TRY_SHARE = 0.75;
 /** The share the second, automatic try aims for when the first copy still fails the bitrate rule. */
 export const SECOND_TRY_SHARE = 0.6;
 
+/** The share of the source's own video bitrate the first try may not exceed: the source's rate itself. */
+export const FIRST_TRY_SOURCE_SHARE = 1;
+
+/** The share of the source's own video bitrate the second try may not exceed. */
+export const SECOND_TRY_SOURCE_SHARE = 0.8;
+
 /** The free space a conversion needs, as a multiple of its estimated output. */
 export const SPACE_MARGIN = 1.2;
 
@@ -1243,15 +1251,23 @@ export const audioTarget = (sourceChannels: number, rowChannels: number): AudioT
 
 /**
  * The video bitrate a try aims for: a share of the row's ceiling, which counts video and audio together, less the
- * audio; never below {@link MIN_VIDEO_KBPS}.
+ * audio, and never above a share of the source's own video bitrate; never below {@link MIN_VIDEO_KBPS}.
+ *
+ * The source cap holds when the frame is scaled down too: a smaller frame needs fewer bits for the same quality, so the
+ * source's rate is an upper bound for the copy, never a target to reach.
  *
  * @param maxBitrate The row's ceiling, in kbps.
  * @param audioKbps The audio's kbps; 0 without audio.
  * @param share {@link FIRST_TRY_SHARE} or {@link SECOND_TRY_SHARE}.
+ * @param sourceKbps The source's video kbps; 0 or less when unknown, which leaves the target uncapped.
  * @returns kbps.
  */
-export const videoKbps = (maxBitrate: number, audioKbps: number, share: number): number =>
-    Math.max(MIN_VIDEO_KBPS, Math.floor(maxBitrate * share - audioKbps));
+export const videoKbps = (maxBitrate: number, audioKbps: number, share: number, sourceKbps = 0): number => {
+    const ceiling = maxBitrate * share - audioKbps;
+    const capShare = share < FIRST_TRY_SHARE ? SECOND_TRY_SOURCE_SHARE : FIRST_TRY_SOURCE_SHARE;
+    const target = sourceKbps > 0 ? Math.min(ceiling, sourceKbps * capShare) : ceiling;
+    return Math.max(MIN_VIDEO_KBPS, Math.floor(target));
+};
 
 /**
  * The converted copy's estimated size: the target bitrates over the duration.
@@ -1305,7 +1321,7 @@ export const conversionPlan = (measurement: Measurement, row: StandardRow, share
             copy: true,
         }
         : audioTarget(measurement.audiocodec === '' ? 0 : measurement.audiochannels || 2, row.maxaudiochannels);
-    const video = videoKbps(row.maxbitrate, audio?.kbps ?? 0, share);
+    const video = videoKbps(row.maxbitrate, audio?.kbps ?? 0, share, measurement.videobitrate / 1000);
     return {
         row,
         width: size.width,
