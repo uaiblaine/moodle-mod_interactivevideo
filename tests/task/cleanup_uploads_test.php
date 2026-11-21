@@ -88,4 +88,37 @@ final class cleanup_uploads_test extends \advanced_testcase {
         $this->assertFileDoesNotExist(upload_store::part_path((int) $recent->id));
         $this->assertSame(3, $DB->count_records(upload_session::TABLE), 'idle, live and recent remain');
     }
+
+    /**
+     * An antivirus link left without its part file goes too; a live session's part file and link stay.
+     *
+     * A deletion cut short between its two unlinks leaves the link alone, which no session row ever names again.
+     *
+     * @return void
+     */
+    public function test_an_antivirus_link_left_without_its_part_file_goes(): void {
+        $this->resetAfterTest();
+        set_config('uploadretentiondays', 3, 'mod_interactivevideo');
+        $course = $this->getDataGenerator()->create_course();
+        $teacher = $this->getDataGenerator()->create_and_enrol($course, 'editingteacher');
+
+        $live = $this->start_session($teacher, $course, 100, 'live');
+        $livepart = upload_store::writable_part_path((int) $live->id);
+        file_put_contents($livepart, 'some bytes');
+        $this->assertTrue(link($livepart, upload_store::scan_path((int) $live->id)));
+
+        // The link of a finished session, and one nobody owns, each without its part file.
+        $finished = $this->received_session($teacher, $course, 'finished', upload_session::STATE_READY);
+        upload_store::delete_part((int) $finished->id);
+        file_put_contents(upload_store::scan_path((int) $finished->id), 'left behind');
+        $orphan = upload_store::scan_path((int) $live->id + 1000);
+        file_put_contents($orphan, 'orphan');
+
+        (new cleanup_uploads())->execute();
+
+        $this->assertFileDoesNotExist(upload_store::scan_path((int) $finished->id));
+        $this->assertFileDoesNotExist($orphan);
+        $this->assertFileExists($livepart, 'control: a live session keeps its part file');
+        $this->assertFileExists(upload_store::scan_path((int) $live->id), 'control: and the link beside it');
+    }
 }

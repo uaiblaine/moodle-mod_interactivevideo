@@ -60,13 +60,15 @@ class report_picture {
      * Read once what core reads again for every picture.
      *
      * @param \moodle_page $page The page the pictures are drawn for, with its context set.
+     * @param \context_module $context The activity's context, where the viewer's full-name capability is read: the
+     *     page's is the course's on the client-side report and the module's on the server-side one.
      */
-    public function __construct(\moodle_page $page) {
+    public function __construct(\moodle_page $page, \context_module $context) {
         global $CFG;
         $this->page = $page;
         // The page's renderer, not $OUTPUT, which is still the bootstrap renderer until something prints.
         $this->output = $page->get_renderer('core');
-        $this->canviewfullnames = has_capability('moodle/site:viewfullnames', $page->context);
+        $this->canviewfullnames = has_capability('moodle/site:viewfullnames', $context);
         // The condition render_user_picture() draws initials under.
         $this->initialsfornopicture = empty($CFG->enablegravatar) && !defined('BEHAT_SITE_RUNNING');
 

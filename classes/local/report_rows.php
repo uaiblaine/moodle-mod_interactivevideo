@@ -124,7 +124,7 @@ class report_rows {
 
         $this->showsemail = self::email_shown($identitycontext);
         $this->outcometotal = count(outcome_mapping::get_outcome_grade_items($module->modname(), $instanceid));
-        $this->pictures = new report_picture($page);
+        $this->pictures = new report_picture($page, $identitycontext);
     }
 
     /**

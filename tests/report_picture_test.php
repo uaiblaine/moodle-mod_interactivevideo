@@ -183,6 +183,33 @@ final class report_picture_test extends \advanced_testcase {
     }
 
     /**
+     * The full-name capability is read in the activity, though the client-side report hands in the course's context.
+     *
+     * The prohibition is set on the activity alone, so a check in the course context still finds it allowed.
+     *
+     * @return void
+     */
+    public function test_the_full_name_capability_is_read_in_the_activity(): void {
+        global $DB;
+        set_config('alternativefullnameformat', 'lastname, firstname');
+        $user = $this->learner(0, ['firstname' => 'Ana', 'lastname' => 'Souza']);
+        $teacher = $this->getDataGenerator()->create_and_enrol($this->course, 'editingteacher');
+        $this->setUser($teacher);
+        $this->assertSame('Souza, Ana', $this->rows()[$user->id]->picturename, 'control: allowed before the prohibition');
+
+        $modulecontext = \context_module::instance($this->instance->cmid);
+        $roleid = (int) $DB->get_field('role', 'id', ['shortname' => 'editingteacher'], MUST_EXIST);
+        assign_capability('moodle/site:viewfullnames', CAP_PROHIBIT, $roleid, $modulecontext->id, true);
+        accesslib_clear_all_caches_for_unit_testing();
+        $this->assertTrue(
+            has_capability('moodle/site:viewfullnames', \context_course::instance($this->course->id)),
+            'control: still allowed in the course'
+        );
+
+        $this->assertFalse(property_exists($this->rows()[$user->id], 'picturename'));
+    }
+
+    /**
      * Learners with pictures cost no query each: their context ids come with the rows.
      *
      * @return void

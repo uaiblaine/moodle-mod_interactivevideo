@@ -45,6 +45,18 @@ All notable changes to this project will be documented in this file.
 - **The player's start and end times are checked before they are stored.** A value that is not a number, below zero
   or over a week is refused and the stored times are kept; a value too large for the database no longer raises an
   error.
+### Security (unreleased, hardening)
+- **Files are served by where they live.** In an activity, every area that is not deliberately open (`public`, the
+  poster image) also asks for the view capability. At course level only the course defaults are served: the poster
+  image, open, and the end screen, to anyone who may enter the course. Any other area there, and any other context,
+  is not found, where a report reader asking for a log file at course level used to meet an error page.
+- An interaction is opened and saved only by the form its type registers, and never by the shared base form; the
+  row and type the save writes are the authorised ones, whatever a content type's form changed after the parent.
+- An interactions package whose content bank interaction names a file it does not hold is refused whole, and the
+  upload check is made again under the name the item is created with.
+- The cleanup task also removes an antivirus link left without its upload part file.
+- The report shows the alternative full name by the viewer's capability in the activity, on both report modes.
+- The player and the poster image read only files, never the directory entry of an empty area.
 
 ### Fixed (version `2026112015`)
 - **The conversion in the browser never makes a video bigger than it was for nothing.** A source whose video runs

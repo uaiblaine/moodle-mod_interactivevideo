@@ -301,6 +301,204 @@ final class pluginfile_test extends \advanced_testcase {
     }
 
     /**
+     * Store a file named answer.pdf in any context, area and item.
+     *
+     * @param \context $context The context.
+     * @param string $filearea The area.
+     * @param int $itemid The item id.
+     * @return void
+     */
+    private function store_in(\context $context, string $filearea, int $itemid): void {
+        get_file_storage()->create_file_from_string([
+            'contextid' => $context->id,
+            'component' => 'mod_interactivevideo',
+            'filearea' => $filearea,
+            'itemid' => $itemid,
+            'filepath' => '/',
+            'filename' => 'answer.pdf',
+        ], $filearea . ' file');
+    }
+
+    /**
+     * Ask for answer.pdf in any context, the way core calls the plugin there: with no course module outside a module.
+     *
+     * @param \context $context The context the URL names.
+     * @param \stdClass $course The course core resolved, the site's outside a course.
+     * @param \stdClass|null $cm The course module, null outside a module context.
+     * @param string $filearea The area.
+     * @param int $itemid The item id.
+     * @return bool True when the file was served; a refusal throws.
+     */
+    private function request_in(\context $context, \stdClass $course, ?\stdClass $cm, string $filearea, int $itemid): bool {
+        $file = get_file_storage()->get_file($context->id, 'mod_interactivevideo', $filearea, $itemid, '/', 'answer.pdf');
+        $_SERVER['HTTP_IF_NONE_MATCH'] = $file ? '"' . $file->get_contenthash() . '"' : '';
+        try {
+            // Suppressed for the reason given in request().
+            @interactivevideo_pluginfile($course, $cm, $context, $filearea, [$itemid, 'answer.pdf'], false, ['dontdie' => true]);
+        } finally {
+            unset($_SERVER['HTTP_IF_NONE_MATCH']);
+        }
+        return true;
+    }
+
+    /**
+     * Assert that a request is answered as a missing file, the refusal that says nothing about what exists.
+     *
+     * @param callable $request The request.
+     * @param string $message What was served when it was not refused.
+     * @return void
+     */
+    private function assert_not_found(callable $request, string $message): void {
+        try {
+            $request();
+            $this->fail($message);
+        } catch (\moodle_exception $e) {
+            $this->assertSame('filenotfound', $e->errorcode, $message);
+        }
+    }
+
+    /**
+     * A log area asked for at course level is not found, for a report reader too, and nothing reads the missing module.
+     *
+     * Core calls the plugin with a course context and no course module; the log check dereferenced the module and
+     * read the course as if it were the activity. The control is the same teacher reading the same learner's file at
+     * module level.
+     *
+     * @return void
+     */
+    public function test_a_log_area_at_course_level_is_not_found(): void {
+        global $DB;
+        $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $owner = $this->getDataGenerator()->create_user();
+        $teacher = $this->getDataGenerator()->create_user();
+        $this->getDataGenerator()->enrol_user($owner->id, $video->courseid, 'student');
+        $this->getDataGenerator()->enrol_user($teacher->id, $video->courseid, 'editingteacher');
+        $logid = $this->create_log($video, (int) $owner->id);
+        $this->store_upload($video, $logid);
+        $coursecontext = \context_course::instance($video->courseid);
+        $this->store_in($coursecontext, 'attachments', $logid);
+        $course = $DB->get_record('course', ['id' => $video->courseid], '*', MUST_EXIST);
+
+        $this->setUser($teacher);
+        $this->assertTrue(has_capability('mod/interactivevideo:viewreport', $coursecontext), 'control: the teacher reads reports');
+        $this->assertTrue($this->request($video, 'attachments', $logid), 'control: served at module level');
+
+        $this->assert_not_found(
+            fn() => $this->request_in($coursecontext, $course, null, 'attachments', $logid),
+            'A log file was served at course level.'
+        );
+    }
+
+    /**
+     * At course level only the course defaults are served; the activity's own areas are not found there.
+     *
+     * The control is the course's default poster image, served without a session as at module level.
+     *
+     * @return void
+     */
+    public function test_only_the_course_defaults_are_served_at_course_level(): void {
+        global $DB;
+        $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $teacher = $this->getDataGenerator()->create_user();
+        $this->getDataGenerator()->enrol_user($teacher->id, $video->courseid, 'editingteacher');
+        $coursecontext = \context_course::instance($video->courseid);
+        $course = $DB->get_record('course', ['id' => $video->courseid], '*', MUST_EXIST);
+        $this->store_in($coursecontext, 'posterimage', 0);
+        $this->store_in($coursecontext, 'video', 0);
+
+        $this->setUser($teacher);
+        $this->assertTrue($this->request_in($coursecontext, $course, null, 'posterimage', 0), 'control: the default poster');
+        $this->assert_not_found(
+            fn() => $this->request_in($coursecontext, $course, null, 'video', 0),
+            'An activity area was served at course level.'
+        );
+    }
+
+    /**
+     * The course's default end screen is served to a learner of the course and refused to anyone outside it.
+     *
+     * @return void
+     */
+    public function test_the_course_default_end_screen_is_served_to_its_learners(): void {
+        global $DB;
+        $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $student = $this->getDataGenerator()->create_user();
+        $outsider = $this->getDataGenerator()->create_user();
+        $this->getDataGenerator()->enrol_user($student->id, $video->courseid, 'student');
+        $coursecontext = \context_course::instance($video->courseid);
+        $course = $DB->get_record('course', ['id' => $video->courseid], '*', MUST_EXIST);
+        $this->store_in($coursecontext, 'endscreentext', 0);
+
+        $this->setUser($student);
+        $this->assertTrue($this->request_in($coursecontext, $course, null, 'endscreentext', 0), 'refused to a learner');
+
+        $this->setUser($outsider);
+        try {
+            $this->request_in($coursecontext, $course, null, 'endscreentext', 0);
+            $this->fail('The course end screen was served to a user outside the course.');
+        } catch (\moodle_exception $e) {
+            // Refused by require_login(), before the file is looked up.
+            $this->assertNotSame('filenotfound', $e->errorcode);
+        }
+    }
+
+    /**
+     * Outside a course or a module nothing is served, an area open at module level included.
+     *
+     * @return void
+     */
+    public function test_nothing_is_served_in_the_system_context(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        $systemcontext = \context_system::instance();
+        $this->store_in($systemcontext, 'public', 0);
+
+        $this->assert_not_found(
+            fn() => $this->request_in($systemcontext, get_site(), null, 'public', 0),
+            'A file was served in the system context.'
+        );
+    }
+
+    /**
+     * A learner whose role prohibits viewing the activity reads none of its content.
+     *
+     * The control is the same learner reading the same file before the prohibition.
+     *
+     * @return void
+     */
+    public function test_a_learner_without_the_view_capability_reads_no_content(): void {
+        global $DB;
+        $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $student = $this->getDataGenerator()->create_user();
+        $this->getDataGenerator()->enrol_user($student->id, $video->courseid, 'student');
+        $context = \context_module::instance($video->cmid);
+        $this->store_in($context, 'content', 1);
+
+        $this->setUser($student);
+        $this->assertTrue($this->request($video, 'content', 1), 'control: the learner reads the content');
+
+        $roleid = (int) $DB->get_field('role', 'id', ['shortname' => 'student'], MUST_EXIST);
+        assign_capability('mod/interactivevideo:view', CAP_PROHIBIT, $roleid, $context->id, true);
+        accesslib_clear_all_caches_for_unit_testing();
+        rebuild_course_cache($video->courseid, true);
+
+        try {
+            $this->request($video, 'content', 1);
+            $this->fail('Content was served to a learner whose role prohibits viewing the activity.');
+        } catch (\moodle_exception $e) {
+            $this->assertNotSame('filenotfound', $e->errorcode);
+        }
+    }
+
+    /**
      * The activity's own content is still readable by anyone who may view it.
      *
      * Restricting the learner areas must not restrict these; a refusal here would surface as a login

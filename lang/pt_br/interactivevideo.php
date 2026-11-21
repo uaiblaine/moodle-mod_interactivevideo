@@ -314,6 +314,7 @@ $string['html5video'] = 'Upload de vídeo/áudio HTML5';
 $string['id'] = 'ID';
 $string['import'] = 'Importar';
 $string['importcontent'] = 'Importar conteúdo';
+$string['importmissingfile'] = 'Este pacote de interações está incompleto: uma interação do banco de conteúdo indica um arquivo que o pacote não contém.';
 $string['importnotapackage'] = 'Este arquivo não é um pacote de interações: não contém um annotations.json legível.';
 $string['incomplete'] = 'Incompleto';
 $string['inprogress'] = 'Em andamento';

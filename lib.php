@@ -674,12 +674,17 @@ function interactivevideo_embedded_captions_file($context, array $args): ?stored
 /**
  * Serves the files from the mod_interactivevideo file areas.
  *
+ * Core calls this for a module context with its course module, and for a course or the system context with
+ * none. The plugin writes two areas at course level, the course defaults classes/form/settings_form.php
+ * saves; every other context level, and every other area at course level, is not found before anything
+ * reads the course module.
+ *
  * @package     mod_interactivevideo
  * @category    files
  *
  * @param stdClass $course The course object.
- * @param stdClass $cm The course module object.
- * @param stdClass $context The mod_interactivevideo's context.
+ * @param stdClass|null $cm The course module object, null outside a module context.
+ * @param context $context The context the file was asked for in.
  * @param string $filearea The name of the file area.
  * @param array $args Extra arguments (itemid, path).
  * @param bool $forcedownload Whether or not force download.
@@ -695,27 +700,44 @@ function interactivevideo_pluginfile($course, $cm, $context, $filearea, $args, $
     // that fetch these themselves, and the poster image is rendered on the course page.
     $openareas = ['public', 'posterimage'];
 
-    if (
-        !interactivevideo_is_user_owned_filearea($filearea)
-        && !in_array($filearea, array_merge($itemareas, $instanceareas, $openareas), true)
-    ) {
-        send_file_not_found();
-    }
-
-    if (!in_array($filearea, $openareas, true)) {
-        require_login($course, true, $cm);
-    }
-
-    // The captions extracted from the activity's own video (local\video\embedded_captions): the path names a stream,
-    // never a video, so the content hash comes from the activity's video area and one activity cannot read another's.
-    if ($filearea === \mod_interactivevideo\local\video\embedded_captions::FILEAREA) {
-        require_capability('mod/interactivevideo:view', $context);
-        $file = interactivevideo_embedded_captions_file($context, $args);
-        if (!$file) {
+    if ($context->contextlevel == CONTEXT_COURSE) {
+        /* The course defaults: the poster image, open as at module level, and the default end screen, which
+           anyone who may enter the course reads (an activity created from the defaults copies both). */
+        if (!in_array($filearea, ['posterimage', 'endscreentext'], true)) {
             send_file_not_found();
         }
-        send_stored_file($file, 0, 0, false, $options);
-        return;
+        if ($filearea === 'endscreentext') {
+            require_login($course, true);
+        }
+    } else {
+        if ($context->contextlevel != CONTEXT_MODULE || empty($cm)) {
+            send_file_not_found();
+        }
+
+        if (
+            !interactivevideo_is_user_owned_filearea($filearea)
+            && !in_array($filearea, array_merge($itemareas, $instanceareas, $openareas), true)
+        ) {
+            send_file_not_found();
+        }
+
+        if (!in_array($filearea, $openareas, true)) {
+            require_login($course, true, $cm);
+            /* require_login() already refuses a viewer without :view, through cm_info's uservisible; asked
+               again so the check does not depend on the course module being passed to it. */
+            require_capability('mod/interactivevideo:view', $context);
+        }
+
+        // The captions extracted from the activity's own video (local\video\embedded_captions): the path names a stream,
+        // never a video, so the content hash comes from the activity's video area and one activity cannot read another's.
+        if ($filearea === \mod_interactivevideo\local\video\embedded_captions::FILEAREA) {
+            $file = interactivevideo_embedded_captions_file($context, $args);
+            if (!$file) {
+                send_file_not_found();
+            }
+            send_stored_file($file, 0, 0, false, $options);
+            return;
+        }
     }
 
     $itemid = (int) array_shift($args);
