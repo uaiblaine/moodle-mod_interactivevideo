@@ -25,7 +25,8 @@ All notable changes to this project will be documented in this file.
   What is refused is an IP literal; a host _name_ that resolves to such an address still passes, and only the
   site's `curlsecurityblockedhosts` stops that. Add `::`, `fe80::/10`, `fc00::/7`, `169.254.0.0/16` and
   `100.64.0.0/10` to it.
-### Fixed (no version bump)
+
+### Fixed (version `2026112018`)
 - **The activity overview counts only the learners a group tutor may see.** Under separate groups, a viewer of the
   reports without access to all groups now gets the started, completed and ended counts, and the enrolled total they
   are measured against, for their own groups only; one in no group sees zero. Visible groups and no groups are unchanged.
