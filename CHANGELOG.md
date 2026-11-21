@@ -3,6 +3,22 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Security (after version `2026112010`, the content bank and the interactions package)
+- **An export packs a content bank file only for an item the activity's own interaction names and the exporting user
+  may see.** The item id came from the request, and a `false` there packed every item of the course's bank. The
+  export no longer leaves files in the temp directory.
+- **A restore binds an interaction to a content bank item found by its file only for a restorer who may use that
+  item**, and never through the hash of the empty file, which every directory entry carries. An item the restorer may
+  not use is rebuilt from the backup instead, which can leave a duplicate in the bank.
+- **Importing a content bank interaction into another course copies its item only when the user may add content to
+  the destination course's bank**, and leaves no link to the source course's item when the copy is not made.
+- **An interactions package writes files only to an interaction's own file areas** (`content`, `itext1` to `itext3`,
+  `asset`; a file filed anywhere else is skipped), has its upload permission checked on the name the content bank
+  item is created under, and loses the outcome links the course cannot use.
+
+### Fixed (after version `2026112010`)
+- An H5P content bank item whose file name contains the word "component" plays again.
+
 ### Security (version `2026112010`, what the browser inserts as HTML)
 - **The players no longer parse a provider's answer as HTML.** The PeerTube player built its iframe from the instance's
   `embedPath` and the caption and quality menus from the labels a provider reports. The iframe is now built with DOM
@@ -31,22 +47,6 @@ All notable changes to this project will be documented in this file.
   is stored as its ISO 639-1 code, which the player names ("English") instead of printing "ENG". Other three-letter codes are
   kept and `und` stays "no language". A manifest already extracted keeps the old code until it is extracted again (the
   cleanup task followed by the next view, or a new upload).
-### Security (after version `2026112008`, the content bank and the interactions package)
-- **An export packs a content bank file only for an item the activity's own interaction names and the exporting user
-  may see.** The item id came from the request, and a `false` there packed every item of the course's bank. The
-  export no longer leaves files in the temp directory.
-- **A restore binds an interaction to a content bank item found by its file only for a restorer who may use that
-  item**, and never through the hash of the empty file, which every directory entry carries. An item the restorer may
-  not use is rebuilt from the backup instead, which can leave a duplicate in the bank.
-- **Importing a content bank interaction into another course copies its item only when the user may add content to
-  the destination course's bank**, and leaves no link to the source course's item when the copy is not made.
-- **An interactions package writes files only to an interaction's own file areas** (`content`, `itext1` to `itext3`,
-  `asset`; a file filed anywhere else is skipped), has its upload permission checked on the name the content bank
-  item is created under, and loses the outcome links the course cannot use.
-
-### Fixed (after version `2026112008`)
-- An H5P content bank item whose file name contains the word "component" plays again.
-
 ### Security (after version `2026112008`, the playback window)
 - **A viewer without edit rights can no longer narrow an activity's playback window.** The player stores the video's
   length on a first view, and that request let any viewer set an end of one second while none was stored, which took
