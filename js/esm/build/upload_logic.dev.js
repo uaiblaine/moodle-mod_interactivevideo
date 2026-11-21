@@ -453,11 +453,20 @@ const audioTarget = /* @__PURE__ */ __name((sourceChannels, rowChannels) => {
   return { channels, kbps: channels >= 2 ? AUDIO_KBPS_STEREO : AUDIO_KBPS_MONO, sampleRate: AUDIO_SAMPLE_RATE, copy: false };
 }, "audioTarget");
 const videoKbps = /* @__PURE__ */ __name((maxBitrate, audioKbps, share, sourceKbps = 0) => {
-  const ceiling = maxBitrate * share - audioKbps;
+  const ceiling = Math.max(MIN_VIDEO_KBPS, maxBitrate * share - audioKbps);
   const capShare = share < FIRST_TRY_SHARE ? SECOND_TRY_SOURCE_SHARE : FIRST_TRY_SOURCE_SHARE;
   const target = sourceKbps > 0 ? Math.min(ceiling, sourceKbps * capShare) : ceiling;
-  return Math.max(MIN_VIDEO_KBPS, Math.floor(target));
+  return Math.max(1, Math.floor(target));
 }, "videoKbps");
+const sourceVideoKbps = /* @__PURE__ */ __name((measurement) => {
+  if (measurement.videobitrate > 0) {
+    return measurement.videobitrate / 1e3;
+  }
+  if (measurement.size <= 0 || measurement.duration <= 0) {
+    return 0;
+  }
+  return Math.max(0, measurement.size * 8 / measurement.duration / 1e3 - Math.max(0, measurement.audiobitrate) / 1e3);
+}, "sourceVideoKbps");
 const estimatedBytes = /* @__PURE__ */ __name((videoRate, audioRate, duration) => Math.round((videoRate + audioRate) * 1e3 / 8 * Math.max(0, duration)), "estimatedBytes");
 const conversionPlan = /* @__PURE__ */ __name((measurement, row, share) => {
   const size = scaledSize(measurement.displaywidth, measurement.displayheight, row.maxlongside, row.maxshortside);
@@ -468,7 +477,7 @@ const conversionPlan = /* @__PURE__ */ __name((measurement, row, share) => {
     sampleRate: 0,
     copy: true
   } : audioTarget(measurement.audiocodec === "" ? 0 : measurement.audiochannels || 2, row.maxaudiochannels);
-  const video = videoKbps(row.maxbitrate, audio?.kbps ?? 0, share, measurement.videobitrate / 1e3);
+  const video = videoKbps(row.maxbitrate, audio?.kbps ?? 0, share, sourceVideoKbps(measurement));
   return {
     row,
     width: size.width,
@@ -648,6 +657,7 @@ export {
   showCost,
   smallerRows,
   smoothSpeed,
+  sourceVideoKbps,
   stageForState,
   summaryParts,
   toHex,

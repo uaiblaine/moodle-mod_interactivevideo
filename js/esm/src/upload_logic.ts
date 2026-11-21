@@ -1258,22 +1258,41 @@ export const audioTarget = (sourceChannels: number, rowChannels: number): AudioT
 
 /**
  * The video bitrate a try aims for: a share of the row's ceiling, which counts video and audio together, less the
- * audio, and never above a share of the source's own video bitrate; never below {@link MIN_VIDEO_KBPS}.
+ * audio, never below {@link MIN_VIDEO_KBPS}, and never above a share of the source's own video bitrate, that floor
+ * included.
  *
  * The source cap holds when the frame is scaled down too: a smaller frame needs fewer bits for the same quality, so the
- * source's rate is an upper bound for the copy, never a target to reach.
+ * source's rate is an upper bound for the copy, never a target to reach. The floor keeps a row with little room from
+ * asking for a starved picture; it never lifts a source already below it, whose copy would grow without looking better.
  *
  * @param maxBitrate The row's ceiling, in kbps.
  * @param audioKbps The audio's kbps; 0 without audio.
  * @param share {@link FIRST_TRY_SHARE} or {@link SECOND_TRY_SHARE}.
  * @param sourceKbps The source's video kbps; 0 or less when unknown, which leaves the target uncapped.
- * @returns kbps.
+ * @returns kbps, at least 1.
  */
 export const videoKbps = (maxBitrate: number, audioKbps: number, share: number, sourceKbps = 0): number => {
-    const ceiling = maxBitrate * share - audioKbps;
+    const ceiling = Math.max(MIN_VIDEO_KBPS, maxBitrate * share - audioKbps);
     const capShare = share < FIRST_TRY_SHARE ? SECOND_TRY_SOURCE_SHARE : FIRST_TRY_SOURCE_SHARE;
     const target = sourceKbps > 0 ? Math.min(ceiling, sourceKbps * capShare) : ceiling;
-    return Math.max(MIN_VIDEO_KBPS, Math.floor(target));
+    return Math.max(1, Math.floor(target));
+};
+
+/**
+ * The source's video bitrate for the cap of {@link videoKbps}: its packets' average when the browser measured it, else
+ * the whole file's rate less its audio, an upper bound of the video's own (the container's overhead counts in it).
+ *
+ * @param measurement What the browser measured.
+ * @returns kbps; 0 when neither is known, which leaves the target uncapped.
+ */
+export const sourceVideoKbps = (measurement: Measurement): number => {
+    if (measurement.videobitrate > 0) {
+        return measurement.videobitrate / 1000;
+    }
+    if (measurement.size <= 0 || measurement.duration <= 0) {
+        return 0;
+    }
+    return Math.max(0, measurement.size * 8 / measurement.duration / 1000 - Math.max(0, measurement.audiobitrate) / 1000);
 };
 
 /**
@@ -1328,7 +1347,7 @@ export const conversionPlan = (measurement: Measurement, row: StandardRow, share
             copy: true,
         }
         : audioTarget(measurement.audiocodec === '' ? 0 : measurement.audiochannels || 2, row.maxaudiochannels);
-    const video = videoKbps(row.maxbitrate, audio?.kbps ?? 0, share, measurement.videobitrate / 1000);
+    const video = videoKbps(row.maxbitrate, audio?.kbps ?? 0, share, sourceVideoKbps(measurement));
     return {
         row,
         width: size.width,
