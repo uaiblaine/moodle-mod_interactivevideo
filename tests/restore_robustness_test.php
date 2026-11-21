@@ -41,6 +41,7 @@ require_once($CFG->dirroot . '/contentbank/tests/fixtures/testable_content.php')
  */
 #[CoversClass(\restore_interactivevideo_activity_structure_step::class)]
 #[CoversMethod(\ivplugin_contentbank\main::class, 'content_in_course_scope')]
+#[CoversMethod(\ivplugin_contentbank\main::class, 'can_use_content')]
 final class restore_robustness_test extends \advanced_testcase {
     /**
      * Reset, act as admin, and silence the backup logger.
@@ -164,6 +165,159 @@ final class restore_robustness_test extends \advanced_testcase {
             'filename' => 'content.h5p',
         ], 'content of item ' . $id);
         return $id;
+    }
+
+    /**
+     * Rewrite the content bank file hash every interaction of an unpacked backup carries.
+     *
+     * @param string $backupid The unpacked backup.
+     * @param string $hash The hash to write.
+     * @return void
+     */
+    private function rewrite_content_hash(string $backupid, string $hash): void {
+        global $CFG;
+        $paths = glob($CFG->backuptempdir . '/' . $backupid . '/activities/interactivevideo_*/interactivevideo.xml');
+        $this->assertCount(1, $paths);
+        $xml = file_get_contents($paths[0]);
+        $xml = preg_replace(
+            '~<cbfilecontenthash>[^<]*</cbfilecontenthash>~',
+            '<cbfilecontenthash>' . $hash . '</cbfilecontenthash>',
+            $xml,
+            -1,
+            $count
+        );
+        $this->assertGreaterThan(0, $count, 'the backup carries the hash');
+        file_put_contents($paths[0], $xml);
+    }
+
+    /**
+     * The content bank item a restored interaction titled $title points at.
+     *
+     * @param \stdClass $restored The restored instance.
+     * @param string $title The interaction's title.
+     * @return string|null
+     */
+    private function restored_link(\stdClass $restored, string $title): ?string {
+        global $DB;
+        $link = $DB->get_field(
+            'interactivevideo_items',
+            'contentid',
+            ['annotationid' => $restored->id, 'title' => $title],
+            MUST_EXIST
+        );
+        return $link === null ? null : (string) $link;
+    }
+
+    /**
+     * The empty string's hash, which every directory entry carries, binds no item of the target course.
+     *
+     * The interaction points at another course's item, which the restore must clear. The target course
+     * has an item of its own, so its bank holds a directory entry under that hash, and an item whose
+     * file is empty. The control rewrites the hash to the first item's real file, which binds it.
+     *
+     * @return void
+     */
+    public function test_the_empty_string_hash_binds_nothing(): void {
+        global $USER;
+        $generator = $this->getDataGenerator();
+        $course = $generator->create_course();
+        $othercourse = $generator->create_course();
+        $target = $generator->create_course();
+        $video = $generator->create_module('interactivevideo', ['course' => $course->id]);
+        $foreign = $this->create_content(\context_course::instance($othercourse->id), (int) $USER->id);
+        $generator->get_plugin_generator('mod_interactivevideo')->create_item(
+            $video,
+            ['type' => 'contentbank', 'title' => 'linked', 'contentid' => $foreign]
+        );
+        $resident = $this->create_content(\context_course::instance($target->id), (int) $USER->id);
+        $realhash = get_file_storage()->get_file(
+            \context_course::instance($target->id)->id,
+            'contentbank',
+            'public',
+            $resident,
+            '/',
+            'content.h5p'
+        )->get_contenthash();
+        $emptyhash = sha1('');
+        $this->assertTrue(
+            get_file_storage()->file_exists_by_hash(\file_storage::get_pathname_hash(
+                \context_course::instance($target->id)->id,
+                'contentbank',
+                'public',
+                $resident,
+                '/',
+                '.'
+            )),
+            'precondition: the target bank holds a directory entry under the empty string\'s hash'
+        );
+
+        $backupid = $this->backup_course_with_users((int) $course->id);
+        $this->rewrite_content_hash($backupid, $realhash);
+        $restored = $this->restore_into($backupid, (int) $target->id);
+        $this->assertSame((string) $resident, $this->restored_link($restored, 'linked'), 'control: a real hash binds');
+
+        foreach (['' => 'the empty string', $emptyhash => 'the empty string\'s hash'] as $hash => $name) {
+            $second = $generator->create_course();
+            $secondcontext = \context_course::instance($second->id);
+            $resident = $this->create_content($secondcontext, (int) $USER->id);
+            // An item whose file is empty carries the same hash in a file record rather than a directory.
+            $emptyitem = $this->create_content($secondcontext, (int) $USER->id);
+            $fs = get_file_storage();
+            $fs->delete_area_files($secondcontext->id, 'contentbank', 'public', $emptyitem);
+            $fs->create_file_from_string([
+                'contextid' => $secondcontext->id,
+                'component' => 'contentbank',
+                'filearea' => 'public',
+                'itemid' => $emptyitem,
+                'filepath' => '/',
+                'filename' => 'empty.h5p',
+            ], '');
+            $backupid = $this->backup_course_with_users((int) $course->id);
+            $this->rewrite_content_hash($backupid, (string) $hash);
+            $restored = $this->restore_into($backupid, (int) $second->id);
+            $this->assertNull($this->restored_link($restored, 'linked'), $name);
+        }
+    }
+
+    /**
+     * An item found by its file's hash is bound only for a restoring user who may use it.
+     *
+     * @return void
+     */
+    public function test_an_item_found_by_hash_is_bound_only_for_a_restorer_who_may_use_it(): void {
+        global $DB, $USER;
+        $generator = $this->getDataGenerator();
+        $course = $generator->create_course();
+        $othercourse = $generator->create_course();
+        $video = $generator->create_module('interactivevideo', ['course' => $course->id]);
+        $foreign = $this->create_content(\context_course::instance($othercourse->id), (int) $USER->id);
+        $generator->get_plugin_generator('mod_interactivevideo')->create_item(
+            $video,
+            ['type' => 'contentbank', 'title' => 'linked', 'contentid' => $foreign]
+        );
+        $managerrole = (int) $DB->get_field('role', 'id', ['shortname' => 'manager'], MUST_EXIST);
+        $manager = $generator->create_user();
+        $generator->role_assign($managerrole, $manager->id, \context_system::instance()->id);
+
+        $restore = function (\stdClass $user) use ($course, $generator, $managerrole): array {
+            $this->setAdminUser();
+            $target = $generator->create_course();
+            $targetcontext = \context_course::instance($target->id);
+            $resident = $this->create_content($targetcontext, (int) get_admin()->id);
+            assign_capability('moodle/contentbank:access', CAP_PROHIBIT, $managerrole, $targetcontext->id, true);
+            $hash = get_file_storage()->get_file($targetcontext->id, 'contentbank', 'public', $resident, '/', 'content.h5p')
+                ->get_contenthash();
+            $backupid = $this->backup_course_with_users((int) $course->id);
+            $this->rewrite_content_hash($backupid, $hash);
+            $this->setUser($user);
+            return [$resident, $this->restored_link($this->restore_into($backupid, (int) $target->id), 'linked')];
+        };
+
+        [$resident, $link] = $restore(get_admin());
+        $this->assertSame((string) $resident, $link, 'control: the admin binds the item the hash finds');
+
+        [, $link] = $restore($manager);
+        $this->assertNull($link, 'a restorer without content bank access in the target course binds nothing');
     }
 
     /**
