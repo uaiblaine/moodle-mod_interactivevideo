@@ -2302,9 +2302,12 @@ export default {
             }
             let qualities = quality.qualities;
             let qualitiesLabel = quality.qualitiesLabel;
+            // Quality ids and labels come from the video provider, so they are set as attributes and text.
             qualities.forEach((q, i) => {
-                $('#qualitieslist').append(`<a class="dropdown-item changequality px-3" data-quality="${q}"
-                         href="#"><i class="bi ${q == currentQuality ? 'bi-check' : ''} fa-fw"></i>${qualitiesLabel[i]}</a>`);
+                const $item = $('<a class="dropdown-item changequality px-3" href="#"><i class="bi fa-fw"></i></a>');
+                $item.attr('data-quality', String(q)).append(document.createTextNode(qualitiesLabel[i]));
+                $item.find('i').toggleClass('bi-check', q == currentQuality);
+                $('#qualitieslist').append($item);
             });
             $(this).find(`[data${bsAffix}-toggle=dropdown]`).dropdown('update');
         });

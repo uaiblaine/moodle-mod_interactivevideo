@@ -3,6 +3,22 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Security (version `2026112010`, what the browser inserts as HTML)
+- **The players no longer parse a provider's answer as HTML.** The PeerTube player built its iframe from the instance's
+  `embedPath` and the caption and quality menus from the labels a provider reports. The iframe is now built with DOM
+  calls and only for a `/videos/embed/` path on the video's own host, and every label is set as text (PeerTube, HLS,
+  Mux and the other players share the two menus).
+- **The Rutube player accepts messages only from its own Rutube iframe.** Any window holding a reference to the page
+  could post quality labels to it.
+- **The report shows a user's identity fields as text** (ID number, department and the other standard fields); the
+  custom profile fields keep the formatting the server gives them. The report and manage exports read a cell's text
+  without parsing it in the page, and learner and activity names are escaped in confirmations, toasts and dialogue
+  titles.
+
+### Fixed (version `2026112010`)
+- A Bunny Stream link on `iframe.mediadelivery.net` resolves its video id, in the player and in the activity form.
+- An interaction's tooltip escapes the ampersand first, so a title with `&` is no longer escaped twice (chapters
+  included).
 ### Fixed (version `2026112009`, a file outside the standard is shown as such without ffprobe)
 - **Without ffprobe the upload panel no longer says a failing video meets the standard.** The browser's check kept the
   failures but forced the verdict to a pass, so the panel read "Meets all 8 checks" and "In the standard" over a 4:2:2

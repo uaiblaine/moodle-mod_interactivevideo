@@ -346,7 +346,8 @@ export const init = (tabledata, ModalFactory, definitions, getAggregates = null)
         }
         const notratedlabel = await getString('nooutcome', 'grades');
         const notattemptedlabel = await getString('outcomesreportnotattempted', 'mod_interactivevideo');
-        const title = row.fullname || await getString('outcomes', 'grades');
+        // The modal title is HTML and the name is plain text.
+        const title = row.fullname ? $('<div>').text(row.fullname).html() : await getString('outcomes', 'grades');
 
         await showModal(ModalFactory, title, learnerHtml(row, definitions, notratedlabel, notattemptedlabel));
     });
