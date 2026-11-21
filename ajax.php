@@ -353,11 +353,7 @@ switch ($action) {
         require_login($cm->course, false, $cm);
         require_capability('mod/interactivevideo:view', $modulecontext);
         $userids = array_values(array_filter(array_map('intval', explode(',', required_param('userids', PARAM_SEQUENCE)))));
-        // Narrow rather than throw: preview mode legitimately asks for the guest user id, and failing
-        // there would stall the interaction renderer instead of simply showing no peer answers.
-        if (!has_capability('mod/interactivevideo:viewreport', $modulecontext)) {
-            $userids = array_values(array_intersect($userids, [(int) $USER->id]));
-        }
+        $userids = interactivevideo_util::resolve_log_userids($modulecontext, $userids);
         // The report hands a content type at most its limit of learners; a longer list is refused, not cut.
         \mod_interactivevideo\local\report_population::require_ids_within_limit(count($userids));
         if (empty($userids)) {
