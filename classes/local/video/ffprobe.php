@@ -23,7 +23,8 @@ namespace mod_interactivevideo\local\video;
  * reads headers and the index only, which takes milliseconds; the timeout is for a binary or a file
  * that hangs. The file name is given as a file: URL and ffprobe is held to the file protocol and to the
  * MP4/QuickTime and Matroska demuxers, so an uploaded playlist cannot make it open other files or
- * the network.
+ * the network. One thread: several finalisations and measuring batches may run at once on a cron node, and
+ * reading headers gains nothing from more.
  *
  * {@see self::parse()} turns ffprobe's JSON, already decoded, into a {@see measurement}; it takes no
  * binary, so the tests feed it recorded output. Only the finalise and measure tasks run it, so ffprobe is
@@ -131,6 +132,7 @@ class ffprobe {
             '-v', 'error',
             '-protocol_whitelist', 'file',
             '-format_whitelist', 'mov,matroska',
+            '-threads', '1',
             '-print_format', 'json',
             '-show_format',
             '-show_streams',

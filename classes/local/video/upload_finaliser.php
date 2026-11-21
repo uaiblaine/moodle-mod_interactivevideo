@@ -46,7 +46,8 @@ namespace mod_interactivevideo\local\video;
  *    browser said it converted marks the row's origin, when the row has none yet, for the report alone.
  * 7. A reject, or a block for an uploader without mod/interactivevideo:bypassvideorules in the course, is
  *    refused: nothing is kept. Anything else is registered in the uploader's draft area under a new item
- *    id and the session is ready, needing an acknowledgement for a warning or a bypassed block. A failure
+ *    id, with the extension of the measured container ({@see self::stored_name()}; an unchecked file keeps the
+ *    uploader's name), and the session is ready, needing an acknowledgement for a warning or a bypassed block. A failure
  *    to record ready deletes the draft just registered, so the retry does not leave a second one behind.
  * 8. The captions embedded in the file are extracted to WebVTT ({@see embedded_captions}), while the part file is still
  *    there to read; a failure is let go, since the first view of the activity queues the extraction again.
@@ -185,7 +186,8 @@ class upload_finaliser {
             }
 
             $this->report(\mod_interactivevideo\task\finalise_upload::STAGE_STORING, 100);
-            $draftitemid = $this->register_draft($row, $user, $path);
+            $filename = $unchecked ? (string) $row->filename : self::stored_name((string) $row->filename, $measurement->container);
+            $draftitemid = $this->register_draft($row, $user, $path, $filename);
             $row->draftitemid = $draftitemid;
             $row->state = upload_session::STATE_READY;
             $row->needsack = $verdict->needs_acknowledgement($canbypass) ? 1 : 0;
@@ -383,9 +385,10 @@ class upload_finaliser {
      * @param \stdClass $row The session.
      * @param \stdClass $user The uploader.
      * @param string $path The assembled file.
+     * @param string $filename The name to store it under ({@see self::stored_name()}).
      * @return int The draft item id.
      */
-    protected function register_draft(\stdClass $row, \stdClass $user, string $path): int {
+    protected function register_draft(\stdClass $row, \stdClass $user, string $path, string $filename): int {
         $usercontext = \context_user::instance((int) $user->id);
         $fs = get_file_storage();
         do {
@@ -398,11 +401,38 @@ class upload_finaliser {
             'filearea' => 'draft',
             'itemid' => $draftitemid,
             'filepath' => '/',
-            'filename' => $row->filename,
+            'filename' => $filename,
             'userid' => (int) $user->id,
             'author' => fullname($user),
         ], $path);
         return $draftitemid;
+    }
+
+    /**
+     * The name a measured file is stored under: the uploader's, with an extension of the container ffprobe read.
+     *
+     * The stored file's mimetype, and with it how the file is served, follows its extension, which the uploader chose
+     * freely; the container is what the bytes are. The uploader's extension stays when it is one of the container's.
+     * The probe admits only the MP4/QuickTime and Matroska demuxers, so any other container names nothing playable and
+     * gets an extension that is served as a download.
+     *
+     * @param string $filename The uploader's file name.
+     * @param string $container The measured container ({@see ffprobe::container()}).
+     * @return string
+     */
+    public static function stored_name(string $filename, string $container): string {
+        $extensions = match ($container) {
+            'mp4' => ['mp4', 'm4v'],
+            'mov' => ['mov'],
+            'matroska' => ['mkv', 'webm'],
+            default => ['bin'],
+        };
+        $extension = \core_text::strtolower(pathinfo($filename, PATHINFO_EXTENSION));
+        if (in_array($extension, $extensions, true)) {
+            return $filename;
+        }
+        $base = pathinfo($filename, PATHINFO_FILENAME);
+        return ($base === '' ? 'video' : $base) . '.' . $extensions[0];
     }
 
     /**

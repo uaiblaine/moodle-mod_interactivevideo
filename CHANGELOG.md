@@ -3,6 +3,28 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Security (after version `2026112010`, provider fetches and the upload)
+- **A provider fetch checks the allow list on every redirect, caps the answer and accepts only host names.** Core
+  followed redirects checking only its own blocked hosts, so an allowed provider could send the server anywhere. The
+  fetcher now follows up to three redirects itself, each one checked against the provider's hosts and core's blocked
+  hosts and ports; an answer above 2 MiB is abandoned (the transfer is asked for uncompressed, so the cap counts the
+  bytes kept); and a host such as `evil.com\.panopto.com` no longer matches
+  `*.panopto.com`. An IP address in `allowedfetchhosts` is no longer accepted.
+- **Saving an activity judges an uploaded video again when the video rules or the size cap changed since the
+  upload**, from its stored measurement. A video that now fails the size cap, or a required rule the uploader cannot
+  bypass, is refused; one that would only need an acknowledgement the upload never asked for is accepted.
+- **An uploaded video is stored under the extension of the container the server measured**, not the one in the
+  uploader's file name. Without ffprobe the name is kept, as before.
+- **A login-as session opened from a course cannot write video uploads in another course.**
+- **The Embed content type strips scripts, event handlers, `srcdoc`, `javascript:` addresses, `link` elements and
+  the containers a browser reads differently from the server's parser (`style`, `svg`, `math`, `noscript`,
+  `template` and the like) from a provider's oEmbed html** before the editor stores it. Iframes, video, object and
+  blockquote embeds are kept, inline `style` attributes included.
+
+### Fixed (after version `2026112010`)
+- An ffprobe timeout while measuring existing videos is retried later instead of being recorded as an unreadable
+  video, and ffprobe runs on one thread.
+
 ### Security (after version `2026112010`, separate groups on one learner's data)
 - **Separate groups now apply to every action on one learner's data**: progress, logs, completion, the XP override,
   the deletion of progress and of one interaction's data, and the files a learner attached. The report already kept

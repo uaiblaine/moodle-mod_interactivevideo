@@ -87,6 +87,7 @@ class caption_probe extends ffprobe {
             '-v', 'error',
             '-protocol_whitelist', 'file',
             '-format_whitelist', 'mov,matroska',
+            '-threads', '1',
             '-select_streams', $this->selector,
             '-show_entries',
             'stream=index,codec_type,codec_name,codec_tag_string:stream_tags=language'
