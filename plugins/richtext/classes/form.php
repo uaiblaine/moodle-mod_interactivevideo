@@ -40,11 +40,17 @@ class form extends \mod_interactivevideo\form\base_form {
      * @return void
      */
     public function process_dynamic_submission() {
+        global $CFG;
         // We're going to submit the data to database. If id is not 0, we're updating an existing record.
         $fromform = $this->get_data();
+        // The parent's save makes these two calls; this override does not reach it.
+        require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
+        \interactivevideo_util::require_usable_type($fromform->type ?? '');
         $fromform = $this->pre_processing_data($fromform);
         $fromform->advanced = $this->process_advanced_settings($fromform);
-        return \ivplugin_richtext\helper::save_editor_data($fromform, 'mod_interactivevideo', 'interactivevideo_items', $this);
+        $fromform = \ivplugin_richtext\helper::save_editor_data($fromform, 'mod_interactivevideo', 'interactivevideo_items', $this);
+        \interactivevideo_util::invalidate_items_cache($fromform->annotationid);
+        return $fromform;
     }
 
     /**
