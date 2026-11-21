@@ -45,6 +45,8 @@ class form extends \mod_interactivevideo\form\base_form {
      */
     public function pre_processing_data($data) {
         $data = parent::pre_processing_data($data);
+        // The editor fills char1 from the provider's answer, and the renderer prints it inside a style attribute.
+        $data->char1 = helper::clean_padding($data->char1 ?? '');
         if ($data->completiontracking == 'none') {
             $data->xp = 0;
             $data->hascompletion = 0;

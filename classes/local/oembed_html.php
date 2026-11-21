@@ -17,22 +17,33 @@
 namespace mod_interactivevideo\local;
 
 /**
- * Cleans the html of a provider's oEmbed answer before the editor stores it as an interaction's embed code.
+ * Cleans a provider's oEmbed answer before the editor stores it or a player builds an embed from it.
  *
  * The answer comes from a third party, some of them over plain http, and the iframe content type renders the stored
  * code unfiltered inside the activity page. Core's purifier is not usable here: it drops iframe, which is what nearly
- * every provider answers with. So the markup is parsed and only what runs script in the page is removed:
+ * every provider answers with. So the markup is parsed and only what runs script in the page, or what a browser's HTML 5
+ * parser would read as markup where libxml (HTML 4) reads text, is removed:
  *
+ * - every comment and processing instruction: libxml ends "<!-->" and "<!--->" at the next "-->", where a browser ends
+ *   them at once and builds what follows, and a browser reads "<?...>" as a comment ending at the first ">";
+ * - every child of an iframe: a browser reads an iframe's content as raw text up to "</iframe>", libxml as markup, so
+ *   "<iframe><!--</iframe><img onerror=...>--></iframe>" is a comment to libxml and a live img to a browser;
  * - the elements script, base and meta, with their content;
- * - with their content too, every element whose content the parser here (libxml, HTML 4) and a browser's HTML 5 parser
- *   may read differently, raw text or foreign content: style, svg, math, noscript, template, xmp, plaintext, noembed,
- *   noframes, title and textarea. libxml reads "<svg><style><img onerror=...></style></svg>" as text inside style, which
- *   it would leave as it is, while a browser builds the img; and link, which loads stylesheets and imports;
+ * - with their content too, every element whose content the two parsers may read differently, raw text or foreign
+ *   content: style, svg, math, noscript, template, xmp, plaintext, noembed, noframes, title and textarea. libxml reads
+ *   "<svg><style><img onerror=...></style></svg>" as text inside style, which it would leave as it is, while a browser
+ *   builds the img; and link, which loads stylesheets and imports;
  * - every attribute whose name begins with "on" (event handlers), and srcdoc (a document that runs with the page's
  *   origin);
- * - every attribute whose value, with whitespace and control characters removed, begins with javascript: or vbscript:.
+ * - every attribute whose value, with whitespace and control characters removed, begins with javascript: or vbscript:;
+ * - a src, href or data attribute whose value names a scheme other than http or https (data: among them); a
+ *   protocol-relative or relative address stays.
  *
- * Everything else stays as the provider sent it: iframe, video, audio, object, embed, blockquote and their attributes.
+ * Everything else stays as the provider sent it: iframe, video, audio, object, embed, blockquote and their attributes,
+ * form and inline style included.
+ *
+ * Outside the html, the answer's width and height are kept only as finite non-negative numbers (width may also be the
+ * literal "100%"): the iframe content type writes them into a style attribute.
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine
@@ -48,26 +59,107 @@ final class oembed_html {
     /** @var string[] URL schemes that run script, as an attribute value may begin with them. */
     const SCRIPT_SCHEMES = ['javascript:', 'vbscript:'];
 
+    /** @var string[] Attributes holding an address, which may name only an http or https scheme. */
+    const URL_ATTRIBUTES = ['src', 'href', 'data'];
+
+    /** @var string[] The schemes an address attribute may name. */
+    const URL_SCHEMES = ['http', 'https'];
+
     /**
-     * Clean an oEmbed answer: its html member, when it has one.
+     * Clean an oEmbed answer: its html member, when it has one, and its width and height.
      *
      * @param string $body The provider's answer.
-     * @return string The answer as JSON with its html cleaned; an empty string when it is not a JSON object, which the
-     *     editor treats as a failed lookup.
+     * @return string The answer as JSON, cleaned; an empty string when it is not a JSON object, which the editor treats
+     *     as a failed lookup.
      */
     public static function clean_response(string $body): string {
-        $data = json_decode($body, true);
-        if (!is_array($data)) {
+        $data = json_decode($body);
+        if (!$data instanceof \stdClass) {
             return '';
         }
-        if (isset($data['html']) && is_string($data['html'])) {
-            $data['html'] = self::clean($data['html']);
+        return self::encode(self::clean_answer($data));
+    }
+
+    /**
+     * Clean a body relayed to a player: a JSON object as clean_response() does, anything else returned as it is.
+     *
+     * The player's metadata lookup also relays answers that are not oEmbed JSON (a provider's page, a list), which the
+     * player reads itself; only an object can carry the html the players build an embed from.
+     *
+     * @param string $body The provider's answer.
+     * @return string The object cleaned and encoded again, or the body unchanged.
+     */
+    public static function clean_json_body(string $body): string {
+        $data = json_decode($body);
+        if (!$data instanceof \stdClass) {
+            return $body;
         }
+        return self::encode(self::clean_answer($data));
+    }
+
+    /**
+     * Clean the members of a decoded answer that reach markup.
+     *
+     * @param \stdClass $data The decoded answer.
+     * @return \stdClass The same object, cleaned.
+     */
+    private static function clean_answer(\stdClass $data): \stdClass {
+        if (isset($data->html) && is_string($data->html)) {
+            $data->html = self::clean($data->html);
+        }
+        foreach (['width', 'height'] as $name) {
+            if (!property_exists($data, $name)) {
+                continue;
+            }
+            $measure = self::measure($data->{$name}, $name === 'width');
+            if ($measure === null) {
+                unset($data->{$name});
+            } else {
+                $data->{$name} = $measure;
+            }
+        }
+        return $data;
+    }
+
+    /**
+     * A width or height as a finite non-negative number.
+     *
+     * @param mixed $value The member as decoded.
+     * @param bool $fullwidth Whether the literal "100%" is accepted too.
+     * @return int|float|string|null The number (a numeric string becomes one), "100%", or null to drop the member.
+     */
+    private static function measure($value, bool $fullwidth) {
+        if ($fullwidth && $value === '100%') {
+            return $value;
+        }
+        if (is_string($value)) {
+            $value = trim($value);
+            if (!is_numeric($value)) {
+                return null;
+            }
+            $value = 0 + $value;
+        }
+        if (is_int($value)) {
+            return $value >= 0 ? $value : null;
+        }
+        if (is_float($value)) {
+            return is_finite($value) && $value >= 0 ? $value : null;
+        }
+        return null;
+    }
+
+    /**
+     * Encode a cleaned answer.
+     *
+     * @param \stdClass $data The answer.
+     * @return string The JSON.
+     */
+    private static function encode(\stdClass $data): string {
         return (string) json_encode($data, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
     }
 
     /**
-     * Remove what runs script from a fragment of markup (the class docblock lists it).
+     * Remove from a fragment of markup what runs script or parses differently (the class docblock lists it).
      *
      * @param string $html The fragment.
      * @return string The fragment cleaned.
@@ -90,6 +182,16 @@ final class oembed_html {
             return '';
         }
 
+        // Scoped to the wrapper: the encoding declaration above is a processing instruction of the document itself.
+        $xpath = new \DOMXPath($doc);
+        foreach (iterator_to_array($xpath->query('.//comment() | .//processing-instruction()', $wrapper)) as $node) {
+            $node->parentNode->removeChild($node);
+        }
+        foreach (iterator_to_array($doc->getElementsByTagName('iframe')) as $iframe) {
+            while ($iframe->firstChild) {
+                $iframe->removeChild($iframe->firstChild);
+            }
+        }
         foreach (self::REMOVED_ELEMENTS as $name) {
             foreach (iterator_to_array($doc->getElementsByTagName($name)) as $element) {
                 $element->parentNode->removeChild($element);
@@ -97,7 +199,10 @@ final class oembed_html {
         }
         foreach (iterator_to_array($doc->getElementsByTagName('*')) as $element) {
             foreach (iterator_to_array($element->attributes) as $attribute) {
-                if (self::runs_script($attribute->nodeName, $attribute->nodeValue)) {
+                if (
+                    self::runs_script($attribute->nodeName, $attribute->nodeValue)
+                    || self::foreign_scheme($attribute->nodeName, $attribute->nodeValue)
+                ) {
                     $element->removeAttributeNode($attribute);
                 }
             }
@@ -122,13 +227,41 @@ final class oembed_html {
         if (str_starts_with($name, 'on') || $name === 'srcdoc') {
             return true;
         }
-        // A browser drops tabs and newlines anywhere in a URL and spaces around it, so "java\tscript:" is javascript:.
-        $value = \core_text::strtolower((string) preg_replace('/[\x00-\x20]+/', '', (string) $value));
+        $value = self::bare_value($value);
         foreach (self::SCRIPT_SCHEMES as $scheme) {
             if (str_starts_with($value, $scheme)) {
                 return true;
             }
         }
         return false;
+    }
+
+    /**
+     * Whether an address attribute names a scheme other than http or https.
+     *
+     * @param string $name The attribute's name.
+     * @param string|null $value Its value, entities decoded.
+     * @return bool False for any other attribute, and for a relative or protocol-relative address.
+     */
+    private static function foreign_scheme(string $name, ?string $value): bool {
+        if (!in_array(\core_text::strtolower($name), self::URL_ATTRIBUTES, true)) {
+            return false;
+        }
+        // The scheme grammar of the URL standard: a letter, then letters, digits, "+", "-" or ".", up to the colon.
+        if (!preg_match('/^([a-z][a-z0-9+.\-]*):/', self::bare_value($value), $matches)) {
+            return false;
+        }
+        return !in_array($matches[1], self::URL_SCHEMES, true);
+    }
+
+    /**
+     * An attribute value as a browser reads it for its scheme, lower-cased.
+     *
+     * @param string|null $value The value, entities decoded.
+     * @return string The value without whitespace and control characters: a browser drops tabs and newlines anywhere in
+     *     a URL and spaces around it, so "java\tscript:" is javascript:.
+     */
+    private static function bare_value(?string $value): string {
+        return \core_text::strtolower((string) preg_replace('/[\x00-\x20]+/', '', (string) $value));
     }
 }

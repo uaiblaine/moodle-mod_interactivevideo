@@ -23,6 +23,23 @@
 import $ from 'jquery';
 
 /**
+ * A provider's width or height as a finite non-negative number.
+ *
+ * The value becomes the padding the content type prints inside a style attribute, so only a number may reach it; the
+ * server keeps the same rule in oembed_html::clean_response() and checks the padding again on save.
+ *
+ * @param {*} value The member of the answer
+ * @return {number|null} The number, or null when it is anything else
+ */
+const measure = (value) => {
+    if (typeof value !== 'number' && (typeof value !== 'string' || value.trim() === '')) {
+        return null;
+    }
+    const number = Number(value);
+    return Number.isFinite(number) && number >= 0 ? number : null;
+};
+
+/**
  * Sets up the edit form for the iframe plugin.
  *
  * @return {void}
@@ -121,13 +138,15 @@ export const setupEditForm = () => {
                             }
 
                             let ratio = '56.25%';
+                            const width = data.width === '100%' ? null : measure(data.width);
+                            const height = measure(data.height);
 
-                            if (!data.width || data.width == 0 || data.width == '100%') {
-                                if (data.height && data.height !== 0) {
-                                    ratio = data.height + 'px';
+                            if (!width) {
+                                if (height) {
+                                    ratio = height + 'px';
                                 }
-                            } else {
-                                ratio = (data.height / data.width * 100) + '%';
+                            } else if (height !== null) {
+                                ratio = (height / width * 100) + '%';
                             }
 
                             $('[name="char1"]').val(ratio);

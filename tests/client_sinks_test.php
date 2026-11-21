@@ -147,6 +147,13 @@ final class client_sinks_test extends \advanced_testcase {
         $files = [
             'amd/src/player/peertube.js' => [],
             'amd/src/player/rutube.js' => [],
+            'amd/src/player/bunnystream.js' => [],
+            'amd/src/player/soundcloud.js' => [],
+            'amd/src/player/rumble.js' => [],
+            'amd/src/player/dyntube.js' => [],
+            'amd/src/player/sproutvideo.js' => [],
+            'amd/src/player/wistia.js' => [],
+            'amd/src/player/embediframe.js' => [],
             'amd/src/viewannotation.js' => [],
             'amd/src/editannotation.js' => [],
             'amd/src/report.js' => [],
@@ -536,5 +543,122 @@ final class client_sinks_test extends \advanced_testcase {
             "\$moduleinstance->posterimage = \\mod_interactivevideo\\local\\sink_text::css_url(\n"
                 . "    clean_param(\$moduleinstance->posterimage ?? '', PARAM_URL)\n);"
         ));
+    }
+
+    /**
+     * The players that embed from a provider's answer read it inertly and build their iframe through the DOM.
+     *
+     * The answer of get_from_url is the provider's; its html went to jQuery, which builds markup in the live document
+     * (an img with a handler runs even detached), or straight into replaceWith().
+     *
+     * Change that must make it fail: give `data.html` or `json.html` to `$()` or `replaceWith()` again, or build an
+     * iframe in a template, in any of the six players.
+     *
+     * @return void
+     */
+    public function test_provider_embeds_are_read_inertly(): void {
+        $players = [
+            'bunnystream' => 2,
+            'soundcloud' => 2,
+            'rumble' => 2,
+            'dyntube' => 2,
+            'sproutvideo' => 2,
+            'rutube' => 1,
+        ];
+        foreach ($players as $name => $reads) {
+            $path = "amd/src/player/{$name}.js";
+            $source = $this->source($path);
+            $this->assertDoesNotMatchRegularExpression('/\$\(\s*(data|json)\.html\s*\)/', $source, $path);
+            $this->assertDoesNotMatchRegularExpression('/replaceWith\(\s*(data|json)\.html/', $source, $path);
+            // A template literal opening an iframe; \x60 is the backtick.
+            $this->assertDoesNotMatchRegularExpression('/replaceWith\(\s*\x60[^\x60]*<iframe/', $source, $path);
+            $this->assertSame($reads, preg_match_all('/iframeFromHtml\((data|json)\.html\)/', $source), $path);
+            $this->assertMatchesRegularExpression(
+                "/^import \\{[^}]*\\biframeFromHtml\\b[^}]*\\} from 'mod_interactivevideo\\/player\\/embediframe';$/m",
+                $source,
+                $path
+            );
+        }
+
+        // The bundles carry the change: the map of each embeds its rebuilt source.
+        foreach (array_merge(array_keys($players), ['embediframe']) as $name) {
+            $map = json_decode($this->source("amd/build/player/{$name}.min.js.map"), true);
+            $this->assertStringContainsString('iframeFromHtml', $map['sourcesContent'][0] ?? '', "{$name} was not rebuilt");
+        }
+    }
+
+    /**
+     * The shared reader parses with DOMParser and accepts only an https iframe address.
+     *
+     * Change that must make it fail: drop the https check, or parse with jQuery or innerHTML instead.
+     *
+     * @return void
+     */
+    public function test_the_embed_reader_is_inert_and_https_only(): void {
+        $source = $this->source('amd/src/player/embediframe.js');
+        $this->assertStringContainsString(
+            "const source = new DOMParser().parseFromString(html, 'text/html').querySelector('iframe');",
+            $source
+        );
+        $this->assertMatchesRegularExpression("/if \\(url\\.protocol !== 'https:'\\) \\{\\s*return null;/", $source);
+        $this->assertStringNotContainsString("from 'jquery'", $source);
+        $this->assertStringNotContainsString('innerHTML', $source);
+        // The iframe is made by the DOM, its address set as a property.
+        $this->assertStringContainsString("const iframe = document.createElement('iframe');", $source);
+        $this->assertStringContainsString('iframe.src = src;', $source);
+    }
+
+    /**
+     * Video ids taken from the author's link are checked or encoded, and reach no markup.
+     *
+     * Change that must make it fail: drop the id pattern of Rutube or Wistia, or the segment encoding of SproutVideo,
+     * or put `${videoId}` into a template again.
+     *
+     * @return void
+     */
+    public function test_author_video_ids_are_checked(): void {
+        $rutube = $this->source('amd/src/player/rutube.js');
+        $this->assertStringContainsString('const VIDEO_ID = /^[A-Za-z0-9_-]+\/?$/;', $rutube);
+        $this->assertMatchesRegularExpression('/if \(!VIDEO_ID\.test\(videoId\)\) \{\s*return null;/', $rutube);
+        $this->assertStringContainsString("? encodeURIComponent(keys[1].split('&')[0]) : ''", $rutube);
+        $this->assertSame(2, substr_count($rutube, 'const link = match ? parseLink(match[1], url) : null;'));
+
+        $wistia = $this->source('amd/src/player/wistia.js');
+        $this->assertStringContainsString('return /^[A-Za-z0-9]+$/.test(id) ? id : null;', $wistia);
+        $this->assertSame(2, substr_count($wistia, 'const videoId = mediaId(url);'));
+        $this->assertStringNotContainsString('wistia_async_${', $wistia);
+
+        $sprout = $this->source('amd/src/player/sproutvideo.js');
+        $this->assertStringContainsString(
+            "const embedUrl = (videoId) => 'https://videos.sproutvideo.com/embed/' + videoId.split('/').map(encodeURIComponent)",
+            $sprout
+        );
+        $this->assertSame(2, substr_count($sprout, 'iframeurl = embedUrl(videoId);'));
+        $this->assertStringNotContainsString('sproutvideo.com/embed/${videoId}', $sprout);
+
+        foreach (['rutube', 'wistia', 'sproutvideo'] as $name) {
+            $source = $this->source("amd/src/player/{$name}.js");
+            // A template literal holding markup; \x60 is the backtick.
+            $this->assertDoesNotMatchRegularExpression('/\x60[^\x60]*<(iframe|div)\b[^\x60]*\x60/', $source, $name);
+        }
+    }
+
+    /**
+     * The iframe content type's editor takes the provider's width and height only as numbers.
+     *
+     * They become the padding printed inside a style attribute; the server checks it again on save.
+     *
+     * Change that must make it fail: read `data.width` or `data.height` into the ratio without `measure()`.
+     *
+     * @return void
+     */
+    public function test_the_iframe_editor_reads_numeric_sizes(): void {
+        $source = $this->source('plugins/iframe/amd/src/utils.js');
+        $this->assertStringContainsString("const width = data.width === '100%' ? null : measure(data.width);", $source);
+        $this->assertStringContainsString('const height = measure(data.height);', $source);
+        $this->assertStringContainsString('return Number.isFinite(number) && number >= 0 ? number : null;', $source);
+        $this->assertDoesNotMatchRegularExpression('/data\.(height|width)\s*[+\/*]/', $source);
+        $map = json_decode($this->source('plugins/iframe/amd/build/utils.min.js.map'), true);
+        $this->assertStringContainsString('measure(data.height)', $map['sourcesContent'][0] ?? '', 'the bundle was not rebuilt');
     }
 }
