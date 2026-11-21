@@ -19,6 +19,11 @@ All notable changes to this project will be documented in this file.
   `fd00:ec2::254`, `169.254.170.2`, ...) is refused, as is any hop with credentials, a port other than 80 and 443, or a
   scheme outside http(s). A gzip answer is no longer inflated in memory before the size cap applies, and a redirect
   with a malformed `Location` ends the fetch with an empty result instead of an exception.
+  A compressed answer (a server that ignored `Accept-Encoding: identity`) is refused with a developer notice naming
+  the host, and a URL containing a backslash, whitespace or a control character is refused before it is parsed.
+  What is refused is an IP literal; a host _name_ that resolves to such an address still passes, and only the
+  site's `curlsecurityblockedhosts` stops that. Add `::`, `fe80::/10`, `fc00::/7`, `169.254.0.0/16` and
+  `100.64.0.0/10` to it.
 
 ### Fixed (version `2026112015`)
 - **The conversion in the browser never makes a video bigger than it was for nothing.** A source whose video runs

@@ -321,4 +321,45 @@ final class remote_fetcher_test extends \advanced_testcase {
         ]);
         $this->assertSame('', $fetcher::fetch('https://vimeo.com/a', ['vimeo.com']));
     }
+
+    /**
+     * A body that starts with the gzip magic bytes is refused with a developer notice naming the host, not relayed or
+     * inflated; the control is an ordinary body.
+     *
+     * @return void
+     */
+    public function test_a_compressed_answer_is_refused_loudly(): void {
+        $fetcher = $this->fetcher([[200, '', "\x1f\x8b\x08\x00compressed", null]]);
+        $this->assertSame('', $fetcher::fetch('https://vimeo.com/a', ['vimeo.com']));
+        $this->assertDebuggingCalled('mod_interactivevideo refused a compressed answer from vimeo.com', DEBUG_DEVELOPER);
+
+        $fetcher = $this->fetcher([[200, '', '{"title":"ok"}', null]]);
+        $this->assertSame('{"title":"ok"}', $fetcher::fetch('https://vimeo.com/a', ['vimeo.com']));
+        $this->assertDebuggingNotCalled();
+    }
+
+    /**
+     * A URL with a backslash, whitespace or a control character is refused before it is parsed, on both fetch paths;
+     * the control is a plain URL.
+     *
+     * @return void
+     */
+    public function test_a_url_with_a_backslash_whitespace_or_control_character_is_refused(): void {
+        foreach (
+            [
+                'https://good.example\\@evil.example/',
+                "https://good.example/a b",
+                "https://good.example/a\tb",
+                "https://good.example/a\nb",
+                "https://good.example/a\x00b",
+            ] as $url
+        ) {
+            $this->assertFalse(remote_fetcher::url_is_fetchable($url), json_encode($url));
+            $this->assertFalse(remote_fetcher::url_is_allowed($url, ['good.example']), json_encode($url));
+            $fetcher = $this->fetcher([[200, '', 'body', null]]);
+            $this->assertSame('', $fetcher::fetch_federated($url), json_encode($url));
+            $this->assertSame([], $fetcher::$requested, json_encode($url));
+        }
+        $this->assertTrue(remote_fetcher::url_is_fetchable('https://good.example/a?b=c'));
+    }
 }

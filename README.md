@@ -148,6 +148,11 @@ administrator lists in _Allowed metadata hosts_, and through Moodle's HTTP clien
 proxy and blocked-hosts settings apply. VdoCipher, the licence server, Embedly, jsDelivr and the video
 metadata lookups are declared as external locations in the privacy provider.
 
+The fetcher refuses a URL whose host is an IP address, on every redirect hop. A host _name_ that resolves to an address
+Moodle's default blocked-hosts list lets through still passes, and only the site's own _cURL blocked hosts_
+(`curlsecurityblockedhosts`) setting stops it. Add `::`, `fe80::/10`, `fc00::/7`, `169.254.0.0/16` and
+`100.64.0.0/10` to it.
+
 ## Development, staging and intranet sites ##
 
 Paid content types need no licence activation on a site that is not reachable from the internet,
