@@ -327,10 +327,10 @@ final class interaction_content_ws_test extends \advanced_testcase {
      */
     public function test_editmode_is_honoured_for_an_editor(): void {
         $this->resetAfterTest();
-        set_config('enablecontenttypes', 'ivplugin_richtext', 'mod_interactivevideo');
+        set_config('enablecontenttypes', 'ivplugin_richtext,ivtestfixture_graded', 'mod_interactivevideo');
 
         $video = $this->create_video((int) $this->getDataGenerator()->create_course()->id);
-        $itemid = $this->create_item($video, 'nosuchtype');
+        $itemid = $this->create_item($video, 'testgraded');
         $this->login_enrolled($video->courseid, 'editingteacher');
 
         $result = $this->call_endpoint($itemid, true);
@@ -346,10 +346,10 @@ final class interaction_content_ws_test extends \advanced_testcase {
      */
     public function test_editmode_defaults_off_for_an_editor(): void {
         $this->resetAfterTest();
-        set_config('enablecontenttypes', 'ivplugin_richtext', 'mod_interactivevideo');
+        set_config('enablecontenttypes', 'ivplugin_richtext,ivtestfixture_graded', 'mod_interactivevideo');
 
         $video = $this->create_video((int) $this->getDataGenerator()->create_course()->id);
-        $itemid = $this->create_item($video, 'nosuchtype');
+        $itemid = $this->create_item($video, 'testgraded');
         $this->login_enrolled($video->courseid, 'editingteacher');
 
         $result = $this->call_endpoint($itemid);

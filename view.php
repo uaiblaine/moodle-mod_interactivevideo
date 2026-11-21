@@ -243,9 +243,11 @@ if ($moduleinstance->displayoptions['darkmode'] && $moduleinstance->displayoptio
 }
 
 // Force theme.
-$ft = optional_param('forcetheme', null, PARAM_TEXT);
-if ((isset($moduleinstance->displayoptions['theme']) && $moduleinstance->displayoptions['theme'] != '') || $ft) {
-    $PAGE->force_theme($ft ?? $moduleinstance->displayoptions['theme']);
+// PARAM_THEME answers '' for a name that is not an installed theme, which then falls back to the activity's.
+$ft = optional_param('forcetheme', '', PARAM_THEME);
+$theme = $ft !== '' ? $ft : (string) ($moduleinstance->displayoptions['theme'] ?? '');
+if ($theme !== '') {
+    $PAGE->force_theme($theme);
 }
 
 // Get completion information.

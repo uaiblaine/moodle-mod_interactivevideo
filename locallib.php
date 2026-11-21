@@ -594,13 +594,13 @@ class interactivevideo_util {
      * only decides what gets rendered, never whether it may be.
      *
      * For a viewer without the edit capability the row goes through its content type's learner_item()
-     * first, so the arguments are built from the projection; such a viewer gets an empty string for a
-     * row whose type no enabled content type declares.
+     * first, so the arguments are built from the projection. A row whose type no enabled content type
+     * declares renders as an empty string for every viewer: the row itself is not content.
      *
      * @param \stdClass $item The interactivevideo_items record, read whole.
      * @param \context $context The module context the interaction belongs to.
      * @param bool $wantseditmode Whether the caller asked for the draft file area.
-     * @return string The rendered content, or the arguments as JSON when no content type answers.
+     * @return string The rendered content, or an empty string when no content type answers.
      */
     public static function render_interaction($item, $context, $wantseditmode = false) {
         $type = (string) $item->type;
@@ -627,7 +627,7 @@ class interactivevideo_util {
         $classmap = self::get_contenttype_class_map();
         $class = $classmap[$type] ?? '';
         if ($class === '' || !class_exists($class)) {
-            return json_encode($arg);
+            return '';
         }
 
         $contenttype = new $class($arg);
@@ -2947,9 +2947,15 @@ class interactivevideo_util {
      * @param int $contextid
      * @param int $replace
      * @return mixed $record
+     * @throws \moodle_exception guestsarenotallowed for the guest user.
+     * @throws \invalid_parameter_exception When the data is not a JSON object.
      */
     public static function save_log($userid, $annotationid, $cmid, $data, $contextid, $replace) {
         global $DB;
+        // Every guest is one account, so a log row of theirs would be shared by all of them.
+        if (isguestuser($userid)) {
+            throw new \moodle_exception('guestsarenotallowed', 'error');
+        }
         $submitted = json_decode($data);
         if (!is_object($submitted)) {
             throw new \invalid_parameter_exception('log data must be an object');
@@ -2996,28 +3002,24 @@ class interactivevideo_util {
                before the row existed, and stale once a teacher has deleted that progress or the
                reconciler has merged duplicates. It is also what save_progress looks the row up by,
                so a wrong value there makes it insert a second row beside this one. Resolved inside
-               the lock, with lockheld set, because the lock factory may not be reentrant. A guest
-               has no completion record and must not be given one. */
-            $record->completionid = 0;
-            if (!isguestuser($userid)) {
-                if ($lock) {
-                    $record->completionid = (int) self::get_or_create_completion($cmid, $userid, true)->id;
-                } else {
-                    /* Without the lock, read what is there rather than create a competing row — and
-                       from the primary, or a lagging replica stamps completionid 0 on the draft,
-                       the exact mis-keying the reconciler exists to repair. */
-                    $existingcompletion = self::read_from_primary(
-                        function () use ($DB, $cmid, $userid) {
-                            return $DB->get_record(
-                                'interactivevideo_completion',
-                                ['cmid' => $cmid, 'userid' => $userid],
-                                'id'
-                            );
-                        },
-                        'interactivevideo_completion'
-                    );
-                    $record->completionid = $existingcompletion ? (int) $existingcompletion->id : 0;
-                }
+               the lock, with lockheld set, because the lock factory may not be reentrant. */
+            if ($lock) {
+                $record->completionid = (int) self::get_or_create_completion($cmid, $userid, true)->id;
+            } else {
+                /* Without the lock, read what is there rather than create a competing row — and
+                   from the primary, or a lagging replica stamps completionid 0 on the draft,
+                   the exact mis-keying the reconciler exists to repair. */
+                $existingcompletion = self::read_from_primary(
+                    function () use ($DB, $cmid, $userid) {
+                        return $DB->get_record(
+                            'interactivevideo_completion',
+                            ['cmid' => $cmid, 'userid' => $userid],
+                            'id'
+                        );
+                    },
+                    'interactivevideo_completion'
+                );
+                $record->completionid = $existingcompletion ? (int) $existingcompletion->id : 0;
             }
 
             $existingrecord = false;
@@ -3249,13 +3251,13 @@ class interactivevideo_util {
     }
 
     /**
-     * Get logs by userids.
+     * Get logs by userids, always of one activity.
      *
      * @param array $userids
-     * @param int $annotationid
+     * @param int $annotationid The interaction, 0 for every interaction of the activity.
      * @param int $contextid
-     * @param string $type
-     * @param int $cmid
+     * @param string $type The content type in char1, empty for any.
+     * @param int $cmid The interactive video instance id the rows must belong to.
      * @return array
      */
     public static function get_logs_by_userids($userids, $annotationid, $contextid, $type, $cmid) {
@@ -3269,16 +3271,16 @@ class interactivevideo_util {
         // so imploding it into the statement puts caller-controlled text straight into the SQL.
         [$insql, $params] = $DB->get_in_or_equal($userids, SQL_PARAMS_NAMED, 'uid');
 
-        $conditions = ["userid $insql"];
+        // Always one activity's rows: without an interaction or a type, the user ids alone would reach every activity's.
+        $conditions = ["userid $insql", 'cmid = :cmid'];
+        $params['cmid'] = $cmid;
         if ($annotationid != 0) {
             $conditions[] = 'annotationid = :annotationid';
             $params['annotationid'] = $annotationid;
         }
         if ($type) {
             $conditions[] = 'char1 = :type';
-            $conditions[] = 'cmid = :cmid';
             $params['type'] = $type;
-            $params['cmid'] = $cmid;
         }
         $sql = 'SELECT * FROM {interactivevideo_log} WHERE ' . implode(' AND ', $conditions)
             . ' ORDER BY timecreated DESC';

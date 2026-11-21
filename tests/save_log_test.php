@@ -213,6 +213,33 @@ final class save_log_test extends \advanced_testcase {
     }
 
     /**
+     * The guest account writes no log: every guest is that one account, so the row would be shared.
+     *
+     * The control is the learner's save of the same payload, which is written.
+     */
+    public function test_guest_log_refused(): void {
+        global $DB;
+        $this->resetAfterTest();
+        [$course, $instance, , $context, $item] = $this->setup_activity();
+        $student = $this->getDataGenerator()->create_and_enrol($course, 'student');
+        $payload = json_encode(['text1' => 'draft']);
+
+        $this->setUser($student);
+        $log = \interactivevideo_util::save_log($student->id, $item->id, $instance->id, $payload, $context->id, 1);
+        $this->assertTrue($DB->record_exists('interactivevideo_log', ['id' => $log->id]), 'control: a learner writes');
+
+        $this->setGuestUser();
+        $guestid = (int) guest_user()->id;
+        try {
+            \interactivevideo_util::save_log($guestid, $item->id, $instance->id, $payload, $context->id, 1);
+            $this->fail('a guest wrote a log');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('guestsarenotallowed', $e->errorcode);
+        }
+        $this->assertFalse($DB->record_exists('interactivevideo_log', ['userid' => $guestid]));
+    }
+
+    /**
      * A learner may not write a log for a peer.
      */
     public function test_peer_userid_rejected(): void {
