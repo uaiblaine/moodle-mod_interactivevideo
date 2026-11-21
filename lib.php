@@ -581,6 +581,23 @@ function interactivevideo_is_user_owned_filearea($filearea) {
 }
 
 /**
+ * Whether a file of this area and mimetype must be sent as an attachment rather than rendered by the browser.
+ *
+ * A learner's upload, or anything in the video area that is not a video or audio file, would run as a page of
+ * the Moodle origin for whoever opens it. The content area is exempt: local_ivhtmlviewer frames it on purpose.
+ *
+ * @param string $filearea The file area being served.
+ * @param string $mimetype The stored file's mimetype.
+ * @return bool
+ */
+function interactivevideo_pluginfile_forcedownload($filearea, $mimetype) {
+    if (interactivevideo_is_user_owned_filearea($filearea)) {
+        return true;
+    }
+    return $filearea === 'video' && !preg_match('~^(video|audio)/~', (string) $mimetype);
+}
+
+/**
  * Whether the current user may read the files attached to a given interaction log.
  *
  * The optional instance id confines the log to one activity. Without it, a teacher holding
@@ -664,7 +681,7 @@ function interactivevideo_pluginfile($course, $cm, $context, $filearea, $args, $
     /* The areas this activity writes; anything else is refused. Core has resolved the course module
        from the URL, so $context already confines every lookup to this activity, but the log areas
        hold one learner's work rather than the activity's content and are checked further below. */
-    $itemareas = ['content', 'itext1', 'itext2', 'itext3', 'asset', 'unpacked'];
+    $itemareas = ['content', 'itext1', 'itext2', 'itext3', 'asset'];
     $instanceareas = ['video', 'endscreentext', \mod_interactivevideo\local\video\embedded_captions::FILEAREA];
     // Deliberately readable without a session: the office and document viewers are external services
     // that fetch these themselves, and the poster image is rendered on the course page.
@@ -693,7 +710,7 @@ function interactivevideo_pluginfile($course, $cm, $context, $filearea, $args, $
         return;
     }
 
-    $itemid = array_shift($args);
+    $itemid = (int) array_shift($args);
     $filename = array_pop($args);
     if (!$args) {
         $filepath = '/';
@@ -713,11 +730,12 @@ function interactivevideo_pluginfile($course, $cm, $context, $filearea, $args, $
     // Retrieve the file from the Files API.
     $fs = get_file_storage();
     $file = $fs->get_file($context->id, 'mod_interactivevideo', $filearea, $itemid, $filepath, $filename);
-    if (!$file) {
+    if (!$file || $file->is_directory()) {
         send_file_not_found();
     }
 
     // Finally send the file.
+    $forcedownload = $forcedownload || interactivevideo_pluginfile_forcedownload($filearea, $file->get_mimetype());
     send_stored_file($file, 0, 0, $forcedownload, $options);
 }
 
