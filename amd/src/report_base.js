@@ -27,6 +27,7 @@ import {add as addToast} from 'core/toast';
 import ModalEvents from 'core/modal_events';
 import {get_string as getString} from 'core/str';
 import {spreadsheetSafe} from 'mod_interactivevideo/spreadsheet_export';
+import {escapeHtml} from 'mod_interactivevideo/sink_text';
 
 /**
  * Parse a cell's HTML in a document of its own, where no image loads and no handler runs, to read its text.
@@ -429,7 +430,7 @@ export default class ReportBase {
                     input = `<select class="${isBS5 ? 'form' : 'custom'}-select ${isBS5 ? 'form' : 'custom'}-select-sm w-100"
                          multiple id="filter-${element.index}"
                          data-index="${element.index}">
-                            ${options.map(x => `<option value="${x}">${x}</option>`).join('')}
+                            ${options.map(x => `<option value="${escapeHtml(x)}">${escapeHtml(x)}</option>`).join('')}
                         </select>`;
                 } else {
                     input = `<input type="text" class="form-control form-control-sm" id="filter-${element.index}"
@@ -453,7 +454,7 @@ export default class ReportBase {
                                 if (x == 0) {
                                     label = M.util.get_string('no', 'mod_interactivevideo');
                                 }
-                                return `<option value="${x}">${label}</option>`;
+                                return `<option value="${escapeHtml(x)}">${escapeHtml(label)}</option>`;
                             }).join('')}
                         </select>`;
                 } else {
@@ -478,7 +479,7 @@ export default class ReportBase {
         const colClass = element.type === 'datetime' ? 'col-xl-4' : 'col-xl-2';
         return `<div class="col-sm-6 col-md-4 col-lg-3 ${colClass} iv-pl-0 iv-pr-2 mb-2">
                     <div class="iv-form-group mb-1">
-                        <label for="filter-${element.index}">${element.text}</label>
+                        <label for="filter-${element.index}">${escapeHtml(element.text)}</label>
                         ${input}
                     </div>
                 </div>`;

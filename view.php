@@ -483,8 +483,11 @@ if (empty($moduleinstance->posterimage) && optional_param('mobileapp', 0, PARAM_
 /* The column should hold a URL, but older rows may hold anything a PARAM_TEXT or PARAM_RAW field
    accepted, and it is often filled from a provider's oEmbed thumbnail. Normalised once here so both
    sinks below, the start screen template and the hidden img the player reads its poster from, get the
-   same value; anything that is not a URL falls back to the generated image. */
-$moduleinstance->posterimage = clean_param($moduleinstance->posterimage ?? '', PARAM_URL);
+   same value; anything that is not a URL falls back to the generated image. PARAM_URL keeps
+   parentheses, quotes and whitespace, which end the template's url(), so those are percent-encoded. */
+$moduleinstance->posterimage = \mod_interactivevideo\local\sink_text::css_url(
+    clean_param($moduleinstance->posterimage ?? '', PARAM_URL)
+);
 
 if (!isset($moduleinstance->displayoptions['beforecompletion'])) {
     $defaultappearance = [
@@ -635,7 +638,8 @@ $PAGE->requires->js_call_amd('mod_interactivevideo/viewannotation', 'init', [
    block is absent.
 
    Encoded with the HEX flags so no value can close the textarea it sits in, whatever an author put
-   in an interaction's content. */
+   in an interaction's content, and no entity in a value is decoded by the textarea into markup.
+   Every JSON block printed into a textarea, here and on the other pages, uses the same flags. */
 $inlineflags = JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT;
 $inlineitems = interactivevideo_util::get_items_for_viewer($cm->instance, $modulecontext);
 $inlineprogress = interactivevideo_util::get_progress(
@@ -648,7 +652,9 @@ echo '<textarea id="ivinitprogress" style="display: none;">' . json_encode($inli
 echo '<textarea id="ivinitcontenttypes" style="display: none;">'
     . json_encode(interactivevideo_util::get_all_activitytypes(true), $inlineflags) . '</textarea>';
 echo '<textarea id="ivinitcaptions" style="display: none;">' . json_encode($captiontracks, $inlineflags) . '</textarea>';
-echo '<textarea id="doptions" style="display: none;">' . json_encode($moduleinstance->displayoptions) . '</textarea>';
-echo '<textarea id="titlehidden" style="display: none;">' . format_string($moduleinstance->name) . '</textarea>';
+echo '<textarea id="doptions" style="display: none;">' . json_encode($moduleinstance->displayoptions, $inlineflags) . '</textarea>';
+// The player reads the title back with val(), as text.
+echo '<textarea id="titlehidden" style="display: none;">'
+    . s(\mod_interactivevideo\local\sink_text::plain_name($moduleinstance->name)) . '</textarea>';
 echo '<img id="posterimagehidden" style="display: none;" src="' . s($posterurl) . '" alt="">';
 echo $OUTPUT->footer();

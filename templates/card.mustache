@@ -17,12 +17,32 @@ Default design of the activity card: the poster with its launch link and badges,
 description, progress and completion conditions.
 Example context (json):
 {
+    "showposterimage": true,
+    "interactivevideo": {"posterimage": "https://example.com/poster.jpg"},
+    "cm": {"id": 12, "instance": 3, "course": 2, "uservisible": true, "visible": true, "context": {"id": 40} },
+    "baseurl": "https://example.com",
+    "launchinpopup": true,
+    "duration": "04:10",
+    "formattedname": "Volcanoes &amp; plates",
+    "plainname": "Volcanoes & plates",
+    "showname": true,
+    "hascompletion": true,
+    "overallcomplete": false,
+    "showdescription": true,
+    "formattedintro": "<p>The first lesson.</p>",
+    "showprogressbar": true,
+    "usercompletion": {"completionpercentage": 50, "xp": 10},
+    "completeditems": 1,
+    "totalitems": 2,
+    "totalxp": 20,
+    "showcompletion": true,
+    "completion": ""
 }
 }}
 {{#showposterimage}}
 <div class="image-container position-relative {{#hasanalytics}}hasanalytics{{/hasanalytics}}">
     <div class="poster position-relative {{#posterimagesquare}}square{{/posterimagesquare}}">
-        <img src="{{interactivevideo.posterimage}}" loading="lazy" alt="{{{formattedname}}}">
+        <img src="{{interactivevideo.posterimage}}" loading="lazy" alt="{{plainname}}">
         {{#cm.uservisible}}
         <a href="{{#cm.visible}}{{^launchinpopup}}{{baseurl}}/mod/interactivevideo/view.php?id={{cm.id}}{{/launchinpopup}}{{/cm.visible}}{{#launchinpopup}}javascript:void(0){{/launchinpopup}}"
            class="{{#launchinpopup}}launch-interactivevideo{{/launchinpopup}} overlay"
@@ -31,7 +51,7 @@ Example context (json):
            data-contextid="{{cm.context.id}}"
            data-instance="{{cm.instance}}"
            data-course="{{cm.course}}"
-           data-title="{{formattedname}}"
+           data-title="{{plainname}}"
            {{/launchinpopup}}
            role="button"
            aria-label="{{#str}}launchvideo,mod_interactivevideo{{/str}}">
@@ -91,8 +111,8 @@ Example context (json):
            data-contextid="{{cm.context.id}}"
            data-instance="{{cm.instance}}"
            data-course="{{cm.course}}"
-           data-title="{{formattedname}}"
-           aria-label="{{#str}}openvideo, mod_interactivevideo, {{{formattedname}}}{{/str}}">{{{formattedname}}}</a>
+           data-title="{{plainname}}"
+           aria-label="{{#str}}openvideo, mod_interactivevideo, {{plainname}}{{/str}}">{{{formattedname}}}</a>
         {{#hascompletion}}
         {{#overallcomplete}}
         <i class="bi bi-check-circle-fill text-success iv-ml-2 fs-n"

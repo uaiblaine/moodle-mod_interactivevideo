@@ -246,6 +246,11 @@ final class client_sinks_test extends \advanced_testcase {
             $count += substr_count($source, '\/\/(?:iframe|player)\.mediadelivery\.net');
         }
         $this->assertSame(3, $count);
+
+        // The server's copy, which classifies a dropped link.
+        $lib = $this->source('lib.php');
+        $this->assertStringNotContainsString('\/\/iframe|player\.', $lib);
+        $this->assertSame(1, substr_count($lib, '\/\/(?:iframe|player)\.mediadelivery\.net'));
     }
 
     /**
@@ -289,5 +294,247 @@ final class client_sinks_test extends \advanced_testcase {
 
         $map = json_decode($this->source('amd/build/report.min.js.map'), true);
         $this->assertStringContainsString($guard, $map['sourcesContent'][0] ?? '', 'the bundle was not rebuilt');
+    }
+
+    /**
+     * The course page's report modal escapes the activity name before the title.
+     *
+     * The link's data-title is the raw name through s(), which keeps a numeric entity; the attribute
+     * decodes it into a tag, and core/modal's title is HTML.
+     *
+     * Change that must make it fail: pass `$(this).data('title')` to the language string unescaped again, or read the
+     * name with `.data('title')`, which coerces `123`, `null` and `{"a":1}`.
+     *
+     * @return void
+     */
+    public function test_report_modal_title_is_escaped(): void {
+        $source = $this->source('amd/src/launch.js');
+        $this->assertStringNotContainsString("getString('reportfor', 'mod_interactivevideo', \$(this).data('title'))", $source);
+        $this->assertDoesNotMatchRegularExpression("/\\.data\\('title'\\)/", $source);
+        $this->assertStringContainsString("let activitytitle = \$card.attr('data-title');", $source);
+        $this->assertSame(1, substr_count(
+            $source,
+            "getString('reportfor', 'mod_interactivevideo', \$('<div>')\n"
+                . "                    .text(String(\$(this).attr('data-title') ?? '')).html())"
+        ));
+    }
+
+    /**
+     * The import dialogue puts titles and course names into its fields through the DOM.
+     *
+     * The interaction titles and the course names belong to other activities and courses, and a quote
+     * in either ended the attribute it was interpolated into.
+     *
+     * Change that must make it fail: build the title field with `value="${int.title}"`, or a course option
+     * as `<option value="${course.id}">` markup, again.
+     *
+     * @return void
+     */
+    public function test_import_dialogue_sets_names_through_the_dom(): void {
+        $source = $this->source('amd/src/editannotation.js');
+        $this->assertDoesNotMatchRegularExpression('/value="\$\{\s*int\.title\s*\}"/', $source);
+        $this->assertSame(1, substr_count($source, "\$inputgroup.find('.name').val(int.title);"));
+        $this->assertDoesNotMatchRegularExpression('/<option[^>]*\$\{\s*course\./', $source);
+        $this->assertSame(
+            1,
+            substr_count($source, "\$courseSelect.append(new Option(\x60\${fullname} (\${course.shortname})\x60, course.id));")
+        );
+    }
+
+    /**
+     * The report's filter box escapes its option values, its option labels and its label.
+     *
+     * The options are learners' profile values and the label a column heading, interpolated into an HTML
+     * string; a quote in a value ended the attribute, and a `<` became markup.
+     *
+     * Change that must make it fail: interpolate `${x}`, `${label}` or `${element.text}` unescaped again.
+     *
+     * @return void
+     */
+    public function test_filter_box_escapes_its_text(): void {
+        $source = $this->source('amd/src/report_base.js');
+        $start = strpos($source, 'static renderFilterBox(element, data, isBS5) {');
+        $end = strpos($source, 'static setProcessing(api, show) {', (int) $start);
+        $this->assertNotFalse($start);
+        $this->assertNotFalse($end);
+        $block = substr($source, $start, $end - $start);
+        $this->assertDoesNotMatchRegularExpression('/\$\{\s*(x|label|element\.text)\s*\}/', $block);
+        $this->assertSame(5, substr_count($block, '${escapeHtml('), 'control: the escaped interpolations');
+        $this->assertStringContainsString("import {escapeHtml} from 'mod_interactivevideo/sink_text';", $source);
+    }
+
+    /**
+     * The sidebar's tooltip HTML is set as an attribute value, not written inside a quoted attribute.
+     *
+     * format_string() keeps quotes, so a quote in an interaction's title ended the title attribute.
+     *
+     * Change that must make it fail: write `title="<i class='${prop.icon} ...` into the item's markup again, or
+     * join `annotation.formattedtitle` to the icon markup without decoding it to text and escaping it: the
+     * tooltip is HTML, and a title stored as `&#60;img ...&#62;` decodes into a tag there.
+     *
+     * @return void
+     */
+    public function test_sidebar_tooltip_title_is_an_attribute_value(): void {
+        $source = $this->source('amd/src/displaycontent.js');
+        $this->assertDoesNotMatchRegularExpression('/title="[^"]*\$\{\s*annotation\.formattedtitle/', $source);
+        $this->assertSame(1, substr_count(
+            $source,
+            "\$navitem.attr('title', \x60<i class='\${prop.icon} iv-mr-2'></i>"
+                . "\${escapeHtml(plainText(annotation.formattedtitle))}\x60);"
+        ));
+    }
+
+    /**
+     * The manage page's table builds its cells from the activity name as escaped plain text.
+     *
+     * format_string() keeps quotes and numeric entities: raw in `data-title`, `title` or `alt` a quote ends
+     * the attribute, and in a cell, a numeric entity decodes into a tag. The name is decoded to text, then
+     * escaped, wherever it, or another author-set field of the row, reaches markup.
+     *
+     * Change that must make it fail: interpolate `${row.title}` again in any cell, drop the escaping from the
+     * `alt`, or group the rows on the raw `sectionname`.
+     *
+     * @return void
+     */
+    public function test_manage_table_escapes_the_name(): void {
+        $source = $this->source('amd/src/manage.js');
+        $this->assertDoesNotMatchRegularExpression('/\$\{\s*row\.title\s*\}/', $source);
+        $this->assertSame(5, substr_count($source, '${escapeHtml(plainText(row.title))}'), 'control: the escaped cells');
+        $this->assertSame(1, substr_count($source, "return plainText(row.title);"));
+        $this->assertStringContainsString('alt="${escapeHtml(plainText(row.title))}"', $source);
+        $this->assertStringContainsString('data-title="${escapeHtml(plainText(row.title))}"', $source);
+        $this->assertStringContainsString("dataSrc: (row) => escapeHtml(plainText(row.sectionname)),", $source);
+        $this->assertDoesNotMatchRegularExpression(
+            '/\$\{\s*(section|type|data|row\.posterimage|row\.editurl)\s*\}/',
+            $source
+        );
+        $this->assertStringContainsString(
+            "import {escapeHtml, plainText} from 'mod_interactivevideo/sink_text';",
+            $this->source('amd/src/displaycontent.js')
+        );
+    }
+
+    /**
+     * The shared text helpers escape the five markup characters and decode through an inert document.
+     *
+     * Change that must make it fail: drop the quote replacements from escapeHtml(), or decode with innerHTML
+     * on a live element, which loads an image and runs its handler.
+     *
+     * @return void
+     */
+    public function test_sink_text_helpers(): void {
+        $source = $this->source('amd/src/sink_text.js');
+        $this->assertMatchesRegularExpression("/export const escapeHtml = \\(text\\) => String\\(text \\?\\? ''\\)\\s*"
+            . "\\.replace\\(\\/&\\/g, '&amp;'\\)\\s*\\.replace\\(\\/<\\/g, '&lt;'\\)\\s*\\.replace\\(\\/>\\/g, '&gt;'\\)\\s*"
+            . "\\.replace\\(\\/\"\\/g, '&quot;'\\)\\s*\\.replace\\(\\/'\\/g, '&#39;'\\);/", $source);
+        $this->assertStringContainsString(
+            "new DOMParser().parseFromString(String(html ?? ''), 'text/html').body.textContent",
+            $source
+        );
+        $this->assertStringNotContainsString('innerHTML', $source);
+    }
+
+    /**
+     * The remembered caption language is compared with each item, not put into a selector.
+     *
+     * The codes come from the video provider; a quote in one threw in the selector and aborted the
+     * player's onLoaded.
+     *
+     * Change that must make it fail: find the item with `[data-lang="${lang}"]` again.
+     *
+     * @return void
+     */
+    public function test_caption_language_is_not_a_selector(): void {
+        $source = $this->source('amd/src/viewannotation.js');
+        $this->assertDoesNotMatchRegularExpression('/\[data-lang="\$\{/', $source);
+        $this->assertSame(
+            1,
+            substr_count($source, ".find('[data-lang]').filter((_, el) => el.getAttribute('data-lang') === lang)")
+        );
+    }
+
+    /**
+     * The activity card prints its name into attributes as plain text, through double stashes.
+     *
+     * format_string() keeps quotes, so `{{{formattedname}}}` inside an attribute, or as a {{#str}}
+     * parameter inside one, let a quote in the name end the attribute. Element content keeps the formatted
+     * name; the control counts those.
+     *
+     * Change that must make it fail: put `{{{formattedname}}}` back into an `alt`, `aria-label` or
+     * `data-title`, in either design.
+     *
+     * @return void
+     */
+    public function test_card_attributes_take_the_plain_name(): void {
+        $content = ['templates/card.mustache' => 2, 'templates/cardonly.mustache' => 3];
+        foreach ($content as $path => $elements) {
+            $source = $this->source($path);
+            // An attribute value holding the triple stash, directly or through a {{#str}} parameter.
+            $this->assertDoesNotMatchRegularExpression('/=\s*"[^"]*\{\{\{formattedname\}\}\}/', $source, $path);
+            $this->assertDoesNotMatchRegularExpression('/\{\{#str\}\}[^{]*\{\{\{formattedname/', $source, $path);
+            $this->assertDoesNotMatchRegularExpression('/=\s*"[^"]*\{\{formattedname\}\}/', $source, $path);
+            $this->assertSame($elements, substr_count($source, '{{{formattedname}}}'), $path . ': element content');
+            $this->assertGreaterThanOrEqual(3, substr_count($source, '{{plainname}}'), $path);
+        }
+        $this->assertStringNotContainsString('{{formattedname}}', $this->source('templates/activitycard.mustache'));
+        $wiring = "'plainname' => \\mod_interactivevideo\\local\\sink_text::plain_name(\$cm->name),";
+        $this->assertSame(1, substr_count($this->source('lib.php'), $wiring));
+    }
+
+    /**
+     * Every JSON block printed into a textarea uses the HEX flags, and the hidden title is escaped.
+     *
+     * A textarea decodes entities, so a `&lt;` that format_string() kept in a title came out of it as a
+     * `<`, which the report then inserted as markup. With JSON_HEX_AMP no `&` reaches the textarea.
+     *
+     * Change that must make it fail: drop `$inlineflags` from any of these json_encode() calls, or print
+     * the title into its textarea without s().
+     *
+     * @return void
+     */
+    public function test_textarea_json_uses_the_hex_flags(): void {
+        $expected = ['view.php' => 5, 'interactions.php' => 1, 'report.php' => 1, 'manage.php' => 1];
+        foreach ($expected as $path => $blocks) {
+            $source = $this->source($path);
+            $this->assertSame(
+                1,
+                substr_count($source, '$inlineflags = JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT;'),
+                $path
+            );
+            // Each textarea statement, up to its closing tag.
+            preg_match_all('/echo \'<textarea\b.*?<\/textarea>\';/s', $source, $matches);
+            $json = array_values(array_filter($matches[0], fn($block) => str_contains($block, 'json_encode(')));
+            $this->assertCount($blocks, $json, $path . ': control, the JSON blocks');
+            foreach ($json as $block) {
+                $this->assertMatchesRegularExpression('/json_encode\([^;]*, \$inlineflags\)/', $block, $path);
+            }
+        }
+        $this->assertStringContainsString(
+            "'<textarea id=\"titlehidden\" style=\"display: none;\">'\n"
+                . '    . s(\mod_interactivevideo\local\sink_text::plain_name($moduleinstance->name))',
+            $this->source('view.php')
+        );
+    }
+
+    /**
+     * The start screen's poster is a quoted url() over a value that cannot end it.
+     *
+     * PARAM_URL keeps parentheses and quotes, and the unquoted url() ended at the first `)`, after
+     * which the rest of the value was CSS.
+     *
+     * Change that must make it fail: unquote the url() in the template, or stop percent-encoding the
+     * value in view.php.
+     *
+     * @return void
+     */
+    public function test_start_screen_poster_url_is_quoted(): void {
+        $template = $this->source('templates/player/startscreen.mustache');
+        $this->assertDoesNotMatchRegularExpression('/url\(\{\{/', $template);
+        $this->assertSame(1, substr_count($template, "url('{{posterimage}}')"));
+        $this->assertSame(1, substr_count(
+            $this->source('view.php'),
+            "\$moduleinstance->posterimage = \\mod_interactivevideo\\local\\sink_text::css_url(\n"
+                . "    clean_param(\$moduleinstance->posterimage ?? '', PARAM_URL)\n);"
+        ));
     }
 }
