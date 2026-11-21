@@ -228,4 +228,42 @@ final class client_sinks_test extends \advanced_testcase {
             $this->source('amd/src/report_outcomes.js')
         );
     }
+
+    /**
+     * The Bunny URL pattern groups its two hosts, so the video id is always the first group.
+     *
+     * Ungrouped, the alternation matched any "https://iframe" prefix with no capture at all.
+     *
+     * Change that must make it fail: drop the `(?:...)` around `iframe|player` in any of the three copies.
+     *
+     * @return void
+     */
+    public function test_bunny_pattern_groups_its_hosts(): void {
+        $count = 0;
+        foreach (['amd/src/player/bunnystream.js', 'amd/src/mod_form.js'] as $path) {
+            $source = $this->source($path);
+            $this->assertStringNotContainsString('\/\/iframe|player\.', $source, $path);
+            $count += substr_count($source, '\/\/(?:iframe|player)\.mediadelivery\.net');
+        }
+        $this->assertSame(3, $count);
+    }
+
+    /**
+     * The tooltip titles escape ampersands before the entities the other replacements write.
+     *
+     * Escaped last, the ampersand step re-escaped those entities, so a formatted title that carries
+     * markup showed it as text.
+     *
+     * Change that must make it fail: move `.replace(/&/g, '&amp;')` back to the end of either chain.
+     *
+     * @return void
+     */
+    public function test_tooltip_titles_escape_ampersands_first(): void {
+        foreach (['amd/src/type/base.js', 'plugins/chapter/amd/src/main.js'] as $path) {
+            $source = $this->source($path);
+            preg_match_all('/title = title\.replace\(\/(.)\/g/', $source, $matches);
+            $this->assertSame(['&'], $matches[1], $path);
+            $this->assertDoesNotMatchRegularExpression("/\.replace\(\/&\/g, '&amp;'\);/", $source, $path);
+        }
+    }
 }
