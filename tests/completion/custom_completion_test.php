@@ -200,6 +200,27 @@ final class custom_completion_test extends \advanced_testcase {
     }
 
     /**
+     * An activity with a percentage and an empty extendedcompletion, as the CSV import creates it, renders.
+     *
+     * @return void
+     */
+    public function test_empty_extended_completion_renders(): void {
+        $this->resetAfterTest();
+
+        $video = $this->create_video(['completionpercentage' => 50, 'extendedcompletion' => '']);
+        $this->create_item($video, 10);
+        $user = $this->getDataGenerator()->create_and_enrol(get_course($video->courseid), 'student');
+        $cm = $this->cm_info($video);
+        $completion = new custom_completion($cm, (int) $user->id);
+
+        $this->assertArrayHasKey('completionpercentage', $completion->get_custom_rule_descriptions());
+        $this->assertContains('completionpercentage', $completion->get_sort_order());
+        // Core's completion display reaches both through the details it builds for the course page.
+        $details = \core_completion\cm_completion_details::get_instance($cm, (int) $user->id)->get_details();
+        $this->assertArrayHasKey('completionpercentage', $details);
+    }
+
+    /**
      * The whole derivation is routed to the primary, and cannot be reached around the routing.
      *
      * The behaviour needs a replica to be visible and this suite has one connection, so the wiring

@@ -207,8 +207,7 @@ class custom_completion extends activity_custom_completion {
             'completionpercentage' => get_string('completiondetail:percentage', 'interactivevideo', $completionpercentage),
             'watchtillend' => get_string('completiondetail:watchtillend', 'interactivevideo'),
         ];
-        $extendedcompletion = $this->cm->customdata['extendedcompletion'];
-        $extendedcompletion = json_decode($extendedcompletion, true);
+        $extendedcompletion = $this->get_extended_completion();
         // Filter out the conditions that are no longer available.
         $allcustomrules = $this->get_defined_custom_rules();
         $nonexistentrules = array_diff(array_keys($extendedcompletion), $allcustomrules);
@@ -230,13 +229,25 @@ class custom_completion extends activity_custom_completion {
     public function get_sort_order(): array {
         $customrules = $this->get_defined_custom_rules();
         // What if we restore the module from other sites with custom ivplugins and we don't have the plugin anymore?
-        $extendedcompletion = $this->cm->customdata['extendedcompletion'];
-        $extendedcompletion = json_decode($extendedcompletion, true);
+        $extendedcompletion = $this->get_extended_completion();
         $customrules = array_merge($customrules, array_keys($extendedcompletion));
         // Add completionview as the first element.
         array_unshift($customrules, 'completionview');
         $customrules[] = 'completionusegrade';
         $customrules[] = 'completionpassgrade';
         return $customrules;
+    }
+
+    /**
+     * The activity's extended completion conditions, keyed by rule name.
+     *
+     * The form and the CSV import both store an empty string when no extended condition is set, so
+     * anything that does not decode to an array means no conditions.
+     *
+     * @return array Rule name => value.
+     */
+    private function get_extended_completion(): array {
+        $decoded = json_decode((string) ($this->cm->customdata['extendedcompletion'] ?? ''), true);
+        return is_array($decoded) ? $decoded : [];
     }
 }

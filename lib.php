@@ -808,7 +808,8 @@ function interactivevideo_get_coursemodule_info($coursemodule) {
         $result->customdata['customcompletionrules']['completionpercentage'] = $interactive->completionpercentage;
         // Add extended completion.
         $result->customdata['extendedcompletion'] = $interactive->extendedcompletion ?? '[]';
-        foreach (json_decode($result->customdata['extendedcompletion']) as $rule => $value) {
+        // An activity without extended conditions stores an empty string, which decodes to null.
+        foreach ((array) json_decode((string) $result->customdata['extendedcompletion']) as $rule => $value) {
             $result->customdata['customcompletionrules'][$rule] = $value;
         }
     }
