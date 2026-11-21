@@ -47,6 +47,7 @@ import {
     scaledSize,
     SECOND_TRY_SHARE,
     videoKbps,
+    sourceVideoKbps,
 } from '../src/upload_logic';
 import type {Measurement, StandardRow, Verdict} from '../src/upload_logic';
 
@@ -268,6 +269,9 @@ describe('the source cap on the video target', () => {
     });
 
     it('uses the old rule when the source\'s rate is unknown', () => {
+        expect(conversionPlan(measurement({videobitrate: 0, size: 0}), ROWS[3], FIRST_TRY_SHARE).videoKbps).toBe(4522);
+        expect(conversionPlan(measurement({videobitrate: 0, duration: 0}), ROWS[3], SECOND_TRY_SHARE).videoKbps).toBe(3592);
+        // The fixture's file rate, about 12.6 Mbps, is above both targets.
         expect(conversionPlan(measurement({videobitrate: 0}), ROWS[3], FIRST_TRY_SHARE).videoKbps).toBe(4522);
         expect(conversionPlan(measurement({videobitrate: 0}), ROWS[3], SECOND_TRY_SHARE).videoKbps).toBe(3592);
         expect(videoKbps(6200, 128, FIRST_TRY_SHARE)).toBe(4522);
@@ -278,9 +282,27 @@ describe('the source cap on the video target', () => {
         expect(videoKbps(6200, 128, SECOND_TRY_SHARE, 1000)).toBe(800);
     });
 
-    it('keeps the 300 kbps floor under the cap', () => {
-        expect(conversionPlan(measurement({videobitrate: 200000}), ROWS[3], FIRST_TRY_SHARE).videoKbps).toBe(300);
-        expect(conversionPlan(measurement({videobitrate: 300000}), ROWS[3], SECOND_TRY_SHARE).videoKbps).toBe(300);
+    it('never lifts a source below the 300 kbps floor: the copy would grow without looking better', () => {
+        expect(conversionPlan(measurement({videobitrate: 200000}), ROWS[3], FIRST_TRY_SHARE).videoKbps).toBe(200);
+        expect(conversionPlan(measurement({videobitrate: 300000}), ROWS[3], SECOND_TRY_SHARE).videoKbps).toBe(240);
+        expect(videoKbps(6200, 96, FIRST_TRY_SHARE, 150)).toBe(150);
+    });
+
+    it('keeps the floor on the ceiling\'s side, where a row leaves little room', () => {
+        expect(videoKbps(450, 96, SECOND_TRY_SHARE)).toBe(300);
+        expect(videoKbps(450, 96, SECOND_TRY_SHARE, 2000)).toBe(300);
+        expect(videoKbps(450, 96, SECOND_TRY_SHARE, 250)).toBe(200);
+    });
+
+    it('falls back on the file\'s rate less its audio when the packets were not measured', () => {
+        // 36 MB over 480 s is 600 kbps; less the 128 kbps audio, 472.
+        const small = {videobitrate: 0, size: 36000000};
+        expect(sourceVideoKbps(measurement(small))).toBe(472);
+        expect(conversionPlan(measurement(small), ROWS[3], FIRST_TRY_SHARE).videoKbps).toBe(472);
+        expect(conversionPlan(measurement(small), ROWS[3], SECOND_TRY_SHARE).videoKbps).toBe(377);
+        expect(sourceVideoKbps(measurement({videobitrate: 1310400, size: 36000000}))).toBe(1310.4);
+        expect(sourceVideoKbps(measurement({videobitrate: 0, size: 0}))).toBe(0);
+        expect(sourceVideoKbps(measurement({videobitrate: 0, size: 1000, audiobitrate: 9000000}))).toBe(0);
     });
 
     it('estimates the size from the capped target', () => {

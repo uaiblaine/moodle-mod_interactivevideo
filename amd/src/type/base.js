@@ -29,6 +29,38 @@ import ModalForm from 'core_form/modalform';
 import 'mod_interactivevideo/libraries/jquery-ui';
 import {get_string as getString} from 'core/str';
 import {patchReportViewXp, escapeHtml, sanitiseReportHtml} from 'mod_interactivevideo/report_view';
+import Notification from 'core/notification';
+
+/** @type {boolean} Whether this page has already said why the answers of a list were refused. */
+let logsRefusalShown = false;
+
+/**
+ * Whether ajax.php answered with core's error object rather than the logs, which are keyed by record id.
+ *
+ * @param {*} logs The parsed response.
+ * @returns {boolean}
+ */
+const isRefusal = (logs) => logs !== null && typeof logs === 'object' && !Array.isArray(logs)
+    && typeof logs.errorcode === 'string' && typeof logs.error === 'string';
+
+/**
+ * Say once per page why a content type shows no answers: the server refuses a whole list naming a learner the caller
+ * may not see under separate groups (interactivevideo_util::resolve_log_userids()), which on a page left open means
+ * that group memberships changed since it loaded.
+ *
+ * @param {Object} refusal Core's error object: error, errorcode.
+ * @returns {Promise<void>}
+ */
+const showLogsRefusal = async(refusal) => {
+    if (logsRefusalShown) {
+        return;
+    }
+    logsRefusalShown = true;
+    const message = refusal.errorcode === 'groupnotamember'
+        ? await getString('reportlogsoutofgroup', 'mod_interactivevideo')
+        : refusal.error;
+    Notification.addNotification({message, type: 'error'});
+};
 
 /**
  * Base class of every content type.
@@ -1533,12 +1565,21 @@ class Base {
                     cmid: self.interaction,
                 },
                 success: (data) => {
+                    let logs = [];
                     try {
-                        resolve(JSON.parse(data));
+                        logs = JSON.parse(data);
                     } catch (error) {
                         resolve([]);
+                        return;
                     }
-                }
+                    if (isRefusal(logs)) {
+                        showLogsRefusal(logs);
+                        resolve([]);
+                        return;
+                    }
+                    resolve(logs);
+                },
+                error: () => resolve([]),
             });
         });
     }
