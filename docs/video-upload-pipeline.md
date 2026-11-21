@@ -875,6 +875,9 @@ hostile file is itself an attack surface. With no antivirus enabled (`$CFG->anti
   cron container each time): a clean video was ready; the EICAR test file was refused as `virusfound`, the incident
   naming the uploader; a 110 MB file under the default limit failed the scan with its part file kept and the task left
   for a retry; with `StreamMaxLength 300M` a real 120 MB video was ready, the whole cron run taking 10 seconds.
+  Again with version 2026112014 under the default limit: the same 120 MB video failed six scans (`scanfailures` 1 to
+  6 in the task's custom data, core's waits of 1 to 32 minutes cut short by hand), and the seventh refused it as
+  `scanfailed`: the part file deleted, the task complete and the uploader told to try later or tell the administrator.
 
 **Chunk ceiling.** `maxchunkbytes` (_Largest upload chunk_: 1, 2, 4, 8 or 16 MiB, 16 by default) caps the chunk below
 the PHP limits, for a proxy, load balancer or firewall in front of the site that refuses larger bodies (nginx refuses
