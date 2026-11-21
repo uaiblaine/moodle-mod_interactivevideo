@@ -32,8 +32,11 @@ class overview extends \core_courseformat\activityoverviewbase {
     /** @var array The interactive video items. */
     private array $ivitems;
 
-    /** @var int The total number of students. */
+    /** @var int The total number of students the viewer may count. */
     private int $allstudents;
+
+    /** @var int[]|null The groups the counts are narrowed to, null for the whole activity. */
+    private ?array $groupids;
 
     /**
      * Constructor.
@@ -51,72 +54,72 @@ class overview extends \core_courseformat\activityoverviewbase {
         // passes through view.php or another entry point that already require_once()s it.
         require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
         parent::__construct($cm);
-        $this->allstudents = count_enrolled_users($cm->context);
+
+        $this->groupids = $this->narrowed_groups();
+        if ($this->groupids === null) {
+            $this->allstudents = count_enrolled_users($cm->context);
+        } else {
+            // An empty list to count_enrolled_users() means every group, so a viewer in no group is answered here.
+            $this->allstudents = $this->groupids ? count_enrolled_users($cm->context, '', $this->groupids) : 0;
+        }
+
+        // The same reachable items grading and completion use: enabled types matched exactly, an unusable
+        // window (end of 0, or not after the start) meaning untrimmed, and skipped segments left out.
+        // The window comes from the cm's custom data (written by lib.php from the instance row), so the
+        // helper does not read the instance from the primary once per activity on the overview page.
         $customdata = $cm->get_custom_data();
-        $startend = explode('-', $customdata['startendtime']);
-        $interactivevideo = [
-            'id' => $cm->instance,
-            'name' => $cm->name,
-            'starttime' => $startend[0],
-            'endtime' => $startend[1],
-            'type' => $customdata['type'],
-            'completionpercentage' => isset($customdata['customcompletionrules'])
-                ? $customdata['customcompletionrules']['completionpercentage'] : 0,
-        ];
+        [$starttime, $endtime] = array_pad(explode('-', (string) ($customdata['startendtime'] ?? '')), 2, '0');
+        $this->ivitems = \interactivevideo_util::get_reachable_gradable_items(
+            $cm->instance,
+            $cm->context->id,
+            (object) ['starttime' => $starttime, 'endtime' => $endtime]
+        );
+    }
 
-        $interactivevideo = (object) $interactivevideo;
-        $contenttypes = get_config('mod_interactivevideo', 'enablecontenttypes');
-        $enabledcontenttypes = explode(',', $contenttypes);
-        $includeanalytics = in_array('local_ivanalytics', $enabledcontenttypes);
-
-        $items = \interactivevideo_util::get_cached_items($cm->instance);
-        // What if $enabedcontenttypes changes.
-        if (!$items || empty($items)) {
-            $this->ivitems = [];
-            return;
+    /**
+     * The groups a viewer holding viewreport may count, or null when they may count everyone.
+     *
+     * Under separate groups a viewer without moodle/site:accessallgroups sees only the learners of the
+     * groups they may use in the activity, as the report does ({@see \interactivevideo_util::resolve_report_group()}),
+     * and a viewer in no group sees nobody. Visible groups and no groups restrict nothing.
+     *
+     * @return int[]|null Group ids, possibly none; null for no restriction.
+     */
+    private function narrowed_groups(): ?array {
+        if (
+            groups_get_activity_groupmode($this->cm) != SEPARATEGROUPS
+            || has_capability('moodle/site:accessallgroups', $this->cm->context)
+        ) {
+            return null;
         }
+        return array_map('intval', array_keys(groups_get_activity_allowed_groups($this->cm)));
+    }
 
-        $items = array_filter($items, function ($item) use ($contenttypes) {
-            return strpos($contenttypes, $item->type) !== false;
-        });
+    /**
+     * Count the distinct enrolled users with a completion row whose given time column is set.
+     *
+     * The population is the one the denominator counts, {@see count_enrolled_users()} with the same
+     * group list and every enrolment state: users enrolled in the course (everyone, on the site course),
+     * not deleted, and under separate groups members of the viewer's groups. It is not the report's
+     * gradebook-role population, and a leftover row of a user no longer enrolled is not counted.
+     *
+     * @param string $column One of timecreated, timecompleted or timeended.
+     * @return int
+     */
+    private function count_learners(string $column): int {
+        global $DB;
 
-        $relevantitems = array_filter($items, function ($item) use ($interactivevideo) {
-            return (($item->timestamp >= $interactivevideo->starttime
-                && $item->timestamp <= $interactivevideo->endtime) || $item->timestamp < 0)
-                && ($item->hascompletion == 1 || $item->type == 'skipsegment' || $item->type == 'analytics');
-        });
-
-        if (!$includeanalytics) {
-            $relevantitems = array_filter($relevantitems, function ($item) {
-                return $item->type != 'analytics';
-            });
+        if ($this->groupids === null) {
+            [$enrolledsql, $params] = get_enrolled_sql($this->cm->context);
+        } else if (!$this->groupids) {
+            return 0;
+        } else {
+            [$enrolledsql, $params] = get_enrolled_sql($this->cm->context, '', $this->groupids);
         }
-
-        $skipsegment = array_filter($relevantitems, function ($item) {
-            return $item->type === 'skipsegment';
-        });
-
-        $analytics = array_filter($relevantitems, function ($item) {
-            return $item->type === 'analytics';
-        });
-        $analytics = reset($analytics);
-
-        $relevantitems = array_filter($relevantitems, function ($item) use ($skipsegment) {
-            foreach ($skipsegment as $ss) {
-                if ($item->timestamp > $ss->timestamp && $item->timestamp < $ss->title && $item->timestamp >= 0) {
-                    return false;
-                }
-            }
-            if ($item->type === 'skipsegment') {
-                return false;
-            }
-            if ($item->type === 'analytics' && $item->hascompletion != 1) {
-                return false;
-            }
-            return true;
-        });
-
-        $this->ivitems = $relevantitems;
+        $params['cmid'] = $this->cm->instance;
+        $sql = "SELECT COUNT(DISTINCT c.userid) FROM {interactivevideo_completion} c
+                WHERE c.cmid = :cmid AND c.$column > 0 AND c.userid IN ($enrolledsql)";
+        return (int) $DB->count_records_sql($sql, $params);
     }
 
     #[\Override]
@@ -239,11 +242,7 @@ class overview extends \core_courseformat\activityoverviewbase {
             return null;
         }
 
-        global $DB;
-
-        $sql = "SELECT COUNT(DISTINCT c.userid) FROM {interactivevideo_completion} c
-                WHERE c.cmid = :cmid AND c.timecreated > 0";
-        $started = $DB->count_records_sql($sql, ['cmid' => $this->cm->instance]);
+        $started = $this->count_learners('timecreated');
 
         return new overviewitem(
             get_string('studentsstarted', 'mod_interactivevideo'),
@@ -270,10 +269,7 @@ class overview extends \core_courseformat\activityoverviewbase {
             );
         }
 
-        global $DB;
-        $sql = "SELECT COUNT(DISTINCT c.userid) FROM {interactivevideo_completion} c
-                WHERE c.cmid = :cmid AND c.timecompleted > 0";
-        $completed = $DB->count_records_sql($sql, ['cmid' => $this->cm->instance]);
+        $completed = $this->count_learners('timecompleted');
 
         return new overviewitem(
             get_string('studentscompleted', 'mod_interactivevideo'),
@@ -292,11 +288,7 @@ class overview extends \core_courseformat\activityoverviewbase {
             return null;
         }
 
-        global $DB;
-        // Student count.
-        $sql = "SELECT COUNT(DISTINCT c.userid) FROM {interactivevideo_completion} c
-                WHERE c.cmid = :cmid AND c.timeended > 0";
-        $ended = $DB->count_records_sql($sql, ['cmid' => $this->cm->instance]);
+        $ended = $this->count_learners('timeended');
 
         return new overviewitem(
             get_string('studentsended', 'mod_interactivevideo'),
