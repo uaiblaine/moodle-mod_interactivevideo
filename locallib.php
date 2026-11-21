@@ -3630,6 +3630,10 @@ class interactivevideo_util {
         $userids[] = (int) $record->userid;
         $userids = array_values(array_unique($userids));
 
+        /* With no progress left there is no grade. Before the completion state below, which a grade
+           condition derives from the gradebook. No XP and no maximum write a null raw grade. */
+        self::update_grade_from_xp($cm->instance, $courseid, (int) $record->userid, 0.0, 0.0);
+
         // Update completion state.
         require_once($CFG->libdir . '/completionlib.php');
         if ($cm->completion == COMPLETION_TRACKING_AUTOMATIC) {
@@ -3695,6 +3699,11 @@ class interactivevideo_util {
         // Every record's own owner counts, whether or not they had any log rows.
         $userids = array_merge($userids, $owners);
         $userids = array_values(array_unique($userids));
+
+        // As in delete_progress_by_id(): the owners' grades go before their completion state is derived.
+        foreach (array_values(array_unique($owners)) as $userid) {
+            self::update_grade_from_xp($cm->instance, $courseid, $userid, 0.0, 0.0);
+        }
 
         // Update completion state.
         require_once($CFG->libdir . '/completionlib.php');
@@ -4034,7 +4043,7 @@ class interactivevideo_util {
         global $DB;
         // Confirm the record belongs to this activity before rewriting it. Ownership for
         // self-service calls is asserted by the caller, which knows whose request it is.
-        [$completion] = self::get_owned_completion_record(
+        [$completion, $cm] = self::get_owned_completion_record(
             $id,
             \context::instance_by_id($contextid)
         );
@@ -4067,13 +4076,14 @@ class interactivevideo_util {
             // Both columns are nullable: a row that holds no JSON array is read as empty, not as a TypeError.
             $completeditems = json_decode((string) $completion->completeditems);
             $completeditems = is_array($completeditems) ? $completeditems : [];
+            $completiondetails = json_decode((string) $completion->completiondetails);
+            $completiondetails = is_array($completiondetails) ? $completiondetails : [];
+            $removedxp = self::xp_of_cleared_interaction($completion, $completeditems, $completiondetails, $itemid);
             $key = array_search($itemid, $completeditems);
             if ($key !== false) {
                 unset($completeditems[$key]);
                 $completion->completeditems = json_encode(array_values($completeditems));
             }
-            $completiondetails = json_decode((string) $completion->completiondetails);
-            $completiondetails = is_array($completiondetails) ? $completiondetails : [];
             // Update the item with id = $itemid to mark its detail as "deleted".
             $completiondetails = array_map(function ($item) use ($itemid) {
                 $decoded = is_string($item) ? json_decode($item) : null;
@@ -4090,7 +4100,14 @@ class interactivevideo_util {
                 return json_encode($decoded);
             }, $completiondetails);
             $completion->completiondetails = json_encode(array_values($completiondetails));
-            self::write_owned_completion_fields($completion, ['completeditems', 'completiondetails']);
+            /* The stored XP is a floor for save_progress() and the gradebook, so it has to lose what the
+               cleared interaction was worth, and only that: details without an xp keep theirs. */
+            $remainingxp = \mod_interactivevideo\report_helper::sum_earned_xp(
+                array_map(fn($entry) => is_string($entry) ? json_decode($entry) : null, $completiondetails),
+                array_values($completeditems)
+            );
+            $completion->xp = max($remainingxp, (float) $completion->xp - $removedxp, 0.0);
+            self::write_owned_completion_fields($completion, ['completeditems', 'completiondetails', 'xp']);
             self::set_userprogress_cache($completion);
 
             // The interaction no longer counts, so the outcomes it fed are recomputed.
@@ -4124,10 +4141,60 @@ class interactivevideo_util {
             foreach ($reviewedauthors as $authorid) {
                 \local_ivpeerwork\score::sync('interactivevideo', (int) $authorid, (int) $itemid);
             }
-            return json_encode(['id' => $id, 'itemid' => $itemid]);
         } finally {
             $lock->release();
         }
+
+        // Outside the lock, as in save_progress(): the gradebook write can take seconds.
+        $inputs = self::get_completion_inputs((int) $completion->cmid);
+        self::update_grade_from_xp(
+            (int) $completion->cmid,
+            (int) $cm->course,
+            (int) $completion->userid,
+            (float) $completion->xp,
+            array_sum($inputs['items'])
+        );
+        return json_encode(['id' => $id, 'itemid' => $itemid]);
+    }
+
+    /**
+     * What one interaction contributes to a learner's stored XP, before its completion is cleared.
+     *
+     * A detail carrying an xp states it exactly. A detail without one (written by the reconciler or a
+     * legacy row) is part of the remainder the stored total holds above what the details carry: it is
+     * charged its configured XP, capped at that remainder, so the other details without an xp keep what
+     * they were worth.
+     *
+     * @param stdClass $completion The learner's completion row, read under the completion lock.
+     * @param array $completeditems The completed interaction ids, before the clear.
+     * @param array $completiondetails The JSON detail strings, before the clear.
+     * @param int $itemid The interaction being cleared.
+     * @return float The XP to take off the stored total.
+     */
+    private static function xp_of_cleared_interaction(
+        stdClass $completion,
+        array $completeditems,
+        array $completiondetails,
+        $itemid
+    ): float {
+        global $DB;
+
+        if (!in_array((string) $itemid, array_map('strval', $completeditems), true)) {
+            return 0.0;
+        }
+        $decoded = array_map(fn($entry) => is_string($entry) ? json_decode($entry) : null, $completiondetails);
+        foreach ($decoded as $detail) {
+            if (is_object($detail) && isset($detail->id, $detail->xp) && $detail->id == $itemid && empty($detail->deleted)) {
+                return (float) $detail->xp;
+            }
+        }
+        $unattributed = (float) $completion->xp - \mod_interactivevideo\report_helper::sum_earned_xp($decoded, $completeditems);
+        $configured = (float) $DB->get_field(
+            'interactivevideo_items',
+            'xp',
+            ['id' => $itemid, 'annotationid' => $completion->cmid]
+        );
+        return max(0.0, min($unattributed, $configured));
     }
 
     /**
