@@ -1152,13 +1152,13 @@ define([
                         $changecaption.find('.dropdown-menu')
                             .html(`<a class="dropdown-item changecaption px-3" data-lang="" href="#">
                      <i class="bi fa-fw bi-check"></i>${await getString('off', 'mod_interactivevideo')}</a>`);
-                        let menu = '';
+                        // Track labels and codes come from the video provider, so they are set as text and attributes.
                         captions.forEach((caption, i) => {
-                            menu += `<a class="dropdown-item changecaption text-white px-3"
-                         data-lang="${caption.code}" href="#"><i class="bi fa-fw"></i>${caption.label}</a>`;
+                            const $item = $('<a class="dropdown-item changecaption text-white px-3" href="#">'
+                                + '<i class="bi fa-fw"></i></a>');
+                            $item.attr('data-lang', String(caption.code)).append(document.createTextNode(caption.label));
+                            $changecaption.find('.dropdown-menu').append($item);
                             if (i == captions.length - 1) {
-                                $changecaption.find('.dropdown-menu')
-                                    .append(menu);
                                 const lang = localStorage.getItem(`caption-${userid}`);
                                 if (lang && lang.length) {
                                     $changecaption.find(`[data-lang="${lang}"]`).trigger('click');
@@ -2448,9 +2448,12 @@ define([
                 }
                 let qualities = quality.qualities;
                 let qualitiesLabel = quality.qualitiesLabel;
+                // Quality ids and labels come from the video provider, so they are set as attributes and text.
                 qualities.forEach((q, i) => {
-                    $('#qualitieslist').append(`<a class="dropdown-item changequality text-white px-3" data-quality="${q}"
-                         href="#"><i class="bi ${q == currentQuality ? 'bi-check' : ''} fa-fw"></i>${qualitiesLabel[i]}</a>`);
+                    const $item = $('<a class="dropdown-item changequality text-white px-3" href="#"><i class="bi fa-fw"></i></a>');
+                    $item.attr('data-quality', String(q)).append(document.createTextNode(qualitiesLabel[i]));
+                    $item.find('i').toggleClass('bi-check', q == currentQuality);
+                    $('#qualitieslist').append($item);
                 });
                 $(this).find(`[data${bsAffix}-toggle=dropdown]`).dropdown('update');
             });
