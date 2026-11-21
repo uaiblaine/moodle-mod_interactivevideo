@@ -324,8 +324,7 @@ define(['jquery', 'core/templates', 'mod_interactivevideo/spreadsheet_export'], 
                             format: {
                                 body: function(data) {
                                     // Strip HTML tags to get text only
-                                    const div = document.createElement("div");
-                                    div.innerHTML = data;
+                                    const div = new DOMParser().parseFromString(String(data ?? ''), 'text/html').body;
                                     return (div.textContent || div.innerText || "").trim();
                                 }
                             }
@@ -340,8 +339,7 @@ define(['jquery', 'core/templates', 'mod_interactivevideo/spreadsheet_export'], 
                             format: {
                                 body: function(data) {
                                     // Strip HTML tags to get text only
-                                    const div = document.createElement("div");
-                                    div.innerHTML = data;
+                                    const div = new DOMParser().parseFromString(String(data ?? ''), 'text/html').body;
                                     return (div.textContent || div.innerText || "").trim();
                                 }
                             }
@@ -356,8 +354,7 @@ define(['jquery', 'core/templates', 'mod_interactivevideo/spreadsheet_export'], 
                             format: {
                                 body: function(data) {
                                     // Strip HTML tags to get text only
-                                    const div = document.createElement("div");
-                                    div.innerHTML = data;
+                                    const div = new DOMParser().parseFromString(String(data ?? ''), 'text/html').body;
                                     return (div.textContent || div.innerText || "").trim();
                                 }
                             }
@@ -588,7 +585,9 @@ define(['jquery', 'core/templates', 'mod_interactivevideo/spreadsheet_export'], 
                         `<iframe src="${href}&embed=1"
                          class="w-100 position-absolute h-100 border-0"
                          allow="autoplay" style="z-index:1050"></iframe>`,
-                    title: await str.get_string('reportfor', 'mod_interactivevideo', $this.data('title')),
+                    // The attribute decodes the formatted name back to text, and the modal title is HTML.
+                    title: await str.get_string('reportfor', 'mod_interactivevideo', $('<div>').text(String($this.data('title')))
+                        .html()),
                     large: true,
                     show: false,
                     removeOnClose: true,

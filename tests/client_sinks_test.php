@@ -131,4 +131,101 @@ final class client_sinks_test extends \advanced_testcase {
             $this->source('amd/src/viewannotation.js')
         );
     }
+
+    /**
+     * No named file assigns innerHTML, outside the allowlist.
+     *
+     * Assigning innerHTML parses the value in the live document, so an image or handler in it runs even
+     * on a detached element: the export formatters did that with every report cell. The allowlist holds
+     * receivers whose value is built from language strings and numbers only.
+     *
+     * Change that must make it fail: put `div.innerHTML = data;` back into any export formatter.
+     *
+     * @return void
+     */
+    public function test_no_inner_html_assignment(): void {
+        $files = [
+            'amd/src/player/peertube.js' => [],
+            'amd/src/player/rutube.js' => [],
+            'amd/src/viewannotation.js' => [],
+            'amd/src/editannotation.js' => [],
+            'amd/src/report.js' => [],
+            'amd/src/manage.js' => [],
+            'amd/src/report_outcomes.js' => [],
+            // The footer cells: language strings, counts and percentages computed in the browser or
+            // cast with Number() from the server's aggregates.
+            'amd/src/report_base.js' => ['/\.footer\(\)$/', '/^cell$/'],
+        ];
+        $found = [];
+        foreach ($files as $path => $allowed) {
+            $source = $this->source($path);
+            preg_match_all('/([^\s=;]+)\.innerHTML\s*=(?!=)/', $source, $matches, PREG_OFFSET_CAPTURE);
+            foreach ($matches[1] as [$receiver, $offset]) {
+                foreach ($allowed as $pattern) {
+                    if (preg_match($pattern, $receiver)) {
+                        continue 2;
+                    }
+                }
+                $found[] = $path . ':' . $this->line_of($source, $offset) . ' ' . $receiver;
+            }
+        }
+        $this->assertSame([], $found, 'innerHTML assigned outside the allowlist');
+    }
+
+    /**
+     * The report's plain identity columns display their value as text.
+     *
+     * A user field such as idnumber can be edited by the learner when the auth plugin allows it, and the
+     * column returned it as the cell's HTML. A custom profile field's formatted value stays HTML: the
+     * server renders it with the field's own display_data().
+     *
+     * Change that must make it fail: return `data` unescaped from the identity column's renderer.
+     *
+     * @return void
+     */
+    public function test_identity_columns_render_text(): void {
+        $source = $this->source('amd/src/report.js');
+        $start = strpos($source, "\$identitycolumn.each(function() {");
+        $end = strpos($source, 'columns = columns.concat([', (int) $start);
+        $this->assertNotFalse($start);
+        $this->assertNotFalse($end);
+        $block = substr($source, $start, $end - $start);
+        $this->assertDoesNotMatchRegularExpression('/return data;/', $block);
+        $this->assertSame(2, substr_count($block, 'return plainText(data, type);'));
+        $this->assertStringContainsString(
+            "type === 'display' ? \$.fn.dataTable.render.text().display(data) : data",
+            $block
+        );
+    }
+
+    /**
+     * Learner and activity names are escaped before a confirmation, a toast or a modal title.
+     *
+     * core/modal's setTitle() and setBody(), the confirmation dialogues and core/toast all insert HTML,
+     * and these names are plain text.
+     *
+     * Change that must make it fail: pass the row's fullname or the header text to the language string
+     * unescaped again, in any of the three files.
+     *
+     * @return void
+     */
+    public function test_names_are_escaped_for_dialogues(): void {
+        $report = $this->source('amd/src/report.js');
+        $this->assertMatchesRegularExpression(
+            "/let userfullname = escapeText\(\(tabledata\.row\(\\\$this\.closest\('tr'\)\)\.data\(\) \|\| \{\}\)\.fullname\);/",
+            $report
+        );
+        $this->assertMatchesRegularExpression(
+            "/let title = escapeText\(\\\$this\.closest\('table'\)\.find\('th'\)\.eq\(cellIndex\)\.text\(\)\);/",
+            $report
+        );
+        $this->assertDoesNotMatchRegularExpression(
+            "/'reportfor', 'mod_interactivevideo', \\\$this\.data\('title'\)\)/",
+            $this->source('amd/src/manage.js')
+        );
+        $this->assertDoesNotMatchRegularExpression(
+            '/const title = row\.fullname \|\|/',
+            $this->source('amd/src/report_outcomes.js')
+        );
+    }
 }
