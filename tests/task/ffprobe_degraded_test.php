@@ -25,6 +25,7 @@ require_once(__DIR__ . '/../fixtures/fake_caption_probe.php');
 require_once(__DIR__ . '/../fixtures/video_upload_fixtures.php');
 
 use mod_interactivevideo\local\video\embedded_captions;
+use mod_interactivevideo\local\video\ffprobe;
 use mod_interactivevideo\local\video\ffprobe_status;
 use mod_interactivevideo\local\video\probe_store;
 use mod_interactivevideo\local\video\rule_set;
@@ -39,7 +40,8 @@ use PHPUnit\Framework\Attributes\CoversClass;
 /**
  * What runs without ffprobe (docs/video-upload-pipeline.md, 4.13): the finalisation accepts the video unmeasured and the
  * save takes it; the tasks that need the binary return at once; with ffprobe on the site but not on the node, the
- * finalisation is still retried. And the caption extraction task with ffprobe.
+ * finalisation is still retried; a binary that cannot run counts as none. And the caption extraction task with
+ * ffprobe, which the finaliser queues.
  *
  * @package    mod_interactivevideo
  * @category   test
@@ -128,25 +130,77 @@ final class ffprobe_degraded_test extends \advanced_testcase {
     }
 
     /**
-     * A ready upload has its embedded captions extracted from the part file before it is deleted; an upload accepted
-     * unmeasured has none read, since there is no ffprobe to read them.
+     * An upload accepted unmeasured queues no caption extraction, since there is no ffprobe to read them; a ready
+     * upload queues one as an ad hoc task, with its event, and reads none itself; the task finds the video in the
+     * uploader's draft area and extracts it there.
      *
      * @return void
      */
-    public function test_a_ready_upload_has_its_captions_extracted(): void {
+    public function test_a_ready_upload_queues_its_captions(): void {
+        $unmeasured = $this->received_session($this->teacher, $this->course, self::BYTES . ' unmeasured');
+        (new upload_finaliser(new fake_ffprobe(null, 'ffprobemissing')))->finalise((int) $unmeasured->id);
+        $this->assertCount(0, \core\task\manager::get_adhoc_tasks(extract_captions::class), 'none queued unmeasured');
+
+        $events = $this->redirectEvents();
         $row = $this->received_session($this->teacher, $this->course, self::BYTES);
-        $captions = new fake_caption_probe(fake_caption_probe::fixture('captions_tx3g'));
-        $finaliser = new upload_finaliser(new fake_ffprobe(fake_ffprobe::measurement()), null, new embedded_captions($captions));
 
-        $finaliser->finalise((int) $row->id);
+        $state = (new upload_finaliser(new fake_ffprobe(fake_ffprobe::measurement())))->finalise((int) $row->id);
 
-        $this->assertCount(2, embedded_captions::manifest(sha1(self::BYTES))['tracks']);
+        $this->assertSame(upload_session::STATE_READY, $state);
+        $this->assertNull(embedded_captions::manifest(sha1(self::BYTES)), 'nothing read in the finaliser');
+        $this->assertCount(1, array_filter(
+            $events->get_events(),
+            fn($event) => $event instanceof \mod_interactivevideo\event\video_upload_finalised
+        ));
+        $queued = \core\task\manager::get_adhoc_tasks(extract_captions::class);
+        $this->assertCount(1, $queued);
+        $this->assertSame(sha1(self::BYTES), reset($queued)->get_custom_data()->contenthash);
 
-        $other = $this->received_session($this->teacher, $this->course, self::BYTES . ' unmeasured');
-        $unread = new fake_caption_probe(fake_caption_probe::fixture('captions_tx3g'));
-        (new upload_finaliser(new fake_ffprobe(null, 'ffprobemissing'), null, new embedded_captions($unread)))
-            ->finalise((int) $other->id);
-        $this->assertSame([], $unread->paths);
+        fake_ffprobe::detected();
+        $task = new class () extends extract_captions {
+            /**
+             * The extractor, with recorded output instead of the binary.
+             *
+             * @return embedded_captions
+             */
+            protected function extractor(): embedded_captions {
+                return new embedded_captions(new fake_caption_probe(fake_caption_probe::fixture('captions_tx3g')));
+            }
+        };
+        $task->set_custom_data(['contenthash' => sha1(self::BYTES)]);
+        $task->execute();
+        $this->assertCount(2, embedded_captions::manifest(sha1(self::BYTES))['tracks'], 'read from the draft area');
+    }
+
+    /**
+     * A binary that exists but cannot run (here a program that prints no version) is no ffprobe: with no other node
+     * having one, the upload is accepted unmeasured instead of refused as unreadable; with another node having one, the
+     * run fails to be retried.
+     *
+     * @return void
+     */
+    public function test_a_binary_that_cannot_run_is_not_a_reason_to_refuse(): void {
+        set_config('pathtoffprobe', '/bin/true', 'mod_interactivevideo');
+        ffprobe_status::purge();
+        $this->assertTrue((new ffprobe('/bin/true'))->is_available(), 'the file exists and may be executed');
+        $row = $this->received_session($this->teacher, $this->course, self::BYTES);
+
+        $state = (new upload_finaliser(ffprobe::from_config()))->finalise((int) $row->id);
+
+        $this->assertSame(upload_session::STATE_READY, $state);
+        $stored = json_decode(upload_session::get((int) $row->id)->verdict, true);
+        $this->assertSame([verdict::PASS, verdict::REASON_UNCHECKED], [$stored['outcome'], $stored['reason']]);
+
+        ffprobe_status::use_hostname_for_tests('node-a');
+        ffprobe_status::record_for_tests('node-b', ffprobe_status::FOUND, time(), '6.1');
+        $other = $this->received_session($this->teacher, $this->course, self::BYTES . ' elsewhere');
+        try {
+            (new upload_finaliser(ffprobe::from_config()))->finalise((int) $other->id);
+            $this->fail('a node whose binary cannot run judged the file');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('ffprobemissing', $e->errorcode);
+        }
+        $this->assertSame(upload_session::STATE_PROCESSING, upload_session::get((int) $other->id)->state);
     }
 
     /**

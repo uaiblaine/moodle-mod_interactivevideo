@@ -92,6 +92,23 @@ final class stored_extension_test extends \advanced_testcase {
     }
 
     /**
+     * A name that fills the file pool's 255 characters is cut in its base, never its extension, counting characters: a
+     * 255-character name whose extension is replaced by a longer one is stored, at 255.
+     *
+     * @return void
+     */
+    public function test_a_long_name_is_cut_to_fit(): void {
+        $name = upload_finaliser::stored_name(str_repeat('ç', 253) . '.h', 'matroska');
+        $this->assertSame(str_repeat('ç', 251) . '.mkv', $name);
+        $this->assertSame(255, \core_text::strlen($name));
+        // The control: a name that fits is not cut.
+        $this->assertSame(str_repeat('ç', 200) . '.mkv', upload_finaliser::stored_name(str_repeat('ç', 200) . '.h', 'matroska'));
+
+        $probe = new fake_ffprobe(fake_ffprobe::measurement(['container' => 'mp4']));
+        $this->assertSame(str_repeat('x', 251) . '.mp4', $this->finalise_named(str_repeat('x', 253) . '.h', $probe)[0]);
+    }
+
+    /**
      * The name for each container: the uploader's extension when it is one of the container's, else the container's first.
      *
      * @return void

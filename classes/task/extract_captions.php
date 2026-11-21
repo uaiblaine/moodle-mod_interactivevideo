@@ -20,15 +20,18 @@ use mod_interactivevideo\local\video\embedded_captions;
 use mod_interactivevideo\local\video\ffprobe_status;
 
 /**
- * Extracts the captions embedded in one activity video ({@see embedded_captions}), for a video uploaded before the
- * extraction existed or whose captions were cleaned up.
+ * Extracts the captions embedded in one video ({@see embedded_captions}): a ready upload, or an activity video uploaded
+ * before the extraction existed or whose captions were cleaned up.
  *
- * Queued by the view of an activity whose video has no captions manifest, deduplicated on the content hash, so a video
- * viewed by a whole class waits in one row. It runs on any node: it finds a file of the activity video area with that
- * content hash, reads it where the file system keeps it, and writes the files under the content hash's lock. A video
- * extracted meanwhile, or no longer in any activity, leaves nothing to do. A site where no node has
- * ffprobe ({@see ffprobe_status}) ends the run at once; a node lacking a binary that another node has fails it, and core
- * retries it.
+ * Queued by the finaliser of a ready upload, whose video then waits in the uploader's draft area, and by the view of an
+ * activity whose video has no captions manifest; deduplicated on the content hash, so a video viewed by a whole class
+ * waits in one row. It runs on any node, possibly a cron container started for it: it finds a file with that content hash
+ * in the activity video area, or else in a draft area, reads it where the file system keeps it (with tool_objectfs,
+ * fetched back from the bucket first), and writes the files under the content hash's lock. A video extracted meanwhile,
+ * or in neither area any more, leaves nothing to do. A video whose last extraction never ended has an error manifest
+ * and is left alone for a day ({@see embedded_captions::extract()}), however often it is queued. A site where no node
+ * has ffprobe ({@see ffprobe_status}) ends the run at once; a node lacking a binary that another node has fails it, and
+ * core retries it.
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine
@@ -76,12 +79,18 @@ class extract_captions extends \core\task\adhoc_task {
         if (!embedded_captions::is_hash($contenthash) || embedded_captions::manifest($contenthash) !== null) {
             return;
         }
-        $fileid = $DB->get_field_select(
-            'files',
-            'MIN(id)',
-            'component = :component AND filearea = :filearea AND contenthash = :contenthash AND filename <> :dot',
-            ['component' => 'mod_interactivevideo', 'filearea' => 'video', 'contenthash' => $contenthash, 'dot' => '.']
-        );
+        $fileid = false;
+        foreach ([['mod_interactivevideo', 'video'], ['user', 'draft']] as [$component, $filearea]) {
+            $fileid = $DB->get_field_select(
+                'files',
+                'MIN(id)',
+                'component = :component AND filearea = :filearea AND contenthash = :contenthash AND filename <> :dot',
+                ['component' => $component, 'filearea' => $filearea, 'contenthash' => $contenthash, 'dot' => '.']
+            );
+            if ($fileid) {
+                break;
+            }
+        }
         $file = $fileid ? get_file_storage()->get_file_by_id((int) $fileid) : false;
         if (!$file) {
             return;

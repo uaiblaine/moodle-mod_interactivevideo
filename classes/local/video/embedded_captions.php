@@ -24,20 +24,28 @@ namespace mod_interactivevideo\local\video;
  * stream whose codec is mov_text or webvtt is read with ffprobe ({@see caption_probe}; the site has no ffmpeg), each
  * packet turned into a cue, and each stream written as one WebVTT file the player adds as a track.
  *
+ * The file chooses how much there is to read, so every amount is bounded: the streams are listed first and only the
+ * caption streams kept, at most {@see self::MAX_TRACKS}; each is then read alone, at most
+ * {@see caption_probe::MAX_PACKETS} packets under its own output cap, a packet over {@see self::MAX_SAMPLE_BYTES} giving
+ * no cue (the browser's reader skips it too), and its cues are written before the next stream is read, so one stream's
+ * packets are in memory at a time. A stream that cannot be read is left out and the others are kept.
+ *
  * Storage is shared and decided from shared state alone: the files are in the file pool, in the system context, under
  * filearea {@see self::FILEAREA}, item 0, path "/<video content hash>/", one "<stream>-<lang>.vtt" per track, beside a
  * manifest ({@see self::MANIFEST}) written last. A manifest present means the extraction finished, on any node; a
  * manifest with no tracks is the marker "probed, none found" (or "could not be read"), so a video without captions is
  * not probed again on every view (an error marker, stamped with its time, stands for a day: the failure may have been
  * transient). The extraction runs under a core lock keyed by the content hash, and checks for the
- * manifest again under it, so two nodes never write the same tracks. The manifest is also kept in a MUC application
+ * manifest again under it, so two nodes never write the same tracks. The error marker is written before ffprobe runs,
+ * and replaced when the read ends: a process that dies reading a video (out of memory, killed) leaves the marker, so the
+ * video is not queued again for a day instead of on every view. The manifest is also kept in a MUC application
  * cache ({@see self::CACHE}), since with tool_objectfs reading it from the pool can mean a request to the bucket.
  *
  * Everything here is derived from the video and is rebuilt from it when deleted: the cleanup ({@see self::cleanup()})
- * removes what no activity video references any more, and the view queues an extraction for a video with no manifest
- * ({@see \mod_interactivevideo\task\extract_captions}). The files hold course content, never a user's data, so the
- * privacy provider has nothing to declare; and backup leaves them out, since the target site derives them again from
- * the video it restores.
+ * removes what no activity video references any more, and an extraction is queued for a video with no manifest
+ * ({@see \mod_interactivevideo\task\extract_captions}) by the finaliser of a ready upload and by the view. The files
+ * hold course content, never a user's data, so the privacy provider has nothing to declare; and backup leaves them out,
+ * since the target site derives them again from the video it restores.
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine
@@ -63,7 +71,10 @@ class embedded_captions {
     /** @var string The manifest of a video whose subtitle streams were read (possibly none). */
     const STATUS_OK = 'ok';
 
-    /** @var string The manifest of a video ffprobe could not read, or whose file could not be fetched; read again after a day. */
+    /**
+     * @var string The manifest of a video ffprobe could not read, whose file could not be fetched, whose read never ended,
+     *     or of which some caption stream could not be read (it lists the tracks that could); read again after a day.
+     */
     const STATUS_ERROR = 'error';
 
     /** @var int Seconds an error manifest stands before the video is extracted again: the failure may have been transient. */
@@ -75,8 +86,14 @@ class embedded_captions {
     /** @var int The most tracks kept from one video. */
     const MAX_TRACKS = 16;
 
-    /** @var int The most cues kept from one track. */
-    const MAX_CUES = 50000;
+    /** @var int The most cues kept from one track, as the browser's reader keeps (MAX_CUES in js/esm/src/captions.ts). */
+    const MAX_CUES = 20000;
+
+    /** @var int The largest packet read as a cue, in bytes, as the browser's reader (MAX_SAMPLE_BYTES in captions.ts). */
+    const MAX_SAMPLE_BYTES = 65536;
+
+    /** @var float The latest time a WebVTT timestamp is written with, in seconds: 99:59:59.999. */
+    const MAX_SECONDS = 359999.999;
 
     /** @var string The MUC definition holding manifests by content hash. */
     const CACHE = 'embeddedcaptions';
@@ -242,9 +259,11 @@ class embedded_captions {
      * Extract the captions of a video file into the pool, once per content hash.
      *
      * Under the content hash's lock the manifest is looked for again, so a second node waiting for the first finds its
-     * work done. A file ffprobe cannot read gets a manifest with status error and no tracks when $recordfailure is set,
-     * so it is not read again on every view; a missing binary or a timeout records nothing and is thrown, since either may
-     * pass.
+     * work done. Then an error manifest is written before ffprobe runs, the evidence a process that dies leaves; the read
+     * replaces it. A file whose streams ffprobe cannot list keeps that error manifest when $recordfailure is set, so it is
+     * not read again on every view; a missing binary or a listing that timed out records nothing and is thrown, since
+     * either may pass. A caption stream that cannot be read is left out, and the manifest then says error with the
+     * tracks that could be read, so the video is read again after {@see self::ERROR_RETRY_AFTER}.
      *
      * @param string $contenthash The video's content hash, as the pool names it.
      * @param string $path A readable local path of the video.
@@ -266,18 +285,41 @@ class embedded_captions {
             if ($existing !== null) {
                 return $existing;
             }
+            $marker = $this->store($contenthash, self::STATUS_ERROR, []);
             if ($unreadable) {
-                return $this->store($contenthash, self::STATUS_ERROR, []);
+                return $marker;
             }
             try {
-                $data = $this->probe->run($path);
+                $streams = self::caption_streams($this->probe->streams($path));
             } catch (\moodle_exception $e) {
                 if (in_array($e->errorcode, ['ffprobemissing', 'ffprobetimeout'], true) || !$recordfailure) {
+                    self::delete_files($contenthash);
                     throw $e;
                 }
-                return $this->store($contenthash, self::STATUS_ERROR, []);
+                return $marker;
             }
-            return $this->store($contenthash, self::STATUS_OK, self::tracks_from_probe($data));
+            $status = self::STATUS_OK;
+            $listed = [];
+            foreach ($streams as $stream) {
+                try {
+                    $packets = $this->probe->packets($path, $stream['stream']);
+                } catch (\moodle_exception $e) {
+                    if ($e->errorcode === 'ffprobemissing') {
+                        self::delete_files($contenthash);
+                        throw $e;
+                    }
+                    // Past its output cap, unreadable or too slow: this stream alone is lost, and read again in a day.
+                    $status = self::STATUS_ERROR;
+                    continue;
+                }
+                $cues = self::track_cues($stream, $packets);
+                unset($packets);
+                if ($cues) {
+                    $listed[] = $this->write_track($contenthash, $stream, $cues);
+                }
+                unset($cues);
+            }
+            return $this->write_manifest($contenthash, $status, $listed);
         } finally {
             $lock->release();
         }
@@ -293,28 +335,73 @@ class embedded_captions {
      */
     protected function store(string $contenthash, string $status, array $tracks): array {
         self::delete_files($contenthash);
-        $fs = get_file_storage();
-        $record = [
+        $listed = [];
+        foreach ($tracks as $track) {
+            $listed[] = $this->write_track($contenthash, $track, $track['cues']);
+        }
+        return $this->write_manifest($contenthash, $status, $listed);
+    }
+
+    /**
+     * The file record of a video's captions, without its file name.
+     *
+     * @param string $contenthash The video's content hash.
+     * @return array
+     */
+    protected static function file_record(string $contenthash): array {
+        return [
             'contextid' => \context_system::instance()->id,
             'component' => 'mod_interactivevideo',
             'filearea' => self::FILEAREA,
             'itemid' => 0,
             'filepath' => self::filepath($contenthash),
         ];
-        $listed = [];
-        foreach ($tracks as $track) {
-            $filename = $track['stream'] . '-' . ($track['lang'] !== '' ? $track['lang'] : 'und') . '.vtt';
-            $fs->create_file_from_string(
-                $record + ['filename' => $filename, 'mimetype' => 'text/vtt'],
-                self::webvtt($track['cues'])
-            );
-            $listed[] = [
-                'stream' => $track['stream'],
-                'codec' => $track['codec'],
-                'lang' => $track['lang'],
-                'filename' => $filename,
-                'cues' => count($track['cues']),
-            ];
+    }
+
+    /**
+     * Write one track as a WebVTT file.
+     *
+     * @param string $contenthash The video's content hash.
+     * @param array $stream From {@see self::caption_streams()}: stream, codec and lang.
+     * @param array $cues From {@see self::track_cues()}.
+     * @return array The track's entry in the manifest: stream, codec, lang, filename and cues (the count).
+     */
+    protected function write_track(string $contenthash, array $stream, array $cues): array {
+        $filename = $stream['stream'] . '-' . ($stream['lang'] !== '' ? $stream['lang'] : 'und') . '.vtt';
+        get_file_storage()->create_file_from_string(
+            self::file_record($contenthash) + ['filename' => $filename, 'mimetype' => 'text/vtt'],
+            self::webvtt($cues)
+        );
+        return [
+            'stream' => $stream['stream'],
+            'codec' => $stream['codec'],
+            'lang' => $stream['lang'],
+            'filename' => $filename,
+            'cues' => count($cues),
+        ];
+    }
+
+    /**
+     * Write the manifest, replacing the one the path held, and cache it.
+     *
+     * @param string $contenthash The video's content hash.
+     * @param string $status STATUS_OK or STATUS_ERROR.
+     * @param array $listed The tracks' entries, from {@see self::write_track()}.
+     * @return array The manifest.
+     */
+    protected function write_manifest(string $contenthash, string $status, array $listed): array {
+        $fs = get_file_storage();
+        $record = self::file_record($contenthash);
+        $old = $fs->get_file(
+            $record['contextid'],
+            $record['component'],
+            $record['filearea'],
+            $record['itemid'],
+            $record['filepath'],
+            self::MANIFEST
+        );
+        if ($old) {
+            $old->delete();
         }
         $manifest = ['version' => self::MANIFEST_VERSION, 'status' => $status, 'time' => self::now(), 'tracks' => $listed];
         $json = json_encode($manifest);
@@ -369,10 +456,11 @@ class embedded_captions {
     /**
      * The tracks the player is given for an activity's video, or none; queues the extraction of a video never extracted.
      *
-     * Nothing is probed here, in the page request: a video without a manifest gets an ad hoc task
-     * ({@see \mod_interactivevideo\task\extract_captions}, deduplicated per content hash) and plays without captions
-     * until it has run; on a site where no node has ffprobe ({@see ffprobe_status::site_has_ffprobe()}) nothing is queued
-     * and it plays without.
+     * Nothing is run here, in the page request, neither ffprobe on the video nor its "-version": a video without a
+     * manifest gets an ad hoc task ({@see \mod_interactivevideo\task\extract_captions}, deduplicated per content hash)
+     * and plays without captions until it has run; on a site whose record says no node has ffprobe
+     * ({@see ffprobe_status::site_has_ffprobe_recorded()}, read from the cache and the config only) nothing is queued and
+     * it plays without.
      *
      * @param \stored_file $video The activity's video.
      * @param \context_module $context The activity's context, whose URLs serve the tracks.
@@ -383,7 +471,7 @@ class embedded_captions {
         $contenthash = $video->get_contenthash();
         $manifest = self::manifest($contenthash);
         if ($manifest === null) {
-            if (ffprobe_status::site_has_ffprobe()) {
+            if (ffprobe_status::site_has_ffprobe_recorded()) {
                 \mod_interactivevideo\task\extract_captions::queue($contenthash);
             }
             return [];
@@ -473,72 +561,103 @@ class embedded_captions {
     }
 
     /**
-     * The tracks of ffprobe's output: every subtitle stream of a readable codec, with its cues.
+     * The caption streams of ffprobe's stream listing: every stream of a readable codec ({@see self::codec()}), in index
+     * order, at most {@see self::MAX_TRACKS}. A data stream of anything else (gpmd, mebx, tmcd) is not kept, so its
+     * packets are never read.
      *
-     * Packets are grouped by stream; each cue starts at its packet's time and lasts its duration, or until the next
-     * packet of the stream when the duration is missing. Empty cues (tx3g's gaps, wvtt's vtte) are dropped.
-     *
-     * @param array $data The decoded JSON of {@see caption_probe}.
-     * @return array One entry per track: stream (index), codec, lang (normalised, empty when unknown) and cues (start,
-     *     end in seconds, text already escaped for WebVTT).
+     * @param array $streams The streams of {@see caption_probe::streams()}.
+     * @return array One entry per stream: stream (index), codec, and lang (normalised, empty when unknown).
      */
-    public static function tracks_from_probe(array $data): array {
-        $streams = [];
-        foreach ((array) ($data['streams'] ?? []) as $stream) {
-            if (!is_array($stream) || !isset($stream['index'])) {
+    public static function caption_streams(array $streams): array {
+        $kept = [];
+        foreach ($streams as $stream) {
+            if (count($kept) >= self::MAX_TRACKS) {
+                break;
+            }
+            if (!is_array($stream) || !is_numeric($stream['index'] ?? null) || (int) $stream['index'] < 0) {
                 continue;
             }
             $codec = self::codec($stream);
-            if ($codec === '' || count($streams) >= self::MAX_TRACKS) {
+            if ($codec === '' || isset($kept[(int) $stream['index']])) {
                 continue;
             }
-            $streams[(int) $stream['index']] = [
+            $kept[(int) $stream['index']] = [
                 'stream' => (int) $stream['index'],
                 'codec' => $codec,
                 'lang' => self::language((string) ($stream['tags']['language'] ?? '')),
-                'packets' => [],
             ];
         }
-        foreach ((array) ($data['packets'] ?? []) as $packet) {
-            $index = is_array($packet) ? (int) ($packet['stream_index'] ?? -1) : -1;
-            if (!isset($streams[$index]) || !is_numeric($packet['pts_time'] ?? null)) {
+        return array_values($kept);
+    }
+
+    /**
+     * The cues of one caption stream, from its packets.
+     *
+     * Each cue starts at its packet's time and lasts its duration, or until the next packet of the stream when the
+     * duration is missing. Empty cues (tx3g's gaps, wvtt's vtte) are dropped, and so is a packet larger than
+     * {@see self::MAX_SAMPLE_BYTES}, before its dump is decoded when ffprobe printed its size. At most
+     * {@see self::MAX_CUES} cues are kept; ffprobe printed at most {@see caption_probe::MAX_PACKETS} packets.
+     *
+     * @param array $stream From {@see self::caption_streams()}: stream, codec and lang.
+     * @param array $packets ffprobe's packets; those of another stream are ignored.
+     * @return array The cues: start, end in seconds, text already escaped for WebVTT.
+     */
+    public static function track_cues(array $stream, array $packets): array {
+        $index = (int) $stream['stream'];
+        $read = [];
+        foreach ($packets as $packet) {
+            if (
+                !is_array($packet)
+                || (int) ($packet['stream_index'] ?? $index) !== $index
+                || !is_numeric($packet['pts_time'] ?? null)
+                || (is_numeric($packet['size'] ?? null) && (int) $packet['size'] > self::MAX_SAMPLE_BYTES)
+            ) {
                 continue;
             }
-            $streams[$index]['packets'][] = [
+            $data = self::hex_data((string) ($packet['data'] ?? ''));
+            if (strlen($data) > self::MAX_SAMPLE_BYTES) {
+                continue;
+            }
+            $read[] = [
                 'start' => (float) $packet['pts_time'],
                 'duration' => is_numeric($packet['duration_time'] ?? null) ? (float) $packet['duration_time'] : null,
-                'data' => self::hex_data((string) ($packet['data'] ?? '')),
+                'data' => $data,
             ];
         }
-
-        $tracks = [];
-        foreach ($streams as $stream) {
-            $packets = $stream['packets'];
-            usort($packets, fn(array $a, array $b): int => $a['start'] <=> $b['start']);
-            $cues = [];
-            foreach ($packets as $i => $packet) {
-                $end = $packet['duration'] !== null && $packet['duration'] > 0
-                    ? $packet['start'] + $packet['duration']
-                    : ($packets[$i + 1]['start'] ?? $packet['start']);
-                if ($end <= $packet['start'] || $packet['start'] < 0) {
-                    continue;
-                }
-                $texts = $stream['codec'] === 'mov_text'
-                    ? [self::escape(self::tx3g_text($packet['data']))]
-                    : array_map([self::class, 'clean_payload'], self::wvtt_texts($packet['data']));
-                foreach ($texts as $text) {
-                    if ($text !== '' && count($cues) < self::MAX_CUES) {
-                        $cues[] = ['start' => $packet['start'], 'end' => $end, 'text' => $text];
-                    }
+        usort($read, fn(array $a, array $b): int => $a['start'] <=> $b['start']);
+        $cues = [];
+        foreach ($read as $i => $packet) {
+            $end = $packet['duration'] !== null && $packet['duration'] > 0
+                ? $packet['start'] + $packet['duration']
+                : ($read[$i + 1]['start'] ?? $packet['start']);
+            if ($end <= $packet['start'] || $packet['start'] < 0) {
+                continue;
+            }
+            $texts = $stream['codec'] === 'mov_text'
+                ? [self::escape(self::tx3g_text($packet['data']))]
+                : array_map([self::class, 'clean_payload'], self::wvtt_texts($packet['data']));
+            foreach ($texts as $text) {
+                if ($text !== '' && count($cues) < self::MAX_CUES) {
+                    $cues[] = ['start' => $packet['start'], 'end' => $end, 'text' => $text];
                 }
             }
+        }
+        return $cues;
+    }
+
+    /**
+     * The tracks of ffprobe's output, streams and packets in one array: every caption stream with its cues.
+     *
+     * @param array $data streams ({@see caption_probe::streams()}) and packets ({@see caption_probe::packets()}).
+     * @return array One entry per track with a cue: stream (index), codec, lang and cues ({@see self::track_cues()}).
+     */
+    public static function tracks_from_probe(array $data): array {
+        $packets = (array) ($data['packets'] ?? []);
+        $tracks = [];
+        foreach (self::caption_streams((array) ($data['streams'] ?? [])) as $stream) {
+            $cues = self::track_cues($stream, $packets);
             if ($cues) {
-                $tracks[] = [
-                    'stream' => $stream['stream'],
-                    'codec' => $stream['codec'],
-                    'lang' => $stream['lang'],
-                    'cues' => $cues,
-                ];
+                $tracks[] = $stream + ['cues' => $cues];
             }
         }
         return $tracks;
@@ -705,13 +824,15 @@ class embedded_captions {
     }
 
     /**
-     * A WebVTT timestamp, hh:mm:ss.ttt.
+     * A WebVTT timestamp, hh:mm:ss.ttt, of a time held between 0 and {@see self::MAX_SECONDS}: the file chooses the
+     * time, and a larger one would overflow the integer milliseconds.
      *
      * @param float $seconds The time.
      * @return string
      */
     public static function timestamp(float $seconds): string {
-        $ms = (int) round(max(0, $seconds) * 1000);
+        $seconds = is_nan($seconds) ? 0.0 : min(max(0.0, $seconds), self::MAX_SECONDS);
+        $ms = (int) round($seconds * 1000);
         return sprintf('%02d:%02d:%02d.%03d', intdiv($ms, 3600000), intdiv($ms, 60000) % 60, intdiv($ms, 1000) % 60, $ms % 1000);
     }
 

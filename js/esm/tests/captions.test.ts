@@ -21,6 +21,7 @@
  */
 
 import {
+    MAX_TRACKS,
     captionsOutcome,
     cleanPayload,
     countSubtitleTracks,
@@ -120,6 +121,12 @@ interface TrackSpec {
     /** Samples per chunk; all in one chunk when absent. */
     perChunk?: number;
     co64?: boolean;
+    /** The stts run count declared, when not the runs written. */
+    sttsCount?: number;
+    /** The stsc entry count declared, when not the one entry written. */
+    stscCount?: number;
+    /** Bytes after stsc's one entry. */
+    stscTail?: Uint8Array;
 }
 
 /**
@@ -148,8 +155,10 @@ const mp4 = (tracks: TrackSpec[], moovFirst = true): Uint8Array => {
             const mdhd = box('mdhd', fullbox(), uint(4, 0, 0, track.timescale, 0), uint(2, packLanguage(track.language), 0));
             const hdlr = box('hdlr', fullbox(), uint(4, 0), utf8(track.handler), uint(4, 0, 0, 0), utf8('h\0'));
             const stsd = box('stsd', fullbox(), uint(4, 1), box(track.codec, uint(4, 0, 0)));
-            const stts = box('stts', fullbox(), uint(4, track.durations.length), ...track.durations.map((d) => uint(4, 1, d)));
-            const stsc = box('stsc', fullbox(), uint(4, 1), uint(4, 1, perChunk, 1));
+            const stts = box('stts', fullbox(), uint(4, track.sttsCount ?? track.durations.length),
+                ...track.durations.map((d) => uint(4, 1, d)));
+            const stsc = box('stsc', fullbox(), uint(4, track.stscCount ?? 1), uint(4, 1, perChunk, 1),
+                track.stscTail ?? new Uint8Array(0));
             const stsz = box('stsz', fullbox(), uint(4, 0, track.samples.length), ...track.samples.map((s) => uint(4, s.length)));
             const chunks = track.co64
                 ? box('co64', fullbox(), uint(4, chunkOffsets.length), uint(8, ...chunkOffsets))
@@ -318,6 +327,37 @@ describe('the sample tables', () => {
         expect(captions.unreadable).toBe(1);
         expect(captions.tracks).toHaveLength(1);
         expect(captionsOutcome(captions, 1)).toBe('lost');
+    });
+
+    it('holds stts to the runs its box holds, whatever count it declares', () => {
+        // One run written for three samples, and a count of four billion: the count must not be walked.
+        const spec = {...lesson(), durations: [1308], sttsCount: 0xffffffff};
+        const file = mp4([spec]);
+        const moovStart = new DataView(file.buffer).getUint32(0);
+        const moovSize = new DataView(file.buffer).getUint32(moovStart);
+        const started = Date.now();
+        const [track] = parseSubtitleTracks(file.subarray(moovStart, moovStart + moovSize));
+        expect(Date.now() - started).toBeLessThan(1000);
+        expect(track.samples).toEqual([]);
+    });
+
+    it('reads the stsc entries after its count, not its count as an entry', async() => {
+        // Two entries declared, one written, then four stray bytes: they are no second run.
+        const spec = {...lesson(), perChunk: 1, stscCount: 2, stscTail: uint(4, 2)};
+        const file = mp4([spec]);
+        const captions = await readEmbeddedCaptions(reader(file), file.length);
+        expect(captions.tracks[0].cues.map((c) => c.text))
+            .toEqual(['Boas-vindas ao\ntreinamento: ação', 'Use &lt;b&gt; &amp; "aspas"']);
+    });
+
+    it('reads at most the server\'s number of tracks, and the copy loses the others', async() => {
+        const file = mp4(Array.from({length: MAX_TRACKS + 2}, () => lesson()));
+        const captions = await readEmbeddedCaptions(reader(file), file.length);
+        expect(captions.found).toBe(MAX_TRACKS + 2);
+        expect(captions.tracks).toHaveLength(MAX_TRACKS);
+        expect(captions.unreadable).toBe(2);
+        expect(captionsOutcome(captions, MAX_TRACKS)).toBe('lost');
+        expect(await countSubtitleTracks(reader(file), file.length)).toBe(MAX_TRACKS + 2);
     });
 
     it('finds nothing in a file without subtitles, or in bytes that are not an MP4', async() => {

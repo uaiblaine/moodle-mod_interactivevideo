@@ -723,11 +723,17 @@ built:
 
 - **Extraction on the server, with ffprobe only** (`local\video\embedded_captions`, `local\video\caption_probe`). The
   runner is `ffprobe`'s, with its process discipline (argument array, file protocol and the `mov,matroska` demuxers
-  only, a timeout of 60 s since packets are read, output up to 32 MB). It runs twice, `-select_streams s` and `d`, with
-  `-show_entries stream=index,codec_type,codec_name,codec_tag_string:stream_tags=language:packet=stream_index,pts_time,
-  duration_time,data -show_data`: FFmpeg 5.1 lists a tx3g track as a `mov_text` subtitle stream, but a WebVTT track (what
-  a browser copy carries, below) as a **data** stream of unknown codec tagged `wvtt` (measured on a copy Mediabunny
-  wrote). Each packet's hex dump is read from its hex columns; a tx3g sample is a 16-bit length and UTF-8 text (UTF-16
+  only, a timeout of 60 s since packets are read). It first lists the streams (`-show_entries stream=index,codec_type,
+  codec_name,codec_tag_string:stream_tags=language`, no packet read, output up to 1 MB) and keeps the caption streams,
+  at most 16: FFmpeg 5.1 lists a tx3g track as a `mov_text` subtitle stream, but a WebVTT track (what a browser copy
+  carries, below) as a **data** stream of unknown codec tagged `wvtt` (measured on a copy Mediabunny wrote); a data
+  stream of anything else (GoPro `gpmd`, `mebx`, a `tmcd` timecode) is never read. Then each kept stream is read
+  alone, `-select_streams <index> -read_intervals %+#40000 -show_entries packet=stream_index,pts_time,duration_time,
+  size,data -show_data`, its output capped at 16 MB (a 20,000-cue track printed 10.9 MB), decoded, written as its
+  WebVTT file and freed before the next. A packet over 64 KB gives no cue, as in the browser. A stream that fails is
+  left out and the manifest says `error` with the tracks that were read, so the video is read again after a day. A
+  3.1 KB file whose sample table repeats one 2-byte sample 150,000 times made the old two-run read print 31.5 MB and
+  peak at 179 MiB in PHP; the new read prints 6.7 MB and peaks at 50 MiB (measured with ffprobe 5.1.9, PHP 8.4). Each packet's hex dump is read from its hex columns; a tx3g sample is a 16-bit length and UTF-8 text (UTF-16
   after a byte order mark), line breaks kept, a length of 0 a gap; a wvtt sample is `vttc` boxes whose `payl` is the cue
   text, `vtte` an empty cue. A cue runs from `pts_time` for `duration_time`. tx3g text is escaped (`&`, `<`, `>`); a wvtt
   payload is already cue text and keeps its markup, with blank lines and `-->` neutralised.
@@ -739,10 +745,14 @@ built:
   (`mod_interactivevideo_captions`) and looks for the manifest again under it. The manifest is cached in the
   `embeddedcaptions` application cache (set when written, deleted with the files), since reading it from the pool may
   be a request to an objectfs bucket.
-- **When.** The finaliser extracts from the part file after a ready upload (step 8 of its docblock), recording nothing
-  for a file ffprobe cannot read and letting any failure go. A view of a video with no manifest queues the ad hoc
-  `extract_captions` (deduplicated on the content hash) and plays without captions; the page never runs ffprobe. The
-  two measuring tasks extract from each file they measure while it is local.
+- **When.** The finaliser queues the ad hoc `extract_captions` for a ready, measured upload, after marking it ready,
+  deleting the part file and telling the uploader (step 9 of its docblock); the task finds the video in the uploader's
+  draft area by its content hash, so it runs on any node. A view of a video with no manifest queues the same task
+  (deduplicated on the content hash) and plays without captions; the page runs neither ffprobe nor its `-version`, and
+  reads only the recorded ffprobe status (`ffprobe_status::site_has_ffprobe_recorded()`). The two measuring tasks
+  extract from each file they measure while it is local. Every extraction writes an error manifest before ffprobe runs
+  and replaces it when the read ends, so a process that dies reading a video leaves it standing for a day and the video
+  is not queued again meanwhile.
 - **Cleanup.** The daily `cleanup_videoprobe` calls `embedded_captions::cleanup()`: manifests older than a day whose
   content hash no file of the `mod_interactivevideo`/`video` area has lose their whole path, each under its lock (one
   held elsewhere is skipped). The day covers a ready upload whose video still waits in a draft area.
@@ -822,7 +832,7 @@ Two questions have two answers:
   true on a node with the binary; false, with one `mtrace` line, no exception and no next run, when no node of the site
   has it; and an `ffprobemissing` exception, which core retries, on a node without it while another node has it.
   `reevaluate_videos` and the reevaluation read the database only and run no ffprobe. A view queues a caption extraction
-  when `site_has_ffprobe()`.
+  when `site_has_ffprobe_recorded()`: the record and the durable stamp, never this node's detection.
 - **Failed extractions are not permanent.** An `error` captions manifest (ffprobe could not read the file, or the file
   could not be fetched from the pool) carries its time and stands for 24 h; `embedded_captions::manifest()` then reports
   none, so the next view queues the extraction again. While it stands a view does not queue it on every page.

@@ -82,6 +82,16 @@ class fake_ffprobe extends ffprobe {
     }
 
     /**
+     * Whether the binary runs here: the fake runs whenever it is available, whatever this node recorded. A test of a
+     * binary that exists but does not run uses the real runner on a file that is no ffprobe.
+     *
+     * @return bool
+     */
+    public function usable_here(): bool {
+        return $this->is_available();
+    }
+
+    /**
      * Answer the fixed measurement, or fail.
      *
      * @param string $path The file.

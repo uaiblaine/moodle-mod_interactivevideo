@@ -18,12 +18,12 @@
  *
  * Mediabunny reads no tx3g track (its subtitle codecs are WebVTT only), so its conversion drops the timed text a screen
  * recorder writes. The subtitle tracks are read here instead, from the file's own sample tables: the moov box is read
- * once, each trak whose handler is 'sbtl', 'text' or 'subt' gives its codec (the stsd entry), its language (mdhd) and
- * where and when each sample is (stts, stsc, stsz, stco or co64), and only the samples' bytes are then read, through
- * File.slice(). A tx3g sample is a 16-bit length and that much text; a wvtt sample is a vttc box whose payl box is the
- * cue text. The cues are written as WebVTT, which Mediabunny's TextSubtitleSource turns into a wvtt track of the copy
- * (video_convert). The server reads the same two formats from the uploaded file with ffprobe
- * (classes/local/video/embedded_captions.php); the two must agree on the escaping.
+ * once, each trak whose handler is 'sbtl', 'text' or 'subt' (the first 16, as the server reads) gives its codec (the
+ * stsd entry), its language (mdhd) and where and when each sample is (stts, stsc, stsz, stco or co64), and only the
+ * samples' bytes are then read, through File.slice(). A tx3g sample is a 16-bit length and that much text; a wvtt
+ * sample is a vttc box whose payl box is the cue text. The cues are written as WebVTT, which Mediabunny's
+ * TextSubtitleSource turns into a wvtt track of the copy (video_convert). The server reads the same two formats from
+ * the uploaded file with ffprobe (classes/local/video/embedded_captions.php); the two must agree on the escaping.
  *
  * @module     mod_interactivevideo/captions
  * @copyright  2026 Anderson Blaine
@@ -89,7 +89,10 @@ export const SUBTITLE_HANDLERS = ['sbtl', 'text', 'subt'];
 export const MAX_MOOV_BYTES = 64 * 1024 * 1024;
 
 /** The most cues kept per track, as the server keeps (embedded_captions::MAX_CUES). */
-export const MAX_CUES = 50000;
+export const MAX_CUES = 20000;
+
+/** The most subtitle tracks read from one file, as the server reads (embedded_captions::MAX_TRACKS). */
+export const MAX_TRACKS = 16;
 
 /** The largest subtitle sample read, in bytes. */
 export const MAX_SAMPLE_BYTES = 65536;
@@ -184,19 +187,25 @@ export const mdhdLanguage = (packed: number): string | null => {
     return /^[a-z]{3}$/.test(code) && code !== 'und' ? code : null;
 };
 
+/** A subtitle track's boxes, before its sample tables are read. */
+interface SubtitleTrak {
+    mdhd: Box;
+    stbl: Box;
+    stsd: Box;
+}
+
 /**
- * The subtitle tracks of a moov box, from their sample tables.
+ * The subtitle tracks of a moov box, from their handlers alone: no sample table is read.
  *
  * @param moov The whole moov box, header included.
- * @returns The tracks, readable or not, in file order.
+ * @returns The tracks' boxes, in file order.
  */
-export const parseSubtitleTracks = (moov: Uint8Array): SubtitleTrackInfo[] => {
-    const view = new DataView(moov.buffer, moov.byteOffset, moov.byteLength);
+const subtitleTraks = (moov: Uint8Array): SubtitleTrak[] => {
     const top = childBoxes(moov, 0, moov.length).find((box) => box.type === 'moov');
     if (!top) {
         return [];
     }
-    const tracks: SubtitleTrackInfo[] = [];
+    const traks: SubtitleTrak[] = [];
     for (const trak of childBoxes(moov, top.body, top.end).filter((box) => box.type === 'trak')) {
         const mdia = child(moov, trak, 'mdia');
         const hdlr = child(moov, mdia, 'hdlr');
@@ -213,6 +222,21 @@ export const parseSubtitleTracks = (moov: Uint8Array): SubtitleTrackInfo[] => {
         if (!stbl || !stsd) {
             continue;
         }
+        traks.push({mdhd, stbl, stsd});
+    }
+    return traks;
+};
+
+/**
+ * The subtitle tracks of a moov box, from their sample tables: the first {@link MAX_TRACKS} only, as the server reads.
+ *
+ * @param moov The whole moov box, header included.
+ * @returns The tracks, readable or not, in file order.
+ */
+export const parseSubtitleTracks = (moov: Uint8Array): SubtitleTrackInfo[] => {
+    const view = new DataView(moov.buffer, moov.byteOffset, moov.byteLength);
+    const tracks: SubtitleTrackInfo[] = [];
+    for (const {mdhd, stbl, stsd} of subtitleTraks(moov).slice(0, MAX_TRACKS)) {
         const version = moov[mdhd.body];
         const timescaleAt = mdhd.body + (version === 1 ? 20 : 12);
         const languageAt = mdhd.body + (version === 1 ? 32 : 20);
@@ -253,7 +277,7 @@ const sampleTable = (bytes: Uint8Array, view: DataView, stbl: Box): SampleRef[] 
     const result: SampleRef[] = [];
     let sample = 0;
     let chunk = 1;
-    const runs = chunkRuns(stsc, u32);
+    const runs = chunkRuns(stsc, u32, offsets.length);
     for (const [run, [first, perChunk]] of runs.entries()) {
         const next = runs[run + 1]?.[0] ?? offsets.length + 1;
         for (chunk = Math.max(chunk, first); chunk < next && chunk <= offsets.length && sample < sizes.length; chunk++) {
@@ -305,6 +329,9 @@ const chunkOffsets = (box: Box, u32: Read32, most: number): number[] => {
 /**
  * The start and duration of each sample, from the runs of stts.
  *
+ * The run count is the file's, so it is held to the runs the box can hold: a count of four billion over an empty box
+ * would otherwise spin through reads past its end.
+ *
  * @param stts The box.
  * @param u32 The reader.
  * @param most The sample count.
@@ -312,11 +339,14 @@ const chunkOffsets = (box: Box, u32: Read32, most: number): number[] => {
  */
 const sampleTimes = (stts: Box, u32: Read32, most: number): number[][] => {
     const times: number[][] = [];
-    const count = u32(stts.body + 4, stts);
+    const count = Math.min(u32(stts.body + 4, stts), Math.floor((stts.end - stts.body - 8) / 8));
     let time = 0;
     for (let i = 0; i < count && times.length < most; i++) {
         const samples = u32(stts.body + 8 + 8 * i, stts);
         const delta = u32(stts.body + 12 + 8 * i, stts);
+        if (!Number.isFinite(samples) || !Number.isFinite(delta)) {
+            break;
+        }
         for (let j = 0; j < samples && times.length < most; j++) {
             times.push([time, delta]);
             time += delta;
@@ -330,10 +360,11 @@ const sampleTimes = (stts: Box, u32: Read32, most: number): number[][] => {
  *
  * @param stsc The box.
  * @param u32 The reader.
- * @returns The runs.
+ * @param most No more runs than chunks are read.
+ * @returns The runs: as many as the box holds after its version, flags and count (8 bytes), at most the chunk count.
  */
-const chunkRuns = (stsc: Box, u32: Read32): number[][] => {
-    const count = Math.min(u32(stsc.body + 4, stsc), (stsc.end - stsc.body) / 12);
+const chunkRuns = (stsc: Box, u32: Read32, most: number): number[][] => {
+    const count = Math.min(u32(stsc.body + 4, stsc), (stsc.end - stsc.body - 8) / 12, most);
     return Array.from({length: Number.isFinite(count) ? Math.floor(count) : 0},
         (_, i) => [u32(stsc.body + 8 + 12 * i, stsc), u32(stsc.body + 12 + 12 * i, stsc)]);
 };
@@ -475,17 +506,21 @@ export const readTrackCues = async(read: ByteReader, track: SubtitleTrackInfo): 
  */
 export const readEmbeddedCaptions = async(read: ByteReader, fileSize: number): Promise<EmbeddedCaptions> => {
     let infos: SubtitleTrackInfo[];
+    let found: number;
     try {
         const moov = await findMoov(read, fileSize);
         if (!moov || moov.size > MAX_MOOV_BYTES) {
             return {found: 0, unreadable: 0, tracks: []};
         }
-        infos = parseSubtitleTracks(await read(moov.offset, moov.size));
+        const bytes = await read(moov.offset, moov.size);
+        found = subtitleTraks(bytes).length;
+        infos = parseSubtitleTracks(bytes);
     } catch {
         return {found: 0, unreadable: 0, tracks: []};
     }
     const tracks: CaptionTrack[] = [];
-    let unreadable = 0;
+    // The tracks past MAX_TRACKS are not read, so the copy loses them and says so.
+    let unreadable = found - infos.length;
     for (const info of infos) {
         if (!READABLE_CODECS.includes(info.codec)) {
             unreadable++;
@@ -501,7 +536,7 @@ export const readEmbeddedCaptions = async(read: ByteReader, fileSize: number): P
             unreadable++;
         }
     }
-    return {found: infos.length, unreadable, tracks};
+    return {found, unreadable, tracks};
 };
 
 /**
@@ -523,7 +558,7 @@ export const captionsOutcome = (captions: EmbeddedCaptions, attached: number): C
 };
 
 /**
- * How many subtitle tracks a file carries, for the check stage's line; reads only the moov box.
+ * How many subtitle tracks a file carries, for the check stage's line; reads only the moov box, and no sample table.
  *
  * @param read The reader.
  * @param fileSize The file size.
@@ -535,7 +570,7 @@ export const countSubtitleTracks = async(read: ByteReader, fileSize: number): Pr
         if (!moov || moov.size > MAX_MOOV_BYTES) {
             return 0;
         }
-        return parseSubtitleTracks(await read(moov.offset, moov.size)).length;
+        return subtitleTraks(await read(moov.offset, moov.size)).length;
     } catch {
         return 0;
     }
