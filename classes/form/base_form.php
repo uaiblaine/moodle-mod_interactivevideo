@@ -36,6 +36,15 @@ class base_form extends \core_form\dynamic_form {
     /** @var \context_module|null Memoised module context of that course module. */
     protected $targetcontext = null;
 
+    /** @var \stdClass|null Memoised stored interaction (id, annotationid, type) when editing one. */
+    protected $targetitem = null;
+
+    /** @var string|null Memoised interaction type, see authoritative_type(). */
+    protected $targettype = null;
+
+    /** @var string[] Keys of the posted advanced JSON that are never merged into the form data. */
+    protected const RESERVED_ADVANCED_KEYS = ['id', 'annotationid', 'cmid', 'courseid', 'contextid', 'type'];
+
     /**
      * Resolve the interactive video this interaction belongs to, from the interaction itself.
      *
@@ -57,7 +66,7 @@ class base_form extends \core_form\dynamic_form {
             require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
             $id = $this->optional_param('id', 0, PARAM_INT);
             if ($id > 0) {
-                [, $this->targetcm, $this->targetcontext] = \interactivevideo_util::resolve_item_context($id);
+                [$this->targetitem, $this->targetcm, $this->targetcontext] = \interactivevideo_util::resolve_item_context($id);
             } else {
                 $annotationid = $this->optional_param('annotationid', 0, PARAM_INT);
                 [$this->targetcm, $this->targetcontext] =
@@ -73,7 +82,8 @@ class base_form extends \core_form\dynamic_form {
      * The same four fields this plugin's restore step rebuilds rather than trusts
      * (backup/moodle2/restore_interactivevideo_stepslib.php). contextid is a stored column that the
      * content types render the interaction's files from, so a row written with a foreign context
-     * serves its files out of that context.
+     * serves its files out of that context. The type is the fifth: it picks the content type that
+     * renders and grades the row, see authoritative_type().
      *
      * @return array Field name => value, keyed as the interactivevideo_items columns.
      */
@@ -84,7 +94,35 @@ class base_form extends \core_form\dynamic_form {
             'cmid' => (int) $cm->id,
             'courseid' => (int) $cm->course,
             'contextid' => (int) $this->targetcontext->id,
+            'type' => $this->authoritative_type(),
         ];
+    }
+
+    /**
+     * The interaction type this form writes, never the one the browser posted.
+     *
+     * Editing, the stored row's type: a form cannot turn an interaction into another type. Creating,
+     * the type whose content type declares this form class. A form no enabled content type declares
+     * gets the empty type, which require_usable_type() refuses on save.
+     *
+     * @return string The interaction type name.
+     */
+    protected function authoritative_type(): string {
+        if ($this->targettype === null) {
+            $this->get_target_cm();
+            $this->targettype = '';
+            if ($this->targetitem !== null) {
+                $this->targettype = (string) $this->targetitem->type;
+            } else {
+                foreach (\interactivevideo_util::get_all_activitytypes_unfiltered() as $properties) {
+                    if (ltrim((string) ($properties['form'] ?? ''), '\\') === static::class) {
+                        $this->targettype = (string) $properties['name'];
+                        break;
+                    }
+                }
+            }
+        }
+        return $this->targettype;
     }
 
     /**
@@ -160,7 +198,6 @@ class base_form extends \core_form\dynamic_form {
         $data->contentform = $this->optional_param('content', '', PARAM_RAW);
         $data->iframeurl = $this->optional_param('iframeurl', '', PARAM_TEXT);
         $data->displayoptions = $this->optional_param('displayoptions', 'popup', PARAM_TEXT);
-        $data->type = $this->optional_param('type', 'richtext', PARAM_TEXT);
         $data->contentid = $this->optional_param('contentid', null, PARAM_INT);
         $data->completiontracking = $this->optional_param('completiontracking', null, PARAM_TEXT);
         $data->xp = $this->optional_param('xp', null, PARAM_INT);
@@ -219,9 +256,17 @@ class base_form extends \core_form\dynamic_form {
         // Advanced settings: is a single field that contains all the advanced settings.
         if (is_object($advancedsettings)) {
             foreach ($advancedsettings as $key => $value) {
-                $data->{$key} = $value;
+                if (!in_array((string) $key, static::RESERVED_ADVANCED_KEYS, true)) {
+                    $data->{$key} = $value;
+                }
             }
         }
+        /* The posted JSON is the browser's, and the content types prepare their draft areas from
+           $data->contextid and $data->id right after this: only the derived values may reach them. */
+        foreach ($this->authoritative_fields() as $field => $value) {
+            $data->{$field} = $value;
+        }
+        $data->id = $this->targetitem !== null ? (int) $this->targetitem->id : 0;
         $data = \mod_interactivevideo\local\outcome_mapping::flatten_for_form(
             $data,
             'interactivevideo',

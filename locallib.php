@@ -2299,7 +2299,9 @@ class interactivevideo_util {
             $record->overallcomplete = $completioninfo->get_data($cm, false, $userid)->completionstate;
         }
 
-        if ($type === 'peerwork' && class_exists(\local_ivpeerwork\score::class)) {
+        // The stored row's type, not the posted one: a forged label must not resync another item's score.
+        $storedtype = (string) ($completioninputs['rows'][$toggledid]->type ?? '');
+        if ($storedtype === 'peerwork' && class_exists(\local_ivpeerwork\score::class)) {
             $peerdetail = json_decode($completiondetails);
             if ($peerdetail && !empty($peerdetail->id)) {
                 \local_ivpeerwork\score::sync('interactivevideo', (int) $userid, (int) $peerdetail->id);
@@ -3973,6 +3975,8 @@ class interactivevideo_util {
      * @param int $userid The user id.
      * @param int $contextid The context id.
      * @return string
+     * @throws \moodle_exception nopermission when the interaction is not one of the record's activity;
+     *         locktimeout when the completion lock cannot be had.
      */
     public static function delete_completion_data($id, $itemid, $userid, $contextid) {
         global $DB;
@@ -3984,6 +3988,11 @@ class interactivevideo_util {
         );
         // The logs removed below are keyed on the record's owner, not on a request value.
         $userid = $completion->userid;
+        /* The record decides the activity, so the interaction has to be one of its own: a log row is
+           keyed by interaction id, and an id of another activity would reach that activity's logs. */
+        if (!$DB->record_exists('interactivevideo_items', ['id' => $itemid, 'annotationid' => $completion->cmid])) {
+            throw new \moodle_exception('nopermission', 'error');
+        }
 
         // This is a read-modify-write of completeditems and completiondetails, so it has to serialise
         // against save_progress; otherwise the write-back silently erases whatever the learner
@@ -4045,9 +4054,10 @@ class interactivevideo_util {
 
             /* Delete associated logs. From the primary, for the same reason as the log read in
                delete_completion_row: an empty answer skips the deletes entirely. */
+            $logconditions = ['userid' => $userid, 'cmid' => $completion->cmid, 'annotationid' => $itemid];
             $logs = self::read_from_primary(
-                function () use ($DB, $userid, $itemid) {
-                    return $DB->get_records('interactivevideo_log', ['userid' => $userid, 'annotationid' => $itemid]);
+                function () use ($DB, $logconditions) {
+                    return $DB->get_records('interactivevideo_log', $logconditions);
                 },
                 'interactivevideo_log'
             );
@@ -4057,7 +4067,7 @@ class interactivevideo_util {
             }
             if ($logs) {
                 self::delete_log_files_in_context($contextid, array_keys($logs));
-                $DB->delete_records('interactivevideo_log', ['userid' => $userid, 'annotationid' => $itemid]);
+                $DB->delete_records('interactivevideo_log', $logconditions);
             }
             foreach ($reviewedauthors as $authorid) {
                 \local_ivpeerwork\score::sync('interactivevideo', (int) $authorid, (int) $itemid);

@@ -3,6 +3,17 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Security (after version `2026112008`, ids from the browser decide nothing)
+- **Clearing one interaction's data reaches only its own activity.** The report's action took the interaction id from
+  the request and deleted the learner's log rows for it whatever activity it belonged to. The interaction now has to
+  be one of the activity the completion record names, and the log rows are read and deleted by that activity as well.
+- **The interaction form no longer takes the id, the context or the type from the browser.** The posted advanced
+  settings could carry `contextid` and `id`, which the content types then used to copy an interaction's files into
+  the editor's draft area. Those keys are skipped and the values derived on the server are applied after the merge.
+  The type comes from the stored interaction when editing and from the form's own content type when creating.
+- **The Rich Text save checks that its type is usable** and refreshes the interaction cache, as the other forms do.
+- The peer-work score resync follows the stored interaction type, not the posted one.
+
 ### Security (after version `2026112008`, file serving)
 - **A learner's upload is sent as a download.** Files in the `attachments`, `text1`, `text2` and `text3` areas (what a
   learner attaches or writes in an interaction) were rendered by the browser on the site's own address, so an HTML file
