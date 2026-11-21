@@ -69,6 +69,10 @@ All notable changes to this project will be documented in this file.
   SoundCloud, Rumble, Rutube, DynTube and SproutVideo players read the provider's embed without building its markup
   and make their own iframe. The iframe content type checks the padding it stores and escapes it where it prints it,
   and the Rutube, Wistia and SproutVideo players check the video id taken from the link.
+  A relayed body that a browser's JSON.parse reads but PHP cannot decode (a byte order mark, a NUL-named member,
+  deep nesting) is no longer passed through raw: a JSON-shaped body is relayed only as a cleaned object. Named HTML 5
+  references (`&Tab;`, `&colon;`) cannot rebuild a script scheme in an address. The padding is checked again where it
+  is printed, for rows saved before the check, and the editor writes it without exponent notation.
 
 ### Fixed (version `2026112015`)
 - **The conversion in the browser never makes a video bigger than it was for nothing.** A source whose video runs

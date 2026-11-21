@@ -648,7 +648,8 @@ final class client_sinks_test extends \advanced_testcase {
      *
      * They become the padding printed inside a style attribute; the server checks it again on save.
      *
-     * Change that must make it fail: read `data.width` or `data.height` into the ratio without `measure()`.
+     * Change that must make it fail: read `data.width` or `data.height` into the ratio without `measure()`, or write the
+     * ratio without a fixed number of decimals.
      *
      * @return void
      */
@@ -658,6 +659,11 @@ final class client_sinks_test extends \advanced_testcase {
         $this->assertStringContainsString('const height = measure(data.height);', $source);
         $this->assertStringContainsString('return Number.isFinite(number) && number >= 0 ? number : null;', $source);
         $this->assertDoesNotMatchRegularExpression('/data\.(height|width)\s*[+\/*]/', $source);
+        // A number is written with a fixed number of decimals: String(1e-7) is "1e-7", which the server replaces.
+        $this->assertStringContainsString('const text = number.toFixed(4);', $source);
+        $this->assertStringContainsString("ratio = toLength(height, 'px') || ratio;", $source);
+        $this->assertStringContainsString("ratio = toLength(height / width * 100, '%') || ratio;", $source);
+        $this->assertDoesNotMatchRegularExpression("/ratio = [^;]*\+ '(px|%)'/", $source);
         $map = json_decode($this->source('plugins/iframe/amd/build/utils.min.js.map'), true);
         $this->assertStringContainsString('measure(data.height)', $map['sourcesContent'][0] ?? '', 'the bundle was not rebuilt');
     }

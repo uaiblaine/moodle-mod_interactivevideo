@@ -78,7 +78,8 @@ class helper {
 
         if ($forminstance->optional_param('content', '', PARAM_RAW) !== '') {
             $iframe = $forminstance->optional_param('content', '', PARAM_RAW);
-            $padding = 'style="padding-bottom: ' . s($forminstance->optional_param('char1', 0, PARAM_TEXT)) . ';"';
+            $char1 = self::clean_padding($forminstance->optional_param('char1', 0, PARAM_TEXT));
+            $padding = 'style="padding-bottom: ' . s($char1) . ';"';
         } else {
             $iframe = '';
             $padding = '';

@@ -73,28 +73,68 @@ final class oembed_html {
      *     as a failed lookup.
      */
     public static function clean_response(string $body): string {
-        $data = json_decode($body);
-        if (!$data instanceof \stdClass) {
-            return '';
-        }
-        return self::encode(self::clean_answer($data));
+        $data = self::decode_object($body);
+        return $data === null ? '' : self::encode(self::clean_answer($data));
     }
 
     /**
-     * Clean a body relayed to a player: a JSON object as clean_response() does, anything else returned as it is.
+     * Clean a body relayed to a player: a JSON-shaped body as clean_response() does, anything else returned as it is.
      *
-     * The player's metadata lookup also relays answers that are not oEmbed JSON (a provider's page, a list), which the
-     * player reads itself; only an object can carry the html the players build an embed from.
+     * The player's metadata lookup also relays answers that are not oEmbed JSON (the HTML pages Panopto and Viostream
+     * answer with), which the player reads itself. A body that a browser's JSON.parse could read must not pass raw
+     * because PHP could not decode it, so what remains after a leading byte order mark and whitespace is JSON-shaped
+     * when it starts with "{" or "[": it is relayed only as a cleaned object, and an empty string (a failed lookup)
+     * replaces one that cannot be decoded, is too deep, or is an array or a scalar: no player reads those.
      *
      * @param string $body The provider's answer.
-     * @return string The object cleaned and encoded again, or the body unchanged.
+     * @return string The object cleaned and encoded again, an empty string, or the body unchanged.
      */
     public static function clean_json_body(string $body): string {
-        $data = json_decode($body);
-        if (!$data instanceof \stdClass) {
+        if (!self::is_json_shaped($body)) {
             return $body;
         }
-        return self::encode(self::clean_answer($data));
+        $data = self::decode_object($body);
+        return $data === null ? '' : self::encode(self::clean_answer($data));
+    }
+
+    /**
+     * Whether a body starts like JSON once a byte order mark and whitespace are stripped, as a client's trim() does.
+     *
+     * @param string $body The body.
+     * @return bool
+     */
+    private static function is_json_shaped(string $body): bool {
+        $body = self::strip_leading($body);
+        return $body !== '' && ($body[0] === '{' || $body[0] === '[');
+    }
+
+    /**
+     * A body without its leading byte order mark and whitespace.
+     *
+     * @param string $body The body.
+     * @return string
+     */
+    private static function strip_leading(string $body): string {
+        return ltrim($body, "\xEF\xBB\xBF \t\n\r\v\f");
+    }
+
+    /**
+     * Decode a body that must be a JSON object.
+     *
+     * Null for anything else, and for an object PHP cannot hold: nested deeper than 512 levels, or with a member
+     * whose name begins with a NUL character. A browser decodes both, which is why the callers never relay such a
+     * body as it is.
+     *
+     * @param string $body The body.
+     * @return \stdClass|null The object, or null when it is not one or cannot be decoded.
+     */
+    private static function decode_object(string $body): ?\stdClass {
+        $body = self::strip_leading($body);
+        if ($body === '' || $body[0] !== '{') {
+            return null;
+        }
+        $data = json_decode($body, false, 512, JSON_INVALID_UTF8_SUBSTITUTE);
+        return $data instanceof \stdClass ? $data : null;
     }
 
     /**
@@ -227,10 +267,11 @@ final class oembed_html {
         if (str_starts_with($name, 'on') || $name === 'srcdoc') {
             return true;
         }
-        $value = self::bare_value($value);
-        foreach (self::SCRIPT_SCHEMES as $scheme) {
-            if (str_starts_with($value, $scheme)) {
-                return true;
+        foreach (self::readings($value) as $reading) {
+            foreach (self::SCRIPT_SCHEMES as $scheme) {
+                if (str_starts_with($reading, $scheme)) {
+                    return true;
+                }
             }
         }
         return false;
@@ -247,11 +288,33 @@ final class oembed_html {
         if (!in_array(\core_text::strtolower($name), self::URL_ATTRIBUTES, true)) {
             return false;
         }
-        // The scheme grammar of the URL standard: a letter, then letters, digits, "+", "-" or ".", up to the colon.
-        if (!preg_match('/^([a-z][a-z0-9+.\-]*):/', self::bare_value($value), $matches)) {
-            return false;
+        foreach (self::readings($value) as $reading) {
+            // The scheme grammar of the URL standard: a letter, then letters, digits, "+", "-" or ".", up to the colon.
+            if (
+                preg_match('/^([a-z][a-z0-9+.\-]*):/', $reading, $matches)
+                && !in_array($matches[1], self::URL_SCHEMES, true)
+            ) {
+                return true;
+            }
         }
-        return !in_array($matches[1], self::URL_SCHEMES, true);
+        return false;
+    }
+
+    /**
+     * The ways a browser may read an attribute value for its scheme.
+     *
+     * The value as libxml gave it, and the value with HTML 5 character references decoded once more: libxml (HTML 4)
+     * leaves a named reference it does not know, such as "&Tab;" or "&colon;", as text and serialises its "&" as
+     * "&amp;", which a browser reads back as text; the rule must not depend on that.
+     *
+     * @param string|null $value The value, entities decoded.
+     * @return string[] Each reading without whitespace and control characters, lower-cased.
+     */
+    private static function readings(?string $value): array {
+        return [
+            self::bare_value($value),
+            self::bare_value(html_entity_decode((string) $value, ENT_QUOTES | ENT_HTML5)),
+        ];
     }
 
     /**
