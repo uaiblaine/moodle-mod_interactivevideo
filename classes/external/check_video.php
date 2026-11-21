@@ -29,6 +29,7 @@ use core_external\external_function_parameters;
 use core_external\external_single_structure;
 use core_external\external_value;
 use mod_interactivevideo\local\video\evaluator;
+use mod_interactivevideo\local\video\ffprobe_status;
 use mod_interactivevideo\local\video\measurement;
 use mod_interactivevideo\local\video\rule_set;
 use mod_interactivevideo\local\video\upload_settings;
@@ -176,6 +177,11 @@ class check_video extends external_api {
         unset($params['courseid']);
 
         $verdict = evaluator::evaluate(measurement::from_array($params), rule_set::load(), upload_settings::max_bytes());
+        if (!ffprobe_status::site_has_ffprobe()) {
+            // No node of the site can measure the upload, and the browser's word alone never blocks. Advisory either way:
+            // the finalisation decides again from the same record.
+            $verdict = $verdict->informative();
+        }
         $canbypass = has_capability('mod/interactivevideo:bypassvideorules', $context);
         $acktext = $verdict->needs_acknowledgement($canbypass) ? upload_settings::ack_message() : '';
 

@@ -405,6 +405,8 @@ final class finalise_upload_test extends \advanced_testcase {
      * @return void
      */
     public function test_a_missing_binary_is_retried(): void {
+        // The site has ffprobe, so a node without it fails and leaves the file to a node or a retry that has it.
+        fake_ffprobe::detected();
         $row = $this->received_session($this->teacher, $this->course, self::BYTES);
 
         try {

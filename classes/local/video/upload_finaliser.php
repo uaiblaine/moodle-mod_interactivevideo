@@ -31,7 +31,10 @@ namespace mod_interactivevideo\local\video;
  *    with the bytes the file holds, nothing is deleted, and the browser resumes from there.
  * 3. The content hash is the file's SHA-1, as the file pool names it, read through the same handle.
  * 4. The probe measures the file; a file it cannot read is refused (unreadable). A missing binary is the
- *    server's fault, not the file's: the exception is let through and the task is retried. A probe that runs
+ *    server's fault, not the file's: the exception is let through and the task is retried, unless the site has no
+ *    usable ffprobe at all ({@see self::unmeasurable()}): then nothing is measured and the verdict is a pass "not
+ *    checked" ({@see verdict::unchecked()}), the size cap alone applied, no measurements row written, so the report
+ *    lists the video as not measured and the measuring task reads it once ffprobe is installed. A probe that runs
  *    out of time is tried once more with {@see self::TIMEOUT_RETRY_FACTOR} times as long, because ffprobe reads
  *    only headers and the index and a timeout usually means a loaded node or a cold container; a second
  *    timeout refuses the file, so a file that hangs ffprobe cannot keep the uploader waiting.
@@ -45,7 +48,9 @@ namespace mod_interactivevideo\local\video;
  *    refused: nothing is kept. Anything else is registered in the uploader's draft area under a new item
  *    id and the session is ready, needing an acknowledgement for a warning or a bypassed block. A failure
  *    to record ready deletes the draft just registered, so the retry does not leave a second one behind.
- * 8. The part file is deleted, and the uploader is told ({@see self::finished()}): a refusal at once; a ready video at
+ * 8. The captions embedded in the file are extracted to WebVTT ({@see embedded_captions}), while the part file is still
+ *    there to read; a failure is let go, since the first view of the activity queues the extraction again.
+ * 9. The part file is deleted, and the uploader is told ({@see self::finished()}): a refusal at once; a ready video at
  *    once when nobody has polled its panel lately, or else a minute later if the panel never showed it, or by a
  *    reminder some minutes later, and then only when no save has used the video by then
  *    ({@see \mod_interactivevideo\task\remind_upload}).
@@ -76,16 +81,21 @@ class upload_finaliser {
     /** @var \Closure|null Told the stage and its percentage: fn(string $stage, float $percent): void. */
     protected ?\Closure $report;
 
+    /** @var embedded_captions The extractor of the captions a ready file carries. */
+    protected embedded_captions $captions;
+
     /**
      * A finaliser that measures with the given probe.
      *
      * @param ffprobe $probe The measurer; the finalise_upload task passes the one the site configures.
      * @param \Closure|null $report Told each stage (finalise_upload::STAGE_ASSEMBLING, _CHECKING, _STORING) and, while
      *     assembling, the percentage of the file read; null to report nothing.
+     * @param embedded_captions|null $captions The extractor of embedded captions; null for the one the site configures.
      */
-    public function __construct(ffprobe $probe, ?\Closure $report = null) {
+    public function __construct(ffprobe $probe, ?\Closure $report = null, ?embedded_captions $captions = null) {
         $this->probe = $probe;
         $this->report = $report;
+        $this->captions = $captions ?? embedded_captions::from_config();
     }
 
     /**
@@ -141,21 +151,27 @@ class upload_finaliser {
             fclose($handle);
 
             $this->report(\mod_interactivevideo\task\finalise_upload::STAGE_CHECKING, 100);
-            try {
-                $measured = $this->measure($path);
-            } catch (\moodle_exception $e) {
-                if ($e->errorcode === 'ffprobemissing') {
-                    throw $e;
-                }
-                return $this->reject($row, verdict::REASON_UNREADABLE, $user, $context);
-            }
-            $measurement = measurement::from_array(array_merge($measured->to_array(), ['size' => $held]));
             // From the database, as reevaluation reads them: a long-running cron process can hold a stale config cache,
             // and the session keeps this verdict for the save guard.
-            $verdict = evaluator::evaluate($measurement, rule_set::load(true), reevaluation::effective_max_bytes());
-            $this->record_probe($contenthash, $measurement, $verdict);
-            if (!empty($row->converted)) {
-                probe_store::record_origin($contenthash, probe_store::ORIGIN_BROWSER);
+            $rules = rule_set::load(true);
+            $unchecked = $this->unmeasurable();
+            if ($unchecked) {
+                $verdict = verdict::unchecked($held, reevaluation::effective_max_bytes(), $rules->revision);
+            } else {
+                try {
+                    $measured = $this->measure($path);
+                } catch (\moodle_exception $e) {
+                    if ($e->errorcode === 'ffprobemissing') {
+                        throw $e;
+                    }
+                    return $this->reject($row, verdict::REASON_UNREADABLE, $user, $context);
+                }
+                $measurement = measurement::from_array(array_merge($measured->to_array(), ['size' => $held]));
+                $verdict = evaluator::evaluate($measurement, $rules, reevaluation::effective_max_bytes());
+                $this->record_probe($contenthash, $measurement, $verdict);
+                if (!empty($row->converted)) {
+                    probe_store::record_origin($contenthash, probe_store::ORIGIN_BROWSER);
+                }
             }
             $row->contenthash = $contenthash;
             $row->verdict = json_encode($verdict->to_array());
@@ -181,6 +197,9 @@ class upload_finaliser {
                 // The session is still processing and the task is retried; the draft it would never name goes.
                 get_file_storage()->delete_area_files(\context_user::instance((int) $user->id)->id, 'user', 'draft', $draftitemid);
                 throw $e;
+            }
+            if (!$unchecked) {
+                $this->extract_captions($contenthash, $path);
             }
             upload_store::delete_part($uploadid);
             $this->finished($row, $user, $context);
@@ -232,6 +251,42 @@ class upload_finaliser {
     protected function report(string $stage, float $percent): void {
         if ($this->report !== null) {
             ($this->report)($stage, $percent);
+        }
+    }
+
+    /**
+     * Whether the file is accepted unmeasured (step 4): the binary is not on this node and no node of the site has
+     * reported a usable ffprobe ({@see ffprobe_status::site_has_ffprobe()}), this node's own recorded answer included.
+     * A binary missing here while another node has one is this node's fault, so the run fails with ffprobemissing and
+     * the task is retried, possibly on another node: a node's lack never lets a teacher past a required rule.
+     *
+     * @return bool
+     */
+    protected function unmeasurable(): bool {
+        if ($this->probe->is_available()) {
+            return false;
+        }
+        // This node's own answer is recorded first, so the site's record always holds it when it is read below; a node
+        // whose own entry does not say the binary is missing never accepts.
+        $ownentry = ffprobe_status::get();
+        return $ownentry['status'] !== ffprobe_status::FOUND && !ffprobe_status::site_has_ffprobe();
+    }
+
+    /**
+     * Extract the captions a ready file carries (step 8). Nothing of it may fail the upload: a file ffprobe cannot read
+     * for its subtitles records nothing here, and a missing binary or a timeout is let go as well, since the view queues
+     * the extraction of a video that has no manifest.
+     *
+     * @param string $contenthash The file's SHA-1.
+     * @param string $path The part file.
+     * @return void
+     */
+    protected function extract_captions(string $contenthash, string $path): void {
+        try {
+            $this->captions->extract($contenthash, $path, false);
+        } catch (\Throwable $e) {
+            // Left to the lazy extraction on the first view.
+            return;
         }
     }
 

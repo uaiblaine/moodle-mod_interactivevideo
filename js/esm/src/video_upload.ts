@@ -112,6 +112,7 @@ import type {ListedSession, Progress, Session, StatusSession, UploadOrigin, Writ
 import {ConversionRun, deleteCopy, encodableCodec, probeConversion, probeRemux, pruneCopies, storedCopies} from './video_convert';
 import type {Availability, ConversionJob, Unavailable} from './video_convert';
 import {loadSubset, measure} from './video_measure';
+import type {CaptionsOutcome} from './captions';
 
 declare const M: {
     util: {
@@ -153,6 +154,8 @@ interface Checked {
     file: File;
     measurement: Measurement;
     verdict: Verdict;
+    /** How many subtitle tracks the file carries; 0 for a copy the page has not measured. */
+    captions?: number;
 }
 
 /** A converted copy in the browser's private storage, and the original it was made from when this page made it. */
@@ -162,6 +165,8 @@ interface Copy {
     row: StandardRow | null;
     /** Whether it is a remux, its packets copied without re-encoding. */
     remuxed: boolean;
+    /** What became of the original's embedded captions; unknown for a copy found in storage. */
+    captions?: CaptionsOutcome;
 }
 
 /** What a rule's popover shows: the rule, and the closest row of the standard for its HandBrake preset. */
@@ -529,6 +534,7 @@ export class Panel {
         }
         this.fillFileRow(file, result.measurement);
         this.measured = result.measurement;
+        this.region('checkcaptions').hidden = result.captions === 0;
 
         let verdict: Verdict;
         try {
@@ -540,7 +546,7 @@ export class Panel {
         if (this.file !== file) {
             return;
         }
-        this.checked = {file, measurement: result.measurement, verdict};
+        this.checked = {file, measurement: result.measurement, verdict, captions: result.captions};
         this.showVerdict(verdict);
     }
 
@@ -555,7 +561,8 @@ export class Panel {
         lead.textContent = str('uploadpanel_checking', file.name);
         this.region('checkloading').hidden = false;
         this.fillFileRow(file, null);
-        for (const name of ['stop', 'impact', 'checkcompact', 'checkchecks', 'ack', 'convertoffer', 'convertor']) {
+        for (const name of ['stop', 'impact', 'checkcompact', 'checkchecks', 'ack', 'convertoffer', 'convertor', 'checkcaptions',
+            'checkunchecked']) {
             this.region(name).hidden = true;
         }
         this.region('checkchips').replaceChildren();
@@ -619,6 +626,8 @@ export class Panel {
      * @param verdict The verdict.
      */
     private showVerdict(verdict: Verdict): void {
+        // The server has no ffprobe: its rules are shown, and enforced by nobody until it is installed.
+        this.region('checkunchecked').hidden = verdict.reason !== 'unchecked';
         const layout = checkLayout(verdict);
         const lead = this.region('checklead');
         lead.hidden = !layout.lead;
@@ -1379,7 +1388,7 @@ export class Panel {
         this.region('convertretry').hidden = attempt === 1;
         const expected = formatBytes(plan.estimatedBytes, this.lang);
         this.region('convertexpected').textContent = str('uploadpanel_convert_expected', expected);
-        const {copy, failed} = await this.execute(original, {kind: 'encode', plan, codec}, name, duration);
+        const {copy, failed, captions} = await this.execute(original, {kind: 'encode', plan, codec}, name, duration);
         if (this.checked !== checked || this.stage !== 'convert') {
             // The person went elsewhere meanwhile.
             if (copy) {
@@ -1409,7 +1418,7 @@ export class Panel {
             await this.convert(2);
             return;
         }
-        this.showConverted({file: copy, original: checked, row, remuxed: false}, result, needsLowerTry(result.verdict));
+        this.showConverted({file: copy, original: checked, row, remuxed: false, captions}, result, needsLowerTry(result.verdict));
     }
 
     /**
@@ -1419,14 +1428,14 @@ export class Panel {
      * @param job What to make.
      * @param name The copy's name.
      * @param duration The source's duration, for the progress line.
-     * @returns The copy, or null when cancelled or failed; and whether it failed.
+     * @returns The copy, or null when cancelled or failed; whether it failed; what became of the embedded captions.
      */
     private async execute(
         original: File,
         job: ConversionJob,
         name: string,
         duration: number,
-    ): Promise<{copy: File | null; failed: boolean}> {
+    ): Promise<{copy: File | null; failed: boolean; captions: CaptionsOutcome}> {
         this.convertProgress(0, 0, duration, 0);
         const started = Date.now();
         const run = new ConversionRun(original, job, name, {
@@ -1446,7 +1455,7 @@ export class Panel {
                 this.conversion = null;
             }
         }
-        return {copy, failed};
+        return {copy, failed, captions: run.captions};
     }
 
     /**
@@ -1470,7 +1479,7 @@ export class Panel {
         this.region('convertretry').hidden = true;
         this.region('convertexpected').textContent = '';
         const job: ConversionJob = {kind: 'remux', duration, fps: checked.measurement.fps};
-        const {copy, failed} = await this.execute(original, job, name, duration);
+        const {copy, failed, captions} = await this.execute(original, job, name, duration);
         if (this.checked !== checked || this.stage !== 'convert') {
             if (copy) {
                 await deleteCopy(name);
@@ -1496,7 +1505,7 @@ export class Panel {
             this.remuxFailed(checked);
             return;
         }
-        this.showConverted({file: copy, original: checked, row: null, remuxed: true}, result, false);
+        this.showConverted({file: copy, original: checked, row: null, remuxed: true, captions}, result, false);
     }
 
     /**
@@ -1609,6 +1618,8 @@ export class Panel {
             this.region(name).hidden = !copy.remuxed;
         }
         this.region('convertedmeta').textContent = this.metaLine(copy.file, result.measurement);
+        this.region('convertedcaptionskept').hidden = copy.captions !== 'kept';
+        this.region('convertedcaptionslost').hidden = copy.captions !== 'lost';
         const originalsize = copy.original?.file.size ?? 0;
         this.region('convertedoriginalsize').textContent = formatBytes(originalsize, this.lang);
         const size = formatBytes(copy.file.size, this.lang);
@@ -1667,6 +1678,7 @@ export class Panel {
         this.resetCheck(original.file);
         this.region('checkloading').hidden = true;
         this.fillFileRow(original.file, original.measurement);
+        this.region('checkcaptions').hidden = !original.captions;
         this.measured = original.measurement;
         this.checked = original;
         this.showVerdict(original.verdict);

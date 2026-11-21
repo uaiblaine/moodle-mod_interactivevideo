@@ -401,12 +401,21 @@ $uploadsettings->add(new admin_setting_configtext(
     '/^[1-9][0-9]{0,2}$/'
 ));
 
-$uploadsettings->add(new admin_setting_configexecutable(
+$uploadsettings->add(new \mod_interactivevideo\admin_setting_ffprobestatus(
+    'mod_interactivevideo/ffprobestatus',
+    get_string('checkffprobe', 'mod_interactivevideo'),
+    ''
+));
+
+$setting = new admin_setting_configexecutable(
     'mod_interactivevideo/pathtoffprobe',
     get_string('pathtoffprobe', 'mod_interactivevideo'),
     get_string('pathtoffprobe_desc', 'mod_interactivevideo'),
     \mod_interactivevideo\local\video\upload_settings::DEFAULT_FFPROBE_PATH
-));
+);
+// The cached answer to "is ffprobe usable" is about the old path.
+$setting->set_updatedcallback('mod_interactivevideo\local\video\ffprobe_status::path_changed');
+$uploadsettings->add($setting);
 
 $uploadsettings->add(new admin_setting_configcheckbox(
     'mod_interactivevideo/browserconvert',

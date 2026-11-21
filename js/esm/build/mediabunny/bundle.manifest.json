@@ -3,11 +3,12 @@
     "outfile": "build/mediabunny/bundle.js",
     "sources": {
         "src/box_reader.ts": "c1ffb697dac4c33f88e48ac8380f8d4d84f4ced0",
-        "src/mediabunny_subset.ts": "e99b7ccf731e2c0d1024a18575ed303c330d8e65",
+        "src/captions.ts": "b6190aab75765f475ae18c7bd723d67d29e065b7",
+        "src/mediabunny_subset.ts": "6bf91cfbfb4cad3dc7abe9fe37e5b9f86f801b6c",
         "src/upload_logic.ts": "244cc4bff870a32975829cf7ab6c18321562cd98",
         "src/upload_transport.ts": "4b06d10f483026b4c54ca551af9ea0b9adca3654",
-        "src/video_convert.ts": "b3f5552079b9da09560de21d853e1927627ca92d",
-        "src/video_measure.ts": "1a6ad3b0d6a181d39443039e85c25f44820485e6",
-        "src/video_upload.ts": "8b13745122d7c770686426a7e553a339e42b1e00"
+        "src/video_convert.ts": "59932b2b3d2686f19aa0fd1f59a9b8f66b3435c9",
+        "src/video_measure.ts": "7eb26aeca0cd50bca1c0f5691bc5909d1afba060",
+        "src/video_upload.ts": "ba6a06601672fc66ee3c6774610655e5a95aa148"
     }
 }

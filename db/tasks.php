@@ -68,6 +68,16 @@ $tasks = [
         'month' => '*',
     ],
     [
+        'classname' => 'mod_interactivevideo\task\record_ffprobe_status',
+        'blocking' => 0,
+        // Hourly: a node's answer counts for the site for a day, so each node that runs cron keeps itself on the record.
+        'minute' => '0',
+        'hour' => '*',
+        'day' => '*',
+        'dayofweek' => '*',
+        'month' => '*',
+    ],
+    [
         'classname' => 'mod_interactivevideo\task\measure_unmeasured_videos',
         'blocking' => 0,
         // Optional, so shipped disabled: each batch may fetch videos back from an object store to measure them.

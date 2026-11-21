@@ -28,6 +28,10 @@
  * is discarded as 'cannot_copy' rather than transcoded), into the same store with the same index-first layout. It needs
  * no encoder and keeps every packet as it was.
  *
+ * The source's embedded captions, which Mediabunny cannot read (a tx3g track), are read by ./captions and written into
+ * the copy as WebVTT subtitle tracks on the same Output, in a re-encode and in a remux alike. Anything that goes wrong
+ * there leaves the copy without them, and the run says so ({@link ConversionRun.captions}).
+ *
  * The copies live in one directory of their own and are named as the upload will name them, so an unfinished upload of
  * a copy finds it again by name and size after a reload. They exist only in the person's browser; the server never
  * knows of them, and nothing on it depends on them.
@@ -51,6 +55,9 @@ import {
     SPACE_MARGIN,
 } from './upload_logic';
 import type {ConversionPlan} from './upload_logic';
+import {blobReader} from './box_reader';
+import {captionsOutcome, readEmbeddedCaptions, webVtt} from './captions';
+import type {CaptionTrack, CaptionsOutcome, EmbeddedCaptions} from './captions';
 import {loadSubset} from './video_measure';
 import type {Subset} from './video_measure';
 
@@ -291,6 +298,53 @@ const withPacketBounds = (mb: Subset, output: OutputInstance, bounds: {video: nu
     return seen;
 };
 
+/**
+ * Add the caption tracks to the Output as WebVTT subtitle tracks, before the Conversion starts it, and feed each its cues
+ * once it has started: the Conversion starts the Output itself, so its start is wrapped, as withPacketBounds() wraps the
+ * track adders. Each track's packet bound is twice its cues and two, the most samples the muxer's WebVTT layout makes of
+ * them (a cue sample and a gap sample each, ISO/IEC 14496-30).
+ *
+ * @param mb The bundle.
+ * @param output The Output, with the Conversion's tracks added and not started.
+ * @param tracks The caption tracks.
+ * @returns How many tracks were added, and whether feeding any of them failed once the Output started.
+ */
+export const attachCaptions = (
+    mb: Subset,
+    output: OutputInstance,
+    tracks: CaptionTrack[],
+): {added: number; failed: () => boolean} => {
+    const fed: {source: InstanceType<Subset['TextSubtitleSource']>; text: string}[] = [];
+    for (const track of tracks) {
+        try {
+            const source = new mb.TextSubtitleSource('webvtt');
+            output.addSubtitleTrack(source, {
+                ...(track.language ? {languageCode: track.language} : {}),
+                maximumPacketCount: 2 * track.cues.length + 2,
+            });
+            fed.push({source, text: webVtt(track.cues)});
+        } catch {
+            // Not added: the copy goes on without this track.
+        }
+    }
+    let failed = false;
+    if (fed.length > 0) {
+        const start = output.start.bind(output);
+        output.start = async() => {
+            await start();
+            for (const {source, text} of fed) {
+                try {
+                    await source.add(text);
+                } catch {
+                    failed = true;
+                }
+                source.close();
+            }
+        };
+    }
+    return {added: fed.length, failed: () => failed};
+};
+
 /** What a conversion tells its page. */
 export interface ConversionEvents {
     /** The share done (0 to 1) and the seconds of the source read so far. */
@@ -307,6 +361,7 @@ export class ConversionRun {
     private readonly events: ConversionEvents;
     private conversion: ConversionInstance | null = null;
     private canceled = false;
+    private captionsResult: CaptionsOutcome = 'none';
 
     /**
      * @param file The source.
@@ -322,6 +377,15 @@ export class ConversionRun {
     }
 
     /**
+     * What became of the source's embedded captions in the copy, once {@link run} has resolved with it.
+     *
+     * @returns The outcome.
+     */
+    get captions(): CaptionsOutcome {
+        return this.captionsResult;
+    }
+
+    /**
      * Convert. A failure or a cancellation deletes the copy.
      *
      * @returns The copy, or null when it was cancelled.
@@ -330,6 +394,8 @@ export class ConversionRun {
     async run(): Promise<File | null> {
         const mb = await loadSubset();
         const directory = await copyDirectory();
+        const embedded: EmbeddedCaptions = await readEmbeddedCaptions(blobReader(this.file), this.file.size);
+        let attached = {added: 0, failed: () => false};
         const handle = await directory.getFileHandle(this.name, {create: true});
         const writable = await handle.createWritable();
         const input = new mb.Input({formats: [mb.MP4, mb.QTFF], source: new mb.BlobSource(this.file)});
@@ -342,6 +408,7 @@ export class ConversionRun {
             const conversion = this.job.kind === 'remux'
                 ? await this.initRemux(mb, input, output, this.job)
                 : await this.initEncode(mb, input, output, this.job.plan, this.job.codec);
+            attached = attachCaptions(mb, output, embedded.tracks);
             conversion.onProgress = (share: number, seconds: number) => this.events.progress(share, seconds);
             this.conversion = conversion;
             if (this.canceled) {
@@ -363,6 +430,7 @@ export class ConversionRun {
             this.conversion = null;
             input.dispose();
         }
+        this.captionsResult = captionsOutcome(embedded, attached.failed() ? 0 : attached.added);
         return handle.getFile();
     }
 

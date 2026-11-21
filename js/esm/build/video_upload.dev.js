@@ -404,6 +404,7 @@ class Panel {
     }
     this.fillFileRow(file, result.measurement);
     this.measured = result.measurement;
+    this.region("checkcaptions").hidden = result.captions === 0;
     let verdict;
     try {
       verdict = await checkVideo(this.courseid, result.measurement);
@@ -414,7 +415,7 @@ class Panel {
     if (this.file !== file) {
       return;
     }
-    this.checked = { file, measurement: result.measurement, verdict };
+    this.checked = { file, measurement: result.measurement, verdict, captions: result.captions };
     this.showVerdict(verdict);
   }
   /**
@@ -428,7 +429,17 @@ class Panel {
     lead.textContent = str("uploadpanel_checking", file.name);
     this.region("checkloading").hidden = false;
     this.fillFileRow(file, null);
-    for (const name of ["stop", "impact", "checkcompact", "checkchecks", "ack", "convertoffer", "convertor"]) {
+    for (const name of [
+      "stop",
+      "impact",
+      "checkcompact",
+      "checkchecks",
+      "ack",
+      "convertoffer",
+      "convertor",
+      "checkcaptions",
+      "checkunchecked"
+    ]) {
       this.region(name).hidden = true;
     }
     this.region("checkchips").replaceChildren();
@@ -488,6 +499,7 @@ class Panel {
    * @param verdict The verdict.
    */
   showVerdict(verdict) {
+    this.region("checkunchecked").hidden = verdict.reason !== "unchecked";
     const layout = checkLayout(verdict);
     const lead = this.region("checklead");
     lead.hidden = !layout.lead;
@@ -1200,7 +1212,7 @@ class Panel {
     this.region("convertretry").hidden = attempt === 1;
     const expected = formatBytes(plan.estimatedBytes, this.lang);
     this.region("convertexpected").textContent = str("uploadpanel_convert_expected", expected);
-    const { copy, failed } = await this.execute(original, { kind: "encode", plan, codec }, name, duration);
+    const { copy, failed, captions } = await this.execute(original, { kind: "encode", plan, codec }, name, duration);
     if (this.checked !== checked || this.stage !== "convert") {
       if (copy) {
         await deleteCopy(name);
@@ -1229,7 +1241,7 @@ class Panel {
       await this.convert(2);
       return;
     }
-    this.showConverted({ file: copy, original: checked, row, remuxed: false }, result, needsLowerTry(result.verdict));
+    this.showConverted({ file: copy, original: checked, row, remuxed: false, captions }, result, needsLowerTry(result.verdict));
   }
   /**
    * Run one conversion with the page held awake and guarded against leaving, its progress on the convert stage.
@@ -1238,7 +1250,7 @@ class Panel {
    * @param job What to make.
    * @param name The copy's name.
    * @param duration The source's duration, for the progress line.
-   * @returns The copy, or null when cancelled or failed; and whether it failed.
+   * @returns The copy, or null when cancelled or failed; whether it failed; what became of the embedded captions.
    */
   async execute(original, job, name, duration) {
     this.convertProgress(0, 0, duration, 0);
@@ -1260,7 +1272,7 @@ class Panel {
         this.conversion = null;
       }
     }
-    return { copy, failed };
+    return { copy, failed, captions: run.captions };
   }
   /**
    * Remux the checked file: copy its packets into an MP4 with the index first, then check the copy as a chosen file is
@@ -1283,7 +1295,7 @@ class Panel {
     this.region("convertretry").hidden = true;
     this.region("convertexpected").textContent = "";
     const job = { kind: "remux", duration, fps: checked.measurement.fps };
-    const { copy, failed } = await this.execute(original, job, name, duration);
+    const { copy, failed, captions } = await this.execute(original, job, name, duration);
     if (this.checked !== checked || this.stage !== "convert") {
       if (copy) {
         await deleteCopy(name);
@@ -1309,7 +1321,7 @@ class Panel {
       this.remuxFailed(checked);
       return;
     }
-    this.showConverted({ file: copy, original: checked, row: null, remuxed: true }, result, false);
+    this.showConverted({ file: copy, original: checked, row: null, remuxed: true, captions }, result, false);
   }
   /**
    * The remux failed or did not bring the file to the standard: the check stage again, with the re-encode and a notice.
@@ -1411,6 +1423,8 @@ class Panel {
       this.region(name).hidden = !copy.remuxed;
     }
     this.region("convertedmeta").textContent = this.metaLine(copy.file, result.measurement);
+    this.region("convertedcaptionskept").hidden = copy.captions !== "kept";
+    this.region("convertedcaptionslost").hidden = copy.captions !== "lost";
     const originalsize = copy.original?.file.size ?? 0;
     this.region("convertedoriginalsize").textContent = formatBytes(originalsize, this.lang);
     const size = formatBytes(copy.file.size, this.lang);
@@ -1463,6 +1477,7 @@ class Panel {
     this.resetCheck(original.file);
     this.region("checkloading").hidden = true;
     this.fillFileRow(original.file, original.measurement);
+    this.region("checkcaptions").hidden = !original.captions;
     this.measured = original.measurement;
     this.checked = original;
     this.showVerdict(original.verdict);

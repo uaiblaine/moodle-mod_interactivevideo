@@ -16,7 +16,9 @@
 
 namespace mod_interactivevideo\task;
 
+use mod_interactivevideo\local\video\embedded_captions;
 use mod_interactivevideo\local\video\ffprobe;
+use mod_interactivevideo\local\video\ffprobe_status;
 use mod_interactivevideo\local\video\video_measurer;
 
 /**
@@ -28,8 +30,9 @@ use mod_interactivevideo\local\video\video_measurer;
  * the next one. Runs are serialised under a core lock, on any node, which the scheduled
  * {@see measure_unmeasured_videos} shares; a run that finds the lock held queues itself again a minute later, since
  * that task never queues a follow-up. A batch that stopped for lack of free disk space ends the
- * sequence: the report's button starts it again. ffprobe must be installed where cron runs; without it the run fails
- * and core retries it later.
+ * sequence: the report's button starts it again. ffprobe must be installed where cron runs: a site where no
+ * node has ffprobe ({@see ffprobe_status}) ends the run at once, and a node lacking a binary that another node has fails it,
+ * so core retries it later.
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine
@@ -63,9 +66,14 @@ class measure_videos extends \core\task\adhoc_task {
      * Measure one batch and queue the next when it was full.
      *
      * @return void
-     * @throws \moodle_exception ffprobemissing without the binary, so core retries the run.
+     * @throws \moodle_exception ffprobemissing when this node lacks a binary the site has, so core retries the run.
      */
     public function execute(): void {
+        if (!ffprobe_status::can_run_here()) {
+            // No retry: no node of the site has ffprobe, and the report's button starts a new sequence once one does.
+            mtrace('ffprobe is not available: nothing measured.');
+            return;
+        }
         $retrybefore = (int) ($this->get_custom_data()->retrybefore ?? 0);
         $lock = \core\lock\lock_config::get_lock_factory('mod_interactivevideo_measure')->get_lock('videos', 0);
         if (!$lock) {
@@ -77,7 +85,8 @@ class measure_videos extends \core\task\adhoc_task {
             return;
         }
         try {
-            $counts = (new video_measurer($this->probe()))->measure_batch($retrybefore);
+            $measurer = new video_measurer($this->probe(), video_measurer::BATCH_BYTES, $this->captions());
+            $counts = $measurer->measure_batch($retrybefore);
         } finally {
             $lock->release();
         }
@@ -101,5 +110,14 @@ class measure_videos extends \core\task\adhoc_task {
      */
     protected function probe(): ffprobe {
         return ffprobe::from_config();
+    }
+
+    /**
+     * The extractor of the captions embedded in each video measured: the one the site configures.
+     *
+     * @return embedded_captions|null Null to extract none.
+     */
+    protected function captions(): ?embedded_captions {
+        return embedded_captions::from_config();
     }
 }

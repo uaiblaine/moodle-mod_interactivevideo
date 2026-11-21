@@ -27,7 +27,8 @@ require_once($CFG->libdir . '/formslib.php');
  *
  * The element names and the validation are {@see rule_set}'s ({@see rule_set::to_form_data()},
  * {@see rule_set::validate_form_data()}), so the round trip is tested there without a page. The custom
- * data "repeats" is the number of rows to draw before the user adds any.
+ * data "repeats" is the number of rows to draw before the user adds any, and "unenforced", when true, labels the modes as
+ * not enforced: the site has no usable ffprobe.
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine
@@ -44,6 +45,10 @@ class video_rules_form extends \moodleform {
 
         $mform->addElement('header', 'modesheader', get_string('videorulesmodes', 'mod_interactivevideo'));
         $mform->addElement('static', 'modesintro', '', get_string('videorulesmodes_desc', 'mod_interactivevideo'));
+        if (!empty($this->_customdata['unenforced'])) {
+            // Still editable, so the rules are ready when ffprobe is installed; until then nothing applies them.
+            $mform->addElement('static', 'modesunenforced', '', get_string('videorulesunenforced', 'mod_interactivevideo'));
+        }
         $modes = [];
         foreach (rule_set::MODES as $mode) {
             $modes[$mode] = rule_set::mode_label($mode);
