@@ -1746,6 +1746,37 @@ function interactivevideo_dndupload_register() {
 }
 
 /**
+ * The columns a drag-and-dropped list of videos may set.
+ *
+ * The ones interactivevideo_dndupload_handle() reads, and the display options, which it lets a row set over
+ * the course defaults; the completion appearance and behaviour lists are arrays a CSV cell cannot hold. Any
+ * other column would reach the activity record as written, the video, poster and end screen among them.
+ *
+ * @return array Column names.
+ */
+function interactivevideo_dndupload_csv_columns(): array {
+    $displayoptions = array_diff(
+        array_keys(interactivevideo_display_options(new stdClass())),
+        ['beforecompletion', 'aftercompletion', 'beforecompletionbehavior', 'aftercompletionbehavior']
+    );
+    return array_values(array_unique(array_merge([
+        'videourl',
+        'type',
+        'name',
+        'intro',
+        'starttime',
+        'endtime',
+        'completion',
+        'completionpercentage',
+        'extendedcompletion',
+        'grade',
+        'gradepass',
+        'showdescription',
+        'displayasstartscreen',
+    ], $displayoptions)));
+}
+
+/**
  * Handle a file that has been uploaded
  * @param stdClass $uploadinfo Information about the uploaded file
  * @param string|null $videodata Optional video data in csv format
@@ -1786,12 +1817,16 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
 
     $videotypes = get_config('mod_interactivevideo', 'videosources');
     $videotypes = explode(',', $videotypes);
+    $columns = interactivevideo_dndupload_csv_columns();
     $videoinfo = [];
     foreach ($csv as $row) {
         $row = array_map('trim', str_getcsv($row, ',', '"', '\\'));
         $video = new stdClass();
         foreach ($headers as $key => $header) {
-            $video->{$header} = $row[$key];
+            // The row becomes the activity record, so a column the list does not define is dropped.
+            if (in_array($header, $columns, true)) {
+                $video->{$header} = $row[$key] ?? '';
+            }
         }
 
         if (!isset($video->starttime) || $video->starttime < 0 || $video->starttime == '') {

@@ -34,11 +34,14 @@ class report_helper {
      * @param \stdClass $course The course object.
      * @param \stdClass|\cm_info $cm The course module object.
      * @return void
+     * @throws \require_login_exception When the viewer may not enter the activity.
+     * @throws \required_capability_exception Without the module's viewreport capability.
      */
     public static function validate_access($component, $context, $course, $cm) {
         $capabilityprefix = str_replace('_', '/', $component);
-        require_capability("$capabilityprefix:viewreport", $context);
+        // Login first, as core does: it sets the course and the activity up, and its refusal is the one to show.
         require_login($course, true, $cm);
+        require_capability("$capabilityprefix:viewreport", $context);
     }
 
     /**

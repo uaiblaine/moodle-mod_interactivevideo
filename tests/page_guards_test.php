@@ -35,6 +35,7 @@ require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
  */
 #[CoversMethod(\interactivevideo_util::class, 'resolve_preview')]
 #[CoversMethod(\interactivevideo_util::class, 'manage_list_items')]
+#[CoversMethod(\mod_interactivevideo\report_helper::class, 'validate_access')]
 final class page_guards_test extends \advanced_testcase {
     /**
      * Read a page script of this plugin.
@@ -103,6 +104,54 @@ final class page_guards_test extends \advanced_testcase {
         );
         // Nothing else assigns the variable, so no use of it can reach the raw request.
         $this->assertSame(1, preg_match_all('/\$preview\s*=[^=]/', $view));
+    }
+
+    /**
+     * view.php takes a forced theme only by the name of an installed theme, else the activity's.
+     *
+     * Structural: view.php is a page script. Change that must make it fail: read forcetheme as text again.
+     *
+     * @return void
+     */
+    public function test_view_reads_the_forced_theme_as_a_theme_name(): void {
+        $view = $this->source('view.php');
+
+        $this->assertStringContainsString("\$ft = optional_param('forcetheme', '', PARAM_THEME);", $view);
+        $this->assertSame(1, preg_match_all("/optional_param\\('forcetheme'/", $view), 'forcetheme is read once');
+        $this->assertSame('', clean_param('../../evil', PARAM_THEME), 'control: a path is not a theme name');
+        $this->assertSame('boost', clean_param('boost', PARAM_THEME), 'control: an installed theme is');
+    }
+
+    /**
+     * The report page asks for the login before the capability, so a visitor who may not enter the activity
+     * meets core's login handling rather than a capability error.
+     *
+     * Outside the course and without the capability, the visitor fails both checks: which one answers shows
+     * the order. Under PHPUnit the login's redirect to the enrolment page surfaces as redirecterrordetected.
+     * The control is the course's teacher, who passes both.
+     *
+     * @return void
+     */
+    public function test_the_report_asks_for_the_login_first(): void {
+        $this->resetAfterTest();
+        $generator = $this->getDataGenerator();
+        $course = $generator->create_course();
+        $instance = $generator->create_module('interactivevideo', ['course' => $course->id]);
+        $cm = get_coursemodule_from_id('interactivevideo', $instance->cmid, 0, false, MUST_EXIST);
+        $context = \context_module::instance($cm->id);
+
+        $this->setUser($generator->create_and_enrol($course, 'editingteacher'));
+        \mod_interactivevideo\report_helper::validate_access('mod_interactivevideo', $context, $course, $cm);
+
+        $this->setUser($generator->create_user());
+        try {
+            \mod_interactivevideo\report_helper::validate_access('mod_interactivevideo', $context, $course, $cm);
+            $this->fail('a visitor outside the course reached the report');
+        } catch (\required_capability_exception $e) {
+            $this->fail('the capability was checked before the login');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('redirecterrordetected', $e->errorcode);
+        }
     }
 
     /**
