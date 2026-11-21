@@ -113,6 +113,22 @@ final class video_window_test extends \advanced_testcase {
     }
 
     /**
+     * An end the column cannot hold is not written: the window stays unset for the next real value.
+     */
+    public function test_learner_end_that_is_not_finite_is_refused(): void {
+        $this->resetAfterTest();
+        [$instance, $cm, $context, $student] = $this->setup_activity(0, 0);
+        $this->setUser($student);
+
+        \interactivevideo_util::store_video_window($cm, $context, 0, INF);
+        $this->assertSame([0.0, 0.0], $this->window($instance));
+
+        // The control: a finite end on the same activity is stored.
+        \interactivevideo_util::store_video_window($cm, $context, 0, 120);
+        $this->assertSame([0.0, 120.0], $this->window($instance));
+    }
+
+    /**
      * Once an end is stored, a learner can change neither value; an editor still can.
      */
     public function test_learner_cannot_change_a_set_window_and_an_editor_can(): void {
