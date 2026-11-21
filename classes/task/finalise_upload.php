@@ -57,6 +57,14 @@ class finalise_upload extends \core\task\adhoc_task {
     const STAGES = [self::STAGE_ASSEMBLING, self::STAGE_CHECKING, self::STAGE_STORING];
 
     /**
+     * @var int How many antivirus scans an upload gets before a failed one refuses it. Core waits 1, 2, 4, 8, 16 and
+     *     32 minutes between failed runs, so the last scan comes about an hour after the first: long enough for a scanner
+     *     that is restarting or reloading its signatures, short of resending a video the scanner never accepts (one
+     *     above clamd's StreamMaxLength) for the 12 runs core allows a task, over two days.
+     */
+    const SCAN_ATTEMPTS = 7;
+
+    /**
      * Queue the finalisation of a session, with its stored progress pending.
      *
      * @param int $uploadid The session id.
@@ -145,9 +153,17 @@ class finalise_upload extends \core\task\adhoc_task {
         $report = function (string $stage, float $percent) use ($bar): void {
             $bar->update_full($percent, $stage);
         };
+        // Counted in the custom data, which core writes back with the failed run: the scan failures alone, so a busy lock
+        // or a missing ffprobe does not use up the scans. The task's own last run is a last scan as well.
+        $scanfailures = (int) ($data->scanfailures ?? 0);
+        $lastscan = $scanfailures + 1 >= self::SCAN_ATTEMPTS || $this->get_attempts_available() <= 1;
         try {
-            (new upload_finaliser($this->probe(), $report))->finalise($uploadid);
+            (new upload_finaliser($this->probe(), $report))->finalise($uploadid, $lastscan);
         } catch (\Throwable $e) {
+            if ($e instanceof \core\antivirus\scanner_exception) {
+                $data->scanfailures = $scanfailures + 1;
+                $this->set_custom_data($data);
+            }
             // Back in the queue until core retries the task.
             (new stored_progress_bar(self::progress_idnumber($uploadid), autostart: false))->store_pending();
             throw $e;

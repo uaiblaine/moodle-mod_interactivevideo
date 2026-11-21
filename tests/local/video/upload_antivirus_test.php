@@ -23,8 +23,11 @@ require_once($CFG->dirroot . '/lib/tests/fixtures/testable_antivirus.php');
 require_once(__DIR__ . '/../../fixtures/failing_antivirus.php');
 require_once(__DIR__ . '/../../fixtures/video_upload_fixtures.php');
 require_once(__DIR__ . '/../../fixtures/fake_ffprobe.php');
+require_once(__DIR__ . '/../../fixtures/finalise_upload_with_probe.php');
 
+use mod_interactivevideo\task\finalise_upload;
 use mod_interactivevideo\tests\fixtures\fake_ffprobe;
+use mod_interactivevideo\tests\fixtures\finalise_upload_with_probe;
 use mod_interactivevideo\tests\fixtures\video_upload_fixtures;
 use PHPUnit\Framework\Attributes\CoversClass;
 
@@ -42,6 +45,7 @@ use PHPUnit\Framework\Attributes\CoversClass;
 #[CoversClass(upload_antivirus::class)]
 #[CoversClass(upload_finaliser::class)]
 #[CoversClass(upload_store::class)]
+#[CoversClass(finalise_upload::class)]
 final class upload_antivirus_test extends \advanced_testcase {
     use video_upload_fixtures;
 
@@ -197,6 +201,18 @@ final class upload_antivirus_test extends \advanced_testcase {
     }
 
     /**
+     * A threat found on the last scan is still a threat, not a failed scan.
+     *
+     * @return void
+     */
+    public function test_a_threat_on_the_last_scan_is_a_threat(): void {
+        self::enable('testable');
+        $row = $this->session_named('FOUND');
+
+        $this->assertSame(upload_antivirus::FOUND, upload_antivirus::scan((int) $row->id, 'FOUND', $this->teacher, true));
+    }
+
+    /**
      * Without an antivirus nothing is scanned and no link is made.
      *
      * @return void
@@ -227,5 +243,138 @@ final class upload_antivirus_test extends \advanced_testcase {
 
         $this->assertFileDoesNotExist($part);
         $this->assertFileDoesNotExist($link);
+    }
+
+    /**
+     * Run the queued finalise task once the way cron does, a failure included: core then writes the task's custom data
+     * back with its next run time.
+     *
+     * @return \Throwable|null What the run threw, null when it completed.
+     */
+    private function run_task_as_cron(): ?\Throwable {
+        global $DB;
+        $record = $DB->get_record('task_adhoc', ['classname' => '\\' . finalise_upload_with_probe::class], '*', MUST_EXIST);
+        $task = \core\task\manager::adhoc_task_from_record($record);
+        $task->set_lock($this->createStub(\core\lock\lock::class));
+        try {
+            $task->execute();
+        } catch (\Throwable $e) {
+            \core\task\manager::adhoc_task_failed($task, false);
+            return $e;
+        }
+        \core\task\manager::adhoc_task_complete($task);
+        return null;
+    }
+
+    /**
+     * Change the queued finalise task's record.
+     *
+     * @param array $fields The fields to set; scanfailures goes into the custom data.
+     * @return void
+     */
+    private static function set_task(array $fields): void {
+        global $DB;
+        $record = $DB->get_record('task_adhoc', ['classname' => '\\' . finalise_upload_with_probe::class], '*', MUST_EXIST);
+        if (array_key_exists('scanfailures', $fields)) {
+            $data = json_decode($record->customdata);
+            $data->scanfailures = $fields['scanfailures'];
+            $record->customdata = json_encode($data);
+            unset($fields['scanfailures']);
+        }
+        $DB->update_record('task_adhoc', (object) (['id' => $record->id, 'nextruntime' => 0] + $fields + (array) $record));
+    }
+
+    /**
+     * The queued finalise task's scan failures, as core stored them.
+     *
+     * @return int|null The count, null when nothing was counted.
+     */
+    private static function scan_failures(): ?int {
+        global $DB;
+        $data = json_decode($DB->get_field('task_adhoc', 'customdata', ['classname' => '\\' . finalise_upload_with_probe::class]));
+        return isset($data->scanfailures) ? (int) $data->scanfailures : null;
+    }
+
+    /**
+     * A scan that keeps failing is retried, each failure counted in what core stores for the task, until the last scan
+     * the task allows: that one refuses the upload and deletes the file, instead of leaving it processing to expire.
+     *
+     * @return void
+     */
+    public function test_a_failing_scan_is_retried_until_the_last_scan_refuses_it(): void {
+        self::enable('ivfailing');
+        finalise_upload_with_probe::$probe = new fake_ffprobe(fake_ffprobe::measurement());
+        $row = $this->session_named('kept.mp4');
+        $part = upload_store::part_path((int) $row->id);
+        finalise_upload_with_probe::queue((int) $row->id);
+        $messages = $this->redirectMessages();
+
+        $this->assertInstanceOf(\core\antivirus\scanner_exception::class, $this->run_task_as_cron());
+        $this->assertSame(1, self::scan_failures());
+        $this->assertSame(upload_session::STATE_PROCESSING, upload_session::get((int) $row->id)->state);
+        $this->assertFileExists($part);
+
+        // The one before the last is still retried.
+        self::set_task(['scanfailures' => finalise_upload::SCAN_ATTEMPTS - 2]);
+        $this->assertInstanceOf(\core\antivirus\scanner_exception::class, $this->run_task_as_cron());
+        $this->assertSame(finalise_upload::SCAN_ATTEMPTS - 1, self::scan_failures());
+        $this->assertFileExists($part);
+
+        self::set_task([]);
+        $this->assertNull($this->run_task_as_cron());
+        $row = upload_session::get((int) $row->id);
+        $this->assertSame(upload_session::STATE_REJECTED, $row->state);
+        $this->assertSame(upload_antivirus::FAILED, $row->errorcode);
+        $this->assertFileDoesNotExist($part);
+        $this->assertFileDoesNotExist(upload_store::scan_path((int) $row->id));
+        $tellsuploader = array_values(array_filter(
+            $messages->get_messages(),
+            fn($m) => (int) $m->useridto === (int) $this->teacher->id && $m->eventtype === 'videoupload'
+        ));
+        $this->assertCount(1, $tellsuploader);
+        $this->assertStringContainsString(
+            get_string('videouploadreason_scanfailed', 'mod_interactivevideo'),
+            $tellsuploader[0]->fullmessage
+        );
+    }
+
+    /**
+     * The task's own last run refuses an upload whose scan fails, however few scans failed before it.
+     *
+     * @return void
+     */
+    public function test_the_tasks_last_run_is_a_last_scan(): void {
+        self::enable('ivfailing');
+        finalise_upload_with_probe::$probe = new fake_ffprobe(fake_ffprobe::measurement());
+        $row = $this->session_named('kept.mp4');
+        finalise_upload_with_probe::queue((int) $row->id);
+
+        self::set_task(['attemptsavailable' => 2]);
+        $this->assertInstanceOf(\core\antivirus\scanner_exception::class, $this->run_task_as_cron(), 'not yet the last run');
+
+        $this->assertNull($this->run_task_as_cron());
+        $this->assertSame(upload_antivirus::FAILED, upload_session::get((int) $row->id)->errorcode);
+        $this->assertFileDoesNotExist(upload_store::part_path((int) $row->id));
+    }
+
+    /**
+     * Only scan failures use up the scans: a run that fails for a missing ffprobe counts none.
+     *
+     * @return void
+     */
+    public function test_other_failures_use_up_no_scan(): void {
+        global $CFG;
+        $CFG->antiviruses = '';
+        fake_ffprobe::detected();
+        finalise_upload_with_probe::$probe = new fake_ffprobe(null, 'ffprobemissing');
+        $row = $this->session_named('kept.mp4');
+        finalise_upload_with_probe::queue((int) $row->id);
+
+        $e = $this->run_task_as_cron();
+
+        $this->assertInstanceOf(\moodle_exception::class, $e);
+        $this->assertSame('ffprobemissing', $e->errorcode);
+        $this->assertNull(self::scan_failures());
+        $this->assertFileExists(upload_store::part_path((int) $row->id));
     }
 }

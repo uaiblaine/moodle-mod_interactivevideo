@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Fixed (version `2026112014`)
+- **A video the antivirus can never check is refused after about an hour**, with a message to the uploader, instead of
+  being sent to the scanner again for two days and then left processing until it expired. With ClamAV on its own
+  server, set clamd's `StreamMaxLength`, `MaxFileSize` and `MaxScanSize` to at least the largest video allowed: by
+  default clamd refuses anything over 100 MB.
+
 ### Security (version `2026112013`)
 - **Uploaded videos go through the site's antivirus**, as every other upload does. A threat refuses the video and
   tells the uploader; a scan that fails keeps the received video and tries again later.
