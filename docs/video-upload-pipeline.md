@@ -706,6 +706,129 @@ course page. What was settled:
 - **Not measured yet:** anything in a browser (the processing line and bar, the three paths a teacher can take), and
   the mini cluster (polls on two web nodes, the finalisation and the reminder in fresh cron containers).
 
+### 4.12 Embedded captions (version 2026112008)
+
+The owner's lessons are 1080p30 screen recordings with a `mov_text` (tx3g) subtitle track tagged "eng" and holding
+Portuguese. The player showed nothing (`html5video.js` reported tracks for DASH and HLS only, and only Safari renders an
+in-band tx3g track, under native controls the player hides), and every path of the upload dropped the track. What was
+built:
+
+- **Extraction on the server, with ffprobe only** (`local\video\embedded_captions`, `local\video\caption_probe`). The
+  runner is `ffprobe`'s, with its process discipline (argument array, file protocol and the `mov,matroska` demuxers
+  only, a timeout of 60 s since packets are read, output up to 32 MB). It runs twice, `-select_streams s` and `d`, with
+  `-show_entries stream=index,codec_type,codec_name,codec_tag_string:stream_tags=language:packet=stream_index,pts_time,
+  duration_time,data -show_data`: FFmpeg 5.1 lists a tx3g track as a `mov_text` subtitle stream, but a WebVTT track (what
+  a browser copy carries, below) as a **data** stream of unknown codec tagged `wvtt` (measured on a copy Mediabunny
+  wrote). Each packet's hex dump is read from its hex columns; a tx3g sample is a 16-bit length and UTF-8 text (UTF-16
+  after a byte order mark), line breaks kept, a length of 0 a gap; a wvtt sample is `vttc` boxes whose `payl` is the cue
+  text, `vtte` an empty cue. A cue runs from `pts_time` for `duration_time`. tx3g text is escaped (`&`, `<`, `>`); a wvtt
+  payload is already cue text and keeps its markup, with blank lines and `-->` neutralised.
+- **Storage, decided from shared state.** The file pool, system context, filearea `embeddedcaptions`, item 0, path
+  `/<video content hash>/`: `<stream>-<lang or und>.vtt` per track, then `manifest.json` (version, status `ok` or
+  `error`, the tracks with stream, codec, language, file name and cue count), written last, so a manifest present means a
+  finished extraction on any node. A manifest with no tracks is the "probed, none found" marker; an error manifest marks
+  a file ffprobe could not read. The extraction runs under a core lock keyed by the content hash
+  (`mod_interactivevideo_captions`) and looks for the manifest again under it. The manifest is cached in the
+  `embeddedcaptions` application cache (set when written, deleted with the files), since reading it from the pool may
+  be a request to an objectfs bucket.
+- **When.** The finaliser extracts from the part file after a ready upload (step 8 of its docblock), recording nothing
+  for a file ffprobe cannot read and letting any failure go. A view of a video with no manifest queues the ad hoc
+  `extract_captions` (deduplicated on the content hash) and plays without captions; the page never runs ffprobe. The
+  two measuring tasks extract from each file they measure while it is local.
+- **Cleanup.** The daily `cleanup_videoprobe` calls `embedded_captions::cleanup()`: manifests older than a day whose
+  content hash no file of the `mod_interactivevideo`/`video` area has lose their whole path, each under its lock (one
+  held elsewhere is skipped). The day covers a ready upload whose video still waits in a draft area.
+- **Privacy and backup.** Course content, no user data: no provider change. Not backed up: derived, and rebuilt on the
+  target site from the video on its first view.
+- **Serving.** `interactivevideo_pluginfile()` serves `/pluginfile.php/<module context>/mod_interactivevideo/
+  embeddedcaptions/<stream>.vtt` after `require_login($course, true, $cm)` and the view capability: it takes the
+  activity's own video (the largest file of its area, as `view.php` plays it) and serves the manifest's file for that
+  content hash and stream with `send_stored_file()`. The request names a stream, never a hash.
+- **Player.** `view.php` prints the tracks (`src`, `srclang`, `label`) in `#ivinitcaptions`; `viewannotation.js` passes
+  them in `load()`'s options; `html5video.js` adds a `<track kind="subtitles">` per track for a plain source (its
+  `crossorigin` as the video's), labels it with `Intl.DisplayNames` for its language or the server's "Captions N" when
+  the file names none (the tag is not trusted further: the owner's files say "eng" and hold Portuguese), reports
+  `{label, code}` in `iv:playerLoaded` as DASH and HLS do, and `setCaption()` shows one track and disables the others,
+  or all for `''`/`off`. An in-band track the browser lists itself is disabled.
+- **The upload keeps them.** The HandBrake presets set `SubtitleTrackSelectionBehavior` `all` with an empty
+  `SubtitleLanguageList` (read in HandBrake's `libhb/preset.c`, `hb_preset_job_add_subtitles()`: an empty list is
+  "any"), no burn-in; `hb_subtitle_can_pass()` (`libhb/common.c`) lets a tx3g track pass to MP4. HandBrake burns in a
+  track MP4 cannot carry (PGS, DVB), the first one only, whatever the burn settings. In the browser, `js/esm/src/
+  captions.ts` reads the source's tx3g or wvtt track from its sample tables (the moov box read once, then only the
+  samples through `File.slice()`), and `attachCaptions()` (`video_convert.ts`) adds one Mediabunny `TextSubtitleSource`
+  per track to the Output after the Conversion added its own, feeding the cues once the Conversion has started it; the
+  packet bound is twice the cues plus two. The remux and the re-encode both do it. A track that cannot be read, added or
+  fed leaves the copy without it and the converted stage says so; `remuxComplete()` is unchanged, since a track the
+  copy carries on the side is no track the Conversion discarded.
+- **Cold node, fresh cron.** Nothing is node-local: the files, the manifest and the lock are shared, the cache is MUC.
+  A fresh cron container extracts by content hash from the video wherever the file system keeps it; a cold web node
+  serves the files from the pool and, on a miss, the manifest from the pool too.
+- **Measured:** the parser on the owner's lesson (40 packets, 35 cues, accents and line breaks kept), on a two-track tx3g
+  file ffmpeg wrote, and on Mediabunny's own output: `01 intro.mp4` remuxed in Node with the shipped `attachCaptions()`
+  kept its video, audio and a `wvtt` track ffprobe reads back as 35 cues.
+- **Not measured yet:** anything in a browser (the cue rendering in Chrome, Firefox and Safari and over the control bar,
+  on iOS inline; the copy keeping the track in a real conversion and remux), a HandBrake import of the preset, and the
+  mini cluster.
+
+### 4.13 Without ffprobe (version 2026112008)
+
+ffprobe is optional, and a binary is node-local. `local\video\ffprobe_status` keeps **one fact per node, never one for
+the site**: the `ffprobestatus` application cache holds, by path, a map from host name (`gethostname()`, as core's task
+manager reads it) to that node's own answer (state `found`, `missing`, `notexecutable` or `failed`, version, time). A
+node writes only its own entry, read-modify-write under a short core lock (`mod_interactivevideo_ffprobe`, 8 s): a cold
+miss takes the lock, looks again, and runs `ffprobe -version` once; a node that cannot get the lock answers from its own
+detection without recording it. The path is part of the key. Nodes must have distinct host names: a node whose `gethostname()` and `php_uname('n')` are
+both empty answers from its own detection, never records, and never reads the record for itself.
+
+Two questions have two answers:
+
+- `available_here()`: this node's own entry if fresh, else the detection now. A found answer is fresh for a day, any
+  other for ten minutes, after which the node detects again. It says whether this node can probe.
+- `site_has_ffprobe()`: whether any node reported `found` within the last 24 h (entries older than that are dropped),
+  **or** the durable stamp `ffprobeseen` (plugin config, the time a node last found the binary) is under 7 days old.
+  A node whose own `found` entry is older than 12 h detects again, so the hourly task renews the evidence long before
+  it lapses; the stamp is written at most every 12 h (a config write invalidates the config cache of every node) and
+  survives _Purge all caches_ and upgrades, which empty the application cache. Saving _Path to ffprobe_ clears both:
+  a new path is new evidence to gather. A site that never had ffprobe, or has had it on no node for 7 days, degrades.
+  This is the recorded fact the degraded mode decides from, never this node's lack alone: a node without the binary, or a
+  `-version` that timed out once, cannot make the site look as if it had none.
+
+- **Finalisation.** Accepted unmeasured (a pass with reason `unchecked`, `verdict::unchecked()`, only the size cap applied
+  from the file's own size, no acknowledgement, no measurements row) only when this node has no binary **and**
+  `site_has_ffprobe()` is false. On a node without the binary while another node has it, the run throws `ffprobemissing`,
+  no verdict is written, the upload stays in processing and core retries the task, possibly on a node that has it. The
+  save guard reads an unchecked pass as any pass; the report lists the video as not measured, and the measuring task
+  reads it once ffprobe is installed. Replacing the video of an activity with interactions still needs a measured
+  duration, so it is refused meanwhile.
+- **The browser's check** (`check_video`) turns the rules that are on into informative ones and the outcome into a pass
+  `unchecked` (a size reject stays), and the panel says the server cannot check videos, only when `site_has_ffprobe()` is
+  false. It is advisory either way: the finalisation decides again from the same record, so a teacher without
+  `mod/interactivevideo:bypassvideorules` gets no video past a required rule on a site that has ffprobe.
+- **Recording.** The scheduled task `record_ffprobe_status` (hourly) calls `ffprobe_status::get()` and nothing else, so
+  every node that runs cron keeps its own entry on the record: a cache read while it is fresh, one `-version` under the
+  lock when not. The finaliser also reads this node's own answer first, and accepts unmeasured only when that entry
+  does not say `found` and no node does either.
+- **Tasks.** `measure_videos`, `measure_unmeasured_videos` and `extract_captions` call `ffprobe_status::can_run_here()`:
+  true on a node with the binary; false, with one `mtrace` line, no exception and no next run, when no node of the site
+  has it; and an `ffprobemissing` exception, which core retries, on a node without it while another node has it.
+  `reevaluate_videos` and the reevaluation read the database only and run no ffprobe. A view queues a caption extraction
+  when `site_has_ffprobe()`.
+- **Failed extractions are not permanent.** An `error` captions manifest (ffprobe could not read the file, or the file
+  could not be fetched from the pool) carries its time and stands for 24 h; `embedded_captions::manifest()` then reports
+  none, so the next view queues the extraction again. While it stands a view does not queue it on every page.
+- **Shown** on the uploaded-video settings page and in _Reports > System status_ (check `ffprobe`): the nodes seen in the
+  last 24 h with their state and version; OK when every one has ffprobe; a warning "ffprobe is missing on <host>: install
+  it on every web and cron node" when some lack it; and the install advice and what stays off when none has it. A node
+  that lacks it stays listed for 24 h, or until its next answer or a save of the path.
+- **The rules page** says the same at the top (when no node has it) and labels the modes as not enforced; they stay
+  editable.
+- **Cold node, fresh cron.** Nothing here is read from a file or a static: the record is shared MUC state with its own
+  stamps, so a new web node or a cron in a new container needs one `-version` (under the lock) and then sees what every
+  other node reported. What it cannot know is a node that has not answered in the last day: that is now bounded by
+  the hourly recording task on every cron node, so only a cluster just built, before its first cron, can show "none"
+  to a node without the binary; install it on every web and cron node (the check names the ones that
+  lack it) rather than lean on one.
+
 ## 5. Front-end packaging
 
 Read on core 5.3:

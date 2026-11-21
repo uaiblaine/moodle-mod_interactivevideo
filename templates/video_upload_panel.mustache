@@ -118,6 +118,8 @@
                 <button type="button" class="btn btn-link btn-sm interactivevideo-upload-fileother" data-action="chooseother"
                     data-region="fileother">{{#str}} uploadpanel_chooseother, mod_interactivevideo {{/str}}</button>
             </div>
+            <p class="interactivevideo-upload-note" data-region="checkunchecked" hidden>{{#str}} uploadpanel_unchecked, mod_interactivevideo {{/str}}</p>
+            <p class="interactivevideo-upload-note" data-region="checkcaptions" hidden>{{#str}} uploadpanel_captions_found, mod_interactivevideo {{/str}}</p>
             <p class="interactivevideo-upload-lead" data-region="checklead" aria-live="polite"></p>
             <div class="interactivevideo-upload-sk" data-region="checkloading" aria-hidden="true">
                 <span class="interactivevideo-upload-sk-block"></span>
@@ -317,6 +319,8 @@
                     <span class="interactivevideo-upload-filemeta" data-region="convertedmeta"></span>
                 </span>
             </div>
+            <p class="interactivevideo-upload-hint" data-region="convertedcaptionskept" hidden>{{#str}} uploadpanel_captions_kept, mod_interactivevideo {{/str}}</p>
+            <p class="interactivevideo-upload-note" data-region="convertedcaptionslost" role="status" hidden>{{#str}} uploadpanel_captions_lost, mod_interactivevideo {{/str}}</p>
             <div class="interactivevideo-upload-result">
                 <div class="interactivevideo-upload-saved">
                     <div class="interactivevideo-upload-bar" aria-hidden="true">

@@ -3,6 +3,34 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Added (version `2026112008`, embedded captions and the video tools without ffprobe)
+- **The captions embedded in an uploaded MP4 play in the player.** A screen recorder's timed text track (tx3g, which
+  ffprobe calls mov_text) or a WebVTT track is read on the server with ffprobe and written as one WebVTT file per track
+  (file area `embeddedcaptions` in the system context, keyed by the video's content hash, with a manifest and a
+  "none found" marker so a video without captions is read once). The finalisation of an upload extracts them; an
+  older video gets an ad hoc task (`extract_captions`) the first time it is viewed, and the measuring of old videos
+  extracts them too. The player adds them as `<track>` elements to the caption menu, labelled by the file's language
+  tag or "Captions 1" when it names none, and served under the activity's own context, only from the activity's own
+  video. The daily _Delete video measurements and extracted captions no video uses_ task deletes the captions of a
+  video no activity plays any more.
+- **The upload keeps the captions.** The HandBrake presets pass every subtitle track through (kept as tx3g, none
+  burned in), and the conversion and the lossless fix in the browser read the source's tx3g or WebVTT track from its
+  sample tables and write it into the copy as a WebVTT track. The check stage says when a video has embedded captions,
+  and the converted stage says whether the copy kept them.
+- **ffprobe is optional, and its absence is said.** The uploaded-video settings page and _Reports > System status_
+  (`mod_interactivevideo_status_checks()`) say whether ffprobe was found, with its path and version, or how to install
+  it. Without it the server measures nothing: an upload is accepted as "not checked" (the size limit still applies),
+  the browser's checks are shown as informative only, the rules page says the modes are not enforced, and the
+  measuring and caption tasks return at once instead of failing and being retried.
+- **ffprobe is judged per node, not per site.** The shared status record keeps one answer for each node (host name,
+  state, version, time), written under a core lock; the degraded mode (an upload accepted unmeasured, the browser's check
+  informative, the tasks ending quietly) applies only when no node of the site reported a usable ffprobe in the last
+  24 hours and no node has been seen with it in the last 7 days (a stamp in the plugin's config that survives a cache
+  purge; each node renews its own answer after 12 hours, and an hourly task records every cron node). A node without the binary on a site that has it elsewhere fails its finalisation and measuring and caption
+  tasks so core retries them, and the settings line and the system status check list the nodes and name the ones that
+  lack it. A captions extraction that failed is read again after 24 hours, and an unreadable file is recorded as such so
+  a view does not queue it on every page.
+
 ### Changed (version `2026112007`, the conversion never aims above the source)
 - **The browser conversion's video target is capped at the source's own video bitrate.** The first try aims at the
   lower of 75 % of the row's ceiling less the audio and the source's average video bitrate; the second, at the lower of

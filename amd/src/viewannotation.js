@@ -1853,6 +1853,8 @@ define([
                         'preload': false,
                         'autoplay': displayoptions.autoplay == 1,
                         'passwordprotected': displayoptions.passwordprotected == 1 && player.support.password,
+                        // The tracks extracted from an uploaded video's embedded captions; html5video alone reads them.
+                        'captions': inlinePayload('ivinitcaptions'),
                     });
             });
 

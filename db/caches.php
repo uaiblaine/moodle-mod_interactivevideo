@@ -60,6 +60,24 @@ $definitions = [
         'simpledata' => false,
         'staticacceleration' => true,
     ],
+    // A video's captions manifest by content hash (local\video\embedded_captions): shared, so one node reads it from
+    // the file pool, which with tool_objectfs may be a request to the bucket. Set when the manifest is written, deleted
+    // with it.
+    'embeddedcaptions' => [
+        'mode' => cache_store::MODE_APPLICATION,
+        'simplekeys' => true,
+        'simpledata' => true,
+        'staticacceleration' => true,
+    ],
+    // Whether ffprobe is usable (local\video\ffprobe_status), by path: a map from host name to that node's own answer,
+    // each entry stamped with its time. A found binary is evidence for the site for a day, any other answer is fresh for
+    // ten minutes; the stamps decide that, the ttl only bounds the whole record. Purged when pathtoffprobe changes.
+    'ffprobestatus' => [
+        'mode' => cache_store::MODE_APPLICATION,
+        'simplekeys' => true,
+        'simpledata' => true,
+        'ttl' => 86400,
+    ],
     'iv_plugins_catalog' => [
         'mode' => cache_store::MODE_APPLICATION,
         'simplekeys' => true,

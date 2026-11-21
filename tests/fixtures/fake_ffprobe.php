@@ -17,7 +17,9 @@
 namespace mod_interactivevideo\tests\fixtures;
 
 use mod_interactivevideo\local\video\ffprobe;
+use mod_interactivevideo\local\video\ffprobe_status;
 use mod_interactivevideo\local\video\measurement;
+use mod_interactivevideo\local\video\upload_settings;
 
 /**
  * A measurer that answers a fixed measurement, or fails the way the real binary does, without running anything.
@@ -93,6 +95,22 @@ class fake_ffprobe extends ffprobe {
             throw new \moodle_exception($this->errorcode, 'mod_interactivevideo', '', '/nonexistent/ffprobe');
         }
         return $this->answer;
+    }
+
+    /**
+     * Make this node's detection answer for the configured path, as it would have recorded it, so a test does not depend on
+     * whether the machine running it has ffprobe. Other nodes' entries stay as they are.
+     *
+     * @param string $status An ffprobe_status constant: FOUND, MISSING...
+     * @return void
+     */
+    public static function detected(string $status = ffprobe_status::FOUND): void {
+        ffprobe_status::record_for_tests(
+            ffprobe_status::hostname(),
+            $status,
+            \core\di::get(\core\clock::class)->time(),
+            $status === ffprobe_status::FOUND ? '9.9-test' : ''
+        );
     }
 
     /**

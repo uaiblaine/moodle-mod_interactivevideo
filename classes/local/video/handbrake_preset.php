@@ -300,6 +300,11 @@ final class handbrake_preset {
             'PresetDescription' => '',
             'PresetDisabled' => false,
             'PresetName' => '',
+            // Every subtitle track passes through, none burned in (libhb/preset.c, hb_preset_job_add_subtitles() and
+            // add_subtitle_for_lang()): "all" adds every track matching the language list, and an empty list stands
+            // for "any" language. A text track (tx3g, SRT, SSA) can pass to MP4 (libhb/common.c,
+            // hb_subtitle_can_pass()), so it stays a tx3g track; HandBrake burns in only a track MP4 cannot carry
+            // (PGS, DVB), and then only the first. The player reads the kept track (local\video\embedded_captions).
             'SubtitleAddCC' => false,
             'SubtitleAddForeignAudioSearch' => false,
             'SubtitleAddForeignAudioSubtitle' => false,
@@ -308,7 +313,7 @@ final class handbrake_preset {
             'SubtitleBurnDVDSub' => false,
             'SubtitleLanguageList' => [],
             'SubtitleTrackNamePassthru' => true,
-            'SubtitleTrackSelectionBehavior' => 'none',
+            'SubtitleTrackSelectionBehavior' => 'all',
             'Type' => 1,
             'UsesPictureFilters' => true,
             'UsesPictureSettings' => 1,

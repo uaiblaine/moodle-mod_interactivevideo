@@ -35,7 +35,9 @@ admin_externalpage_setup('mod_interactivevideo_videorules');
 
 $url = new moodle_url('/mod/interactivevideo/videorules.php');
 $rules = rule_set::load();
-$form = new video_rules_form($url, ['repeats' => count($rules->rows)]);
+$ffprobe = \mod_interactivevideo\local\video\ffprobe_status::get();
+$unenforced = !\mod_interactivevideo\local\video\ffprobe_status::site_has_ffprobe();
+$form = new video_rules_form($url, ['repeats' => count($rules->rows), 'unenforced' => $unenforced]);
 
 if ($form->is_cancelled()) {
     redirect(new moodle_url('/admin/settings.php', ['section' => 'mod_interactivevideo_uploadedvideo']));
@@ -53,6 +55,14 @@ $form->set_data($rules->to_form_data());
 
 echo $OUTPUT->header();
 echo $OUTPUT->heading(get_string('videorules', 'mod_interactivevideo'));
+if ($unenforced) {
+    echo $OUTPUT->notification(
+        s(\mod_interactivevideo\local\video\ffprobe_status::summary($ffprobe)) . '<br>'
+            . \mod_interactivevideo\local\video\ffprobe_status::advice(),
+        \core\output\notification::NOTIFY_WARNING,
+        false
+    );
+}
 echo $OUTPUT->notification(
     get_string('videorulesrevision', 'mod_interactivevideo', $rules->revision),
     \core\output\notification::NOTIFY_INFO,
