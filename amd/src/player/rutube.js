@@ -28,6 +28,19 @@ import {get_string as getString} from 'core/str';
 
 let player = {};
 
+/**
+ * Whether a message event was posted by this player's own Rutube iframe.
+ *
+ * Any window holding a reference to this page can post to it, and the quality labels these messages
+ * carry reach the player's menu.
+ *
+ * @param {MessageEvent} event The message event
+ * @param {HTMLIFrameElement} iframe The Rutube iframe of this player
+ * @return {boolean}
+ */
+const fromPlayer = (event, iframe) => event.origin === 'https://rutube.ru'
+    && Boolean(iframe) && event.source === iframe.contentWindow;
+
 class Rutube {
     /**
      * Constructs a Rutube player instance.
@@ -81,6 +94,9 @@ class Rutube {
                 player[node] = document.getElementById(node);
                 self.player = player[node];
                 window.addEventListener('message', function(event) {
+                    if (!fromPlayer(event, self.player)) {
+                        return;
+                    }
                     var message = '';
                     try {
                         message = JSON.parse(event.data);
@@ -170,6 +186,9 @@ class Rutube {
             self.player = player[node];
             self.currentQuality = 'auto';
             window.addEventListener('message', function(event) {
+                if (!fromPlayer(event, self.player)) {
+                    return;
+                }
                 var message = '';
                 try {
                     message = JSON.parse(event.data);

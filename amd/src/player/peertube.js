@@ -29,6 +29,54 @@ import allowAutoplay from 'mod_interactivevideo/player/checkautoplay';
 
 let player = {};
 
+/**
+ * The embed address of a video, from the embedPath its instance's API returned.
+ *
+ * PeerTube instances are not allowlisted, so the instance decides this value: anything but an embed
+ * path on the same host is refused.
+ *
+ * @param {string} domain The instance host taken from the video URL
+ * @param {*} embedPath The embedPath of the instance's video API answer
+ * @return {string|null} The origin and path, without query or fragment; null when refused
+ */
+const embedUrl = (domain, embedPath) => {
+    if (typeof embedPath !== 'string' || !embedPath.startsWith('/videos/embed/')) {
+        return null;
+    }
+    let base;
+    let url;
+    try {
+        base = new URL(`https://${domain}`);
+        url = new URL(embedPath, base);
+    } catch (e) {
+        return null;
+    }
+    // The URL parser resolves dot segments, so the prefix is checked again on what it produced.
+    if (url.origin !== base.origin || !url.pathname.startsWith('/videos/embed/')) {
+        return null;
+    }
+    return url.origin + url.pathname;
+};
+
+/**
+ * Replace the placeholder element with the embed iframe, built without parsing any markup.
+ *
+ * @param {string} node The id of the placeholder, which the iframe takes over
+ * @param {string} src The iframe address
+ */
+const replaceWithIframe = (node, src) => {
+    const iframe = document.createElement('iframe');
+    iframe.id = node;
+    iframe.src = src;
+    iframe.setAttribute('width', '100%');
+    iframe.setAttribute('height', '100%');
+    iframe.setAttribute('allow', 'autoplay');
+    iframe.setAttribute('frameborder', '0');
+    iframe.setAttribute('allowfullscreen', '');
+    iframe.setAttribute('sandbox', 'allow-same-origin allow-scripts allow-popups allow-forms');
+    $(`#${node}`).replaceWith(iframe);
+};
+
 class PeerTube {
     /**
      * Creates an instance of the PeerTube player.
@@ -86,14 +134,16 @@ class PeerTube {
         self.videoId = videoInfo.uuid;
         self.posterImage = 'https://' + domain + videoInfo.thumbnailPath;
 
-        let iframeURL = `https://${domain}${videoInfo.embedPath}?api=1&autoplay=0`;
+        const embed = embedUrl(domain, videoInfo.embedPath);
+        if (!embed) {
+            throw new Error('PeerTube embedPath refused');
+        }
+        let iframeURL = `${embed}?api=1&autoplay=0`;
         iframeURL += `&warningTitle=0&controls=1&peertubeLink=0&p2p=0&muted=0&controlBar=1&title=0`;
         if (password && password !== '') { // If the video is password protected. We need to pass the password to the embed API.
             iframeURL += `&waitPasswordFromEmbedAPI=1`;
         }
-        $(`#${node}`)
-            .replaceWith(`<iframe id="${node}" src="${iframeURL}" width="100%" height="100%" allow="autoplay"
-             frameborder="0" allowfullscreen="" sandbox="allow-same-origin allow-scripts allow-popups allow-forms"></iframe>`);
+        replaceWithIframe(node, iframeURL);
         // Create the video element.
         player[node] = new PeerTubePlayer(document.getElementById(node));
         player[node].setVideoPassword(password); // Set the password for the video.
@@ -196,15 +246,18 @@ class PeerTube {
         self.videoId = videoInfo.uuid;
         self.posterImage = 'https://' + domain + videoInfo.thumbnailPath;
 
-        let iframeURL = `https://${domain}${videoInfo.embedPath}?api=1&autoplay=1&end=${end}&start=${start}`;
+        const embed = embedUrl(domain, videoInfo.embedPath);
+        if (!embed) {
+            _this.sendEvent('iv:playerError', {error: 'embedPath'}, _this.node);
+            return false;
+        }
+        let iframeURL = `${embed}?api=1&autoplay=1&end=${end}&start=${start}`;
         iframeURL += `&warningTitle=0&controls=${showControls || !self.allowAutoplay
             ? 1 : 0}&peertubeLink=0&p2p=0&muted=0&controlBar=${showControls ? 1 : 0}&title=0`;
         if (password && password !== '') { // If the video is password protected. We need to pass the password to the embed API.
             iframeURL += `&waitPasswordFromEmbedAPI=1`;
         }
-        $(`#${node}`)
-            .replaceWith(`<iframe id="${node}" src="${iframeURL}" width="100%" height="100%" allow="autoplay"
-             frameborder="0" allowfullscreen="" sandbox="allow-same-origin allow-scripts allow-popups allow-forms"></iframe>`);
+        replaceWithIframe(node, iframeURL);
         // Create the video element.
         player[node] = new PeerTubePlayer(document.getElementById(node));
         player[node].setVideoPassword(password); // Set the password for the video.
