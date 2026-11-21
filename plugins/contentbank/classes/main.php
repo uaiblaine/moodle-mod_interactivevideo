@@ -241,10 +241,25 @@ class main extends \ivplugin_richtext\main {
      * @return bool
      */
     public static function may_create_from_file(contentbank $cb, \context $context, \stored_file $file): bool {
+        return self::may_create_from_filename($cb, $context, $file->get_filename());
+    }
+
+    /**
+     * Whether the current user may add a file of this name to the course's content bank.
+     *
+     * The extension alone chooses the content type, so a caller that renames the file before creating the
+     * item asks with the name it will create under ({@see self::may_create_from_file()}).
+     *
+     * @param contentbank $cb The content bank.
+     * @param \context $context The course context the item would be created in.
+     * @param string $filename The name the item will be created from.
+     * @return bool
+     */
+    public static function may_create_from_filename(contentbank $cb, \context $context, string $filename): bool {
         if (!has_capability('moodle/contentbank:access', $context)) {
             return false;
         }
-        $plugin = $cb->get_extension_supporter($cb->get_extension($file->get_filename()), $context);
+        $plugin = $cb->get_extension_supporter($cb->get_extension($filename), $context);
         if ($plugin === null) {
             return false;
         }
