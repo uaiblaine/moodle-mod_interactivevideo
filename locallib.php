@@ -1961,15 +1961,18 @@ class interactivevideo_util {
                 'userid' => $userid,
                 'completionid' => 0,
             ];
-            $currentprogress = $SESSION->ivprogress[$interactivevideo];
+            $currentprogress = $SESSION->ivprogress[$interactivevideo] ?? null;
             if ($currentprogress) {
                 $completion = json_decode($completiondetails);
-                $cdetails = $currentprogress['completiondetails'];
-                $cdetails = json_decode($cdetails);
+                // The session entry get_progress() seeds holds an empty string, not a JSON list.
+                $cdetails = json_decode((string) ($currentprogress['completiondetails'] ?? ''));
+                if (!is_array($cdetails)) {
+                    $cdetails = [];
+                }
                 // Remove the detail item with the same id.
                 $cdetails = array_filter($cdetails, function ($item) use ($completion) {
                     $item = json_decode($item);
-                    return $item->id != $completion->id;
+                    return is_object($item) && isset($item->id) && $item->id != ($completion->id ?? null);
                 });
                 if ($markdone) {
                     $cdetails[] = $completiondetails;
