@@ -3,6 +3,19 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Fixed (version `2026112009`, a file outside the standard is shown as such without ffprobe)
+- **Without ffprobe the upload panel no longer says a failing video meets the standard.** The browser's check kept the
+  failures but forced the verdict to a pass, so the panel read "Meets all 8 checks" and "In the standard" over a 4:2:2
+  file that fails a required rule. The verdict is now a warning with the reason "not checked" when a rule that is on
+  fails: the panel says "Outside the standard", shows the failing chips as information, and keeps the conversion and the
+  fixes on offer. A warning with that reason asks for no acknowledgement (`verdict::needs_acknowledgement()`), so the
+  check sends no acknowledgement text and the upload goes on with the plain action; the finalisation is unchanged.
+- **The captions menu names an embedded track by its two-letter language.** A track tagged with an ISO 639-2 code
+  (`eng`, `por`, `spa`, `fra`, `deu`, `ita`, `jpn`, `zho`, `rus`, `ara`, `nld`, `kor` and their bibliographic twins)
+  is stored as its ISO 639-1 code, which the player names ("English") instead of printing "ENG". Other three-letter codes are
+  kept and `und` stays "no language". A manifest already extracted keeps the old code until it is extracted again (the
+  cleanup task followed by the next view, or a new upload).
+
 ### Security (after version `2026112008`, the playback window)
 - **A viewer without edit rights can no longer narrow an activity's playback window.** The player stores the video's
   length on a first view, and that request let any viewer set an end of one second while none was stored, which took

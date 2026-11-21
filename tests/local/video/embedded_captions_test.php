@@ -137,7 +137,7 @@ final class embedded_captions_test extends \advanced_testcase {
 
         $this->assertCount(2, $tracks);
         [$first, $second] = $tracks;
-        $this->assertSame([1, 'mov_text', 'por'], [$first['stream'], $first['codec'], $first['lang']]);
+        $this->assertSame([1, 'mov_text', 'pt'], [$first['stream'], $first['codec'], $first['lang']]);
         $this->assertSame([
             ['start' => 0.5, 'end' => 1.5, 'text' => 'Olá, ação &amp; reação'],
             ['start' => 2.0, 'end' => 3.0, 'text' => "Linha um\nLinha dois"],
@@ -160,7 +160,7 @@ final class embedded_captions_test extends \advanced_testcase {
         $data = fake_caption_probe::fixture('captions_wvtt');
         $tracks = embedded_captions::tracks_from_probe($data);
 
-        $this->assertSame([1, 'webvtt', 'por'], [$tracks[0]['stream'], $tracks[0]['codec'], $tracks[0]['lang']]);
+        $this->assertSame([1, 'webvtt', 'pt'], [$tracks[0]['stream'], $tracks[0]['codec'], $tracks[0]['lang']]);
         $this->assertSame('Olá, ação &amp; reação', $tracks[0]['cues'][0]['text']);
 
         // The control: a data stream with another tag (a timecode track) is no caption track.
@@ -176,7 +176,13 @@ final class embedded_captions_test extends \advanced_testcase {
      * @return void
      */
     public function test_language(): void {
-        $this->assertSame('eng', embedded_captions::language('ENG'));
+        $this->assertSame('en', embedded_captions::language('ENG'));
+        $this->assertSame('en-us', embedded_captions::language('eng-US'));
+        $this->assertSame('zh', embedded_captions::language('chi'));
+        $this->assertSame('nl', embedded_captions::language('dut'));
+        $this->assertSame('ja', embedded_captions::language('jpn'));
+        $this->assertSame('cat', embedded_captions::language('cat'), 'an unmapped three-letter code stays');
+        $this->assertSame('en', embedded_captions::language('en'));
         $this->assertSame('pt-br', embedded_captions::language('pt-BR'));
         $this->assertSame('', embedded_captions::language('und'));
         $this->assertSame('', embedded_captions::language('"><script>'));
@@ -195,7 +201,7 @@ final class embedded_captions_test extends \advanced_testcase {
         $manifest = $extractor->extract(self::HASH, '/the/part/file');
 
         $this->assertSame(embedded_captions::STATUS_OK, $manifest['status']);
-        $this->assertSame(['1-por.vtt', '2-und.vtt'], array_column($manifest['tracks'], 'filename'));
+        $this->assertSame(['1-pt.vtt', '2-und.vtt'], array_column($manifest['tracks'], 'filename'));
         $file = embedded_captions::track_file(self::HASH, 1);
         $this->assertSame('text/vtt', $file->get_mimetype());
         $this->assertStringContainsString('Olá, ação &amp; reação', $file->get_content());
@@ -367,7 +373,7 @@ final class embedded_captions_test extends \advanced_testcase {
         (new embedded_captions(new fake_caption_probe(fake_caption_probe::fixture('captions_tx3g'))))
             ->extract($video->get_contenthash(), '/file');
         $tracks = embedded_captions::player_tracks($video, $context);
-        $this->assertSame(['por', ''], array_column($tracks, 'srclang'));
+        $this->assertSame(['pt', ''], array_column($tracks, 'srclang'));
         $this->assertSame(['', get_string('embeddedcaptions_label', 'mod_interactivevideo', 2)], array_column($tracks, 'label'));
         $this->assertStringEndsWith("/{$context->id}/mod_interactivevideo/embeddedcaptions/1.vtt", $tracks[0]['src']);
     }
@@ -494,7 +500,7 @@ final class embedded_captions_test extends \advanced_testcase {
         $manifest = (new embedded_captions($ffprobe))->extract(sha1_file("$dir/c.mp4"), "$dir/c.mp4");
 
         $this->assertCount(1, $manifest['tracks']);
-        $this->assertSame(['mov_text', 'por'], [$manifest['tracks'][0]['codec'], $manifest['tracks'][0]['lang']]);
+        $this->assertSame(['mov_text', 'pt'], [$manifest['tracks'][0]['codec'], $manifest['tracks'][0]['lang']]);
         $vtt = embedded_captions::track_file(sha1_file("$dir/c.mp4"), (int) $manifest['tracks'][0]['stream'])->get_content();
         $this->assertStringContainsString("00:00:00.500 --> 00:00:01.500\nOlá, ação &amp; reação", $vtt);
     }

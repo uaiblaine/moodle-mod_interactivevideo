@@ -194,6 +194,18 @@ describe('verdicts', () => {
         expect(verdictStep(verdict({outcome: 'reject'}))).toBe('stop');
     });
 
+    it('goes on at once after a warning the server could not check, with no acknowledgement', () => {
+        const unchecked = verdict({outcome: 'warn', reason: 'unchecked', rules: [rule('videoformat', false)]});
+        expect(verdictStep(unchecked)).toBe('go');
+        expect(verdictBadge(unchecked)).toEqual({state: 'outside', tone: 'warning'});
+        const layout = checkLayout(unchecked);
+        expect(layout.ack).toBe(false);
+        expect(layout.start).toBe(true);
+        expect(layout.checks).toBe('chips');
+        // Control: the same warning from a server that measured still asks.
+        expect(checkLayout(verdict({outcome: 'warn', rules: [rule('videoformat', false)]})).ack).toBe(true);
+    });
+
     it('states the outcome on the badge once the verdict is in', () => {
         const on = [rule('bitrate', true)];
         expect(verdictBadge(verdict({rules: on}))).toEqual({state: 'instandard', tone: 'success'});
