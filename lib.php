@@ -583,15 +583,16 @@ function interactivevideo_is_user_owned_filearea($filearea) {
 /**
  * Whether a file of this area and mimetype must be sent as an attachment rather than rendered by the browser.
  *
- * A learner's upload, or anything in the video area that is not a video or audio file, would run as a page of
- * the Moodle origin for whoever opens it. The content area is exempt: local_ivhtmlviewer frames it on purpose.
+ * A learner's upload, a public copy, or anything in the video area that is not a video or audio file, would run as
+ * a page of the Moodle origin for whoever opens it. The content area is exempt: local_ivhtmlviewer frames it on
+ * purpose.
  *
  * @param string $filearea The file area being served.
  * @param string $mimetype The stored file's mimetype.
  * @return bool
  */
 function interactivevideo_pluginfile_forcedownload($filearea, $mimetype) {
-    if (interactivevideo_is_user_owned_filearea($filearea)) {
+    if (interactivevideo_is_user_owned_filearea($filearea) || $filearea === 'public') {
         return true;
     }
     return $filearea === 'video' && !preg_match('~^(video|audio)/~', (string) $mimetype);
