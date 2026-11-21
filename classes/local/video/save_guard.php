@@ -326,7 +326,9 @@ class save_guard {
      *
      * The verdict snapshotted on the session was given under the rules and the size cap of its finalisation. When
      * either has changed since, the stored measurement of the bytes (interactivevideo_videoprobe) is judged again under
-     * the current ones, as the re-evaluation judges the report's rows; nothing is measured here. Without a usable
+     * the current ones, as the re-evaluation judges the report's rows; nothing is measured here. Only what that verdict
+     * refuses outright refuses the save: a reject, or a block for a user without the bypass. One that would need an
+     * acknowledgement the snapshot did not ask for is let through ({@see self::check_hash()}). Without a usable
      * measurement the snapshot stands, except that an unchecked verdict (no ffprobe when it was given) has the current
      * size cap applied to the size it recorded: it enforced nothing else, so a change of rules leaves nothing else to
      * apply.
@@ -375,20 +377,28 @@ class save_guard {
         if (!is_array($values) || !isset($values['outcome'])) {
             return self::NOT_UPLOADED;
         }
-        $verdict = self::current_verdict(new verdict($values), $hash);
+        $snapshot = new verdict($values);
+        $verdict = self::current_verdict($snapshot, $hash);
         $coursecontext = \context_course::instance($courseid);
+        $canbypass = has_capability('mod/interactivevideo:bypassvideorules', $coursecontext, $userid);
         switch ($verdict->outcome) {
             case verdict::PASS:
                 return null;
             case verdict::WARN:
                 break;
             case verdict::BLOCK:
-                if (!has_capability('mod/interactivevideo:bypassvideorules', $coursecontext, $userid)) {
+                if (!$canbypass) {
                     return self::BLOCKED;
                 }
                 break;
             default:
                 return self::NOT_UPLOADED;
+        }
+        // An acknowledgement the session never asked for cannot be given: acknowledge_upload reads the snapshot. So a
+        // verdict judged again that only needs one is let through: the upload was accepted under the rules of its time,
+        // and the uploader could have dismissed the warning anyway.
+        if ($verdict !== $snapshot && !$snapshot->needs_acknowledgement($canbypass)) {
+            return null;
         }
         $acknowledged = $DB->record_exists_select(
             'interactivevideo_videoack',

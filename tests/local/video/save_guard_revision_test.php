@@ -23,6 +23,7 @@ require_once($CFG->dirroot . '/mod/interactivevideo/lib.php');
 require_once(__DIR__ . '/../../fixtures/video_upload_fixtures.php');
 require_once(__DIR__ . '/../../fixtures/fake_ffprobe.php');
 
+use mod_interactivevideo\external\acknowledge_upload;
 use mod_interactivevideo\tests\fixtures\fake_ffprobe;
 use mod_interactivevideo\tests\fixtures\video_upload_fixtures;
 use PHPUnit\Framework\Attributes\CoversClass;
@@ -109,32 +110,38 @@ final class save_guard_revision_test extends \advanced_testcase {
     }
 
     /**
-     * A pass given while the container rule was off no longer saves once the rule is on: the stored measurement is
-     * judged under the new rules, and the warning it gets needs an acknowledgement.
+     * A pass that the rules saved since turn into a warning still saves: the session asked for no acknowledgement, so
+     * none could be given. The control is the same pass turned into a block by a required rule, which a teacher without
+     * the bypass may not save.
      *
      * @return void
      */
-    public function test_a_verdict_of_an_older_revision_is_judged_again(): void {
+    public function test_a_pass_judged_again_saves_on_a_warning_and_not_on_a_block(): void {
         self::set_rule_mode('container', rule_set::MODE_OFF);
-        $session = $this->ready_upload('older revision', new fake_ffprobe(fake_ffprobe::measurement(['container' => 'matroska'])));
-        $snapshot = json_decode((string) $session->verdict, true);
-        $this->assertSame(verdict::PASS, $snapshot['outcome'], 'precondition: the session itself says pass');
+        $probe = new fake_ffprobe(fake_ffprobe::measurement(['container' => 'matroska']));
+        $warned = $this->ready_upload('warned under new rules', $probe);
+        $blocked = $this->ready_upload('blocked under new rules', $probe);
+        $this->assertSame(verdict::PASS, json_decode((string) $warned->verdict, true)['outcome'], 'precondition');
+        $this->assertSame(verdict::PASS, json_decode((string) $blocked->verdict, true)['outcome'], 'precondition');
 
         self::set_rule_mode('container', rule_set::MODE_INFORMATIVE);
+        $instance = $this->add_with_video($warned);
+        $this->assertNotEmpty($instance->id, 'a warning the session never asked to acknowledge does not refuse');
 
-        $this->assert_refused(save_guard::NOT_ACKNOWLEDGED, $session);
+        self::set_rule_mode('container', rule_set::MODE_REQUIRED);
+        $this->assert_refused(save_guard::BLOCKED, $blocked);
     }
 
     /**
      * Under the revision it was given, the session's verdict decides and the measurement is not read again; the same
      * stored measurement is read once the revision moves on. Both sessions carry a pass over a measurement that fails
-     * the rule in force, so only the revision tells the two saves apart.
+     * a required rule in force, so only the revision tells the two saves apart.
      *
      * @return void
      */
     public function test_a_verdict_of_the_current_revision_is_not_judged_again(): void {
         global $DB;
-        self::set_rule_mode('container', rule_set::MODE_INFORMATIVE);
+        self::set_rule_mode('container', rule_set::MODE_REQUIRED);
         $current = $this->ready_upload('current revision', new fake_ffprobe(fake_ffprobe::measurement()));
         $stale = $this->ready_upload('stale revision', new fake_ffprobe(fake_ffprobe::measurement()));
         foreach ([$current, $stale] as $session) {
@@ -149,8 +156,29 @@ final class save_guard_revision_test extends \advanced_testcase {
         $this->assertNotEmpty($instance->id, 'the snapshot of the revision in force decides');
 
         // The same rules saved again: a new revision, nothing else changed.
+        self::set_rule_mode('container', rule_set::MODE_REQUIRED);
+        $this->assert_refused(save_guard::BLOCKED, $stale);
+    }
+
+    /**
+     * A session whose own verdict asked for an acknowledgement still needs it after the rules move on; the control is
+     * the same save once it is acknowledged.
+     *
+     * @return void
+     */
+    public function test_a_warning_the_session_asked_to_acknowledge_still_needs_it(): void {
         self::set_rule_mode('container', rule_set::MODE_INFORMATIVE);
-        $this->assert_refused(save_guard::NOT_ACKNOWLEDGED, $stale);
+        $probe = new fake_ffprobe(fake_ffprobe::measurement(['container' => 'matroska']));
+        $session = $this->ready_upload('warned at upload', $probe);
+        $this->assertSame(1, (int) $session->needsack, 'precondition: the session asks for an acknowledgement');
+
+        self::set_rule_mode('container', rule_set::MODE_INFORMATIVE);
+        $this->assert_refused(save_guard::NOT_ACKNOWLEDGED, $session);
+
+        $this->setUser($this->teacher);
+        acknowledge_upload::execute((int) $session->id);
+        $instance = $this->add_with_video($session);
+        $this->assertNotEmpty($instance->id);
     }
 
     /**
