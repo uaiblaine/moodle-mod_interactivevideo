@@ -66,6 +66,9 @@ class report_page {
     /** @var int The most values one filter may carry. */
     const MAX_VALUES = 100;
 
+    /** @var array The filters every report offers, by name, besides the report fields. */
+    const FIXED_FILTERS = ['started', 'completed', 'percentage', 'rated', 'timecreated', 'timecompleted'];
+
     /** @var int The longest search term or filter value, in characters. */
     const MAX_TERM_LENGTH = 255;
 
@@ -141,8 +144,8 @@ class report_page {
      * @param array $filters Filters, each an array with name, values, exact, from and to.
      * @param \moodle_page|null $page The page the pictures are drawn for; the global one by default.
      * @param report_module|null $module The module whose report this is; mod_interactivevideo by default.
-     * @throws \invalid_parameter_exception When the search or a filter value is too long, or a filter
-     *     carries too many values.
+     * @throws \invalid_parameter_exception When the search or a filter value is too long, a filter
+     *     carries too many values, or there are more filters than the report has to filter on.
      */
     public function __construct(
         $cm,
@@ -166,6 +169,7 @@ class report_page {
 
         $this->build_population();
         $this->add_search($search);
+        $this->require_filter_count(count($filters));
         foreach ($filters as $filter) {
             $this->add_filter((array) $filter);
         }
@@ -207,6 +211,25 @@ class report_page {
         }
         $this->populationsql = $sql;
         $this->populationparams = $params;
+    }
+
+    /**
+     * Refuse more filters than the report has things to filter on.
+     *
+     * The page sends at most one filter per name (ReportBase.getServerFilters() in amd/src/report_base.js):
+     * the fixed ones, and one per report field, which is a user column or a custom profile field. Every
+     * filter binds parameters and adds a condition to each count and page query, so a longer list is
+     * refused rather than run.
+     *
+     * @param int $count The number of filters in the request.
+     * @return void
+     * @throws \invalid_parameter_exception When there are more.
+     */
+    protected function require_filter_count(int $count): void {
+        $max = count(self::FIXED_FILTERS) + count(self::USER_COLUMNS) + count($this->rows->get_custom_fields());
+        if ($count > $max) {
+            throw new \invalid_parameter_exception('A report takes at most ' . $max . ' filters');
+        }
     }
 
     /**

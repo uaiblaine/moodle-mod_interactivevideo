@@ -23,6 +23,7 @@ defined('MOODLE_INTERNAL') || die();
 
 global $CFG;
 require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
+require_once($CFG->dirroot . '/user/profile/lib.php');
 
 /**
  * The server export reads the whole population in keyset chunks, and streams it up to reportexportsyncmax.
@@ -35,6 +36,7 @@ require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 #[CoversClass(\mod_interactivevideo\local\report_export::class)]
+#[CoversClass(\mod_interactivevideo\local\report_rows::class)]
 final class report_server_export_test extends \advanced_testcase {
     /** @var \stdClass The course. */
     private $course;
@@ -311,5 +313,49 @@ final class report_server_export_test extends \advanced_testcase {
             $source
         );
         $this->assertStringNotContainsString('export_report::queue', $source);
+    }
+
+    /**
+     * A custom profile field whose short name has capitals is found by the export and the table alike.
+     *
+     * The setting holds field names lower-cased, so the field is matched ignoring case, as core matches it.
+     * Found, the checkbox shows as the field displays it; missed, the export would carry the stored 1 and the
+     * table would not offer the field. The lower-case field beside it is the control.
+     * Change that must make it fail: look the short names up by case-sensitive equality again.
+     *
+     * @return void
+     */
+    public function test_a_profile_field_with_capitals_is_found(): void {
+        global $DB, $PAGE;
+        $generator = $this->getDataGenerator();
+        $fields = [];
+        foreach (['Consent', 'agreed'] as $shortname) {
+            $fields[$shortname] = $generator->create_custom_profile_field([
+                'datatype' => 'checkbox',
+                'shortname' => $shortname,
+                'name' => ucfirst($shortname),
+                'visible' => PROFILE_VISIBLE_ALL,
+            ]);
+        }
+        set_config('reportfields', 'email,profile_field_Consent,profile_field_agreed', 'mod_interactivevideo');
+        $learner = $this->student('Ana', 'Alves');
+        foreach ($fields as $field) {
+            $DB->insert_record('user_info_data', (object) ['userid' => $learner->id, 'fieldid' => $field->id, 'data' => '1']);
+        }
+
+        $export = new report_export($this->cm, $this->context, 0);
+        $row = null;
+        foreach ($export->rows() as $record) {
+            if ((int) $record->id === (int) $learner->id) {
+                $row = $export->format_row($record);
+            }
+        }
+        $this->assertSame(get_string('yes'), $row['identity_profile_field_agreed'], 'control: the lower-case field');
+        $this->assertSame(get_string('yes'), $row['identity_profile_field_consent']);
+
+        $PAGE->set_context($this->context);
+        $rows = new \mod_interactivevideo\local\report_rows($PAGE, (int) $this->instance->id, null, $this->context);
+        $this->assertArrayHasKey('profile_field_agreed', $rows->get_custom_fields(), 'control');
+        $this->assertArrayHasKey('profile_field_consent', $rows->get_custom_fields());
     }
 }

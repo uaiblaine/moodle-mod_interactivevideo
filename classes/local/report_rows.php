@@ -89,7 +89,7 @@ class report_rows {
         ?report_module $module = null,
         ?\context $identitycontext = null
     ) {
-        global $CFG, $DB;
+        global $CFG;
         require_once($CFG->dirroot . '/user/profile/lib.php');
 
         $module = $module ?? report_module::interactivevideo();
@@ -99,33 +99,17 @@ class report_rows {
         // The setting caps the columns; the viewer's rights decide which of them each row carries.
         $this->extrafields = report_field_visibility::filter(self::report_fields($module), $identitycontext);
 
-        $shortnames = [];
-        foreach ($this->extrafields as $field) {
-            if (strpos($field, 'profile_field_') === 0) {
-                $shortnames[] = str_replace('profile_field_', '', $field);
-            }
-        }
-        $metadata = [];
-        if ($shortnames) {
-            [$insql, $inparams] = $DB->get_in_or_equal($shortnames, SQL_PARAMS_NAMED, 'rrpf');
-            $metadata = $DB->get_records_select(
-                'user_info_field',
-                "shortname $insql",
-                $inparams,
-                '',
-                'shortname, datatype as type, id'
-            );
-            $metadata = array_change_key_case($metadata, CASE_LOWER);
-        }
         foreach ($this->extrafields as $field) {
             if (strpos($field, 'profile_field_') !== 0) {
                 continue;
             }
             $shortname = str_replace('profile_field_', '', $field);
-            $info = $metadata[$shortname] ?? null;
-            if (!$info) {
+            // The setting is lower-cased; the field is found as core finds it, ignoring case.
+            $data = profile_get_custom_field_data_by_shortname($shortname, false);
+            if (!$data) {
                 continue;
             }
+            $info = (object) ['id' => $data->id, 'type' => $data->datatype];
             if (!isset($this->fieldobjects[$info->id])) {
                 require_once($CFG->dirroot . '/user/profile/field/' . $info->type . '/field.class.php');
                 $classname = 'profile_field_' . $info->type;

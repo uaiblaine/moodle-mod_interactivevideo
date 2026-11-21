@@ -519,4 +519,37 @@ final class restore_robustness_test extends \advanced_testcase {
             $DB->get_field('interactivevideo_items', 'contentid', ['annotationid' => $keep->id, 'title' => 'blocked'])
         );
     }
+
+    /**
+     * A restored interaction keeps its empty text columns NULL, and a reference to something the backup did not
+     * carry becomes 0 rather than an id with no number.
+     *
+     * The reference to the interaction itself is the control: it arrives re-keyed to the restored interaction.
+     * Changes that must make it fail: return '' for a NULL text again, or concatenate the mapping without a cast.
+     *
+     * @return void
+     */
+    public function test_restored_texts_keep_null_and_name_nothing_unmapped(): void {
+        global $DB;
+        $generator = $this->getDataGenerator();
+        $course = $generator->create_course();
+        $video = $generator->create_module('interactivevideo', ['course' => $course->id]);
+        $outsider = $generator->create_user();
+        $item = $generator->get_plugin_generator('mod_interactivevideo')->create_item($video, ['title' => 'Linked']);
+        $DB->update_record('interactivevideo_items', (object) [
+            'id' => $item->id,
+            'content' => '<p>Go to @@ANNOID#' . $item->id . '@@</p>',
+            'char1' => '{mention}@@UID#' . $outsider->id . '{/mention}',
+        ]);
+        $this->assertNull($DB->get_field('interactivevideo_items', 'text2', ['id' => $item->id]), 'the fixture has a NULL text');
+
+        $target = $generator->create_course();
+        $restored = $this->restore_into($this->backup_course_with_users((int) $course->id), (int) $target->id);
+        $new = $DB->get_record('interactivevideo_items', ['annotationid' => $restored->id, 'title' => 'Linked'], '*', MUST_EXIST);
+
+        $this->assertSame('<p>Go to @@ANNOID#' . $new->id . '@@</p>', $new->content, 'control: a carried reference is re-keyed');
+        $this->assertSame('{mention}@@UID#0{/mention}', $new->char1);
+        $this->assertNull($new->text2, 'a NULL text became an empty string');
+        $this->assertNull($new->advanced);
+    }
 }

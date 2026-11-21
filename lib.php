@@ -1746,6 +1746,37 @@ function interactivevideo_dndupload_register() {
 }
 
 /**
+ * The columns a drag-and-dropped list of videos may set.
+ *
+ * The ones interactivevideo_dndupload_handle() reads, and the display options, which it lets a row set over
+ * the course defaults; the completion appearance and behaviour lists are arrays a CSV cell cannot hold. Any
+ * other column would reach the activity record as written, the video, poster and end screen among them.
+ *
+ * @return array Column names.
+ */
+function interactivevideo_dndupload_csv_columns(): array {
+    $displayoptions = array_diff(
+        array_keys(interactivevideo_display_options(new stdClass())),
+        ['beforecompletion', 'aftercompletion', 'beforecompletionbehavior', 'aftercompletionbehavior']
+    );
+    return array_values(array_unique(array_merge([
+        'videourl',
+        'type',
+        'name',
+        'intro',
+        'starttime',
+        'endtime',
+        'completion',
+        'completionpercentage',
+        'extendedcompletion',
+        'grade',
+        'gradepass',
+        'showdescription',
+        'displayasstartscreen',
+    ], $displayoptions)));
+}
+
+/**
  * Handle a file that has been uploaded
  * @param stdClass $uploadinfo Information about the uploaded file
  * @param string|null $videodata Optional video data in csv format
@@ -1786,12 +1817,16 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
 
     $videotypes = get_config('mod_interactivevideo', 'videosources');
     $videotypes = explode(',', $videotypes);
+    $columns = interactivevideo_dndupload_csv_columns();
     $videoinfo = [];
     foreach ($csv as $row) {
         $row = array_map('trim', str_getcsv($row, ',', '"', '\\'));
         $video = new stdClass();
         foreach ($headers as $key => $header) {
-            $video->{$header} = $row[$key];
+            // The row becomes the activity record, so a column the list does not define is dropped.
+            if (in_array($header, $columns, true)) {
+                $video->{$header} = $row[$key] ?? '';
+            }
         }
 
         if (!isset($video->starttime) || $video->starttime < 0 || $video->starttime == '') {
@@ -2292,13 +2327,14 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
             $response = remote_fetcher::fetch_provider($oembedurl);
 
             $response = json_decode($response);
-            $title = $response->title;
-            $video->posterimage = $response->thumbnail_url;
+            $video->posterimage = $response->thumbnail_url ?? '';
             if (!isset($video->name) || empty($video->name)) {
-                $video->name = $title ?? 'Untitled';
+                $video->name = $response->title ?? 'Untitled';
             }
-            if ($video->endtime == 0 || $video->endtime > $duration) {
-                $video->endtime = 0;
+            // A duration the provider does not report is resolved by the player on the first view.
+            $duration = isset($response->duration) ? (int) $response->duration : 0;
+            if ($video->endtime == 0 || ($duration > 0 && $video->endtime > $duration)) {
+                $video->endtime = $duration;
             }
             if ($video->starttime >= $video->endtime) {
                 $video->starttime = 0;
@@ -2397,6 +2433,9 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
         $displayoptions = json_decode($defaultsettings->displayoptions, true);
     }
 
+    // Every activity of the list goes into this one section, so its visibility is read once.
+    $visible = get_fast_modinfo($uploadinfo->course->id)->get_section_info($sectionid)->visible;
+
     // Prepare moduleinstance data for each video.
     $count = 0;
     $id = false;
@@ -2447,8 +2486,7 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
                     'completion' => $data['completion'],
                     'showdescription' => $data['showdescription'],
                     'completionview' => isset($displayoptions['completionview']) ? $displayoptions['completionview'] : 0,
-                    'completiongradeitemnumber' =>
-                    isset($displayoptions['completionview']) && $displayoptions['completionusegrade'] == 1 ? 0 : null,
+                    'completiongradeitemnumber' => !empty($displayoptions['completionusegrade']) ? 0 : null,
                 ]
             );
         } else {
@@ -2466,8 +2504,7 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
             $d->completion = $data['completion'];
             $d->showdescription = $data['showdescription'];
             $d->completionview = isset($displayoptions['completionview']) ? $displayoptions['completionview'] : 0;
-            $d->completiongradeitemnumber =
-                isset($displayoptions['completionview']) && $displayoptions['completionusegrade'] == 1 ? 0 : null;
+            $d->completiongradeitemnumber = !empty($displayoptions['completionusegrade']) ? 0 : null;
             $data['coursemodule'] = $cmid = add_course_module($d);
         }
 
@@ -2488,7 +2525,7 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
             $endscreenarray = [
                 'format' => FORMAT_HTML,
             ];
-            $draftitemid = file_get_submitted_draft_itemid('endscreentext') || 0;
+            $draftitemid = (int) file_get_submitted_draft_itemid('endscreentext');
             $coursecontext = context_course::instance($uploadinfo->course->id);
             $endscreenarray['text'] = file_prepare_draft_area(
                 $draftitemid,
@@ -2545,20 +2582,15 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
                 throw new moodle_exception('errorcreatingactivity', 'moodle', '', 'interactivevideo');
             }
 
-            if ($data->first) {
+            if (!empty($data->first)) {
                 $id = $instanceid;
             }
             $DB->set_field('course_modules', 'section', $sectionid, ['id' => $cmid]);
             $DB->set_field('course_modules', 'instance', $instanceid, ['id' => $cmid]);
 
-            // Note the section visibility.
-            $visible = get_fast_modinfo($data->course)->get_section_info($sectionid)->visible;
-
             \course_modinfo::purge_course_module_cache($data->course, $cmid);
 
-            // Rebuild the course cache after update action.
-            rebuild_course_cache($data->course, true, true);
-
+            // Clears the course cache itself, so a row costs one rebuild, at the read below.
             course_add_cm_to_section($uploadinfo->course, $cmid, $sectionid, $beforemod);
 
             set_coursemodule_visible($cmid, $visible);

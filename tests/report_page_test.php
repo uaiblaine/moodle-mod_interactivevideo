@@ -598,6 +598,25 @@ final class report_page_test extends \advanced_testcase {
     }
 
     /**
+     * More filters than the report has names to filter on are refused; as many as it has are applied.
+     *
+     * The report offers the fixed filters, the user columns and its two profile fields, one filter each.
+     * Change that must make it fail: drop the count check from the constructor.
+     *
+     * @return void
+     */
+    public function test_more_filters_than_names_are_refused(): void {
+        $max = count(report_page::FIXED_FILTERS) + count(report_page::USER_COLUMNS) + 2;
+        $filter = ['name' => 'idnumber', 'values' => ['ID-']];
+
+        $page = $this->page('', array_fill(0, $max, $filter));
+        $this->assertSame(count($this->learners), $page->filtered(), 'control: the longest list was applied');
+
+        $this->expectException(\invalid_parameter_exception::class);
+        $this->page('', array_fill(0, $max + 1, $filter));
+    }
+
+    /**
      * The footer's figures count the filtered learners, a learner without progress as 0 % and 0 XP.
      *
      * @return void

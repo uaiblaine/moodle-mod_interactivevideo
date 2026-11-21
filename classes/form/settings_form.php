@@ -65,6 +65,8 @@ class settings_form extends \core_form\dynamic_form {
         $action = $this->optional_param('action', null, PARAM_ALPHA);
         $cache = \cache::make('mod_interactivevideo', 'interactivevideo_settings');
         $data = $cache->get($courseid);
+        // A copy: the form fills it in below, and the cached object is shared with every later reader.
+        $data = is_object($data) ? clone $data : $data;
         if ($action == 'reset') {
             $data = new \stdClass();
             $data->courseid = $courseid;
@@ -78,6 +80,7 @@ class settings_form extends \core_form\dynamic_form {
             $data = $DB->get_record('interactivevideo_settings', ['courseid' => $courseid]);
             if ($data) {
                 $cache->set($courseid, $data);
+                $data = clone $data;
             }
         }
         if (!$data) {
