@@ -37,6 +37,7 @@ require_once($CFG->dirroot . '/contentbank/tests/fixtures/testable_content.php')
  */
 #[CoversClass(bulk_upload_form::class)]
 #[CoversMethod(\ivplugin_contentbank\main::class, 'may_create_from_file')]
+#[CoversMethod(\ivplugin_contentbank\main::class, 'may_create_from_filename')]
 final class bulk_upload_import_test extends \advanced_testcase {
     /** @var \stdClass */
     private $course;
@@ -47,10 +48,14 @@ final class bulk_upload_import_test extends \advanced_testcase {
     /** @var \stdClass */
     private $teacher;
 
+    /** @var array Ids of the rows the activity had before any import. */
+    private $existing;
+
     /**
      * An activity in a course, with its editing teacher logged in.
      */
     protected function setUp(): void {
+        global $DB;
         parent::setUp();
         $this->resetAfterTest();
         $generator = $this->getDataGenerator();
@@ -60,6 +65,13 @@ final class bulk_upload_import_test extends \advanced_testcase {
             ->create_instance(['course' => $this->course->id]);
         $this->teacher = $generator->create_and_enrol($this->course, 'editingteacher');
         $this->setUser($this->teacher);
+        // Content types installed beside this plugin may give a new activity rows of their own.
+        $this->existing = $DB->get_fieldset_select(
+            'interactivevideo_items',
+            'id',
+            'annotationid = :instance',
+            ['instance' => $this->instance->id]
+        );
     }
 
     /**
@@ -126,13 +138,20 @@ final class bulk_upload_import_test extends \advanced_testcase {
      * @return array
      */
     private function imported_contentids(): array {
+        return array_values(array_map(fn($row) => $row->contentid, $this->imported_rows()));
+    }
+
+    /**
+     * The rows the imports added to the activity.
+     *
+     * @return array Rows keyed by id.
+     */
+    private function imported_rows(): array {
         global $DB;
-        return array_values($DB->get_fieldset_select(
-            'interactivevideo_items',
-            'contentid',
-            'annotationid = :instance',
-            ['instance' => $this->instance->id]
-        ));
+        return array_diff_key(
+            $DB->get_records('interactivevideo_items', ['annotationid' => $this->instance->id], 'id'),
+            array_flip($this->existing)
+        );
     }
 
     /**
@@ -229,5 +248,120 @@ final class bulk_upload_import_test extends \advanced_testcase {
         \cache::make('core', 'contentbank_context_extensions')->purge();
         $this->submit($this->package($package));
         $this->assertSame(1, $DB->count_records('contentbank_content', ['contextid' => $coursecontext->id]));
+    }
+
+    /**
+     * The upload check reads the name the item is created under, not the name it travels under.
+     *
+     * The control is the package of the test above, whose two names agree: it creates the item. Here the
+     * archive entry ends in .h5p and the item would be created as a file no content type takes, so the
+     * whole import is refused before any row is written.
+     *
+     * @return void
+     */
+    public function test_the_upload_check_reads_the_final_file_name(): void {
+        global $CFG, $DB;
+        $h5p = file_get_contents($CFG->dirroot . '/h5p/tests/fixtures/filltheblanks.h5p');
+        $package = function (string $filename) use ($h5p): int {
+            $files = [(object) ['formattedfilename' => '1_filltheblanks.h5p', 'filename' => $filename]];
+            return $this->package([
+                'annotations.json' => json_encode([
+                    ['type' => 'richtext', 'title' => 'Text', 'timestamp' => 1, 'xp' => 0, 'content' => 'x', 'files' => []],
+                    $this->contentbank_row(null, $files),
+                ]),
+                '1_filltheblanks.h5p' => $h5p,
+            ]);
+        };
+        $coursecontext = \context_course::instance($this->course->id);
+
+        $this->submit($package('filltheblanks.h5p'));
+        $this->assertSame(1, $DB->count_records('contentbank_content', ['contextid' => $coursecontext->id]), 'control');
+        $imported = count($this->imported_rows());
+
+        try {
+            $this->submit($package('filltheblanks.notatype'));
+            $this->fail('A package renaming its item to a type nobody may upload was imported.');
+        } catch (\required_capability_exception $e) {
+            $this->assertSame('nopermissions', $e->errorcode);
+        }
+        $this->assertCount($imported, $this->imported_rows(), 'rows were written before the refusal');
+        $this->assertSame(1, $DB->count_records('contentbank_content', ['contextid' => $coursecontext->id]));
+    }
+
+    /**
+     * A package places files only in an interaction's own areas.
+     *
+     * The public and video areas are the activity's, served and listed apart from any interaction, so a
+     * file the package files there is skipped; the content and itext1 ones are the control.
+     *
+     * @return void
+     */
+    public function test_a_package_cannot_place_files_outside_the_interaction_areas(): void {
+        $files = [];
+        $entries = [];
+        foreach (['content', 'itext1', 'public', 'video', 'unpacked', 'posterimage'] as $index => $area) {
+            $packed = '$$' . $index . '$$' . $area . '.txt';
+            $files[] = (object) ['formattedfilename' => $packed, 'filename' => $area . '.txt', 'area' => $area];
+            $entries[$packed] = 'file for ' . $area;
+        }
+        $this->submit($this->package([
+            'annotations.json' => json_encode([
+                ['type' => 'richtext', 'title' => 'Text', 'timestamp' => 1, 'xp' => 0, 'content' => 'x', 'files' => $files],
+            ]),
+        ] + $entries));
+
+        $rows = $this->imported_rows();
+        $this->assertCount(1, $rows);
+        $itemid = (int) array_key_first($rows);
+        $contextid = \context_module::instance($this->instance->cmid)->id;
+        $fs = get_file_storage();
+        $names = fn(string $area) => array_values(array_map(
+            fn($file) => $file->get_filename(),
+            $fs->get_area_files($contextid, 'mod_interactivevideo', $area, false, 'filename', false)
+        ));
+        $this->assertSame(['content.txt'], $names('content'), 'control: the content file lands');
+        $this->assertSame(['itext1.txt'], $names('itext1'), 'control: the itext1 file lands');
+        $this->assertCount(1, $fs->get_area_files($contextid, 'mod_interactivevideo', 'content', $itemid, 'id', false));
+        foreach (['public', 'video', 'unpacked', 'posterimage'] as $area) {
+            $this->assertSame([], $names($area), $area);
+        }
+    }
+
+    /**
+     * An imported interaction keeps only the outcome links its new course can honour.
+     *
+     * @return void
+     */
+    public function test_imported_outcome_links_are_restricted_to_the_course(): void {
+        set_config('enableoutcomes', 1);
+        $generator = $this->getDataGenerator();
+        $scale = $generator->create_scale(['scale' => 'Low,Mid,High', 'courseid' => $this->course->id]);
+        $outcome = $generator->create_grade_outcome([
+            'courseid' => $this->course->id,
+            'shortname' => 'o1',
+            'fullname' => 'Outcome o1',
+            'scaleid' => $scale->id,
+        ]);
+        $entry = ['mode' => 'fixed', 'level' => 2];
+        $row = fn(string $title, int $outcomeid) => [
+            'type' => 'richtext',
+            'title' => $title,
+            'timestamp' => 1,
+            'xp' => 0,
+            'content' => 'x',
+            'advanced' => json_encode(['autolaunch' => 1, 'outcomes' => [$outcomeid => $entry]]),
+            'files' => [],
+        ];
+
+        $this->submit($this->package([
+            'annotations.json' => json_encode([$row('mine', (int) $outcome->id), $row('foreign', (int) $outcome->id + 500)]),
+        ]));
+
+        $advanced = [];
+        foreach ($this->imported_rows() as $imported) {
+            $advanced[$imported->title] = \mod_interactivevideo\local\outcome_mapping::parse_advanced($imported->advanced);
+        }
+        $this->assertSame([(int) $outcome->id => $entry], $advanced['mine'], 'control: an outcome of this course is kept');
+        $this->assertSame([], $advanced['foreign']);
     }
 }

@@ -180,9 +180,14 @@ class bulk_upload_form extends \core_form\dynamic_form {
             }
             $packed = end($annotation->files);
             $packedfile = $fs->get_file($contextid, 'mod_interactivevideo', 'unpacked', $cm->id, '/', $packed->formattedfilename);
+            // The item is created after a rename to the package's filename, whose extension picks the content type.
             if (
                 $packedfile
-                && !\ivplugin_contentbank\main::may_create_from_file($contentbank, $coursecontext, $packedfile)
+                && !\ivplugin_contentbank\main::may_create_from_filename(
+                    $contentbank,
+                    $coursecontext,
+                    (string) ($packed->filename ?? '')
+                )
             ) {
                 throw new \required_capability_exception($coursecontext, 'moodle/contentbank:upload', 'nopermissions', '');
             }
@@ -206,6 +211,11 @@ class bulk_upload_form extends \core_form\dynamic_form {
             $newannotation->cmid = (int) $cm->id;
             $newannotation->annotationid = (int) $cm->instance;
             $newannotation->courseid = (int) $cm->course;
+            $advanced = $annotation->advanced ?? null;
+            $newannotation->advanced = \mod_interactivevideo\local\outcome_mapping::restrict_to_course(
+                is_scalar($advanced) ? (string) $advanced : null,
+                (int) $cm->course
+            );
             // The package names its own item, which may live in another course; only a bundled file re-creates one.
             if (
                 $annotation->type === 'contentbank'
@@ -225,6 +235,11 @@ class bulk_upload_form extends \core_form\dynamic_form {
             }
             // Get the files for this annotation.
             foreach ($files as $file) {
+                // The package names the area, and only an interaction's own areas may be written from it.
+                $filearea = isset($file->area) ? $file->area : 'content';
+                if (!in_array($filearea, ['content', 'itext1', 'itext2', 'itext3', 'asset'], true)) {
+                    continue;
+                }
                 $uploadedfile = $fs->get_file(
                     $contextid,
                     'mod_interactivevideo',
@@ -240,7 +255,7 @@ class bulk_upload_form extends \core_form\dynamic_form {
                         [
                             'contextid' => $contextid,
                             'component' => 'mod_interactivevideo',
-                            'filearea' => isset($file->area) ? $file->area : 'content',
+                            'filearea' => $filearea,
                             'itemid' => $newannotation->id,
                             'filepath' => '/',
                             'filename' => $file->filename,
@@ -253,7 +268,7 @@ class bulk_upload_form extends \core_form\dynamic_form {
             }
 
             // Handle contentbank items.
-            if ($annotation->type == 'contentbank') {
+            if ($annotation->type === 'contentbank') {
                 $contentbankfile = $fs->get_file(
                     $contextid,
                     'mod_interactivevideo',
