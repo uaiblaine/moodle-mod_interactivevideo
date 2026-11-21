@@ -68,15 +68,24 @@ last version for them is `2026111100` (2.4+). The plugin depends on no other plu
 (chapter, content bank item, external content, rich text, skip segment) ship inside it as
 `ivplugin` subplugins.
 
-**ffprobe** (part of FFmpeg) is an external dependency of the uploaded-video rules: it measures each
-uploaded video on the server. It must be installed where the scheduled and ad hoc tasks run (in a
-cluster, the cron image); the web servers do not need it. Its path is the _Path to ffprobe_ setting,
-`/usr/bin/ffprobe` by default (`apt install ffmpeg` on Debian and Ubuntu). Without it, a video cannot
-be measured on the server.
+**ffprobe** (part of FFmpeg) is optional. It measures each uploaded video on the server, which is what
+enforces the uploaded-video rules, measures the videos uploaded before them, and extracts the captions embedded
+in a video. Install it where the scheduled and ad hoc tasks run (in a cluster, the cron image) and on the web
+servers, whose pages and status check report whether it is there and decide whether to queue the caption
+extraction (`apt install ffmpeg` on Debian and Ubuntu, `dnf install ffmpeg` on RHEL, `brew install ffmpeg` on
+macOS; on Windows download it from ffmpeg.org). Its path is the _Path to ffprobe_ setting, `/usr/bin/ffprobe` by
+default. The uploaded-video settings page and _Site administration > Reports > System status_ say whether it was
+found on each node it has heard from in the last 24 hours, with its path and version, and warn naming the nodes that
+lack it (each node's answer is kept in the `ffprobestatus` application cache).
+**Without it on any node** the server measures nothing: an upload is accepted as "not checked", with only the size limit
+applied; the browser still shows its checks, as informative only; the rules page says its modes are not enforced;
+the report lists the videos as not measured; and no captions are extracted. Replacing the video of an activity that
+has interactions needs the new video's measured duration, so it is refused until ffprobe is installed.
 
 **After installing or upgrading**, check that ffprobe runs where cron runs, not only on the web servers:
-an uploaded video is measured by an ad hoc task (_Finalise an uploaded video_), and without the binary
-that task fails and is retried, so the video stays "processing" and is never handed to its uploader.
+an uploaded video is measured by an ad hoc task (_Finalise an uploaded video_). When the site has ffprobe but the
+node running that task does not, the task fails and is retried, and the video stays "processing" until a node
+with the binary runs it.
 The chunks of an upload are posted to a route of the Moodle 5.3 router
 (`/mod_interactivevideo/upload/{id}/chunk`, or `/r.php/mod_interactivevideo/...` when
 `$CFG->routerconfigured` is off); each chunk stays below PHP's `post_max_size` and `upload_max_filesize`
@@ -153,7 +162,7 @@ personal data.
 | `interactivevideo_log` | One row per learner and interaction: the answer or data the interaction recorded (numbers, short and long texts, attachment references), with files in the `attachments`, `text1`, `text2` and `text3` areas (uploads, editor images, H5P recordings) | Until removed | The same as completion rows, and un-marking the interaction |
 | `interactivevideo_settings` | Course defaults for new activities. No user data | As long as the row | Replaced when the course defaults are saved or reset |
 | `interactivevideo_defaults` | Course defaults for new interactions, per content type. No user data | As long as the row | Replaced when the defaults of that content type are saved again |
-| `interactivevideo_videoprobe` | One row per uploaded video file, keyed by its content hash: what the server measured (container, codecs, size, frame rate, bitrate, duration and the rest, as JSON), the verdict of the video rules on it, its outcome and the rules revision it was computed under, and its origin (`browser` when the uploading browser said it converted the file, else empty; the first origin recorded stays); or, for a file that could not be read for measuring, an error row with no measurement. No user data | As long as any file of the site (an activity's video, a draft, a flexbook item, a backup) has that content hash, and at least a day after the row was last written; it outlives the uploader | The daily _Delete video measurements no file uses_ task |
+| `interactivevideo_videoprobe` | One row per uploaded video file the server measured (none for a video accepted without ffprobe), keyed by its content hash: what the server measured (container, codecs, size, frame rate, bitrate, duration and the rest, as JSON), the verdict of the video rules on it, its outcome and the rules revision it was computed under, and its origin (`browser` when the uploading browser said it converted the file, else empty; the first origin recorded stays); or, for a file that could not be read for measuring, an error row with no measurement. No user data | As long as any file of the site (an activity's video, a draft, a flexbook item, a backup) has that content hash, and at least a day after the row was last written; it outlives the uploader | The daily _Delete video measurements and extracted captions no video uses_ task |
 | `interactivevideo_videoack` | One row per acknowledged upload of a video outside the standard: the user, the course context the upload belonged to (an acknowledgement serves every activity of that course), the video's content hash, the rules it failed with the mode each had, the acknowledgement text shown, the time | Until removed | Deleting the user account or the course; a privacy deletion |
 | `interactivevideo_upload` | One row per video being uploaded in chunks: the user, the course, a fingerprint of the file computed by the browser, the file name and size, the bytes received, the state, the lease that lets one browser window write it, the content hash, the verdict of the video rules and the draft item once checked, whether an acknowledgement is pending, why it was refused, whether the browser said it converted the file before the upload (`converted`, a report column only), where the upload started and in which language (`cmid`, `section`, `lang`, for the notification's link and language), when the upload panel last polled it (`lastpolled`), when an activity was saved with the video (`usedtime`) and when the user was notified (`notifiedtime`), the times. While the upload is not finished, the bytes received so far are kept in a part file under `$CFG->dataroot/mod_interactivevideo/uploads/`. A user has at most three unfinished uploads at a time | An unfinished upload, until it has been idle for _Keep incomplete uploads for_ (3 days by default): it is then expired and its part file deleted. A finished one (ready, refused, discarded, expired) for that long plus four days, core's lifetime of an unused draft area | The cleanup task; the user discarding it; deleting the user account or the course; a privacy deletion |
 
@@ -177,6 +186,17 @@ checking a video upload and acknowledging a video outside the standard.
 A ready video is copied into the uploader's draft area (core's `user`/`draft` file area), from which the
 activity form saves it; core deletes a draft area left unused for four days.
 
+**Captions extracted from uploaded videos** are kept in the file area `embeddedcaptions` of the system context
+(component `mod_interactivevideo`, item 0, path `/<video content hash>/`): one WebVTT file per subtitle track of
+the video (`<stream>-<language>.vtt`) and a `manifest.json` listing them, or saying the video has none or could
+not be read. They hold course content, not personal data, so the privacy provider declares nothing for them; a
+backup leaves them out, since the site the course is restored to extracts them again from the video. They are
+kept while an activity's video has that content hash, and at least a day; the daily _Delete video measurements and
+extracted captions no video uses_ task deletes the rest. The manifest is also cached in the `embeddedcaptions`
+application cache. The tracks are served to whoever may view the activity, at
+`pluginfile.php/<activity context>/mod_interactivevideo/embeddedcaptions/<stream>.vtt`, always from the
+activity's own video.
+
 **Privacy API.** An export gives the learner their completion rows, their log rows with every file
 of the four learner areas, and the activity's own data, and gives any user their video
 acknowledgements and video upload sessions, under the course or activity they were made in (the
@@ -190,16 +210,19 @@ The video measurements hold no user and are not declared.
 **Caches** (all application caches; see "Running this plugin on a cluster"): `userprogress` (a
 learner's progress, one hour), `iv_items_by_cmid` (an activity's interactions), `oembed_by_url` (video
 metadata, one hour), `interactivevideo_settings` (course defaults), `iv_activation` and
-`iv_plugins_catalog` (licensing state and the plugins catalog).
+`iv_plugins_catalog` (licensing state and the plugins catalog), `embeddedcaptions` (a video's captions
+manifest) and `ffprobestatus` (whether ffprobe is usable, one answer per node).
 
-**Tasks.** _Repair interactive video progress records_ (scheduled, nightly) merges duplicate
+**Tasks.** _Record whether this node has ffprobe_ (scheduled, hourly) makes the node that runs cron record its own
+ffprobe answer, which keeps the site's record current; _Repair interactive video progress records_ (scheduled, nightly) merges duplicate
 completion rows and puts back a completed interaction whose completion detail survived; _Refresh Interactive Video
 content type licensing_ (scheduled, nightly) refreshes the plugins catalog and queues the
 re-confirmation of activations; _Clean up incomplete video uploads_ (scheduled, daily) expires uploads
 idle for longer than the retention, deletes their part files and the finished sessions past their
-lifetime, and sweeps part files no session owns; _Delete video measurements no file uses_ (scheduled, daily)
-deletes the `interactivevideo_videoprobe` rows whose content hash no file of the site has any more, and queues
-a re-evaluation when measurements of older rules are left; _Measure activity videos that have no measurement_
+lifetime, and sweeps part files no session owns; _Delete video measurements and extracted captions no video
+uses_ (scheduled, daily) deletes the `interactivevideo_videoprobe` rows whose content hash no file of the site has
+any more, queues a re-evaluation when measurements of older rules are left, and deletes the extracted captions of
+videos no activity plays any more; _Measure activity videos that have no measurement_
 (scheduled, every two hours, **disabled by default**) measures one batch of 20 activity videos that have no
 measurement yet (videos from before the upload pipeline, restores, copies and imports). Ad hoc tasks rate outcomes after an interaction's
 outcome mapping changes, bring the gradebook into step after an activity's grade setting changes,
@@ -208,7 +231,9 @@ ffprobe, the video rules, the measurements row, the draft area), queued once by 
 writes the video's last chunk; re-evaluate every stored measurement under the rules in force
 (`reevaluate_videos`), queued when the video rules are saved or the size limit changes, without running
 ffprobe again; and measure the activity videos not measured, 20 at a time and at most 2 GB fetched per batch
-(`measure_videos`), queued from the report below. A video larger than `videomaxbytes` is recorded as over the
+(`measure_videos`), queued from the report below; and extract the captions embedded in an activity video
+(`extract_captions`, _Extract the captions embedded in a video_), queued the first time a video with no
+captions manifest is viewed. Without ffprobe the measuring and caption tasks end at once and do nothing. A video larger than `videomaxbytes` is recorded as over the
 limit from its size alone, without being fetched; the measuring stops when the disk holding the file pool has
 less than 5 GB free beyond the next video. The daily cleanup also notices a `videomaxbytes` changed outside the
 settings page (`admin/cli/cfg.php`, a forced setting) and re-evaluates. Measuring reads each video once where cron runs: with `tool_objectfs`, a video already moved to

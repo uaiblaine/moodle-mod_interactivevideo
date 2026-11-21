@@ -12,6 +12,7 @@ var __name = (target, value) => __defProp(target, "name", { value, configurable:
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 import { blobReader, indexFirst } from "./box_reader";
+import { countSubtitleTracks } from "./captions";
 import {
   audioCodecName,
   parseAvcCodecString,
@@ -67,9 +68,11 @@ const measure = /* @__PURE__ */ __name(async (file) => {
       audiobitrate = Math.round((await audio.computePacketStats()).averageBitrate);
     }
     const decodable = await video.canDecode().catch(() => false);
+    const captions = await countSubtitleTracks(blobReader(file), file.size);
     return {
       ok: true,
       decodable,
+      captions,
       measurement: {
         container: format === mb.QTFF ? "mov" : "mp4",
         videocodec,

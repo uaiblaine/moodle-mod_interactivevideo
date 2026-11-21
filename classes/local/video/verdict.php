@@ -47,10 +47,16 @@ final class verdict {
     /** @var string Reject reason: no video track with a size and a duration was read. */
     const REASON_UNREADABLE = 'unreadable';
 
+    /**
+     * @var string Pass reason: the server has no ffprobe ({@see ffprobe_status}), so no rule was applied to what it
+     *     cannot measure. The size cap, read from the file itself, still is.
+     */
+    const REASON_UNCHECKED = 'unchecked';
+
     /** @var string One of PASS, WARN, BLOCK, REJECT. */
     public readonly string $outcome;
 
-    /** @var string Why a REJECT was given, one of the REASON_ constants; empty otherwise. */
+    /** @var string Why a REJECT was given, one of the REASON_ constants; REASON_UNCHECKED on a pass; empty otherwise. */
     public readonly string $reason;
 
     /** @var array The rule results, one per rule of {@see rule_set::RULES}, in that order. */
@@ -89,6 +95,47 @@ final class verdict {
         $this->size = (int) ($values['size'] ?? 0);
         $this->maxbytes = (int) ($values['maxbytes'] ?? 0);
         $this->rulesrevision = (int) ($values['rulesrevision'] ?? 0);
+    }
+
+    /**
+     * The verdict of a file the server could not measure because it has no ffprobe: a reject over the size cap, which the
+     * file's own size decides, else a pass "not checked" with no rule results, which needs no acknowledgement.
+     *
+     * @param int $size The file's size, in bytes.
+     * @param int $maxbytes The size cap.
+     * @param int $rulesrevision The rules revision in force.
+     * @return self
+     */
+    public static function unchecked(int $size, int $maxbytes, int $rulesrevision): self {
+        return new self([
+            'outcome' => $size > $maxbytes ? self::REJECT : self::PASS,
+            'reason' => $size > $maxbytes ? self::REASON_TOO_LARGE : self::REASON_UNCHECKED,
+            'size' => $size,
+            'maxbytes' => $maxbytes,
+            'rulesrevision' => $rulesrevision,
+        ]);
+    }
+
+    /**
+     * This verdict as the browser's check shows it while the server has no ffprobe: the rules still compared and shown,
+     * each that is on as informative only, and the outcome a pass "not checked", since nothing the browser measured may
+     * block alone. A reject for the size cap stays: the finalisation applies the same cap to the file's own size.
+     *
+     * @return self
+     */
+    public function informative(): self {
+        if ($this->outcome === self::REJECT && $this->reason === self::REASON_TOO_LARGE) {
+            return $this;
+        }
+        $values = $this->to_array();
+        foreach ($values['rules'] as $i => $result) {
+            if ($result['mode'] !== rule_set::MODE_OFF) {
+                $values['rules'][$i]['mode'] = rule_set::MODE_INFORMATIVE;
+            }
+        }
+        $values['outcome'] = self::PASS;
+        $values['reason'] = self::REASON_UNCHECKED;
+        return new self($values);
     }
 
     /**

@@ -16,6 +16,7 @@
 
 namespace mod_interactivevideo\task;
 
+use mod_interactivevideo\local\video\embedded_captions;
 use mod_interactivevideo\local\video\probe_store;
 use mod_interactivevideo\local\video\reevaluation;
 use mod_interactivevideo\local\video\rule_set;
@@ -34,6 +35,9 @@ use mod_interactivevideo\local\video\rule_set;
  * changed where no settings callback runs ({@see reevaluation::check_max_bytes()}); and when measured rows carry a
  * verdict of another revision than the one stored, a re-evaluation is queued for the stored revision (deduplicated
  * against one already queued).
+ *
+ * Last, the captions extracted from videos no activity plays any more are deleted ({@see embedded_captions::cleanup()}):
+ * they are derived from the video, so a video that comes back has them extracted again on its first view.
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine
@@ -56,7 +60,7 @@ class cleanup_videoprobe extends \core\task\scheduled_task {
     }
 
     /**
-     * Delete unused rows, then queue a re-evaluation when one is owed.
+     * Delete unused rows, then queue a re-evaluation when one is owed, then delete the captions no activity video uses.
      *
      * @return void
      */
@@ -78,5 +82,7 @@ class cleanup_videoprobe extends \core\task\scheduled_task {
         if (reevaluation::stale_count($revision) > 0) {
             reevaluation::queue($revision);
         }
+
+        embedded_captions::cleanup();
     }
 }

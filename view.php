@@ -335,6 +335,8 @@ $PAGE->requires->js(
 );
 
 echo $OUTPUT->header();
+// The caption tracks extracted from an uploaded video, for the player; none for a linked one.
+$captiontracks = [];
 if ($moduleinstance->source == 'url') {
     $url = $moduleinstance->videourl;
 } else {
@@ -358,6 +360,7 @@ if ($moduleinstance->source == 'url') {
             $file->get_filepath(),
             $file->get_filename()
         )->out();
+        $captiontracks = \mod_interactivevideo\local\video\embedded_captions::player_tracks($file, $modulecontext);
     }
     $moduleinstance->type = 'html5video';
 }
@@ -642,6 +645,7 @@ echo '<textarea id="ivinititems" style="display: none;">' . json_encode($inlinei
 echo '<textarea id="ivinitprogress" style="display: none;">' . json_encode($inlineprogress, $inlineflags) . '</textarea>';
 echo '<textarea id="ivinitcontenttypes" style="display: none;">'
     . json_encode(interactivevideo_util::get_all_activitytypes(true), $inlineflags) . '</textarea>';
+echo '<textarea id="ivinitcaptions" style="display: none;">' . json_encode($captiontracks, $inlineflags) . '</textarea>';
 echo '<textarea id="doptions" style="display: none;">' . json_encode($moduleinstance->displayoptions) . '</textarea>';
 echo '<textarea id="titlehidden" style="display: none;">' . format_string($moduleinstance->name) . '</textarea>';
 echo '<img id="posterimagehidden" style="display: none;" src="' . s($posterurl) . '" alt="">';

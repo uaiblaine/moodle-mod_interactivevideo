@@ -1,0 +1,372 @@
+<?php
+// This file is part of Moodle - http://moodle.org/
+//
+// Moodle is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Moodle is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
+
+namespace mod_interactivevideo\task;
+
+defined('MOODLE_INTERNAL') || die();
+
+global $CFG;
+require_once($CFG->dirroot . '/mod/interactivevideo/lib.php');
+require_once(__DIR__ . '/../fixtures/fake_ffprobe.php');
+require_once(__DIR__ . '/../fixtures/fake_caption_probe.php');
+require_once(__DIR__ . '/../fixtures/video_upload_fixtures.php');
+
+use mod_interactivevideo\local\video\embedded_captions;
+use mod_interactivevideo\local\video\ffprobe_status;
+use mod_interactivevideo\local\video\probe_store;
+use mod_interactivevideo\local\video\rule_set;
+use mod_interactivevideo\local\video\upload_finaliser;
+use mod_interactivevideo\local\video\upload_session;
+use mod_interactivevideo\local\video\verdict;
+use mod_interactivevideo\tests\fixtures\fake_caption_probe;
+use mod_interactivevideo\tests\fixtures\fake_ffprobe;
+use mod_interactivevideo\tests\fixtures\video_upload_fixtures;
+use PHPUnit\Framework\Attributes\CoversClass;
+
+/**
+ * What runs without ffprobe (docs/video-upload-pipeline.md, 4.13): the finalisation accepts the video unmeasured and the
+ * save takes it; the tasks that need the binary return at once; with ffprobe on the site but not on the node, the
+ * finalisation is still retried. And the caption extraction task with ffprobe.
+ *
+ * @package    mod_interactivevideo
+ * @category   test
+ * @copyright  2026 Anderson Blaine
+ * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ */
+#[CoversClass(upload_finaliser::class)]
+#[CoversClass(measure_videos::class)]
+#[CoversClass(extract_captions::class)]
+#[CoversClass(cleanup_videoprobe::class)]
+#[CoversClass(record_ffprobe_status::class)]
+final class ffprobe_degraded_test extends \advanced_testcase {
+    use video_upload_fixtures;
+
+    /** @var string The bytes of the fixture video. */
+    const BYTES = 'Not a video: nothing measures it without ffprobe.';
+
+    /** @var \stdClass The course. */
+    private $course;
+
+    /** @var \stdClass An editing teacher, who may not bypass a required rule. */
+    private $teacher;
+
+    /**
+     * A course with a teacher, a required rule, and no ffprobe anywhere.
+     *
+     * @return void
+     */
+    protected function setUp(): void {
+        parent::setUp();
+        $this->resetAfterTest();
+        $this->course = $this->getDataGenerator()->create_course();
+        $this->teacher = $this->getDataGenerator()->create_and_enrol($this->course, 'editingteacher');
+        self::set_rule_mode('videocodec', rule_set::MODE_REQUIRED);
+        set_config('pathtoffprobe', '/nonexistent/ffprobe', 'mod_interactivevideo');
+        ffprobe_status::purge();
+    }
+
+    /**
+     * Without ffprobe a ready upload is accepted unmeasured: a pass "not checked", no acknowledgement, no measurements
+     * row; and the save guard takes it into an activity. The control of the retry is the next test.
+     *
+     * @return void
+     */
+    public function test_an_upload_is_accepted_unmeasured_and_saves(): void {
+        global $DB;
+        $row = $this->received_session($this->teacher, $this->course, self::BYTES);
+
+        $state = (new upload_finaliser(new fake_ffprobe(null, 'ffprobemissing')))->finalise((int) $row->id);
+
+        $this->assertSame(upload_session::STATE_READY, $state);
+        $row = upload_session::get((int) $row->id);
+        $this->assertSame(0, (int) $row->needsack);
+        $stored = json_decode($row->verdict, true);
+        $this->assertSame([verdict::PASS, verdict::REASON_UNCHECKED], [$stored['outcome'], $stored['reason']]);
+        $this->assertFalse($DB->record_exists(probe_store::TABLE, ['contenthash' => sha1(self::BYTES)]), 'listed as not measured');
+
+        $this->setUser($this->teacher);
+        $instance = $this->getDataGenerator()->create_module('interactivevideo', [
+            'course' => $this->course->id,
+            'source' => 'file',
+            'video' => (int) $row->draftitemid,
+            'videourl' => '',
+            'type' => 'html5video',
+        ]);
+        $context = \context_module::instance((int) $instance->cmid);
+        $files = get_file_storage()->get_area_files($context->id, 'mod_interactivevideo', 'video', 0, 'id', false);
+        $this->assertSame([sha1(self::BYTES)], array_values(array_map(fn($f) => $f->get_contenthash(), $files)));
+    }
+
+    /**
+     * A node that has the binary measures, whatever the cached answer says: the detection decides only for a node without
+     * it.
+     *
+     * @return void
+     */
+    public function test_a_node_with_the_binary_measures(): void {
+        global $DB;
+        $row = $this->received_session($this->teacher, $this->course, self::BYTES);
+        $probe = new fake_ffprobe(fake_ffprobe::measurement());
+
+        $this->assertSame(upload_session::STATE_READY, (new upload_finaliser($probe))->finalise((int) $row->id));
+
+        $this->assertCount(1, $probe->paths);
+        $this->assertTrue($DB->record_exists(probe_store::TABLE, ['contenthash' => sha1(self::BYTES)]));
+    }
+
+    /**
+     * A ready upload has its embedded captions extracted from the part file before it is deleted; an upload accepted
+     * unmeasured has none read, since there is no ffprobe to read them.
+     *
+     * @return void
+     */
+    public function test_a_ready_upload_has_its_captions_extracted(): void {
+        $row = $this->received_session($this->teacher, $this->course, self::BYTES);
+        $captions = new fake_caption_probe(fake_caption_probe::fixture('captions_tx3g'));
+        $finaliser = new upload_finaliser(new fake_ffprobe(fake_ffprobe::measurement()), null, new embedded_captions($captions));
+
+        $finaliser->finalise((int) $row->id);
+
+        $this->assertCount(2, embedded_captions::manifest(sha1(self::BYTES))['tracks']);
+
+        $other = $this->received_session($this->teacher, $this->course, self::BYTES . ' unmeasured');
+        $unread = new fake_caption_probe(fake_caption_probe::fixture('captions_tx3g'));
+        (new upload_finaliser(new fake_ffprobe(null, 'ffprobemissing'), null, new embedded_captions($unread)))
+            ->finalise((int) $other->id);
+        $this->assertSame([], $unread->paths);
+    }
+
+    /**
+     * Without ffprobe the size cap, which the file's own size decides, still refuses.
+     *
+     * @return void
+     */
+    public function test_the_size_cap_still_applies(): void {
+        set_config('videomaxbytes', strlen(self::BYTES) - 1, 'mod_interactivevideo');
+        $row = $this->received_session($this->teacher, $this->course, self::BYTES);
+
+        $state = (new upload_finaliser(new fake_ffprobe(null, 'ffprobemissing')))->finalise((int) $row->id);
+
+        $this->assertSame(upload_session::STATE_REJECTED, $state);
+        $this->assertSame(verdict::REASON_TOO_LARGE, upload_session::get((int) $row->id)->errorcode);
+    }
+
+    /**
+     * Back to the real host name after a test that played another node.
+     *
+     * @return void
+     */
+    protected function tearDown(): void {
+        ffprobe_status::use_hostname_for_tests(null);
+        parent::tearDown();
+    }
+
+    /**
+     * Another node of the site has the binary and this one does not.
+     *
+     * @return void
+     */
+    private function site_has_it_elsewhere(): void {
+        ffprobe_status::use_hostname_for_tests('node-a');
+        fake_ffprobe::detected(ffprobe_status::MISSING);
+        ffprobe_status::record_for_tests('node-b', ffprobe_status::FOUND, time(), '6.1');
+    }
+
+    /**
+     * With ffprobe on another node of the site, the finalisation here fails to be retried rather than accept unmeasured:
+     * no verdict is written, and the upload stays in processing. A teacher cannot get past a required rule by reaching the
+     * node that lacks the binary.
+     *
+     * @return void
+     */
+    public function test_a_node_without_the_sites_binary_is_retried(): void {
+        $this->site_has_it_elsewhere();
+        $row = $this->received_session($this->teacher, $this->course, self::BYTES);
+
+        try {
+            (new upload_finaliser(new fake_ffprobe(null, 'ffprobemissing')))->finalise((int) $row->id);
+            $this->fail('the video was accepted unmeasured on a site that has ffprobe');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('ffprobemissing', $e->errorcode);
+        }
+        $row = upload_session::get((int) $row->id);
+        $this->assertSame(upload_session::STATE_PROCESSING, $row->state);
+        $this->assertEmpty($row->verdict, 'no unchecked verdict was written');
+    }
+
+    /**
+     * After the cache is purged (Purge all caches, an upgrade) the durable stamp of the binary another node had still says
+     * the site has ffprobe: the finalisation on a node without it throws and writes no verdict.
+     *
+     * @return void
+     */
+    public function test_a_cache_purge_does_not_make_the_site_look_without_ffprobe(): void {
+        $this->site_has_it_elsewhere();
+        \cache::make('mod_interactivevideo', ffprobe_status::CACHE)->purge();
+        $row = $this->received_session($this->teacher, $this->course, self::BYTES);
+
+        try {
+            (new upload_finaliser(new fake_ffprobe(null, 'ffprobemissing')))->finalise((int) $row->id);
+            $this->fail('the video was accepted unmeasured after a cache purge');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('ffprobemissing', $e->errorcode);
+        }
+        $this->assertEmpty(upload_session::get((int) $row->id)->verdict);
+    }
+
+    /**
+     * On a site whose record holds only this node's own entry, and it says missing, the upload is accepted unmeasured: the
+     * all-missing behaviour stays pinned beside the retry above.
+     *
+     * @return void
+     */
+    public function test_only_this_node_recorded_and_missing_accepts_unmeasured(): void {
+        ffprobe_status::use_hostname_for_tests('node-a');
+        fake_ffprobe::detected(ffprobe_status::MISSING);
+        $row = $this->received_session($this->teacher, $this->course, self::BYTES);
+
+        $state = (new upload_finaliser(new fake_ffprobe(null, 'ffprobemissing')))->finalise((int) $row->id);
+
+        $this->assertSame(upload_session::STATE_READY, $state);
+        $stored = json_decode(upload_session::get((int) $row->id)->verdict, true);
+        $this->assertSame(verdict::REASON_UNCHECKED, $stored['reason']);
+    }
+
+    /**
+     * The hourly task records this node's own answer on the site's record, and is registered to run every hour.
+     *
+     * @return void
+     */
+    public function test_the_recording_task_records_the_node(): void {
+        ffprobe_status::use_hostname_for_tests('node-cron');
+        $key = sha1('/nonexistent/ffprobe');
+        $cache = \cache::make('mod_interactivevideo', ffprobe_status::CACHE);
+        $this->assertFalse($cache->get($key), 'nothing recorded yet');
+
+        (new record_ffprobe_status())->execute();
+
+        $this->assertSame(ffprobe_status::MISSING, $cache->get($key)['node-cron']['status']);
+        $this->assertSame('Record whether this node has ffprobe', (new record_ffprobe_status())->get_name());
+        $task = \core\task\manager::get_scheduled_task(record_ffprobe_status::class);
+        $this->assertSame(['0', '*'], [$task->get_minute(), $task->get_hour()]);
+    }
+
+    /**
+     * The tasks that need the binary fail on a node without it while another node has it, so core retries them, and end
+     * quietly only when no node has it (the tests above and below).
+     *
+     * @return void
+     */
+    public function test_the_tasks_fail_on_a_node_without_the_sites_binary(): void {
+        $this->site_has_it_elsewhere();
+        $video = $this->activity_video('elsewhere bytes');
+        $measure = new measure_videos();
+        $measure->set_custom_data(['retrybefore' => time()]);
+        $extract = new extract_captions();
+        $extract->set_custom_data(['contenthash' => $video->get_contenthash()]);
+
+        foreach ([$measure, $extract, new measure_unmeasured_videos()] as $task) {
+            try {
+                $task->execute();
+                $this->fail(get_class($task) . ' ended quietly on a node without the binary');
+            } catch (\moodle_exception $e) {
+                $this->assertSame('ffprobemissing', $e->errorcode, get_class($task));
+            }
+        }
+    }
+
+    /**
+     * The measuring task returns at once without ffprobe: no exception for core to retry, no next run queued.
+     *
+     * @return void
+     */
+    public function test_measuring_returns_at_once(): void {
+        $this->activity_video('old bytes');
+        $task = new measure_videos();
+        $task->set_custom_data(['retrybefore' => time()]);
+
+        ob_start();
+        $task->execute();
+        $output = ob_get_clean();
+
+        $this->assertStringContainsString('ffprobe is not available', $output);
+        $this->assertCount(0, \core\task\manager::get_adhoc_tasks(measure_videos::class));
+    }
+
+    /**
+     * The caption task returns at once without ffprobe; with it, it extracts the video's captions.
+     *
+     * @return void
+     */
+    public function test_the_caption_task(): void {
+        $video = $this->activity_video('captioned bytes');
+        $task = new class () extends extract_captions {
+            /**
+             * The extractor, with recorded output instead of the binary.
+             *
+             * @return embedded_captions
+             */
+            protected function extractor(): embedded_captions {
+                return new embedded_captions(new fake_caption_probe(fake_caption_probe::fixture('captions_tx3g')));
+            }
+        };
+        $task->set_custom_data(['contenthash' => $video->get_contenthash()]);
+
+        ob_start();
+        $task->execute();
+        $output = ob_get_clean();
+        $this->assertStringContainsString('ffprobe is not available', $output);
+        $this->assertNull(embedded_captions::manifest($video->get_contenthash()));
+
+        fake_ffprobe::detected();
+        $task->execute();
+        $this->assertCount(2, embedded_captions::manifest($video->get_contenthash())['tracks']);
+    }
+
+    /**
+     * The daily cleanup also deletes the captions of a video no activity plays any more.
+     *
+     * @return void
+     */
+    public function test_the_cleanup_task_deletes_orphan_captions(): void {
+        global $DB;
+        $orphan = sha1('gone');
+        (new embedded_captions(new fake_caption_probe(fake_caption_probe::fixture('captions_tx3g'))))->extract($orphan, '/f');
+        $DB->set_field('files', 'timecreated', time() - 2 * DAYSECS, ['filearea' => embedded_captions::FILEAREA]);
+
+        (new cleanup_videoprobe())->execute();
+
+        $this->assertNull(embedded_captions::manifest($orphan));
+    }
+
+    /**
+     * An activity video with no measurement, as a restore leaves it.
+     *
+     * @param string $bytes The video's bytes.
+     * @return \stored_file
+     */
+    private function activity_video(string $bytes): \stored_file {
+        $page = $this->getDataGenerator()->create_module('page', ['course' => $this->course->id]);
+        return get_file_storage()->create_file_from_string([
+            'contextid' => \context_module::instance((int) $page->cmid)->id,
+            'component' => 'mod_interactivevideo',
+            'filearea' => 'video',
+            'itemid' => 0,
+            'filepath' => '/',
+            'filename' => 'lesson.mp4',
+        ], $bytes);
+    }
+}

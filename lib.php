@@ -623,6 +623,30 @@ function interactivevideo_can_access_log_file($logid, $context, $instanceid = 0)
 }
 
 /**
+ * The WebVTT file of one embedded caption track of an activity's video, from a pluginfile path "<stream>.vtt".
+ *
+ * The video is the activity's own (the largest file of its video area, as view.php plays it); the request names only
+ * the stream, so it can never point at the captions of a video another activity holds.
+ *
+ * @param context $context The activity's context.
+ * @param array $args The path after the file area.
+ * @return stored_file|null The file, or null when the path, the video or the track does not exist.
+ */
+function interactivevideo_embedded_captions_file($context, array $args): ?stored_file {
+    if (!$context instanceof context_module || count($args) !== 1) {
+        return null;
+    }
+    if (!preg_match('/^(\d{1,4})\.vtt$/', (string) $args[0], $match)) {
+        return null;
+    }
+    $video = \mod_interactivevideo\local\video\embedded_captions::activity_video($context);
+    if (!$video) {
+        return null;
+    }
+    return \mod_interactivevideo\local\video\embedded_captions::track_file($video->get_contenthash(), (int) $match[1]);
+}
+
+/**
  * Serves the files from the mod_interactivevideo file areas.
  *
  * @package     mod_interactivevideo
@@ -641,7 +665,7 @@ function interactivevideo_pluginfile($course, $cm, $context, $filearea, $args, $
        from the URL, so $context already confines every lookup to this activity, but the log areas
        hold one learner's work rather than the activity's content and are checked further below. */
     $itemareas = ['content', 'itext1', 'itext2', 'itext3', 'asset', 'unpacked'];
-    $instanceareas = ['video', 'endscreentext'];
+    $instanceareas = ['video', 'endscreentext', \mod_interactivevideo\local\video\embedded_captions::FILEAREA];
     // Deliberately readable without a session: the office and document viewers are external services
     // that fetch these themselves, and the poster image is rendered on the course page.
     $openareas = ['public', 'posterimage'];
@@ -655,6 +679,18 @@ function interactivevideo_pluginfile($course, $cm, $context, $filearea, $args, $
 
     if (!in_array($filearea, $openareas, true)) {
         require_login($course, true, $cm);
+    }
+
+    // The captions extracted from the activity's own video (local\video\embedded_captions): the path names a stream,
+    // never a video, so the content hash comes from the activity's video area and one activity cannot read another's.
+    if ($filearea === \mod_interactivevideo\local\video\embedded_captions::FILEAREA) {
+        require_capability('mod/interactivevideo:view', $context);
+        $file = interactivevideo_embedded_captions_file($context, $args);
+        if (!$file) {
+            send_file_not_found();
+        }
+        send_stored_file($file, 0, 0, false, $options);
+        return;
     }
 
     $itemid = array_shift($args);
@@ -3472,4 +3508,13 @@ function mod_interactivevideo_myprofile_navigation(core_user\output\myprofile\tr
         null,
         new moodle_url('/mod/interactivevideo/videoreport.php')
     ));
+}
+
+/**
+ * The plugin's checks for the system status report: whether ffprobe is usable.
+ *
+ * @return array Check objects.
+ */
+function mod_interactivevideo_status_checks(): array {
+    return [new \mod_interactivevideo\check\ffprobe()];
 }

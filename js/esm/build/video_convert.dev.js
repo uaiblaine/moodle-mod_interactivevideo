@@ -15,6 +15,10 @@ var __name = (target, value) => __defProp(target, "name", { value, configurable:
  * is discarded as 'cannot_copy' rather than transcoded), into the same store with the same index-first layout. It needs
  * no encoder and keeps every packet as it was.
  *
+ * The source's embedded captions, which Mediabunny cannot read (a tx3g track), are read by ./captions and written into
+ * the copy as WebVTT subtitle tracks on the same Output, in a re-encode and in a remux alike. Anything that goes wrong
+ * there leaves the copy without them, and the run says so ({@link ConversionRun.captions}).
+ *
  * The copies live in one directory of their own and are named as the upload will name them, so an unfinished upload of
  * a copy finds it again by name and size after a reload. They exist only in the person's browser; the server never
  * knows of them, and nothing on it depends on them.
@@ -36,6 +40,8 @@ import {
   rowAvcProfiles,
   SPACE_MARGIN
 } from "./upload_logic";
+import { blobReader } from "./box_reader";
+import { captionsOutcome, readEmbeddedCaptions, webVtt } from "./captions";
 import { loadSubset } from "./video_measure";
 const COPY_DIRECTORY = "mod_interactivevideo-converted";
 const storageSupported = /* @__PURE__ */ __name(() => typeof navigator.storage?.getDirectory === "function" && typeof FileSystemFileHandle === "function" && typeof FileSystemFileHandle.prototype.createWritable === "function", "storageSupported");
@@ -147,6 +153,36 @@ const withPacketBounds = /* @__PURE__ */ __name((mb, output, bounds) => {
   };
   return seen;
 }, "withPacketBounds");
+const attachCaptions = /* @__PURE__ */ __name((mb, output, tracks) => {
+  const fed = [];
+  for (const track of tracks) {
+    try {
+      const source = new mb.TextSubtitleSource("webvtt");
+      output.addSubtitleTrack(source, {
+        ...track.language ? { languageCode: track.language } : {},
+        maximumPacketCount: 2 * track.cues.length + 2
+      });
+      fed.push({ source, text: webVtt(track.cues) });
+    } catch {
+    }
+  }
+  let failed = false;
+  if (fed.length > 0) {
+    const start = output.start.bind(output);
+    output.start = async () => {
+      await start();
+      for (const { source, text } of fed) {
+        try {
+          await source.add(text);
+        } catch {
+          failed = true;
+        }
+        source.close();
+      }
+    };
+  }
+  return { added: fed.length, failed: /* @__PURE__ */ __name(() => failed, "failed") };
+}, "attachCaptions");
 class ConversionRun {
   static {
     __name(this, "ConversionRun");
@@ -157,6 +193,7 @@ class ConversionRun {
   events;
   conversion = null;
   canceled = false;
+  captionsResult = "none";
   /**
    * @param file The source.
    * @param job What to make.
@@ -170,6 +207,14 @@ class ConversionRun {
     this.events = events;
   }
   /**
+   * What became of the source's embedded captions in the copy, once {@link run} has resolved with it.
+   *
+   * @returns The outcome.
+   */
+  get captions() {
+    return this.captionsResult;
+  }
+  /**
    * Convert. A failure or a cancellation deletes the copy.
    *
    * @returns The copy, or null when it was cancelled.
@@ -178,6 +223,8 @@ class ConversionRun {
   async run() {
     const mb = await loadSubset();
     const directory = await copyDirectory();
+    const embedded = await readEmbeddedCaptions(blobReader(this.file), this.file.size);
+    let attached = { added: 0, failed: /* @__PURE__ */ __name(() => false, "failed") };
     const handle = await directory.getFileHandle(this.name, { create: true });
     const writable = await handle.createWritable();
     const input = new mb.Input({ formats: [mb.MP4, mb.QTFF], source: new mb.BlobSource(this.file) });
@@ -188,6 +235,7 @@ class ConversionRun {
         target: new mb.StreamTarget(writable, { chunked: true })
       });
       const conversion = this.job.kind === "remux" ? await this.initRemux(mb, input, output, this.job) : await this.initEncode(mb, input, output, this.job.plan, this.job.codec);
+      attached = attachCaptions(mb, output, embedded.tracks);
       conversion.onProgress = (share, seconds) => this.events.progress(share, seconds);
       this.conversion = conversion;
       if (this.canceled) {
@@ -208,6 +256,7 @@ class ConversionRun {
       this.conversion = null;
       input.dispose();
     }
+    this.captionsResult = captionsOutcome(embedded, attached.failed() ? 0 : attached.added);
     return handle.getFile();
   }
   /**
@@ -302,6 +351,7 @@ class ConversionRun {
 export {
   COPY_DIRECTORY,
   ConversionRun,
+  attachCaptions,
   deleteCopy,
   encodableCodec,
   probeConversion,

@@ -36,6 +36,9 @@ namespace mod_interactivevideo\local\video;
  * batch goes on. A file ffprobe cannot read is a measurement like any other: a reject for an unreadable video,
  * as the finalisation records it. A missing binary stops the batch before any file is touched.
  *
+ * A measurer given an extractor of embedded captions also extracts them from each file it measured, while the file is
+ * local; a failure there is let go, since the view queues the extraction of a video without a manifest.
+ *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
@@ -59,15 +62,20 @@ class video_measurer {
     /** @var int The byte bound of a batch. */
     protected int $batchbytes;
 
+    /** @var embedded_captions|null The extractor of embedded captions, or null to extract none. */
+    protected ?embedded_captions $captions;
+
     /**
      * A measurer of activity videos.
      *
      * @param ffprobe $probe The ffprobe runner; the tasks pass the one the site configures.
      * @param int $batchbytes The bytes a batch fetches at most past its first file.
+     * @param embedded_captions|null $captions The extractor of embedded captions; null to extract none.
      */
-    public function __construct(ffprobe $probe, int $batchbytes = self::BATCH_BYTES) {
+    public function __construct(ffprobe $probe, int $batchbytes = self::BATCH_BYTES, ?embedded_captions $captions = null) {
         $this->probe = $probe;
         $this->batchbytes = $batchbytes;
+        $this->captions = $captions;
     }
 
     /**
@@ -170,6 +178,7 @@ class video_measurer {
             try {
                 $measured = measurement::from_array(array_merge($this->probe->probe($path)->to_array(), ['size' => $size]));
                 $counts['measured']++;
+                $this->extract_captions($hash, $path);
             } catch (\moodle_exception $e) {
                 if ($e->errorcode === 'ffprobemissing') {
                     throw $e;
@@ -181,6 +190,25 @@ class video_measurer {
             probe_store::record($hash, $measured, evaluator::evaluate($measured, $rules, $maxbytes));
         }
         return $counts;
+    }
+
+    /**
+     * Extract the captions of a file just measured, while it is local; nothing of it may stop the batch.
+     *
+     * @param string $hash The file's content hash.
+     * @param string $path Its local path.
+     * @return void
+     */
+    protected function extract_captions(string $hash, string $path): void {
+        if ($this->captions === null) {
+            return;
+        }
+        try {
+            $this->captions->extract($hash, $path);
+        } catch (\Throwable $e) {
+            // Left to the lazy extraction on the first view.
+            return;
+        }
     }
 
     /**
