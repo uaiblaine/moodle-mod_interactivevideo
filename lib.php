@@ -723,8 +723,10 @@ function interactivevideo_pluginfile($course, $cm, $context, $filearea, $args, $
 
         if (!in_array($filearea, $openareas, true)) {
             require_login($course, true, $cm);
-            /* require_login() already refuses a viewer without :view, through cm_info's uservisible; asked
-               again so the check does not depend on the course module being passed to it. */
+            /* require_login() with the course module already refuses a viewer without :view: cm_info marks the
+               activity not uservisible when is_user_access_restricted_by_capability() finds no mod/<name>:view for
+               the viewer, and require_login() then redirects (or throws, when it may not redirect). Asked again so
+               the check stays when the module is not handed to require_login(). */
             require_capability('mod/interactivevideo:view', $context);
         }
 

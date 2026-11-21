@@ -49,11 +49,14 @@ All notable changes to this project will be documented in this file.
 - **Files are served by where they live.** In an activity, every area that is not deliberately open (`public`, the
   poster image) also asks for the view capability. At course level only the course defaults are served: the poster
   image, open, and the end screen, to anyone who may enter the course. Any other area there, and any other context,
-  is not found, where a report reader asking for a log file at course level used to meet an error page.
+  is not found, where a report reader asking for a log file at course level used to meet an error page. A viewer
+  without `mod/interactivevideo:view` in the activity is refused every non-open area, as on the activity's page.
 - An interaction is opened and saved only by the form its type registers, and never by the shared base form; the
   row and type the save writes are the authorised ones, whatever a content type's form changed after the parent.
 - An interactions package whose content bank interaction names a file it does not hold is refused whole, and the
-  upload check is made again under the name the item is created with.
+  upload check is made again under the name the item is created with. Only interactions the import would create
+  count: one for a type the editor left out or the site may not use is skipped, as before. A failed import rolls
+  back its rows; files already copied stay.
 - The cleanup task also removes an antivirus link left without its upload part file.
 - The report shows the alternative full name by the viewer's capability in the activity, on both report modes.
 - The player and the poster image read only files, never the directory entry of an empty area.

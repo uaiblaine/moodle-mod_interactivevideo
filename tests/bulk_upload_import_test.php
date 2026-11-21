@@ -328,6 +328,45 @@ final class bulk_upload_import_test extends \advanced_testcase {
     }
 
     /**
+     * A content bank interaction the import would skip does not refuse the package for its missing packed file.
+     *
+     * The interaction names a file the package does not hold, once with its type left out by the editor and once
+     * with the content type switched off on the site; the control is the same package with both allowed, refused.
+     *
+     * @return void
+     */
+    public function test_a_skipped_interaction_with_a_missing_packed_file_does_not_refuse_the_import(): void {
+        $row = $this->contentbank_row(null, [
+            (object) ['formattedfilename' => 'absent.h5p', 'filename' => 'absent.h5p'],
+        ]);
+        $package = fn() => $this->package(['annotations.json' => json_encode([$row])]);
+
+        try {
+            $this->submit($package());
+            $this->fail('control: a created interaction naming a missing file was imported.');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('importmissingfile', $e->errorcode);
+        }
+
+        $submitted = \mod_interactivevideo\form\bulk_upload_form::mock_ajax_submit([
+            'id' => $this->instance->cmid,
+            'annotations' => $package(),
+            'prevent' => 'contentbank',
+        ]);
+        $form = new bulk_upload_form(null, null, 'post', '', null, true, $submitted, true);
+        $form->set_data_for_dynamic_submission();
+        $this->assertTrue($form->is_validated());
+        $form->process_dynamic_submission();
+        $this->assertSame([], $this->imported_rows(), 'a left-out type was created');
+
+        $current = explode(',', (string) get_config('mod_interactivevideo', 'enablecontenttypes'));
+        $enabled = array_diff($current, ['ivplugin_contentbank']);
+        set_config('enablecontenttypes', implode(',', $enabled), 'mod_interactivevideo');
+        $this->submit($package());
+        $this->assertSame([], $this->imported_rows(), 'an unusable type was created');
+    }
+
+    /**
      * A package places files only in an interaction's own areas.
      *
      * The public and video areas are the activity's, served and listed apart from any interaction, so a
