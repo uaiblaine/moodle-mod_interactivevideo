@@ -179,7 +179,7 @@ final class report_population_test extends \advanced_testcase {
             $source
         );
         $this->assertMatchesRegularExpression(
-            "/case 'get_logs_by_userids':.*?array_intersect\(\\\$userids, \[\(int\) \\\$USER->id\]\).*?"
+            "/case 'get_logs_by_userids':.*?interactivevideo_util::resolve_log_userids\(\\\$modulecontext, \\\$userids\);.*?"
                 . "report_population::require_ids_within_limit\(count\(\\\$userids\)\);.*?"
                 . "interactivevideo_util::get_logs_by_userids\(/s",
             $source
