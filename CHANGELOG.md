@@ -45,7 +45,8 @@ All notable changes to this project will be documented in this file.
 - **The player's start and end times are checked before they are stored.** A value that is not a number, below zero
   or over a week is refused and the stored times are kept; a value too large for the database no longer raises an
   error.
-### Security (unreleased, hardening)
+
+### Security (version `2026112020`)
 - **Files are served by where they live.** In an activity, every area that is not deliberately open (`public`, the
   poster image) also asks for the view capability. At course level only the course defaults are served: the poster
   image, open, and the end screen, to anyone who may enter the course. Any other area there, and any other context,
