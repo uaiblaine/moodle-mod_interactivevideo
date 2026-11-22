@@ -36,6 +36,18 @@ class main {
     public $servergraded = false;
 
     /**
+     * Whether this type keeps its own records in interactivevideo_log, written through its own services.
+     *
+     * A type that declares true (votes, form submissions, posts) has the module's generic log writes
+     * refused for its interactions: ajax.php save_log and upload_recording answer ownedlogitem, and a
+     * client save_progress of its completion leaves its log rows alone. Teacher clears and privacy
+     * erasure still delete them. See mod_interactivevideo docs/server-graded-items.md.
+     *
+     * @var bool
+     */
+    public $ownslog = false;
+
+    /**
      * Constructor.
      */
     public function __construct() {

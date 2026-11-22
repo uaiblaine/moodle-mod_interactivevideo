@@ -425,6 +425,7 @@ $string['outcomethresholdlowest'] = 'From 0 %';
 $string['outcomethresholds_desc'] = 'Each value is the lowest share of the interaction\'s XP, in percent, that earns that level. Completing an interaction that awards its full XP on completion, such as an H5P without "Award partial points" or one tracked by viewing, counts as 100 %.';
 $string['overridexperror'] = 'Could not save the overridden XP. Please try again.';
 $string['overridexpsaved'] = 'XP updated.';
+$string['ownedlogitem'] = 'This interaction keeps its own records, so they cannot be saved here from the browser.';
 $string['panopto'] = 'Panopto';
 $string['participant'] = 'Participant';
 $string['passwordprotected'] = 'Password protected';
