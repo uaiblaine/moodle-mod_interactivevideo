@@ -25,6 +25,7 @@ import {dispatchEvent} from 'core/event_dispatcher';
 import $ from 'jquery';
 import allowAutoplay from 'mod_interactivevideo/player/checkautoplay';
 import {get_string as getString} from 'core/str';
+import {iframeFromHtml, buildIframe} from 'mod_interactivevideo/player/embediframe';
 
 let player = {};
 
@@ -40,6 +41,36 @@ let player = {};
  */
 const fromPlayer = (event, iframe) => event.origin === 'https://rutube.ru'
     && Boolean(iframe) && event.source === iframe.contentWindow;
+
+/** A Rutube video id as the author's link carries it, with the trailing slash a private link has. */
+const VIDEO_ID = /^[A-Za-z0-9_-]+\/?$/;
+
+/** The player iframe's attributes, set by the player rather than taken from the answer. */
+const IFRAME_ATTRIBUTES = {
+    frameborder: '0',
+    allow: 'clipboard-write; autoplay',
+    webkitallowfullscreen: '',
+    mozallowfullscreen: '',
+    allowfullscreen: '',
+};
+
+/**
+ * The video id and the private key of an author's link, or null when the id is not one.
+ *
+ * @param {string} link The id and what follows it in the link
+ * @param {string} url The whole link
+ * @return {{videoId: string, key: string}|null} The id, and the private key encoded for a query string
+ */
+const parseLink = (link, url) => {
+    const videoId = link.split('?')[0];
+    if (!VIDEO_ID.test(videoId)) {
+        return null;
+    }
+    // Get the value of the private key url parameter.
+    const keys = url.split('/?p=');
+    const key = keys.length > 1 ? encodeURIComponent(keys[1].split('&')[0]) : '';
+    return {videoId, key};
+};
 
 class Rutube {
     /**
@@ -61,15 +92,12 @@ class Rutube {
         let self = this;
         let regex = /(?:https?:\/\/)?(?:www\.)?(?:rutube\.ru\/video\/(?:private\/)?)(.+)/;
         let match = regex.exec(url);
-        let videoId = match[1];
-        // Get the value of the private key url parameter.
-        let privateKey = '';
-        let keys = url.split('/?p=');
-        if (keys.length > 1) {
-            privateKey = keys[1];
-            privateKey = privateKey.split('&')[0];
+        const link = match ? parseLink(match[1], url) : null;
+        if (!link) {
+            _this.sendEvent('iv:playerError', {error: url}, _this.node);
+            return undefined;
         }
-        videoId = videoId.split("?")[0];
+        const {videoId, key: privateKey} = link;
         return new Promise((resolve) => {
             $.ajax({
                 url: M.cfg.wwwroot + '/mod/interactivevideo/ajax.php',
@@ -88,8 +116,7 @@ class Rutube {
                 self.totaltime = data.duration / 1000;
                 self.title = data.title;
                 let iframeurl = `https://rutube.ru/play/embed/${videoId}${privateKey != '' ? `?p=${privateKey}` : ''}`;
-                $(`#${node}`).replaceWith(`<iframe id="${node}" src="${iframeurl}" frameBorder="0" allow="clipboard-write; autoplay"
-                 webkitAllowFullScreen mozallowfullscreen allowFullScreen></iframe>`);
+                $(`#${node}`).replaceWith(buildIframe(node, iframeurl, IFRAME_ATTRIBUTES));
 
                 player[node] = document.getElementById(node);
                 self.player = player[node];
@@ -143,15 +170,12 @@ class Rutube {
         // Private video: https://rutube.ru/video/private/9235cf652dcb9d29fb02f3f6692d2a47/?p=sdf234234234
         const regex = /https:\/\/rutube\.ru\/video\/(?:private\/)?(.+)/;
         let match = regex.exec(url);
-        let videoId = match[1];
-        // Get the value of the private key url parameter.
-        let privateKey = '';
-        let keys = url.split('/?p=');
-        if (keys.length > 1) {
-            privateKey = keys[1];
-            privateKey = privateKey.split('&')[0];
+        const link = match ? parseLink(match[1], url) : null;
+        if (!link) {
+            this.sendEvent('iv:playerError', {error: url}, this.node);
+            return;
         }
-        videoId = videoId.split("?")[0];
+        const {videoId, key: privateKey} = link;
         this.videoId = videoId;
         let self = this;
         $.ajax({
@@ -175,12 +199,14 @@ class Rutube {
             self.totaltime = Number(totaltime.toFixed(2));
             self.duration = self.end - self.start;
             self.currentTime = self.start;
-            let html = $(data.html);
-            self.aspectratio = html.attr('width') / html.attr('height');
+            // Only the size is read from the answer's markup, without building it.
+            const embed = iframeFromHtml(data.html);
+            if (embed) {
+                self.aspectratio = embed.width / embed.height;
+            }
             self.title = data.title;
             let iframeurl = `https://rutube.ru/play/embed/${videoId}${privateKey != '' ? `?p=${privateKey}` : ''}`;
-            $(`#${node}`).replaceWith(`<iframe id="player" src="${iframeurl}" frameBorder="0" allow="clipboard-write; autoplay"
-                 webkitAllowFullScreen mozallowfullscreen allowFullScreen></iframe>`);
+            $(`#${node}`).replaceWith(buildIframe('player', iframeurl, IFRAME_ATTRIBUTES));
 
             player[node] = document.getElementById('player');
             self.player = player[node];

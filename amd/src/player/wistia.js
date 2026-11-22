@@ -28,6 +28,35 @@ import fetchOembed from 'mod_interactivevideo/player/oembed';
 
 let player = {};
 
+/**
+ * The Wistia media id of an author's link, or null when it is not one.
+ *
+ * @param {string} url The link
+ * @return {string|null} The hashed id, without a query or fragment the link may carry after it
+ */
+const mediaId = (url) => {
+    const match = /(?:https?:\/\/)?(?:www\.)?(?:wistia\.com)\/medias\/([^/]+)/.exec(url);
+    const id = match ? match[1].split(/[?#]/)[0] : '';
+    return /^[A-Za-z0-9]+$/.test(id) ? id : null;
+};
+
+/**
+ * The element Wistia's loader turns into a player, built through the DOM: the embed options are class tokens.
+ *
+ * @param {string} videoId The media id
+ * @param {string} extra Further option tokens, or an empty string
+ * @return {HTMLDivElement}
+ */
+const embedElement = (videoId, extra) => {
+    const div = document.createElement('div');
+    div.className = ['wistia_embed', 'wistia_async_' + videoId, 'wmode=transparent', 'controlsVisibleOnLoad=true',
+        'playButton=true', 'videoFoam=false', 'silentAutoPlay=allow', 'playsinline=true', 'fullscreenButton=false', extra,
+        'fitStrategy=contain'].filter(Boolean).join(' ');
+    div.style.height = '100%';
+    div.style.width = '100%';
+    return div;
+};
+
 class Wistia {
     /**
      * Constructs a new Wistia player instance.
@@ -46,15 +75,14 @@ class Wistia {
     async getInfo(url, node) {
         this.node = node;
 
-        return new Promise((resolve) => {
-            const regex = /(?:https?:\/\/)?(?:www\.)?(?:wistia\.com)\/medias\/([^/]+)/g;
-            const match = regex.exec(url);
-            const videoId = match[1];
+        return new Promise((resolve, reject) => {
+            const videoId = mediaId(url);
+            if (!videoId) {
+                reject(new Error('Invalid Wistia URL'));
+                return;
+            }
             this.videoId = videoId;
-            $(`#${node}`).html(`<div class="wistia_embed wistia_async_${videoId} wmode=transparent
-             controlsVisibleOnLoad=true playButton=true videoFoam=false silentAutoPlay=allow playsinline=true
-              fullscreenButton=false
-               fitStrategy=contain" style="height:100%;width:100%"></div>`);
+            $(`#${node}`).empty().append(embedElement(videoId, ''));
             let self = this;
             fetchOembed('https://fast.wistia.com/oembed.json?url=' + encodeURIComponent(url))
                 .then(function(data) {
@@ -115,14 +143,13 @@ class Wistia {
         }
         // Wistia does not load the video if the player is not visible, so we need to make sure the node parent is visible.
         $(`#${node}`).parent().removeClass('d-none');
-        const regex = /(?:https?:\/\/)?(?:www\.)?(?:wistia\.com)\/medias\/([^/]+)/g;
-        const match = regex.exec(url);
-        const videoId = match[1];
+        const videoId = mediaId(url);
+        if (!videoId) {
+            this.sendEvent('iv:playerError', {error: url}, this.node);
+            return;
+        }
         this.videoId = videoId;
-        $(`#${node}`).html(`<div class="wistia_embed wistia_async_${videoId} wmode=transparent
-             controlsVisibleOnLoad=true playButton=true videoFoam=false silentAutoPlay=allow playsinline=true
-              fullscreenButton=false ${this.allowAutoplay ? `time=${start}` : ``}
-               fitStrategy=contain" style="height:100%;width:100%"></div>`);
+        $(`#${node}`).empty().append(embedElement(videoId, this.allowAutoplay ? `time=${Number(start)}` : ''));
         let self = this;
         if (opts.editform) {
             fetchOembed('https://fast.wistia.com/oembed.json?url=' + encodeURIComponent(url))
