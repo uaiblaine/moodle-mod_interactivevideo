@@ -21,8 +21,8 @@
  * recomputes completionpercentage and merges duplicate completion rows of one (instance, user), then
  * finishes the grade and completion work of learners whose row is complete while core is not; it is
  * idempotent. The scheduled task {@see \mod_interactivevideo\task\reconcile_completion} runs the same
- * repair unattended; this script adds the operator options (--promote-from-logs, --backdate-completion),
- * which --help describes.
+ * repair unattended; this script adds the operator options (--promote-from-logs, --backdate-completion,
+ * --repair-from-details), which --help describes.
  *
  * Usage:
  *   php cli/reconcile_completion.php --dry-run
@@ -55,6 +55,7 @@ require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
         'backdate-completion' => false,
         'promote-from-logs' => false,
         'skip-state' => false,
+        'repair-from-details' => false,
     ],
     [
         'h' => 'help',
@@ -125,6 +126,22 @@ Options:
                                  run --dry-run first.
       --skip-state               Do not look for learners complete in their row and not in core
                                  (the [STATE] lines).
+      --repair-from-details      Also walk every completion row (by id, whatever --since says) and put
+                                 back an interaction whose live completion detail survived while
+                                 completeditems lost its id, for interactions that keep no log row
+                                 (mark-as-done ones and others whose detail has hasDetails false), which
+                                 the log-driven repair never sees. A detail counts only when it carries
+                                 a completion time and does not say it is unfinished (an analytics watch
+                                 percentage or a video track in progress does not count), and only for
+                                 a gradable interaction the activity still reaches. Each learner gets a
+                                 [DETAIL] line naming every interaction, its completion time and XP.
+                                 What it can undo: before the completion lock, a write of the whole
+                                 completiondetails column that raced a learner's un-mark or a teacher's
+                                 clear put the old detail back while the id stayed out, and such a row
+                                 cannot be told from the race this repairs; the pass puts that
+                                 interaction back, with its XP. Never run by the scheduled task. Run
+                                 --dry-run first, read the [DETAIL] lines, then narrow it with
+                                 --instanceid or --courseid.
 
 Examples:
   php cli/reconcile_completion.php --dry-run
@@ -134,6 +151,7 @@ Examples:
   php cli/reconcile_completion.php --update-completion-state
   php cli/reconcile_completion.php --update-completion-state --backdate-completion
   php cli/reconcile_completion.php --instanceid=123 --promote-from-logs --dry-run
+  php cli/reconcile_completion.php --courseid=45 --repair-from-details --dry-run
 ";
     exit(0);
 }
@@ -170,6 +188,7 @@ cli_writeln("  Records changed:      {$summary['changed']}");
 cli_writeln("  Completions created:  {$summary['created']}");
 cli_writeln("  Items re-added:       {$summary['addeditems']}");
 cli_writeln("  Stale states found:   {$summary['stalestate']}");
+cli_writeln("  From details:         {$summary['fromdetails']}");
 cli_writeln("  Completion refreshed: {$summary['stateupdated']}");
 cli_writeln("  Completion backdated: {$summary['backdated']}");
 cli_writeln("  Skipped (rerun):      {$summary['skipped']}");

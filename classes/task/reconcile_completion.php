@@ -32,7 +32,10 @@ use mod_interactivevideo\completion_reconciler;
  * It does not promote a log row that carries no completion detail: content types keep per-user state
  * there (the H5P resume snapshot, the last page read, the analytics watch log), and crediting it would
  * grant the interaction's full configured XP for having opened it. That and backdating completion
- * timestamps stay operator choices, flags of cli/reconcile_completion.php.
+ * timestamps stay operator choices, flags of cli/reconcile_completion.php. So does the repair of an
+ * interaction that keeps no log row from its detail alone (--repair-from-details): such a row cannot be
+ * told from an un-mark or a clear that raced an old write of the details column, so this task never runs
+ * it ({@see completion_reconciler::sweep_details()}).
  *
  * Each run looks only at what changed since the last one, stops at a time limit and resumes where it
  * stopped, with a full sweep weekly: {@see completion_reconciler::run_scheduled()}.
