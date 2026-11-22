@@ -54,6 +54,24 @@ $definitions = [
         'staticacceleration' => true,
         'ttl' => 3600,
     ],
+    // A failed provider lookup by URL hash (local\metadata_lookup): shared, so no node refetches what another found
+    // failing. The value is the time of the failure, read against metadata_lookup::FAILURE_TTL; the ttl only bounds
+    // the entry.
+    'oembed_failures' => [
+        'mode' => cache_store::MODE_APPLICATION,
+        'simplekeys' => true,
+        'simpledata' => true,
+        'ttl' => 60,
+    ],
+    // The per-caller count of uncached provider lookups (local\metadata_lookup), by user id or, for the guest account,
+    // by address: shared, because the session is read-only there and a caller's requests reach every node. No static
+    // acceleration, so each read sees the other nodes' writes. The window is in the value; the ttl only bounds it.
+    'oembed_lookup_rate' => [
+        'mode' => cache_store::MODE_APPLICATION,
+        'simplekeys' => true,
+        'simpledata' => true,
+        'ttl' => 120,
+    ],
     'iv_activation' => [
         'mode' => cache_store::MODE_APPLICATION,
         'simplekeys' => true,

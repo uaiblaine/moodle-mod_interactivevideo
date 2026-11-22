@@ -1403,7 +1403,8 @@ final class save_progress_test extends \advanced_testcase {
     public function test_provider_metadata_is_served_from_the_cache(): void {
         $this->resetAfterTest();
 
-        $url = 'https://example.com/oembed?url=https%3A%2F%2Fexample.com%2Fvideo';
+        // On the provider allow list: a host off it is refused before the cache is read.
+        $url = 'https://vimeo.com/api/oembed.json?url=https%3A%2F%2Fvimeo.com%2F1';
         $cache = \cache::make('mod_interactivevideo', 'oembed_by_url');
         $cache->set(sha1($url), '{"title":"cached"}');
 

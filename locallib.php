@@ -386,36 +386,19 @@ class interactivevideo_util {
      * many identical requests to a provider that rate-limits them. The answer is public metadata,
      * identical for every viewer, so one entry serves all of them.
      *
-     * Only a successful fetch is stored: a provider having a bad minute must not be remembered for
-     * the hour the entry lives.
+     * The fetch, its bounds and its caches are {@see \mod_interactivevideo\local\metadata_lookup::fetch()}:
+     * only an accepted answer is stored for the hour, a failure is remembered for a minute. A server-side
+     * caller, so no per-caller ceiling; ajax.php's get_from_url goes through metadata_lookup::answer() instead.
      *
      * @param string $url The provider URL to fetch, already validated as PARAM_URL by the caller.
      * @return string The response body.
-     * @throws \moodle_exception When the fetch fails, or when the host is not on the site's allow list.
+     * @throws \moodle_exception invalidurl when the lookup is refused or fails.
      */
     public static function fetch_remote_metadata($url) {
-        $cache = \cache::make('mod_interactivevideo', 'oembed_by_url');
-        // Hashed because a URL carries characters a cache key may not, ':' among them.
-        $key = sha1($url);
-        $cached = $cache->get($key);
-        if ($cached !== false) {
-            return $cached;
-        }
-
-        /* Through the plugin's outbound helper: Moodle's curl security checks, the site's host allow
-           list, and a total timeout as well as a connect one, since a blocked read does not count
-           towards max_execution_time. A host the site does not allow raises its own exception,
-           left to propagate rather than reported as a bad URL. */
-        $response = \mod_interactivevideo\local\remote_fetcher::fetch(
-            $url,
-            \mod_interactivevideo\local\remote_fetcher::get_provider_hosts()
-        );
-        // An empty body means the request failed, so it is never cached.
+        $response = \mod_interactivevideo\local\metadata_lookup::fetch((string) $url);
         if ($response === '') {
             throw new \moodle_exception('invalidurl', 'error');
         }
-
-        $cache->set($key, $response);
         return $response;
     }
 

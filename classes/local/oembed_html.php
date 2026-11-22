@@ -78,19 +78,20 @@ final class oembed_html {
     }
 
     /**
-     * Clean a body relayed to a player: a JSON-shaped body as clean_response() does, anything else returned as it is.
+     * Clean a body relayed to a player: a page returned as it is, anything else as clean_response() does.
      *
      * The player's metadata lookup also relays answers that are not oEmbed JSON (the HTML pages Panopto and Viostream
-     * answer with), which the player reads itself. A body that a browser's JSON.parse could read must not pass raw
-     * because PHP could not decode it, so what remains after a leading byte order mark and whitespace is JSON-shaped
-     * when it starts with "{" or "[": it is relayed only as a cleaned object, and an empty string (a failed lookup)
-     * replaces one that cannot be decoded, is too deep, or is an array or a scalar: no player reads those.
+     * answer with), which the player reads itself. A body is a page only when its first character after the white space
+     * a browser's trim() strips is "<", which no JSON text begins with; every other body is decoded as an object and
+     * relayed only cleaned, and an empty string (a failed lookup) replaces one that cannot be decoded, is too deep, or
+     * is an array or a scalar: no player reads those. Deciding on "<" rather than on "{" or "[" means a body a client
+     * could still parse as JSON after its own trim() never passes raw.
      *
      * @param string $body The provider's answer.
-     * @return string The object cleaned and encoded again, an empty string, or the body unchanged.
+     * @return string The body unchanged when it is a page, else the object cleaned and encoded again, or an empty string.
      */
     public static function clean_json_body(string $body): string {
-        if (!self::is_json_shaped($body)) {
+        if (self::is_page_shaped($body)) {
             return $body;
         }
         $data = self::decode_object($body);
@@ -98,24 +99,43 @@ final class oembed_html {
     }
 
     /**
-     * Whether a body starts like JSON once a byte order mark and whitespace are stripped, as a client's trim() does.
+     * Whether a body is a page: its first character after leading white space ({@see self::strip_leading()}) is "<".
+     *
+     * Public because the metadata lookup decides on the same reading which answers may be cached as a page
+     * ({@see metadata_lookup}).
      *
      * @param string $body The body.
      * @return bool
      */
-    private static function is_json_shaped(string $body): bool {
-        $body = self::strip_leading($body);
-        return $body !== '' && ($body[0] === '{' || $body[0] === '[');
+    public static function is_page_shaped(string $body): bool {
+        return str_starts_with(self::strip_leading($body), '<');
     }
 
     /**
-     * A body without its leading byte order mark and whitespace.
+     * A body without the leading white space JavaScript's String.prototype.trim() strips.
+     *
+     * The players read the relayed text with trim() before JSON.parse(), so the server must strip at least as much
+     * before it decides what kind of body it holds. trim() strips WhiteSpace and LineTerminator of ECMA-262, which are:
+     * U+0009 tab, U+000A line feed, U+000B vertical tab, U+000C form feed, U+000D carriage return, U+0020 space,
+     * U+00A0 no-break space, U+1680 ogham space mark, U+2000 to U+200A (the en quad to the hair space), U+2028 line
+     * separator, U+2029 paragraph separator, U+202F narrow no-break space, U+205F medium mathematical space, U+3000
+     * ideographic space and U+FEFF, the byte order mark. "\s" alone would miss most of them.
+     *
+     * A body that is not valid UTF-8 is matched on a scrubbed copy, since the regex needs valid UTF-8 to run at all: an
+     * invalid sequence is not white space to a browser either (it decodes one as U+FFFD), and the scrub changes nothing
+     * before the first one, so the length matched there is cut from the body as it came.
      *
      * @param string $body The body.
      * @return string
      */
     private static function strip_leading(string $body): string {
-        return ltrim($body, "\xEF\xBB\xBF \t\n\r\v\f");
+        $readable = mb_check_encoding($body, 'UTF-8') ? $body : mb_scrub($body, 'UTF-8');
+        $pattern = '/^[\x{0009}-\x{000D}\x{0020}\x{00A0}\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}'
+            . '\x{3000}\x{FEFF}]+/u';
+        if (preg_match($pattern, $readable, $match)) {
+            return substr($body, strlen($match[0]));
+        }
+        return $body;
     }
 
     /**
@@ -144,8 +164,13 @@ final class oembed_html {
      * @return \stdClass The same object, cleaned.
      */
     private static function clean_answer(\stdClass $data): \stdClass {
-        if (isset($data->html) && is_string($data->html)) {
-            $data->html = self::clean($data->html);
+        // Every reader of html expects a string; anything else is dropped rather than relayed as the provider sent it.
+        if (property_exists($data, 'html')) {
+            if (is_string($data->html)) {
+                $data->html = self::clean($data->html);
+            } else {
+                unset($data->html);
+            }
         }
         foreach (['width', 'height'] as $name) {
             if (!property_exists($data, $name)) {
