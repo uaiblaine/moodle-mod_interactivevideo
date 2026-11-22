@@ -111,6 +111,11 @@ final class metadata_lookup {
             if ($expected !== null && !in_array(self::normalise($url), $expected, true)) {
                 return '';
             }
+            // In that fallback a page host is refused outright: a page is read only while authoring, and it is the
+            // one answer that may be megabytes, so a viewer the module does not vouch for never fetches one.
+            if ($expected === null && self::page_allowed($url)) {
+                return '';
+            }
         }
         // Normalised, so the request and its cache entry are the ones the comparison above accepted.
         return self::fetch(self::normalise($url), self::rate_key(), $author ? self::AUTHOR_RATE_LIMIT : self::VIEWER_RATE_LIMIT);

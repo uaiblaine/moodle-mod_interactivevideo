@@ -228,6 +228,20 @@ final class metadata_lookup_test extends \advanced_testcase {
         \curl::mock_response('<html><body>home page</body></html>');
         $this->assertSame('', metadata_lookup::answer(\context_module::instance($page->cmid), 'https://vimeo.com/?x=2'));
         $this->assertSame(0, $this->pending_mocks());
+
+        // And a page host is not asked at all for a viewer the module does not vouch for; an author still reads it.
+        $pagehtml = '<!DOCTYPE html><html><head><meta name="twitter:title" content="T"></head></html>';
+        \curl::mock_response($pagehtml);
+        $this->assertSame(
+            '',
+            metadata_lookup::answer(\context_module::instance($page->cmid), 'https://share.viostream.com/ritie6zritioc1')
+        );
+        $this->assertSame(1, $this->pending_mocks(), 'nothing was fetched');
+        $this->setUser($this->teacher);
+        $this->assertSame(
+            $pagehtml,
+            metadata_lookup::answer(\context_module::instance($page->cmid), 'https://share.viostream.com/ritie6zritioc1')
+        );
     }
 
     /**
