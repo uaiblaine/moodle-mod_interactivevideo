@@ -31,6 +31,10 @@ define('IV_REGISTRATION_PUBLICKEY', '8f9044c52040e89277e7658077690308');
 /**
  * Utility functions for interactivevideo module
  *
+ * A content type opts out of the browser's writes in two ways, both read from its main class: $servergraded
+ * (its completions and log rows are recorded by its grader) and $ownslog (its log rows are written by its own
+ * services). See docs/server-graded-items.md.
+ *
  * @package    mod_interactivevideo
  * @copyright  2024 Sokunthearith Makara <sokunthearithmakara@gmail.com>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
@@ -719,6 +723,40 @@ class interactivevideo_util {
         }
         if (static::is_server_graded_type($type)) {
             throw new \moodle_exception('servergradeditem', static::lang_component());
+        }
+    }
+
+    /**
+     * Whether an interaction type keeps its own records in interactivevideo_log.
+     *
+     * Declared by the content type as public $ownslog = true, the way $servergraded is declared: its
+     * log rows (votes, submissions, posts) are written and validated by the type's own services, so the
+     * module's generic log writes must leave them alone. See docs/server-graded-items.md.
+     *
+     * @param string $type The interaction type name, from the row's own type column.
+     * @return bool
+     */
+    public static function is_log_owned_type(string $type): bool {
+        $handler = static::get_contenttype_handler($type);
+        // Read through empty(): a content type that does not extend the base class has no such property.
+        return $handler !== null && !empty($handler->ownslog);
+    }
+
+    /**
+     * Assert that the browser may write a log row, or a file of one, for interactions of this type.
+     *
+     * Everything require_client_writable_type() refuses, and a type that owns its log rows: those are
+     * written through the type's own services, which apply rules (one vote, a closed form) that the
+     * module's generic save_log and recording upload know nothing of.
+     *
+     * @param string $type The interaction type name, from the stored row.
+     * @return void
+     * @throws \moodle_exception contenttypeunknown, servergradeditem or ownedlogitem.
+     */
+    public static function require_client_writable_log_type(string $type): void {
+        static::require_client_writable_type($type);
+        if (static::is_log_owned_type($type)) {
+            throw new \moodle_exception('ownedlogitem', static::lang_component());
         }
     }
 
@@ -2098,7 +2136,8 @@ class interactivevideo_util {
            discard a grade it did, so neither is accepted. The reachability rule already drops a type
            with no handler; refusing one here as well keeps that from being the only guard. The type
            comes from the stored row; the posted annotationtype only labels the log row. */
-        self::require_client_writable_type((string) $completioninputs['rows'][$toggledid]->type);
+        $storedtype = (string) $completioninputs['rows'][$toggledid]->type;
+        self::require_client_writable_type($storedtype);
 
         /* Never trust the XP the client attached; see constrain_completion_detail(). The two maps are
            keyed on the detail's own id, because that is the spelling it looks its entry up with. */
@@ -2117,7 +2156,11 @@ class interactivevideo_util {
             (string) $details,
             (bool) $updatestate,
             $completioninputs,
-            $cm
+            $cm,
+            false,
+            // A type that owns its log rows writes them through its own services; the browser's save of
+            // its completion neither creates, overwrites nor deletes them. The stored type decides.
+            !self::is_log_owned_type($storedtype)
         );
     }
 
@@ -2165,6 +2208,8 @@ class interactivevideo_util {
      * @param array $completioninputs What require_gradable_item() returned for the interaction.
      * @param \stdClass $cm The activity's course module.
      * @param bool $replace Whether the new detail may lower the stored XP total by what the old one carried.
+     * @param bool $writelog Whether the learner's log row for the interaction is written or deleted; false for
+     *      a browser save of a type that owns its log rows (see is_log_owned_type()).
      * @return \stdClass The updated progress record.
      * @throws \moodle_exception When the completion lock cannot be acquired.
      */
@@ -2178,7 +2223,8 @@ class interactivevideo_util {
         bool $updatestate,
         array $completioninputs,
         \stdClass $cm,
-        bool $replace = false
+        bool $replace = false,
+        bool $writelog = true
     ): \stdClass {
         global $DB, $CFG;
 
@@ -2297,7 +2343,7 @@ class interactivevideo_util {
             ]);
 
             // Add/delete details to interactivevideo_log table.
-            if ($completion->hasDetails) { // We don't want to query the database if there is no details.
+            if ($writelog && $completion->hasDetails) { // We don't want to query the database if there is no details.
                 if (!$markdone) {
                     /* Un-marking an interaction drops the learner's log row for it, and the files that
                        row owns go with it (see LOG_FILE_AREAS). */

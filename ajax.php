@@ -316,8 +316,9 @@ switch ($action) {
         require_capability('mod/interactivevideo:view', $modulecontext);
         $userid = required_param('userid', PARAM_INT);
         interactivevideo_util::require_user_access($userid, $modulecontext, 'mod/interactivevideo:editreport');
-        // A server-graded type's report reads this row, so only its grader may write it.
-        interactivevideo_util::require_client_writable_type((string) $item->type);
+        /* A server-graded type's report reads this row, so only its grader may write it; a type that owns
+           its log rows writes them through its own services. */
+        interactivevideo_util::require_client_writable_log_type((string) $item->type);
         $data = required_param('data', PARAM_RAW);
         $replaceexisting = optional_param('replaceexisting', 0, PARAM_INT);
         $log = interactivevideo_util::save_log(
@@ -343,7 +344,7 @@ switch ($action) {
             throw new moodle_exception('guestsarenotallowed', 'error');
         }
         // The recording is a file of the same log row save_log writes, so the same refusal applies.
-        interactivevideo_util::require_client_writable_type((string) $item->type);
+        interactivevideo_util::require_client_writable_log_type((string) $item->type);
         $logid = interactivevideo_util::get_recording_log_id($item->annotationid, $USER->id, $annotationid);
         $url = \mod_interactivevideo\local\recording_store::save(
             $modulecontext,
