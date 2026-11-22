@@ -75,6 +75,27 @@ All notable changes to this project will be documented in this file.
   references (`&Tab;`, `&colon;`) cannot rebuild a script scheme in an address. The padding is checked again where it
   is printed, for rows saved before the check, and the editor writes it without exponent notation.
 
+### Security (version `2026112022`)
+- **A video's embedded captions are read within bounds, outside the upload's finalisation.** The server lists a
+  video's streams first and reads only its caption streams (tx3g and WebVTT; never a camera's telemetry or a timecode
+  track), at most 16, one at a time, each capped at 40,000 packets and 16 MB of ffprobe output, a packet over 64 KB
+  giving no cue; a stream that cannot be read no longer takes the others with it. A 3 KB file that made the old read
+  print 31.5 MB and hold 179 MB now prints 6.7 MB and holds 50 MB. The extraction is its own ad hoc task, queued
+  after the upload is ready, its event sent and its uploader told, so a crash while reading can no longer cost the
+  upload those; and the attempt is recorded before ffprobe runs, so a video whose read died is tried again a day
+  later, not on every view. The player page no longer runs ffprobe's version check. Cues are capped at 20,000 per
+  track on both sides (was 50,000), and the browser reads at most 16 subtitle tracks and no longer walks a sample
+  table's counts past the box that holds them.
+- An ffprobe that is installed but fails to run (its version check timed out, crashed or printed nothing) no longer
+  refuses uploads as unreadable, and never lets them through unchecked either: the upload is retried, and if ffprobe
+  still cannot be run on the task's last attempt the upload is refused as not checked and the uploader told to try again
+  later, instead of waiting in the queue until it expires. Only a missing or non-executable ffprobe, on a site where no
+  server has one, lets uploads through unchecked, as before. A stored name whose extension the server replaced is cut
+  to fit 255 characters, and a caption time the file gives is written within 99:59:59.999.
+- A video whose captions are read again after an error keeps the tracks the earlier read found until the new read has
+  finished, and keeps a track whose stream fails this time; only tracks the new read no longer finds are deleted. The
+  whole caption read of one video is held to five minutes.
+
 ### Fixed (version `2026112015`)
 - **The conversion in the browser never makes a video bigger than it was for nothing.** A source whose video runs
   below 300 kbps was aimed at 300; it is now aimed at its own rate. When the browser could not read the video's own

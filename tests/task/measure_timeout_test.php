@@ -123,7 +123,7 @@ final class measure_timeout_test extends \advanced_testcase {
              * @return array
              */
             public function build(): array {
-                $this->selector = 's';
+                $this->stream = 0;
                 return $this->command('/tmp/upload.mp4');
             }
         };

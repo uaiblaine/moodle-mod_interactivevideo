@@ -17,36 +17,49 @@
 namespace mod_interactivevideo\local\video;
 
 /**
- * Reads the subtitle streams of a video file and every packet of them with ffprobe, for {@see embedded_captions}.
+ * Lists the streams of a video file with ffprobe, then reads the packets of one caption stream at a time, for
+ * {@see embedded_captions}.
  *
  * The process discipline is {@see ffprobe}'s, inherited whole: an argument array through proc_open(), never a shell; the
  * file protocol and the MP4/QuickTime and Matroska demuxers only, so an uploaded playlist cannot make ffprobe open other
- * files or the network; a timeout. Only the command differs: the selected streams with their index, type, codec, codec
- * tag and language tag, and each of their packets with its stream, time, duration and payload as a hex dump. ffprobe
- * reads the packets of the selected streams only; the others are discarded by the demuxer without being read.
+ * files or the network; a timeout. Two commands, run in turn:
  *
- * It runs twice, once for the subtitle streams (-select_streams s) and once for the data streams (d), and merges the
- * two: FFmpeg's MP4 demuxer reads a tx3g track as a subtitle stream, but a WebVTT track (wvtt, what a copy converted in
- * the browser carries) as a data stream of unknown codec whose codec tag is "wvtt" (measured with ffprobe 5.1.9 on a
- * copy Mediabunny wrote). A data stream of anything else (a QuickTime timecode track, say) is listed and ignored by
- * {@see embedded_captions::tracks_from_probe()}.
+ * - {@see self::streams()} lists every stream with its index, type, codec, codec tag and language tag, and reads no
+ *   packet. The caller keeps the caption streams ({@see embedded_captions::caption_streams()}): FFmpeg's MP4 demuxer
+ *   reads a tx3g track as a mov_text subtitle stream, but a WebVTT track (wvtt, what a copy converted in the browser
+ *   carries) as a data stream of unknown codec whose codec tag is "wvtt" (measured with ffprobe 5.1.9 on a copy
+ *   Mediabunny wrote). A camera's telemetry (gpmd, mebx) or a timecode track (tmcd) is a data stream too, and is never
+ *   read past this listing.
+ * - {@see self::packets()} reads one stream alone (-select_streams with its index) and dumps the payload of at most
+ *   {@see self::MAX_PACKETS} of its packets (-read_intervals %+#N counts the selected stream's packets only, measured
+ *   with ffprobe 5.1.9), so a sample table that repeats one tiny sample a hundred thousand times prints a bounded output.
  *
- * A subtitle packet is a line of text, but an hour-long lesson has a thousand of them and the hex dump quadruples each,
- * so the output is allowed {@see self::MAX_OUTPUT} rather than the stream measurement's 4 MB.
+ * Each run is held to its own output cap ({@see self::output_limit()}): a hex dump quadruples a payload, and the cap is
+ * what bounds the memory of decoding one stream's packets, since ffprobe has no limit on the size of one packet it dumps.
+ * A stream past the cap fails alone; {@see embedded_captions} goes on with the others.
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 class caption_probe extends ffprobe {
-    /** @var int The most output read from ffprobe, in bytes. */
-    const MAX_OUTPUT = 33554432;
+    /**
+     * @var int The most output read from one stream's packets, in bytes. A track of {@see embedded_captions::MAX_CUES}
+     *     cues of a line of text each, with their gaps, printed 10.9 MB (measured with ffprobe 5.1.9).
+     */
+    const MAX_OUTPUT = 16777216;
+
+    /** @var int The most output read from the stream listing, in bytes: a few hundred per stream. */
+    const MAX_LIST_OUTPUT = 1048576;
+
+    /** @var int The most packets read from one stream: a cue and the gap after it for each cue kept. */
+    const MAX_PACKETS = embedded_captions::MAX_CUES * 2;
 
     /** @var float The timeout from_config() gives, in seconds: the packets of a long video are read, not only its index. */
     const DEFAULT_TIMEOUT = 60.0;
 
-    /** @var string The stream type the next run selects: s or d. */
-    protected string $selector = 's';
+    /** @var int|null The stream the next run reads the packets of; null to list the streams. */
+    protected ?int $stream = null;
 
     /**
      * A runner for the binary the site's pathtoffprobe setting names.
@@ -58,43 +71,69 @@ class caption_probe extends ffprobe {
     }
 
     /**
-     * Read the subtitle and the data streams of a file, and their packets.
+     * List the streams of a file, without reading any packet.
      *
      * @param string $path A local file path.
-     * @return array streams and packets, as ffprobe's JSON decodes them, of both runs.
+     * @return array The streams, as ffprobe's JSON decodes them: index, codec_type, codec_name, codec_tag_string, tags.
      * @throws \moodle_exception ffprobemissing, ffprobefailed, ffprobetimeout or ffprobenotjson.
      */
-    public function run(string $path): array {
-        $merged = ['streams' => [], 'packets' => []];
-        foreach (['s', 'd'] as $selector) {
-            $this->selector = $selector;
-            $data = parent::run($path);
-            $merged['streams'] = array_merge($merged['streams'], array_values((array) ($data['streams'] ?? [])));
-            $merged['packets'] = array_merge($merged['packets'], array_values((array) ($data['packets'] ?? [])));
-        }
-        return $merged;
+    public function streams(string $path): array {
+        $this->stream = null;
+        return array_values(array_filter((array) ($this->run($path)['streams'] ?? []), 'is_array'));
     }
 
     /**
-     * The command line, as an argument array.
+     * Read the packets of one stream, at most {@see self::MAX_PACKETS} of them.
+     *
+     * @param string $path A local file path.
+     * @param int $index The stream's index, from {@see self::streams()}.
+     * @return array The packets, as ffprobe's JSON decodes them: stream_index, pts_time, duration_time, size and data.
+     * @throws \moodle_exception ffprobemissing, ffprobefailed (the output cap included), ffprobetimeout or ffprobenotjson.
+     */
+    public function packets(string $path, int $index): array {
+        $this->stream = max(0, $index);
+        try {
+            return array_values(array_filter((array) ($this->run($path)['packets'] ?? []), 'is_array'));
+        } finally {
+            $this->stream = null;
+        }
+    }
+
+    /**
+     * The command line of the next run, as an argument array: the listing, or one stream's packets.
      *
      * @param string $path A local file path.
      * @return array The binary and its arguments.
      */
     protected function command(string $path): array {
-        return [
+        $command = [
             $this->binary,
             '-v', 'error',
             '-protocol_whitelist', 'file',
             '-format_whitelist', 'mov,matroska',
             '-threads', '1',
-            '-select_streams', $this->selector,
-            '-show_entries',
-            'stream=index,codec_type,codec_name,codec_tag_string:stream_tags=language'
-                . ':packet=stream_index,pts_time,duration_time,data',
-            '-show_data',
-            '-print_format', 'json',
-            '-i', 'file:' . $path,
         ];
+        if ($this->stream === null) {
+            $command = array_merge($command, [
+                '-show_entries', 'stream=index,codec_type,codec_name,codec_tag_string:stream_tags=language',
+            ]);
+        } else {
+            $command = array_merge($command, [
+                '-select_streams', (string) $this->stream,
+                '-read_intervals', '%+#' . self::MAX_PACKETS,
+                '-show_entries', 'packet=stream_index,pts_time,duration_time,size,data',
+                '-show_data',
+            ]);
+        }
+        return array_merge($command, ['-print_format', 'json=compact=1', '-i', 'file:' . $path]);
+    }
+
+    /**
+     * The output cap of the next run: the listing's, or one stream's packets'.
+     *
+     * @return int Bytes.
+     */
+    protected function output_limit(): int {
+        return $this->stream === null ? self::MAX_LIST_OUTPUT : static::MAX_OUTPUT;
     }
 }

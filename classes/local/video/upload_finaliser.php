@@ -21,8 +21,11 @@ namespace mod_interactivevideo\local\video;
  *
  * Runs in the finalise_upload ad hoc task, on whichever node a cron container is started on: everything it
  * reads and writes is shared (the session row, the part file on the shared dataroot, the file pool, the
- * rules in the config). It is idempotent: a session that is not received or processing is left alone, and a
- * run cut short in processing is done again whole by the task's retry.
+ * rules in the config, the ffprobe record in the shared cache). It is idempotent: a session that is not received or
+ * processing is left alone, and a run cut short in processing is done again whole by the task's retry. A cold node
+ * keeps nothing of its own: its first run detects its own ffprobe once and records it ({@see ffprobe_status}), and the
+ * extraction of the captions it queues runs in another ad hoc task, on whatever node and fresh container picks it up,
+ * which finds the video in the uploader's draft area by its content hash.
  *
  * 1. Under the session's lock, the state becomes processing.
  * 2. The part file is opened and its size read from the handle, never from a path stat: a cron container
@@ -33,9 +36,11 @@ namespace mod_interactivevideo\local\video;
  * 4. The site's antivirus scans the file first, as core scans every other upload ({@see upload_antivirus}): a threat
  *    refuses the upload (virusfound), and so does a failed scan that took the file with it or failed on the last scan
  *    the task allows (scanfailed); any other failed scan is let through and the task is retried. Then the probe
- *    measures the file; a file it cannot read is refused (unreadable). A missing binary is the server's fault, not
- *    the file's: the exception is let through and the task is retried, unless the site has no usable ffprobe at all
- *    ({@see self::unmeasurable()}): then nothing is measured and the verdict is a pass "not checked"
+ *    measures the file; a file it cannot read is refused (unreadable). A binary missing here, or present but unable to
+ *    run, is the server's fault, not the file's: the task fails with ffprobemissing and is retried, and on the task's
+ *    last run the upload is refused as not checked ({@see self::ERROR_NOT_CHECKED}) rather than left processing. Only
+ *    when the binary is absent here (missing or not executable) and no node of the site has a usable one
+ *    ({@see self::unmeasurable()}) is nothing measured and the verdict a pass "not checked"
  *    ({@see verdict::unchecked()}), the size cap alone applied, no measurements row written, so the report
  *    lists the video as not measured and the measuring task reads it once ffprobe is installed. A probe that runs
  *    out of time is tried once more with {@see self::TIMEOUT_RETRY_FACTOR} times as long, because ffprobe reads
@@ -52,12 +57,14 @@ namespace mod_interactivevideo\local\video;
  *    id, with the extension of the measured container ({@see self::stored_name()}; an unchecked file keeps the
  *    uploader's name), and the session is ready, needing an acknowledgement for a warning or a bypassed block. A failure
  *    to record ready deletes the draft just registered, so the retry does not leave a second one behind.
- * 8. The captions embedded in the file are extracted to WebVTT ({@see embedded_captions}), while the part file is still
- *    there to read; a failure is let go, since the first view of the activity queues the extraction again.
- * 9. The part file is deleted, and the uploader is told ({@see self::finished()}): a refusal at once; a ready video at
+ * 8. The part file is deleted, and the uploader is told ({@see self::finished()}): a refusal at once; a ready video at
  *    once when nobody has polled its panel lately, or else a minute later if the panel never showed it, or by a
  *    reminder some minutes later, and then only when no save has used the video by then
  *    ({@see \mod_interactivevideo\task\remind_upload}).
+ * 9. Last, for a measured file, the extraction of the captions it carries ({@see embedded_captions}) is queued as its
+ *    own ad hoc task ({@see \mod_interactivevideo\task\extract_captions}), deduplicated on the content hash as the
+ *    view queues it. Never inline: the file chooses how much ffprobe prints, and a process that dies reading it here
+ *    would leave a ready session without its event, its notice and its part file deleted.
  *
  * Steps 3, 4 and 7 are reported to the reporter the task passes (its stored progress): the share of the file read
  * for its hash, then checking, then storing.
@@ -70,11 +77,20 @@ class upload_finaliser {
     /** @var string Rejected: a required rule failed and the uploader may not bypass it. */
     const ERROR_BLOCKED = 'blocked';
 
+    /**
+     * @var string Rejected on the task's last run: ffprobe could not be run for it on any attempt, so nothing was measured
+     *     and nothing may pass unmeasured ({@see self::unmeasurable()}). The uploader is told to try again later.
+     */
+    const ERROR_NOT_CHECKED = 'notchecked';
+
     /** @var float How many times the probe's timeout the one retry after a timeout gets. */
     const TIMEOUT_RETRY_FACTOR = 3.0;
 
     /** @var int How long to wait for the session's lock, in seconds, before the task is retried. */
     const LOCK_TIMEOUT = 10;
+
+    /** @var int The longest file name the file pool stores, in characters ({files}.filename). */
+    const MAX_FILENAME = 255;
 
     /** @var int How much of the file is read at a time for its hash, in bytes. */
     const HASH_BLOCK = 1048576;
@@ -85,21 +101,16 @@ class upload_finaliser {
     /** @var \Closure|null Told the stage and its percentage: fn(string $stage, float $percent): void. */
     protected ?\Closure $report;
 
-    /** @var embedded_captions The extractor of the captions a ready file carries. */
-    protected embedded_captions $captions;
-
     /**
      * A finaliser that measures with the given probe.
      *
      * @param ffprobe $probe The measurer; the finalise_upload task passes the one the site configures.
      * @param \Closure|null $report Told each stage (finalise_upload::STAGE_ASSEMBLING, _CHECKING, _STORING) and, while
      *     assembling, the percentage of the file read; null to report nothing.
-     * @param embedded_captions|null $captions The extractor of embedded captions; null for the one the site configures.
      */
-    public function __construct(ffprobe $probe, ?\Closure $report = null, ?embedded_captions $captions = null) {
+    public function __construct(ffprobe $probe, ?\Closure $report = null) {
         $this->probe = $probe;
         $this->report = $report;
-        $this->captions = $captions ?? embedded_captions::from_config();
     }
 
     /**
@@ -108,12 +119,16 @@ class upload_finaliser {
      * @param int $uploadid The session id.
      * @param bool $lastscan Whether a failed antivirus scan refuses the upload rather than leaving it to the task's retry;
      *     the task says so on the last scan it allows ({@see \mod_interactivevideo\task\finalise_upload::SCAN_ATTEMPTS}).
+     * @param bool $lastrun Whether this is the task's last run: an ffprobe that cannot be run refuses the upload as not
+     *     checked ({@see self::ERROR_NOT_CHECKED}) instead of failing the run, which would leave the session processing
+     *     until the cleanup expires it.
      * @return string The state it ended in: ready, rejected, or uploading when the file is not whole; empty
      *     when there was nothing to do.
-     * @throws \moodle_exception uploadbusy when the lock is held, ffprobemissing without the binary: the task is retried.
+     * @throws \moodle_exception uploadbusy when the lock is held, ffprobemissing when ffprobe cannot be run here and the
+     *     file may not pass unmeasured, before the last run: the task is retried.
      * @throws \core\antivirus\scanner_exception When a scan that is not the last fails and leaves the file: the task is retried.
      */
-    public function finalise(int $uploadid, bool $lastscan = false): string {
+    public function finalise(int $uploadid, bool $lastscan = false, bool $lastrun = false): string {
         global $DB;
 
         $pending = [upload_session::STATE_RECEIVED, upload_session::STATE_PROCESSING];
@@ -165,13 +180,23 @@ class upload_finaliser {
             // From the database, as reevaluation reads them: a long-running cron process can hold a stale config cache,
             // and the session keeps this verdict for the save guard.
             $rules = rule_set::load(true);
-            $unchecked = $this->unmeasurable();
+            try {
+                $unchecked = $this->unmeasurable();
+            } catch (\moodle_exception $e) {
+                if ($lastrun && $e->errorcode === 'ffprobemissing') {
+                    return $this->reject($row, self::ERROR_NOT_CHECKED, $user, $context);
+                }
+                throw $e;
+            }
             if ($unchecked) {
                 $verdict = verdict::unchecked($held, reevaluation::effective_max_bytes(), $rules->revision);
             } else {
                 try {
                     $measured = $this->measure($path);
                 } catch (\moodle_exception $e) {
+                    if ($lastrun && $e->errorcode === 'ffprobemissing') {
+                        return $this->reject($row, self::ERROR_NOT_CHECKED, $user, $context);
+                    }
                     if ($e->errorcode === 'ffprobemissing') {
                         throw $e;
                     }
@@ -210,11 +235,11 @@ class upload_finaliser {
                 get_file_storage()->delete_area_files(\context_user::instance((int) $user->id)->id, 'user', 'draft', $draftitemid);
                 throw $e;
             }
-            if (!$unchecked) {
-                $this->extract_captions($contenthash, $path);
-            }
             upload_store::delete_part($uploadid);
             $this->finished($row, $user, $context);
+            if (!$unchecked) {
+                $this->queue_captions($contenthash);
+            }
             return upload_session::STATE_READY;
         } finally {
             $lock->release();
@@ -281,37 +306,44 @@ class upload_finaliser {
     }
 
     /**
-     * Whether the file is accepted unmeasured (step 4): the binary is not on this node and no node of the site has
-     * reported a usable ffprobe ({@see ffprobe_status::site_has_ffprobe()}), this node's own recorded answer included.
-     * A binary missing here while another node has one is this node's fault, so the run fails with ffprobemissing and
-     * the task is retried, possibly on another node: a node's lack never lets a teacher past a required rule.
+     * Whether the file is accepted unmeasured (step 4): this node's recorded answer says the binary is absent, missing or
+     * not executable ({@see ffprobe::status_here()}, {@see ffprobe_status::is_absence()}), and no node of the site has
+     * reported a usable ffprobe ({@see ffprobe_status::site_has_ffprobe()}), this node's own answer included. That is the
+     * documented "no ffprobe" case. Anything else that keeps this node from probing is a fault to retry, so the run fails
+     * with ffprobemissing and the task is retried, possibly on another node: a binary missing here while another node has
+     * one, and a binary that exists but failed "-version" (it timed out under load, crashed, printed no version), whatever
+     * the site's record says, since that answer stands ten minutes and a single node would otherwise pass every upload in
+     * them unmeasured. A node's lack or a binary's hiccup never lets a teacher past a required rule, and a broken binary
+     * never refuses a file as unreadable; one that keeps failing ends the upload on the task's last run instead
+     * ({@see self::ERROR_NOT_CHECKED}).
      *
      * @return bool
+     * @throws \moodle_exception ffprobemissing when this node cannot probe and the case is not the documented absence.
      */
     protected function unmeasurable(): bool {
-        if ($this->probe->is_available()) {
+        $status = $this->probe->status_here();
+        if ($status === ffprobe_status::FOUND) {
             return false;
         }
-        // This node's own answer is recorded first, so the site's record always holds it when it is read below; a node
-        // whose own entry does not say the binary is missing never accepts.
-        $ownentry = ffprobe_status::get();
-        return $ownentry['status'] !== ffprobe_status::FOUND && !ffprobe_status::site_has_ffprobe();
+        if (ffprobe_status::is_absence($status) && !ffprobe_status::site_has_ffprobe()) {
+            return true;
+        }
+        throw new \moodle_exception('ffprobemissing', 'mod_interactivevideo', '', $this->probe->get_binary());
     }
 
     /**
-     * Extract the captions a ready file carries (step 8). Nothing of it may fail the upload: a file ffprobe cannot read
-     * for its subtitles records nothing here, and a missing binary or a timeout is let go as well, since the view queues
-     * the extraction of a video that has no manifest.
+     * Queue the extraction of the captions a ready file carries (step 9). Nothing of it may fail the upload, which is
+     * ready and told by now: a failure to queue is let go, since the view queues the extraction of a video that has no
+     * manifest.
      *
      * @param string $contenthash The file's SHA-1.
-     * @param string $path The part file.
      * @return void
      */
-    protected function extract_captions(string $contenthash, string $path): void {
+    protected function queue_captions(string $contenthash): void {
         try {
-            $this->captions->extract($contenthash, $path, false);
+            \mod_interactivevideo\task\extract_captions::queue($contenthash);
         } catch (\Throwable $e) {
-            // Left to the lazy extraction on the first view.
+            // Left to the view, which queues a video without a manifest.
             return;
         }
     }
@@ -438,7 +470,8 @@ class upload_finaliser {
      * The stored file's mimetype, and with it how the file is served, follows its extension, which the uploader chose
      * freely; the container is what the bytes are. The uploader's extension stays when it is one of the container's.
      * The probe admits only the MP4/QuickTime and Matroska demuxers, so any other container names nothing playable and
-     * gets an extension that is served as a download.
+     * gets an extension that is served as a download. The base is cut, never the extension, when the two would not fit
+     * the file pool's 255 characters.
      *
      * @param string $filename The uploader's file name.
      * @param string $container The measured container ({@see ffprobe::container()}).
@@ -456,7 +489,10 @@ class upload_finaliser {
             return $filename;
         }
         $base = pathinfo($filename, PATHINFO_FILENAME);
-        return ($base === '' ? 'video' : $base) . '.' . $extensions[0];
+        $base = $base === '' ? 'video' : $base;
+        // The session's name fills {files}.filename's 255 characters at most; a longer extension must not overflow it.
+        $room = self::MAX_FILENAME - 1 - \core_text::strlen($extensions[0]);
+        return \core_text::substr($base, 0, $room) . '.' . $extensions[0];
     }
 
     /**

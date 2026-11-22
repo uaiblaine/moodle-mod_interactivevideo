@@ -3,12 +3,12 @@
     "outfile": "build/mediabunny/bundle.js",
     "sources": {
         "src/box_reader.ts": "c1ffb697dac4c33f88e48ac8380f8d4d84f4ced0",
-        "src/captions.ts": "b6190aab75765f475ae18c7bd723d67d29e065b7",
+        "src/captions.ts": "7057cae01ad1544114b2f9033791a65ace15cba5",
         "src/mediabunny_subset.ts": "6bf91cfbfb4cad3dc7abe9fe37e5b9f86f801b6c",
         "src/upload_logic.ts": "e1fd89483241c629f18142f4ab710f1e4157290a",
         "src/upload_transport.ts": "4b06d10f483026b4c54ca551af9ea0b9adca3654",
         "src/video_convert.ts": "59932b2b3d2686f19aa0fd1f59a9b8f66b3435c9",
         "src/video_measure.ts": "7eb26aeca0cd50bca1c0f5691bc5909d1afba060",
-        "src/video_upload.ts": "b88cf76290e354db425ce2a033b2fec7ba128a50"
+        "src/video_upload.ts": "d457f405b2d59d20b100ce6f85e0a53ae2cfac00"
     }
 }
