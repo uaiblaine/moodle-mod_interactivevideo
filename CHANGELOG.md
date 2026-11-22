@@ -38,6 +38,11 @@ All notable changes to this project will be documented in this file.
   interactions (`ownedlogitem`), and a learner's completion save leaves its log rows alone while saving the
   completion, XP and grade as before. Teacher clears, progress deletion and privacy erasure still delete those rows.
   See `docs/server-graded-items.md`. Nothing changes until a content type declares it.
+- **The player page no longer lets any link choose the site theme.** `view.php` forced whatever installed theme the
+  `forcetheme` parameter named, for every viewer. It now honours the parameter only when the site allows a theme in
+  the URL (`allowthemechangeonurl`), when it names the theme the activity itself forces, or when it names Boost,
+  core's base theme, which format_mtube's "Force Boost theme" option asks for when it opens an activity; otherwise
+  the page keeps its usual theme.
 
 ### Fixed (version `2026112025`)
 - **The completion reconciler can repair interactions that keep no log row, when an operator asks.** Its repair

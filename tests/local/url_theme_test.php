@@ -1,0 +1,105 @@
+<?php
+// This file is part of Moodle - http://moodle.org/
+//
+// Moodle is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Moodle is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
+
+namespace mod_interactivevideo\local;
+
+use PHPUnit\Framework\Attributes\CoversClass;
+
+/**
+ * A theme named in the player's URL is honoured only where core would honour it, or as the activity's own.
+ *
+ * @package    mod_interactivevideo
+ * @category   test
+ * @copyright  2026 Anderson Blaine
+ * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ */
+#[CoversClass(url_theme::class)]
+final class url_theme_test extends \advanced_testcase {
+    /**
+     * An installed theme other than boost, so a test can tell a refused request from boost, which is always honoured.
+     *
+     * @return string
+     */
+    private function other_installed_theme(): string {
+        $others = array_diff(array_keys(\core_component::get_plugin_list('theme')), [url_theme::BASE_THEME]);
+        if (!$others) {
+            $this->markTestSkipped('No installed theme other than boost.');
+        }
+        return (string) reset($others);
+    }
+
+    /**
+     * With the site setting on, an installed theme the URL names is forced.
+     */
+    public function test_the_site_setting_lets_the_url_choose(): void {
+        $this->resetAfterTest();
+        $other = $this->other_installed_theme();
+        set_config('allowthemechangeonurl', 1);
+        $this->assertSame($other, url_theme::page_theme($other, ''));
+        $this->assertSame($other, url_theme::page_theme($other, 'boost'));
+
+        // Control: the same requests with the setting off are refused.
+        set_config('allowthemechangeonurl', 0);
+        $this->assertSame('', url_theme::page_theme($other, ''));
+        $this->assertSame('boost', url_theme::page_theme($other, 'boost'));
+    }
+
+    /**
+     * With the site setting off, the URL may still name the theme the activity forces anyway.
+     */
+    public function test_the_activitys_own_theme_is_honoured(): void {
+        $this->resetAfterTest();
+        $other = $this->other_installed_theme();
+        set_config('allowthemechangeonurl', 0);
+        $this->assertSame($other, url_theme::page_theme($other, $other));
+    }
+
+    /**
+     * With the site setting off, forcetheme=boost, which format_mtube sends, is still honoured.
+     */
+    public function test_boost_is_honoured_without_the_site_setting(): void {
+        $this->resetAfterTest();
+        set_config('allowthemechangeonurl', 0);
+        $this->assertSame('boost', url_theme::page_theme('boost', ''));
+        // Over the activity's own theme too, as the site setting would let it.
+        $this->assertSame('boost', url_theme::page_theme('boost', 'nosuchtheme'));
+    }
+
+    /**
+     * With the site setting off, any other theme is ignored and the page keeps the activity's theme or none.
+     */
+    public function test_another_theme_is_refused_without_the_site_setting(): void {
+        $this->resetAfterTest();
+        $other = $this->other_installed_theme();
+        set_config('allowthemechangeonurl', 0);
+        $this->assertSame('', url_theme::page_theme($other, ''));
+        $this->assertSame('boost', url_theme::page_theme($other, 'boost'));
+        $this->assertSame('', url_theme::page_theme('', ''));
+    }
+
+    /**
+     * A name that is not an installed theme is refused even where the URL may choose.
+     */
+    public function test_a_theme_that_is_not_installed_is_refused(): void {
+        $this->resetAfterTest();
+        set_config('allowthemechangeonurl', 1);
+        $this->assertSame('', url_theme::page_theme('nosuchtheme', ''));
+        $this->assertSame('boost', url_theme::page_theme('nosuchtheme', 'boost'));
+
+        // Control: an installed name under the same setting is forced.
+        $this->assertSame('boost', url_theme::page_theme('boost', ''));
+    }
+}
