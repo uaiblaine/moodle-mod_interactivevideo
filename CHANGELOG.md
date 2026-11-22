@@ -3,7 +3,7 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
-### Security
+### Security (version `2026112023`)
 - **A learner's video metadata lookup is limited to the activity's own videos.** The player's provider lookup
   (`get_from_url`) fetched any address on an allow-listed provider host for anyone who could view an activity, and
   kept up to 2 MiB of each answer in the shared cache for an hour. A viewer who is not editing the activity now gets
@@ -11,7 +11,8 @@ All notable changes to this project will be documented in this file.
   form. A JSON answer is kept only up to 64 KiB, a page only from the Panopto and Viostream hosts whose players read
   one, a failed lookup is remembered for a minute, and each user (each address, for guests) may cause at most 10
   uncached lookups a minute (60 for an author). Another module that loads these players (mod_flexbook) keeps the free
-  form under the same bounds until it lists its videos through `\mod_<name>\local\video_sources`.
+  form under the same bounds until it lists its videos through `\mod_<name>\local\video_sources`; until then its
+  viewers are not served from a page host at all.
 - An answer preceded by Unicode white space (a no-break space, a line separator) is no longer relayed uncleaned: only
   a body whose first character is `<` passes as it came, and an `html` member that is not a string is dropped.
 
