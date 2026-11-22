@@ -15,7 +15,8 @@ All notable changes to this project will be documented in this file.
   viewers are not served from a page host at all.
 - An answer preceded by Unicode white space (a no-break space, a line separator) is no longer relayed uncleaned: only
   a body whose first character is `<` passes as it came, and an `html` member that is not a string is dropped.
-### Fixed
+
+### Fixed (version `2026112024`)
 - **The completion reconciler finishes a save that died after its commit.** A save commits the learner's row and
   only then writes the grade and asks core to update the activity's completion; a request that died in between
   (a timeout, a restart, a failing gradebook or completion observer) left a learner complete in the activity and
