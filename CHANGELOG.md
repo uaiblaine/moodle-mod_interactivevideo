@@ -12,6 +12,22 @@ All notable changes to this project will be documented in this file.
 - **A backup no longer carries the name and settings of a content bank item that lives outside the activity's course.**
   An interaction pointing at such an item is still backed up, without that item's metadata; restore treats it as it
   treats an item whose source row is gone.
+### Changed (version `2026112027`)
+- **The nightly progress repair keeps its place in a table of its own, not in the plugin settings.** The task
+  _Repair interactive video progress records_ used to store where it stopped, when it last ran and the learners
+  to try again as plugin settings, rewriting them after every 1000 rows it read; each rewrite made every web node
+  of a cluster reload the plugin's settings. They are now rows of a new table, `interactivevideo_reconcile`, and
+  the settings are never touched during a run. The upgrade moves the stored values into the table and removes the
+  old settings (`reconcile_cursor`, `reconcile_lastrun`, `reconcile_lastfull`, `reconcile_retry`), so a site
+  upgraded while a sweep was half done carries on where it was. The table names learners (those whose repair
+  failed, at most 500, each kept for a few nights at most), so the privacy provider declares it and a privacy
+  deletion for a learner or an activity removes their entries. What the task repairs is unchanged.
+- **New setting: _Progress repair: windows per run_ (`reconcilemaxwindows`).** Under _Site administration >
+  Plugins > Activity modules > Interactive video > General settings_. One nightly run reads at most this many
+  windows of 1000 rows (500 by default, the value it always used; from 1 to 10000) before it stops and leaves the
+  rest to the next night; it still also stops after 15 minutes. `cli/reconcile_completion.php` gains
+  `--max-windows=N` to cap a run by hand; without it the command line reads every window, as before, since it
+  cannot resume a stopped run.
 
 ### Fixed (version `2026112025`)
 - **The completion reconciler can repair interactions that keep no log row, when an operator asks.** Its repair

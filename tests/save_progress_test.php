@@ -2169,6 +2169,15 @@ final class save_progress_test extends \advanced_testcase {
             'a deciding read in the reconciler is no longer routed to the primary, or a new one was added'
         );
 
+        // The reconciler's state: the snapshot a run decides from, and the single value the command line reads.
+        $state = file_get_contents(__DIR__ . '/../classes/local/reconciler_state.php');
+        $this->assertNotEmpty($state);
+        $this->assertSame(
+            2,
+            substr_count($state, '\interactivevideo_util::read_from_primary('),
+            'a read of the reconciler state is no longer routed to the primary, or a new one was added'
+        );
+
         // The two in lib.php: the completion rows the gradebook is written from, and the previous
         // grade maximum that decides whether existing grades are rescaled. The one in grade_sync:
         // the instance whose maximum the rescale factor is computed against.
