@@ -30,7 +30,8 @@ namespace mod_interactivevideo\local\video;
  *   the server measures nothing only when no node of the site can, so an upload is accepted unmeasured (a pass "not
  *   checked", {@see verdict::REASON_UNCHECKED}) and the measuring and caption tasks return at once only then. A node
  *   without the binary on a site that has it elsewhere fails its task with ffprobemissing ({@see self::can_run_here()}),
- *   and core retries it, possibly on another node.
+ *   and core retries it, possibly on another node. The finalisation also asks why this node cannot probe: only an
+ *   absent binary ({@see self::is_absence()}) takes the unchecked pass, and a failed answer is retried.
  *
  * An entry of a binary found is kept {@see self::SITE_TTL} seconds as evidence for the site, but its own node detects
  * again once it is older than {@see self::REFRESH_AFTER}, so the evidence is renewed well before it lapses; any other
@@ -183,6 +184,18 @@ final class ffprobe_status {
     }
 
     /**
+     * Whether a status says the binary is not there to run: no file at the path, or a file that may not be executed. A
+     * failed answer is not one: the binary is there and did not answer this once (a timeout under load, a crash), which a
+     * later run may not repeat, so it is a fault to retry, never the absence the degraded mode is for.
+     *
+     * @param string $status One of the status constants.
+     * @return bool
+     */
+    public static function is_absence(string $status): bool {
+        return $status === self::MISSING || $status === self::NOT_EXECUTABLE;
+    }
+
+    /**
      * Whether ffprobe is usable on this node.
      *
      * @return bool
@@ -204,6 +217,31 @@ final class ffprobe_status {
                 return true;
             }
         }
+        return self::seen_recently();
+    }
+
+    /**
+     * Whether the site has ffprobe, from what is already recorded alone: the same answer as {@see self::site_has_ffprobe()}
+     * without this node's detection, so a page request never runs "-version". A site where ffprobe was never recorded
+     * reads as without it until a task records a node ({@see \mod_interactivevideo\task\record_ffprobe_status}, hourly).
+     *
+     * @return bool
+     */
+    public static function site_has_ffprobe_recorded(): bool {
+        foreach (self::read(upload_settings::ffprobe_path()) as $entry) {
+            if ($entry['status'] === self::FOUND && self::is_fresh($entry)) {
+                return true;
+            }
+        }
+        return self::seen_recently();
+    }
+
+    /**
+     * Whether the durable stamp of a found answer is under {@see self::SEEN_WINDOW} seconds old.
+     *
+     * @return bool
+     */
+    private static function seen_recently(): bool {
         return (int) get_config('mod_interactivevideo', 'ffprobeseen') > self::now() - self::SEEN_WINDOW;
     }
 

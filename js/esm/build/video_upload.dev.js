@@ -1907,6 +1907,8 @@ class Panel {
         return str("videouploadreason_virusfound");
       case "scanfailed":
         return str("videouploadreason_scanfailed");
+      case "notchecked":
+        return str("videouploadreason_notchecked");
       default:
         return str("videouploadreason_blocked");
     }

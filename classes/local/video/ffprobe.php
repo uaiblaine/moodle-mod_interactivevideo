@@ -107,6 +107,31 @@ class ffprobe {
     }
 
     /**
+     * What this node knows of the binary ({@see ffprobe_status}): found, missing, not executable, or failed (it exists and
+     * may be executed, but "-version" did not answer in time or printed no version line).
+     *
+     * The configured binary is answered from this node's recorded entry, so "-version" runs at most once per entry's life;
+     * any other path is detected now.
+     *
+     * @return string One of ffprobe_status's FOUND, MISSING, NOT_EXECUTABLE or FAILED.
+     */
+    public function status_here(): string {
+        if ($this->binary === upload_settings::ffprobe_path()) {
+            return ffprobe_status::get()['status'];
+        }
+        return ffprobe_status::detect($this)['status'];
+    }
+
+    /**
+     * Whether the binary runs on this node: it exists, may be executed and prints its version ({@see self::status_here()}).
+     *
+     * @return bool
+     */
+    public function usable_here(): bool {
+        return $this->status_here() === ffprobe_status::FOUND;
+    }
+
+    /**
      * Measure a file: ffprobe for the streams, {@see mp4_box_reader} for the index position.
      *
      * @param string $path A local file path.
@@ -213,7 +238,7 @@ class ffprobe {
                 $slot = $pipe === $pipes[1] ? 0 : 1;
                 $output[$slot] .= (string) fread($pipe, 65536);
             }
-            if (strlen($output[0]) > static::MAX_OUTPUT || strlen($output[1]) > static::MAX_OUTPUT) {
+            if (strlen($output[0]) > $this->output_limit() || strlen($output[1]) > $this->output_limit()) {
                 $problem = 'ffprobefailed';
                 break;
             }
@@ -236,6 +261,15 @@ class ffprobe {
             throw new \moodle_exception('ffprobefailed', 'mod_interactivevideo', '', null, $this->first_line($output[1]));
         }
         return $output[0];
+    }
+
+    /**
+     * The most output read from one run, in bytes; past it the process is killed and the run fails with ffprobefailed.
+     *
+     * @return int
+     */
+    protected function output_limit(): int {
+        return static::MAX_OUTPUT;
     }
 
     /**

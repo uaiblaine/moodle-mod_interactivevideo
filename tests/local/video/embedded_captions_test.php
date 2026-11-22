@@ -29,8 +29,9 @@ use mod_interactivevideo\tests\fixtures\recording_lock_factory;
 use PHPUnit\Framework\Attributes\CoversClass;
 
 /**
- * The captions embedded in an uploaded video: parsing ffprobe's packets, the WebVTT written, the manifest and its "none
- * found" marker, the lock, the cleanup and the real binary.
+ * The captions embedded in an uploaded video: the streams listed then read one at a time and the bounds on each,
+ * parsing ffprobe's packets, the WebVTT written, the manifest, its "none found" and error markers, the lock, the
+ * cleanup and the real binary.
  *
  * @package    mod_interactivevideo
  * @category   test
@@ -416,27 +417,53 @@ final class embedded_captions_test extends \advanced_testcase {
     }
 
     /**
-     * The command reads the subtitle and the data streams with the restrictions of the stream measurement.
+     * The listing reads no packet and dumps nothing; a stream's run selects that stream alone, caps its packets and dumps
+     * them; each has its own output cap. Both keep the restrictions of the stream measurement.
      *
      * @return void
      */
-    public function test_the_command(): void {
+    public function test_the_commands(): void {
         $runner = new class ('/usr/bin/ffprobe') extends caption_probe {
             /**
-             * Expose the protected builder for a selector.
+             * Expose the protected builder for a run.
              *
-             * @param string $selector s or d.
+             * @param int|null $stream The stream whose packets are read; null for the listing.
              * @return array
              */
-            public function build(string $selector): array {
-                $this->selector = $selector;
+            public function build(?int $stream): array {
+                $this->stream = $stream;
                 return $this->command('/tmp/upload.mp4');
+            }
+
+            /**
+             * Expose the output cap of a run.
+             *
+             * @param int|null $stream The stream whose packets are read; null for the listing.
+             * @return int
+             */
+            public function limit(?int $stream): int {
+                $this->stream = $stream;
+                return $this->output_limit();
             }
         };
         $value = fn(array $command, string $flag) => $command[array_search($flag, $command, true) + 1] ?? null;
-        foreach (['s', 'd'] as $selector) {
-            $command = $runner->build($selector);
-            $this->assertSame($selector, $value($command, '-select_streams'));
+
+        $list = $runner->build(null);
+        $this->assertNotContains('-show_data', $list);
+        $this->assertNotContains('-select_streams', $list);
+        $this->assertNotContains('-read_intervals', $list);
+        $this->assertStringNotContainsString('packet', $value($list, '-show_entries'));
+        $this->assertSame(caption_probe::MAX_LIST_OUTPUT, $runner->limit(null));
+
+        $one = $runner->build(3);
+        $this->assertSame('3', $value($one, '-select_streams'));
+        $this->assertSame('%+#' . caption_probe::MAX_PACKETS, $value($one, '-read_intervals'));
+        $this->assertSame(2 * embedded_captions::MAX_CUES, caption_probe::MAX_PACKETS);
+        $this->assertContains('-show_data', $one);
+        $this->assertSame('packet=stream_index,pts_time,duration_time,size,data', $value($one, '-show_entries'));
+        $this->assertSame(caption_probe::MAX_OUTPUT, $runner->limit(3));
+
+        foreach ([$list, $one] as $command) {
             $this->assertSame('file', $value($command, '-protocol_whitelist'));
             $this->assertSame('mov,matroska', $value($command, '-format_whitelist'));
             $this->assertSame('file:/tmp/upload.mp4', $value($command, '-i'));
@@ -444,32 +471,409 @@ final class embedded_captions_test extends \advanced_testcase {
     }
 
     /**
-     * A read runs ffprobe for the subtitle streams and again for the data streams, where FFmpeg lists a WebVTT track,
-     * and merges the two.
+     * The streams are listed first, then each caption stream is read alone: a tx3g subtitle stream and a data stream
+     * tagged wvtt are, and the video, a camera's telemetry (gpmd, mebx) and a timecode track (tmcd) never are.
      *
      * @return void
      */
-    public function test_both_stream_types_are_read(): void {
+    public function test_only_caption_streams_are_read(): void {
+        $this->resetAfterTest();
         $runner = new class ('/bin/sh') extends caption_probe {
-            /** @var array The selectors the commands were built with. */
-            public array $selectors = [];
+            /** @var array The commands run, in order. */
+            public array $commands = [];
+
+            /** @var array Stream index => the hex dump of its one packet. */
+            public array $payloads = [];
 
             /**
-             * Answer one stream per run instead of running anything.
+             * Answer the listing, or a stream's one packet, instead of running anything.
              *
              * @param array $command The command.
              * @return string
              */
             protected function capture(array $command): string {
-                $this->selectors[] = $this->selector;
-                return json_encode(['streams' => [['index' => count($this->selectors)]], 'packets' => []]);
+                $this->commands[] = $command;
+                $at = array_search('-select_streams', $command, true);
+                if ($at === false) {
+                    $data = fn(string $tag) => ['codec_type' => 'data', 'codec_name' => 'none', 'codec_tag_string' => $tag];
+                    return json_encode(['streams' => [
+                        ['index' => 0, 'codec_type' => 'video', 'codec_name' => 'h264', 'codec_tag_string' => 'avc1'],
+                        ['index' => 1, 'codec_type' => 'subtitle', 'codec_name' => 'mov_text', 'tags' => ['language' => 'por']],
+                        ['index' => 2] + $data('gpmd'),
+                        ['index' => 3] + $data('tmcd'),
+                        ['index' => 4] + $data('mebx'),
+                        ['index' => 5] + $data('wvtt'),
+                    ]]);
+                }
+                $index = (int) $command[$at + 1];
+                return json_encode(['packets' => [
+                    [
+                        'stream_index' => $index,
+                        'pts_time' => '0.5',
+                        'duration_time' => '1',
+                        'data' => $this->payloads[$index] ?? '',
+                    ],
+                ]]);
             }
         };
+        $runner->payloads = [1 => self::dump(self::tx3g('Olá')), 5 => self::dump(self::box('vttc', self::box('payl', 'Oi')))];
 
-        $data = $runner->run('/tmp/upload.mp4');
+        $manifest = (new embedded_captions($runner))->extract(self::HASH, '/tmp/upload.mp4');
 
-        $this->assertSame(['s', 'd'], $runner->selectors);
-        $this->assertSame([1, 2], array_column($data['streams'], 'index'));
+        $selected = array_map(function (array $command): ?string {
+            $at = array_search('-select_streams', $command, true);
+            return $at === false ? null : $command[$at + 1];
+        }, $runner->commands);
+        $this->assertSame([null, '1', '5'], $selected, 'listed once, then the two caption streams alone');
+        $this->assertSame([[1, 'mov_text'], [5, 'webvtt']], array_map(
+            fn(array $track) => [$track['stream'], $track['codec']],
+            $manifest['tracks']
+        ));
+    }
+
+    /**
+     * At most MAX_TRACKS caption streams are read, the first ones by index.
+     *
+     * @return void
+     */
+    public function test_at_most_max_tracks_are_read(): void {
+        $this->resetAfterTest();
+        $streams = [];
+        $packets = [];
+        for ($i = 1; $i <= embedded_captions::MAX_TRACKS + 4; $i++) {
+            $streams[] = ['index' => $i, 'codec_type' => 'subtitle', 'codec_name' => 'mov_text'];
+            $packets[] = [
+                'stream_index' => $i, 'pts_time' => '0', 'duration_time' => '1', 'data' => self::dump(self::tx3g("c$i")),
+            ];
+        }
+        $probe = new fake_caption_probe(['streams' => $streams, 'packets' => $packets]);
+
+        $manifest = (new embedded_captions($probe))->extract(self::HASH, '/file');
+
+        $this->assertSame(range(1, embedded_captions::MAX_TRACKS), $probe->streamsread);
+        $this->assertCount(embedded_captions::MAX_TRACKS, $manifest['tracks']);
+    }
+
+    /**
+     * A caption stream that cannot be read is left out and the others are kept; the manifest then says error, so the
+     * video is read again after a day. A binary missing on a stream's run records nothing and is thrown.
+     *
+     * @return void
+     */
+    public function test_a_failing_stream_keeps_the_others(): void {
+        $this->resetAfterTest();
+        $probe = new fake_caption_probe(fake_caption_probe::fixture('captions_tx3g'), 'ffprobefailed', [2 => 'ffprobefailed']);
+
+        $manifest = (new embedded_captions($probe))->extract(self::HASH, '/file');
+
+        $this->assertSame([1, 2], $probe->streamsread);
+        $this->assertSame(embedded_captions::STATUS_ERROR, $manifest['status']);
+        $this->assertSame([1], array_column($manifest['tracks'], 'stream'));
+        $vtt = embedded_captions::track_file(self::HASH, 1)->get_content();
+        $this->assertStringContainsString('Olá, ação &amp; reação', $vtt);
+
+        // The control: the same file with both streams readable is ok with both tracks.
+        $both = (new embedded_captions(new fake_caption_probe(fake_caption_probe::fixture('captions_tx3g'))))
+            ->extract(sha1('both'), '/file');
+        $this->assertSame([embedded_captions::STATUS_OK, [1, 2]], [$both['status'], array_column($both['tracks'], 'stream')]);
+
+        $other = sha1('other');
+        $missing = new fake_caption_probe(fake_caption_probe::fixture('captions_tx3g'), 'ffprobefailed', [2 => 'ffprobemissing']);
+        try {
+            (new embedded_captions($missing))->extract($other, '/file');
+            $this->fail('a binary missing on a stream was recorded');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('ffprobemissing', $e->errorcode);
+        }
+        $this->assertNull(embedded_captions::manifest($other));
+        $this->assertSame(0, (int) $this->count_caption_files($other), 'the track written before it went too');
+    }
+
+    /**
+     * The number of caption files a video's path holds, directories aside.
+     *
+     * @param string $contenthash The video's content hash.
+     * @return int
+     */
+    private function count_caption_files(string $contenthash): int {
+        global $DB;
+        return $DB->count_records_select(
+            'files',
+            'filearea = :filearea AND filepath = :filepath AND filename <> :dot',
+            ['filearea' => embedded_captions::FILEAREA, 'filepath' => "/$contenthash/", 'dot' => '.']
+        );
+    }
+
+    /**
+     * A packet larger than the browser reads gives no cue: by the size ffprobe printed, before its dump is decoded, and by
+     * its decoded bytes when no size was printed. The controls are packets within the limit.
+     *
+     * @return void
+     */
+    public function test_a_packet_over_the_sample_limit_gives_no_cue(): void {
+        $stream = ['stream' => 1, 'codec' => 'mov_text', 'lang' => ''];
+        $packet = fn(string $text, float $start, ?int $size = null) => [
+            'stream_index' => 1,
+            'pts_time' => (string) $start,
+            'duration_time' => '1',
+            'data' => self::dump(self::tx3g($text)),
+        ] + ($size === null ? [] : ['size' => (string) $size]);
+
+        $cues = embedded_captions::track_cues($stream, [
+            $packet('said too big', 0, embedded_captions::MAX_SAMPLE_BYTES + 1),
+            $packet('said small', 2, embedded_captions::MAX_SAMPLE_BYTES),
+        ]);
+        $this->assertSame(['said small'], array_column($cues, 'text'));
+
+        $huge = self::tx3g(str_repeat('a', 65535)) . str_repeat("\x00", 100);
+        $this->assertGreaterThan(embedded_captions::MAX_SAMPLE_BYTES, strlen($huge));
+        $cues = embedded_captions::track_cues($stream, [
+            ['stream_index' => 1, 'pts_time' => '0', 'duration_time' => '1', 'data' => self::dump($huge)],
+            $packet('small', 2),
+        ]);
+        $this->assertSame(['small'], array_column($cues, 'text'));
+    }
+
+    /**
+     * The error marker is written before ffprobe runs, so a process that dies reading the video leaves it: the view does
+     * not queue the video again until the marker's day has passed.
+     *
+     * @return void
+     */
+    public function test_a_read_that_dies_leaves_its_marker(): void {
+        $this->resetAfterTest();
+        $clock = $this->mock_clock_with_frozen();
+        fake_ffprobe::detected();
+        $course = $this->getDataGenerator()->create_course();
+        $page = $this->getDataGenerator()->create_module('page', ['course' => $course->id]);
+        $context = \context_module::instance((int) $page->cmid);
+        $video = get_file_storage()->create_file_from_string([
+            'contextid' => $context->id, 'component' => 'mod_interactivevideo', 'filearea' => 'video',
+            'itemid' => 0, 'filepath' => '/', 'filename' => 'lesson.mp4',
+        ], 'bytes that kill the reader');
+        $probe = new class (null) extends fake_caption_probe {
+            /** @var array|null The manifest while ffprobe ran. */
+            public ?array $during = null;
+
+            /** @var string The video's content hash. */
+            public string $hash = '';
+
+            /**
+             * Die the way an exhausted memory limit does, after noting what the pool holds.
+             *
+             * @param string $path The file.
+             * @return array
+             * @throws \Error Always.
+             */
+            public function streams(string $path): array {
+                $this->during = embedded_captions::manifest($this->hash);
+                throw new \Error('Allowed memory size exhausted');
+            }
+        };
+        $probe->hash = $video->get_contenthash();
+
+        try {
+            (new embedded_captions($probe))->extract($video->get_contenthash(), '/file');
+            $this->fail('the reader did not die');
+        } catch (\Error $e) {
+            $this->assertSame('Allowed memory size exhausted', $e->getMessage());
+        }
+
+        $this->assertSame(embedded_captions::STATUS_ERROR, $probe->during['status'] ?? null, 'written before ffprobe ran');
+        $this->assertSame([], embedded_captions::player_tracks($video, $context));
+        $this->assertCount(0, \core\task\manager::get_adhoc_tasks(\mod_interactivevideo\task\extract_captions::class));
+
+        $clock->bump(embedded_captions::ERROR_RETRY_AFTER);
+        $this->assertSame([], embedded_captions::player_tracks($video, $context));
+        $this->assertCount(1, \core\task\manager::get_adhoc_tasks(\mod_interactivevideo\task\extract_captions::class));
+    }
+
+    /**
+     * A video read again after an error keeps the tracks the earlier read wrote until its new manifest is written: the
+     * marker lists them while ffprobe runs, so a read that dies leaves them listed and served; a listing that fails
+     * leaves them listed under the new error manifest; a stream that fails keeps its earlier track; and a missing binary
+     * puts the earlier manifest back as it was, its files kept.
+     *
+     * @return void
+     */
+    public function test_a_failed_reread_keeps_the_earlier_tracks(): void {
+        $this->resetAfterTest();
+        $clock = $this->mock_clock_with_frozen();
+        $fixture = fake_caption_probe::fixture('captions_tx3g');
+        $first = (new embedded_captions(new fake_caption_probe($fixture, 'ffprobefailed', [2 => 'ffprobefailed'])))
+            ->extract(self::HASH, '/file');
+        $this->assertSame([embedded_captions::STATUS_ERROR, [1]], [$first['status'], array_column($first['tracks'], 'stream')]);
+        $vtt = embedded_captions::track_file(self::HASH, 1)->get_content();
+
+        // The read dies: the marker written before it lists the earlier track, whose file is still there.
+        $clock->bump(embedded_captions::ERROR_RETRY_AFTER);
+        $this->assertNull(embedded_captions::manifest(self::HASH), 'due again');
+        $dying = new class (null) extends fake_caption_probe {
+            /**
+             * Die the way an exhausted memory limit does.
+             *
+             * @param string $path The file.
+             * @return array
+             * @throws \Error Always.
+             */
+            public function streams(string $path): array {
+                throw new \Error('Allowed memory size exhausted');
+            }
+        };
+        try {
+            (new embedded_captions($dying))->extract(self::HASH, '/file');
+            $this->fail('the reader did not die');
+        } catch (\Error $e) {
+            $this->assertSame('Allowed memory size exhausted', $e->getMessage());
+        }
+        \cache::make('mod_interactivevideo', embedded_captions::CACHE)->purge();
+        $marker = embedded_captions::manifest(self::HASH);
+        $this->assertSame([embedded_captions::STATUS_ERROR, [1]], [$marker['status'], array_column($marker['tracks'], 'stream')]);
+        $this->assertSame($vtt, embedded_captions::track_file(self::HASH, 1)->get_content(), 'served from the pool');
+
+        // The listing fails: the error manifest still lists the earlier track.
+        $clock->bump(embedded_captions::ERROR_RETRY_AFTER);
+        $failed = (new embedded_captions(new fake_caption_probe(null, 'ffprobefailed')))->extract(self::HASH, '/file');
+        $this->assertSame([embedded_captions::STATUS_ERROR, [1]], [$failed['status'], array_column($failed['tracks'], 'stream')]);
+        $this->assertSame($vtt, embedded_captions::track_file(self::HASH, 1)->get_content());
+
+        // The stream that worked fails this time and the other is read: both are listed, the first from the earlier read.
+        $clock->bump(embedded_captions::ERROR_RETRY_AFTER);
+        $swapped = (new embedded_captions(new fake_caption_probe($fixture, 'ffprobefailed', [1 => 'ffprobefailed'])))
+            ->extract(self::HASH, '/file');
+        $this->assertSame([1, 2], array_column($swapped['tracks'], 'stream'));
+        $this->assertSame($vtt, embedded_captions::track_file(self::HASH, 1)->get_content());
+        $this->assertSame(3, $this->count_caption_files(self::HASH), 'the manifest and two tracks');
+
+        // A missing binary records nothing: the earlier manifest is back as it was, still due, and its files stay.
+        $clock->bump(embedded_captions::ERROR_RETRY_AFTER);
+        try {
+            (new embedded_captions(new fake_caption_probe(null, 'ffprobemissing')))->extract(self::HASH, '/file');
+            $this->fail('a missing binary was recorded');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('ffprobemissing', $e->errorcode);
+        }
+        \cache::make('mod_interactivevideo', embedded_captions::CACHE)->purge();
+        $this->assertNull(embedded_captions::manifest(self::HASH), 'still due, as before the attempt');
+        $this->assertSame(3, $this->count_caption_files(self::HASH), 'nothing deleted');
+        $clock->bump(-1);
+        $this->assertSame([1, 2], array_column(embedded_captions::manifest(self::HASH)['tracks'], 'stream'), 'the same manifest');
+    }
+
+    /**
+     * A read after an error that finds fewer tracks deletes the files its manifest does not name, once it is written.
+     *
+     * @return void
+     */
+    public function test_a_reread_with_fewer_tracks_deletes_the_orphan(): void {
+        $this->resetAfterTest();
+        $clock = $this->mock_clock_with_frozen();
+        $fixture = fake_caption_probe::fixture('captions_tx3g');
+        $three = $fixture;
+        $three['streams'][] = ['index' => 3, 'codec_name' => 'mov_text', 'tags' => ['language' => 'eng']];
+        $first = (new embedded_captions(new fake_caption_probe($three, 'ffprobefailed', [3 => 'ffprobefailed'])))
+            ->extract(self::HASH, '/file');
+        $this->assertSame([1, 2], array_column($first['tracks'], 'stream'));
+        $this->assertSame(3, $this->count_caption_files(self::HASH));
+
+        $clock->bump(embedded_captions::ERROR_RETRY_AFTER);
+        $one = $fixture;
+        $one['streams'] = [$fixture['streams'][0]];
+        $second = (new embedded_captions(new fake_caption_probe($one)))->extract(self::HASH, '/file');
+
+        $this->assertSame([embedded_captions::STATUS_OK, [1]], [$second['status'], array_column($second['tracks'], 'stream')]);
+        $this->assertSame(2, $this->count_caption_files(self::HASH), 'the manifest and the one track');
+        $this->assertFalse(get_file_storage()->get_file(
+            \context_system::instance()->id,
+            'mod_interactivevideo',
+            embedded_captions::FILEAREA,
+            0,
+            '/' . self::HASH . '/',
+            '2-und.vtt'
+        ), 'the orphan is gone');
+        $this->assertNotNull(embedded_captions::track_file(self::HASH, 1));
+    }
+
+    /**
+     * One deadline holds the whole extraction: each stream's read gets at most the time left, and once it has passed no
+     * further stream is read and the manifest says error with the tracks read. Each read here takes 280 seconds of the
+     * clock; the control is the first read, which keeps the runner's own timeout.
+     *
+     * @return void
+     */
+    public function test_the_extraction_has_one_deadline(): void {
+        $this->resetAfterTest();
+        $this->mock_clock_with_frozen();
+        $data = fake_caption_probe::fixture('captions_tx3g');
+        $data['streams'][] = ['index' => 3, 'codec_name' => 'mov_text', 'tags' => ['language' => 'eng']];
+        $probe = new class ($data) extends fake_caption_probe {
+            /**
+             * Read the stream's packets, taking 280 seconds of the clock.
+             *
+             * @param string $path The file.
+             * @param int $index The stream.
+             * @return array
+             */
+            public function packets(string $path, int $index): array {
+                \core\di::get(\core\clock::class)->bump(280);
+                return parent::packets($path, $index);
+            }
+        };
+        $this->assertLessThan(embedded_captions::DEADLINE, 280);
+        $own = $probe->get_timeout();
+
+        $manifest = (new embedded_captions($probe))->extract(self::HASH, '/file');
+
+        $this->assertSame([1, 2], $probe->streamsread, 'the third stream is never read');
+        $this->assertSame([$own, (float) (embedded_captions::DEADLINE - 280)], $probe->timeouts);
+        $this->assertSame(embedded_captions::STATUS_ERROR, $manifest['status']);
+        $this->assertSame([1, 2], array_column($manifest['tracks'], 'stream'));
+    }
+
+    /**
+     * The player's tracks never run ffprobe's "-version" in the page: with nothing recorded, nothing is detected and
+     * nothing queued; another node's recorded answer queues the extraction, still without detecting this node.
+     *
+     * @return void
+     */
+    public function test_the_page_never_detects(): void {
+        $this->resetAfterTest();
+        $course = $this->getDataGenerator()->create_course();
+        $page = $this->getDataGenerator()->create_module('page', ['course' => $course->id]);
+        $context = \context_module::instance((int) $page->cmid);
+        $video = get_file_storage()->create_file_from_string([
+            'contextid' => $context->id, 'component' => 'mod_interactivevideo', 'filearea' => 'video',
+            'itemid' => 0, 'filepath' => '/', 'filename' => 'lesson.mp4',
+        ], 'lesson bytes');
+        set_config('pathtoffprobe', '/nonexistent/ffprobe', 'mod_interactivevideo');
+        ffprobe_status::purge();
+        ffprobe_status::use_hostname_for_tests('node-web');
+        $cache = \cache::make('mod_interactivevideo', ffprobe_status::CACHE);
+        try {
+            $this->assertSame([], embedded_captions::player_tracks($video, $context));
+            $this->assertFalse($cache->get(sha1('/nonexistent/ffprobe')), 'no detection ran in the page');
+            $this->assertCount(0, \core\task\manager::get_adhoc_tasks(\mod_interactivevideo\task\extract_captions::class));
+
+            ffprobe_status::record_for_tests('node-cron', ffprobe_status::FOUND, time(), '6.1');
+            $this->assertSame([], embedded_captions::player_tracks($video, $context));
+            $this->assertCount(1, \core\task\manager::get_adhoc_tasks(\mod_interactivevideo\task\extract_captions::class));
+            $this->assertSame(['node-cron'], array_keys($cache->get(sha1('/nonexistent/ffprobe'))));
+        } finally {
+            ffprobe_status::use_hostname_for_tests(null);
+        }
+    }
+
+    /**
+     * A timestamp is held between 0 and 99:59:59.999, whatever time the file gave: no overflow, no negative time.
+     *
+     * @return void
+     */
+    public function test_timestamps_are_clamped(): void {
+        $this->assertSame('99:59:59.999', embedded_captions::timestamp(1e300));
+        $this->assertSame('99:59:59.999', embedded_captions::timestamp(INF));
+        $this->assertSame('00:00:00.000', embedded_captions::timestamp(NAN));
+        $this->assertSame('00:00:00.000', embedded_captions::timestamp(-5.0));
+        $this->assertSame('01:02:03.500', embedded_captions::timestamp(3723.5));
     }
 
     /**

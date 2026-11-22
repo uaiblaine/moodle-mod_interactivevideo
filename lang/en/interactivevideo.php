@@ -1017,6 +1017,7 @@ $string['videouploadready_body'] = 'Your video {$a->filename} is ready. Open the
 $string['videouploadready_subject'] = 'Your video {$a} is ready';
 $string['videouploadreadyack_body'] = 'Your video {$a->filename} is ready, but it is outside the video standard. Open the form, read the points and confirm them, then put it in an activity and save.';
 $string['videouploadreason_blocked'] = 'it fails a required video rule.';
+$string['videouploadreason_notchecked'] = 'the server could not check it with ffprobe. Upload it again later; if it happens again, tell the site administrator.';
 $string['videouploadreason_scanfailed'] = 'the site\'s antivirus could not check it. Upload it again later; if it happens again, tell the site administrator.';
 $string['videouploadreason_toolarge'] = 'it is larger than {$a}, the limit for uploaded videos.';
 $string['videouploadreason_unreadable'] = 'it could not be read as a video.';
