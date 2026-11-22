@@ -26,8 +26,12 @@ require_once(__DIR__ . '/fixtures/recording_lock_factory.php');
 require_once(__DIR__ . '/fixtures/throwing_lock_factory.php');
 require_once(__DIR__ . '/fixtures/tracking_lock_factory.php');
 require_once(__DIR__ . '/fixtures/completion_lock_probe.php');
+require_once(__DIR__ . '/fixtures/dying_observer.php');
+require_once(__DIR__ . '/fixtures/racing_lock_factory.php');
 
 use mod_interactivevideo\tests\fixtures\completion_lock_probe;
+use mod_interactivevideo\tests\fixtures\dying_observer;
+use mod_interactivevideo\tests\fixtures\racing_lock_factory;
 use mod_interactivevideo\tests\fixtures\throwing_lock_factory;
 use mod_interactivevideo\tests\fixtures\tracking_lock_factory;
 use PHPUnit\Framework\Attributes\CoversClass;
@@ -51,6 +55,7 @@ use PHPUnit\Framework\Attributes\CoversMethod;
 #[CoversMethod(\interactivevideo_util::class, 'get_log')]
 #[CoversMethod(\interactivevideo_util::class, 'get_recording_log_id')]
 #[CoversMethod(\interactivevideo_util::class, 'save_progress')]
+#[CoversMethod(\interactivevideo_util::class, 'delete_completion_data')]
 final class completion_reconciler_test extends \advanced_testcase {
     /**
      * An activity from the module generator, so it has a grade item, with its interactions.
@@ -1283,5 +1288,527 @@ final class completion_reconciler_test extends \advanced_testcase {
         $this->assertFalse($this->repaired($waiting), 'the control: the run stopped inside the window');
         $retry = json_decode((string) get_config('mod_interactivevideo', 'reconcile_retry'), true);
         $this->assertSame(["{$id}:{$failing}" => ['n' => 0, 'post' => false]], $retry, 'the failure was not kept');
+    }
+
+    /**
+     * An activity that tracks completion automatically by its percentage rule, in a course with completion on.
+     *
+     * @param int $itemcount How many gradable interactions, each worth 10 XP.
+     * @return array [course, instance, cm, item ids]
+     */
+    private function tracked_activity(int $itemcount = 1): array {
+        return $this->activity(
+            ['grade' => 100, 'completion' => COMPLETION_TRACKING_AUTOMATIC, 'completionpercentage' => 100],
+            $itemcount,
+            ['enablecompletion' => 1]
+        );
+    }
+
+    /**
+     * A learner whose row is complete in every interaction, as a committed save leaves it.
+     *
+     * @param \stdClass $course The course, to enrol in.
+     * @param int $instanceid The interactive video instance id.
+     * @param array $items The activity's interaction ids.
+     * @param array $fields Further column values.
+     * @return int The learner.
+     */
+    private function completed_learner(\stdClass $course, int $instanceid, array $items, array $fields = []): int {
+        $userid = (int) $this->getDataGenerator()->create_and_enrol($course, 'student')->id;
+        $details = array_map(fn($item) => ['id' => $item, 'hasDetails' => true, 'xp' => 10], $items);
+        $this->insert_completion($instanceid, $userid, $items, $details, $fields + [
+            'xp' => 10 * count($items),
+            'completionpercentage' => 100,
+            'timecompleted' => time(),
+        ]);
+        return $userid;
+    }
+
+    /**
+     * Core's stored activity completion of a learner.
+     *
+     * @param int $cmid The course module id.
+     * @param int $userid The learner.
+     * @return \stdClass|false The course_modules_completion row.
+     */
+    private function core_state(int $cmid, int $userid) {
+        global $DB;
+        return $DB->get_record('course_modules_completion', ['coursemoduleid' => $cmid, 'userid' => $userid]);
+    }
+
+    /**
+     * Store core's activity completion of a learner as it stands, without asking core.
+     *
+     * @param int $cmid The course module id.
+     * @param int $userid The learner.
+     * @param int $state The completion state.
+     * @param int|null $overrideby The teacher who overrode it, or null.
+     * @return void
+     */
+    private function store_core_state(int $cmid, int $userid, int $state, ?int $overrideby = null): void {
+        global $DB;
+        $DB->insert_record('course_modules_completion', (object) [
+            'coursemoduleid' => $cmid,
+            'userid' => $userid,
+            'completionstate' => $state,
+            'overrideby' => $overrideby,
+            'timemodified' => time() - HOURSECS,
+        ]);
+    }
+
+    /**
+     * The learners named by the [STATE] lines of a run.
+     *
+     * @param array $said The lines the run reported.
+     * @return array User ids, in report order.
+     */
+    private function state_lines(array $said): array {
+        $userids = [];
+        foreach ($said as $message) {
+            if (preg_match('/^\[STATE\] cmid=\d+ userid=(\d+) /', $message, $matches)) {
+                $userids[] = (int) $matches[1];
+            }
+        }
+        return $userids;
+    }
+
+    /**
+     * The grade a learner holds in an activity, or null.
+     *
+     * @param int $courseid The course.
+     * @param int $instanceid The interactive video instance id.
+     * @param int $userid The learner.
+     * @return float|null
+     */
+    private function grade_of(int $courseid, int $instanceid, int $userid): ?float {
+        $grades = grade_get_grades($courseid, 'mod', 'interactivevideo', $instanceid, $userid);
+        $grade = $grades->items[0]->grades[$userid]->grade ?? null;
+        return $grade === null ? null : (float) $grade;
+    }
+
+    /**
+     * A row complete while core never recorded it gets its grade and its completion; a learner core already
+     * has as complete costs no completion work.
+     *
+     * Change that must make it fail: leave the pass out of run(), or let it take a learner whatever core holds.
+     *
+     * @return void
+     */
+    public function test_the_state_pass_finishes_a_completion_core_never_recorded(): void {
+        $this->resetAfterTest();
+        [$course, $instance, $cm, $items] = $this->tracked_activity();
+        $id = (int) $instance->id;
+        $stale = $this->completed_learner($course, $id, $items);
+        $recorded = $this->completed_learner($course, $id, $items);
+        $this->store_core_state((int) $cm->id, $recorded, COMPLETION_COMPLETE);
+        // The precondition: the row says complete, core and the gradebook say nothing.
+        $this->assertFalse($this->core_state((int) $cm->id, $stale));
+        $this->assertNull($this->grade_of((int) $course->id, $id, $stale));
+
+        $said = [];
+        $summary = completion_reconciler::run($id, false, function ($message) use (&$said) {
+            $said[] = $message;
+        });
+
+        $this->assertSame([$stale], $this->state_lines($said));
+        $this->assertSame(1, $summary['stalestate']);
+        $this->assertSame(1, $summary['stateupdated'], 'the learner core has as complete cost completion work');
+        $this->assertEquals(COMPLETION_COMPLETE, $this->core_state((int) $cm->id, $stale)->completionstate);
+        $this->assertEquals(100, $this->grade_of((int) $course->id, $id, $stale), 'the stored XP was not graded');
+        $this->assertNull($this->grade_of((int) $course->id, $id, $recorded), 'the control was graded');
+    }
+
+    /**
+     * A teacher's override, an activity without automatic completion, a course with completion off and a deleted
+     * learner are left alone; a stale learner of the same run is not.
+     *
+     * Change that must make it fail: drop the override, tracking, course or user condition from the window's probe.
+     *
+     * @return void
+     */
+    public function test_the_state_pass_leaves_overrides_and_untracked_activities_alone(): void {
+        global $DB;
+        $this->resetAfterTest();
+        $admin = get_admin();
+        [$course, $instance, $cm, $items] = $this->tracked_activity();
+        $id = (int) $instance->id;
+        $stale = $this->completed_learner($course, $id, $items);
+        $overridden = $this->completed_learner($course, $id, $items);
+        $this->store_core_state((int) $cm->id, $overridden, COMPLETION_INCOMPLETE, (int) $admin->id);
+        $deleted = $this->completed_learner($course, $id, $items);
+        $DB->set_field('user', 'deleted', 1, ['id' => $deleted]);
+
+        [$manualcourse, $manual, , $manualitems] = $this->activity(
+            ['grade' => 100, 'completion' => COMPLETION_TRACKING_MANUAL, 'completionpercentage' => 100],
+            1,
+            ['enablecompletion' => 1]
+        );
+        $manuallearner = $this->completed_learner($manualcourse, (int) $manual->id, $manualitems);
+        [$offcourse, $off, , $offitems] = $this->tracked_activity();
+        $DB->set_field('course', 'enablecompletion', 0, ['id' => $offcourse->id]);
+        $offlearner = $this->completed_learner($offcourse, (int) $off->id, $offitems);
+
+        $said = [];
+        $summary = completion_reconciler::reconcile(['state' => true], function ($message) use (&$said) {
+            $said[] = $message;
+        });
+
+        $this->assertSame([$stale], $this->state_lines($said), 'the control: the stale learner was found');
+        $this->assertSame(1, $summary['stalestate']);
+        $state = $this->core_state((int) $cm->id, $overridden);
+        $this->assertEquals(COMPLETION_INCOMPLETE, $state->completionstate, 'the override was undone');
+        $this->assertEquals($admin->id, $state->overrideby);
+        foreach (['manual' => $manuallearner, 'course off' => $offlearner, 'deleted' => $deleted] as $case => $userid) {
+            $this->assertNotContains($userid, $this->state_lines($said), $case);
+        }
+    }
+
+    /**
+     * A dry run reports a stale learner and writes nothing.
+     *
+     * Change that must make it fail: run the post-commit work on a dry run.
+     *
+     * @return void
+     */
+    public function test_a_state_dry_run_writes_nothing(): void {
+        $this->resetAfterTest();
+        [$course, $instance, $cm, $items] = $this->tracked_activity();
+        $id = (int) $instance->id;
+        $stale = $this->completed_learner($course, $id, $items);
+
+        $said = [];
+        $summary = completion_reconciler::reconcile(['state' => true, 'dryrun' => true], function ($message) use (&$said) {
+            $said[] = $message;
+        });
+
+        $this->assertSame([$stale], $this->state_lines($said), 'the control: the dry run found the learner');
+        $this->assertSame(1, $summary['stalestate']);
+        $this->assertSame(0, $summary['stateupdated']);
+        $this->assertFalse($this->core_state((int) $cm->id, $stale), 'a dry run wrote core\'s completion');
+        $this->assertNull($this->grade_of((int) $course->id, $id, $stale), 'a dry run wrote the grade');
+    }
+
+    /**
+     * The deadline is checked before each stale learner, and the cursor the state pass leaves resumes there.
+     *
+     * Change that must make it fail: check the deadline only between windows, or resume a state cursor from the
+     * first pass.
+     *
+     * @return void
+     */
+    public function test_the_state_pass_stops_at_the_deadline_and_resumes(): void {
+        $this->resetAfterTest();
+        [$course, $instance, $cm, $items] = $this->tracked_activity();
+        $id = (int) $instance->id;
+        $learners = [];
+        foreach ([1, 2, 3] as $unused) {
+            $learners[] = $this->completed_learner($course, $id, $items);
+        }
+        $healed = function () use ($cm, $learners) {
+            return array_map(fn($userid) => (bool) $this->core_state((int) $cm->id, $userid), $learners);
+        };
+        $first = $learners[0];
+        $clock = function () use ($cm, $first) {
+            return $this->core_state((int) $cm->id, $first) ? 1000000 : 0;
+        };
+
+        $summary = completion_reconciler::reconcile(['state' => true, 'timelimit' => 100, 'clock' => $clock]);
+
+        $this->assertTrue($summary['stopped'], 'the pass ran past its deadline');
+        $this->assertSame('state', $summary['cursor']['pass']);
+        $this->assertSame([true, false, false], $healed());
+
+        $rest = completion_reconciler::reconcile(['state' => true, 'resume' => $summary['cursor']]);
+        $this->assertSame(2, $rest['stalestate'], 'the cursor is not just before the learner it stopped at');
+        $this->assertSame(1, $rest['windows'], 'a state cursor walked the passes before it again');
+        $this->assertSame([true, true, true], $healed());
+    }
+
+    /**
+     * A cursor a two-pass build stored resumes there and goes on into the state pass.
+     *
+     * Change that must make it fail: resume a cursor's own pass only.
+     *
+     * @return void
+     */
+    public function test_a_two_pass_cursor_resumes_into_the_state_pass(): void {
+        $this->resetAfterTest();
+        [$course, $instance, $cm, $items] = $this->tracked_activity();
+        $id = (int) $instance->id;
+        $stale = $this->completed_learner($course, $id, $items);
+        set_config('reconcile_cursor', json_encode([
+            'start' => 1000,
+            'since' => 0,
+            'full' => true,
+            'pass' => 'repair',
+            't' => 0,
+            'id' => 0,
+        ]), 'mod_interactivevideo');
+
+        $summary = completion_reconciler::run_scheduled(null, function () {
+            return 2000;
+        });
+
+        $this->assertFalse($summary['stopped']);
+        $this->assertSame(1, $summary['stalestate'], 'the resumed period never reached the state pass');
+        $this->assertEquals(COMPLETION_COMPLETE, $this->core_state((int) $cm->id, $stale)->completionstate);
+        $this->assertFalse(get_config('mod_interactivevideo', 'reconcile_cursor'));
+        $this->assertEquals(1000, get_config('mod_interactivevideo', 'reconcile_lastrun'));
+    }
+
+    /**
+     * An incremental state pass reads the rows completed in its period, whenever they were created.
+     *
+     * Change that must make it fail: walk the state pass by the creation time.
+     *
+     * @return void
+     */
+    public function test_an_incremental_state_pass_reads_the_completions_of_its_period(): void {
+        $this->resetAfterTest();
+        [$course, $instance, , $items] = $this->tracked_activity();
+        $id = (int) $instance->id;
+        $now = time();
+        $old = $now - 30 * DAYSECS;
+        $recent = $this->completed_learner($course, $id, $items, ['timecreated' => $old, 'timecompleted' => $now]);
+        $earlier = $this->completed_learner($course, $id, $items, ['timecreated' => $now, 'timecompleted' => $old]);
+
+        $said = [];
+        $report = function ($message) use (&$said) {
+            $said[] = $message;
+        };
+        completion_reconciler::reconcile(['state' => true, 'since' => $now - DAYSECS, 'until' => $now + 60], $report);
+        $this->assertSame([$recent], $this->state_lines($said));
+
+        $said = [];
+        completion_reconciler::reconcile(['state' => true], $report);
+        $this->assertSame([$earlier], $this->state_lines($said), 'the control: a full run reaches the earlier completion');
+    }
+
+    /**
+     * A save that died after its commit leaves the row complete and core behind; the state pass finishes it, and
+     * when the work fails again the learner is queued for the post-commit work alone and retried by the next run.
+     *
+     * Change that must make it fail: queue a failed state learner as owing the whole repair.
+     *
+     * @return void
+     */
+    public function test_a_save_that_died_after_its_commit_is_finished(): void {
+        global $DB;
+        $this->resetAfterTest();
+        [$course, $instance, $cm, [$item]] = $this->tracked_activity();
+        $id = (int) $instance->id;
+        $student = $this->getDataGenerator()->create_and_enrol($course, 'student');
+        \core\event\manager::phpunit_replace_observers([[
+            'eventname' => '\core\event\user_graded',
+            'callback' => '\\' . dying_observer::class . '::observe',
+        ]]);
+        dying_observer::$armed = true;
+        $this->setUser($student);
+        try {
+            \interactivevideo_util::save_progress(
+                $id,
+                $student->id,
+                json_encode([]),
+                json_encode(['id' => $item, 'hasDetails' => true, 'xp' => 10]),
+                true,
+                'richtext',
+                'answer',
+                0,
+                0,
+                0,
+                0,
+                0,
+                true,
+                0
+            );
+            $this->fail('the save did not die');
+        } catch (\Error $e) {
+            $this->assertSame('the request died after the commit', $e->getMessage());
+        } finally {
+            // The next request starts with a fresh event manager.
+            \core\event\manager::phpunit_reset();
+        }
+        $this->setAdminUser();
+        $this->assertGreaterThan(0, (int) $DB->get_field('interactivevideo_completion', 'timecompleted', [
+            'cmid' => $id,
+            'userid' => $student->id,
+        ]), 'the precondition: the row was committed complete');
+        $this->assertFalse($this->core_state((int) $cm->id, (int) $student->id), 'the precondition: core never heard');
+
+        // The gradebook still fails on the first run: the grade it wrote is taken away so it writes again.
+        $DB->delete_records('grade_grades', ['userid' => $student->id]);
+        try {
+            $first = completion_reconciler::run_scheduled();
+        } finally {
+            dying_observer::$armed = false;
+            \core\event\manager::phpunit_reset();
+        }
+        $this->assertSame(1, $first['stalestate']);
+        $this->assertSame(1, $first['failed']);
+        $retry = json_decode(get_config('mod_interactivevideo', 'reconcile_retry'), true);
+        $this->assertSame(['n' => 0, 'post' => true], $retry["{$id}:{$student->id}"]);
+
+        $second = completion_reconciler::run_scheduled();
+
+        $this->assertSame(1, $second['retried']);
+        $this->assertFalse(get_config('mod_interactivevideo', 'reconcile_retry'));
+        $this->assertEquals(COMPLETION_COMPLETE, $this->core_state((int) $cm->id, (int) $student->id)->completionstate);
+        $this->assertEquals(100, $this->grade_of((int) $course->id, $id, (int) $student->id));
+    }
+
+    /**
+     * A learner whose second row appears while the repair waits for the lock is skipped and kept for retry, not
+     * repaired on whichever row came first.
+     *
+     * Change that must make it fail: read one row under the lock again.
+     *
+     * @return void
+     */
+    public function test_the_repair_skips_a_learner_with_two_rows_under_the_lock(): void {
+        global $CFG, $DB;
+        $this->resetAfterTest();
+        [, $instance, , [$item]] = $this->activity([], 1);
+        $id = (int) $instance->id;
+        [$userid, $completionid] = $this->drifted_learner($id, $item, time());
+        $CFG->lock_factory = '\\' . racing_lock_factory::class;
+        // The dedupe pass takes no lock here: only the repair does, and the duplicate lands as it waits.
+        racing_lock_factory::while_waiting(function () use ($id, $userid) {
+            $this->insert_completion($id, $userid);
+        });
+
+        $said = [];
+        try {
+            $summary = completion_reconciler::reconcile([], function ($message) use (&$said) {
+                $said[] = $message;
+            });
+        } finally {
+            racing_lock_factory::while_waiting(null);
+        }
+
+        $this->assertSame(2, $DB->count_records('interactivevideo_completion', ['cmid' => $id, 'userid' => $userid]));
+        $this->assertSame(1, $summary['skipped']);
+        $this->assertSame(['post' => false], $summary['retry']["{$id}:{$userid}"]);
+        $this->assertFalse($this->repaired($completionid), 'the first of two rows was repaired');
+        $this->assertContains("[SKIP] cmid={$id} userid={$userid}  duplicate completion rows left unmerged", $said);
+        $this->assertDebuggingNotCalled();
+    }
+
+    /**
+     * Two rows of one learner, each completing both interactions, as a lost lock leaves them.
+     *
+     * @param int $instanceid The interactive video instance id.
+     * @param array $items The two interaction ids.
+     * @param array $survivor Details of the older row, which the merge keeps.
+     * @param array $extra Details of the newer row.
+     * @param array $fields Column values for both rows.
+     * @return array [learner, older row id, newer row id]
+     */
+    private function duplicate_rows(int $instanceid, array $items, array $survivor, array $extra, array $fields = []): array {
+        $userid = (int) $this->getDataGenerator()->create_user()->id;
+        $fields += ['xp' => 20, 'completionpercentage' => 100, 'timecompleted' => time() - DAYSECS];
+        $keep = $this->insert_completion($instanceid, $userid, $items, $survivor, $fields);
+        $other = $this->insert_completion($instanceid, $userid, $items, $extra, $fields);
+        return [$userid, $keep, $other];
+    }
+
+    /**
+     * A teacher clears an interaction on one of a learner's two rows; the merge keeps it cleared, does not hand its
+     * XP back through the other row's stored total, and takes away the completion the union no longer meets.
+     *
+     * Change that must make it fail: union a tombstoned interaction back in, or floor the XP by the other row's
+     * whole stored total, or keep the earliest completion instant after the clear.
+     *
+     * @return void
+     */
+    public function test_a_clear_survives_a_merge_of_duplicate_rows(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        [, $instance, $cm, [$cleared, $kept]] = $this->activity(['completionpercentage' => 100]);
+        $id = (int) $instance->id;
+        $before = (time() - HOURSECS) * 1000;
+        $details = [
+            ['id' => $cleared, 'hasDetails' => true, 'xp' => 10, 'timecompleted' => $before],
+            ['id' => $kept, 'hasDetails' => true, 'xp' => 10, 'timecompleted' => $before],
+        ];
+        [$userid, $keep] = $this->duplicate_rows($id, [$cleared, $kept], $details, $details);
+        \interactivevideo_util::delete_completion_data($keep, $cleared, $userid, \context_module::instance($cm->id)->id);
+
+        completion_reconciler::run();
+
+        [$row, $merged] = $this->merged($id, $userid);
+        $this->assertSame([(string) $kept], json_decode($row->completeditems), 'the cleared interaction came back');
+        $this->assertTrue($merged[$cleared]->deleted, 'the tombstone was not kept as the detail');
+        $this->assertEquals(10, (float) $row->xp, 'the other row\'s stored XP handed the cleared XP back');
+        $this->assertEquals(50, (int) $row->completionpercentage);
+        $this->assertEquals(0, (int) $row->timecompleted, 'a completion the clear took away came back');
+    }
+
+    /**
+     * A row that completed the interaction again after the clear keeps it, and a tombstone without a time beats a
+     * live detail whatever its time.
+     *
+     * Change that must make it fail: ignore a live detail newer than the clear, read an untimed tombstone as the
+     * oldest clear, or stop stamping the clear's time.
+     *
+     * @return void
+     */
+    public function test_a_clear_gives_way_only_to_a_later_completion(): void {
+        global $DB;
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        [, $instance, $cm, [$item, $other]] = $this->activity();
+        $id = (int) $instance->id;
+        $contextid = \context_module::instance($cm->id)->id;
+        $after = (time() + HOURSECS) * 1000;
+        $later = ['id' => $item, 'hasDetails' => true, 'xp' => 10, 'timecompleted' => $after];
+        $both = [$later, ['id' => $other, 'hasDetails' => true, 'xp' => 10, 'timecompleted' => $after]];
+
+        // The clear on the older row is stamped now; the newer row completed the interaction an hour later.
+        [$redone, $keep] = $this->duplicate_rows($id, [$item, $other], $both, $both);
+        \interactivevideo_util::delete_completion_data($keep, $item, $redone, $contextid);
+        // The same clear, as a build before clears carried a time wrote it.
+        [$untimed, $keep] = $this->duplicate_rows($id, [$item, $other], $both, $both);
+        \interactivevideo_util::delete_completion_data($keep, $item, $untimed, $contextid);
+        $tombstoned = array_map(function ($entry) use ($item) {
+            $detail = json_decode($entry);
+            return $detail->id == $item ? json_encode(['id' => $detail->id, 'deleted' => true]) : $entry;
+        }, json_decode($DB->get_field('interactivevideo_completion', 'completiondetails', ['id' => $keep])));
+        $DB->set_field('interactivevideo_completion', 'completiondetails', json_encode($tombstoned), ['id' => $keep]);
+
+        completion_reconciler::run();
+
+        [$row, $merged] = $this->merged($id, $redone);
+        $this->assertContains((string) $item, json_decode($row->completeditems), 'a completion after the clear was lost');
+        $this->assertEquals($after, $merged[$item]->timecompleted);
+        $this->assertEquals(20, (float) $row->xp);
+        [$row, $merged] = $this->merged($id, $untimed);
+        $this->assertNotContains((string) $item, json_decode($row->completeditems), 'an untimed clear was undone');
+        $this->assertTrue($merged[$item]->deleted);
+        $this->assertEquals(10, (float) $row->xp);
+    }
+
+    /**
+     * A cleared interaction a legacy row recorded without an xp is charged its configured XP against that row's
+     * floor, so the merge keeps the row's other legacy XP and not the cleared one's.
+     *
+     * Change that must make it fail: charge a legacy detail nothing, or drop the floor after a clear.
+     *
+     * @return void
+     */
+    public function test_a_clear_takes_its_configured_xp_off_a_legacy_floor(): void {
+        $this->resetAfterTest();
+        [, $instance, , [$cleared, $kept]] = $this->activity();
+        $id = (int) $instance->id;
+        $legacy = [['id' => $cleared, 'hasDetails' => true], ['id' => $kept, 'hasDetails' => true]];
+        $survivor = [['id' => $cleared, 'deleted' => true, 'timedeleted' => time() * 1000], ['id' => $kept, 'hasDetails' => true]];
+        $userid = (int) $this->getDataGenerator()->create_user()->id;
+        $this->insert_completion($id, $userid, [$kept], $survivor, ['xp' => 10, 'completionpercentage' => 50]);
+        $this->insert_completion($id, $userid, [$cleared, $kept], $legacy, ['xp' => 20, 'completionpercentage' => 100]);
+
+        completion_reconciler::run();
+
+        [$row] = $this->merged($id, $userid);
+        $this->assertSame([(string) $kept], json_decode($row->completeditems));
+        $this->assertEquals(10, (float) $row->xp, 'the legacy floor kept the cleared XP, or lost the other\'s');
     }
 }
