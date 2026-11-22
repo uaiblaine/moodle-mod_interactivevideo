@@ -273,8 +273,8 @@ final class oembed_html_test extends \advanced_testcase {
     }
 
     /**
-     * The player's lookup cleans a JSON object, empties a JSON-shaped body it cannot clean and passes any other body
-     * through byte for byte.
+     * The player's lookup passes a page (a body starting with "<") through byte for byte, cleans a JSON object and
+     * empties anything else.
      *
      * @return void
      */
@@ -329,6 +329,63 @@ final class oembed_html_test extends \advanced_testcase {
     }
 
     /**
+     * Every character JavaScript's trim() strips is stripped before the kind of body is decided, so an object behind any
+     * of them is cleaned, never relayed raw; a page behind them is still a page, and text that is neither is emptied.
+     *
+     * Change that must make it fail: decide the kind of body after ASCII white space only, or relay anything that does
+     * not start with "{" or "[".
+     *
+     * @return void
+     */
+    public function test_unicode_white_space_does_not_hide_an_object(): void {
+        $payload = '{"html":"<img src=x onerror=alert(1)>"}';
+        $spaces = [
+            "\u{0009}", "\u{000A}", "\u{000B}", "\u{000C}", "\u{000D}", "\u{0020}", "\u{00A0}", "\u{1680}", "\u{2000}",
+            "\u{2005}", "\u{200A}", "\u{2028}", "\u{2029}", "\u{202F}", "\u{205F}", "\u{3000}", "\u{FEFF}",
+        ];
+        foreach ($spaces as $space) {
+            $label = sprintf('U+%04X', \core_text::utf8ord($space));
+            $clean = oembed_html::clean_json_body($space . $space . $payload);
+            $this->assertStringNotContainsString('onerror', $clean, $label);
+            $this->assertSame('<img src="x">', json_decode($clean, true)['html'], $label);
+            $this->assertSame('<img src="x">', json_decode(oembed_html::clean_response($space . $payload), true)['html'], $label);
+        }
+
+        $page = "\u{00A0}\u{2028}<!DOCTYPE html><html></html>";
+        $this->assertSame($page, oembed_html::clean_json_body($page), 'a page after Unicode white space');
+        $this->assertTrue(oembed_html::is_page_shaped($page));
+        $this->assertFalse(oembed_html::is_page_shaped("\u{00A0}" . $payload));
+
+        // Neither a page nor an object: no player reads it, so it is no answer. U+0085 and U+180E are not white space to
+        // trim(), so they are not stripped either.
+        $this->assertSame('', oembed_html::clean_json_body('Not found'));
+        $this->assertSame('', oembed_html::clean_json_body("\u{0085}<html></html>"));
+        $this->assertSame('', oembed_html::clean_json_body("\u{180E}" . $payload));
+        // Invalid UTF-8 in front is read as a browser reads it, a replacement character, which is not white space.
+        $this->assertSame('', oembed_html::clean_json_body("\xFF<html></html>"));
+    }
+
+    /**
+     * An html member that is not a string is dropped; every reader of it expects a string.
+     *
+     * Change that must make it fail: leave a non-string html in the answer.
+     *
+     * @return void
+     */
+    public function test_an_html_member_that_is_not_a_string_is_dropped(): void {
+        foreach (['["<img src=x onerror=alert(1)>"]', '{"a":"<img src=x onerror=alert(1)>"}', '1', 'null', 'true'] as $html) {
+            $data = json_decode(oembed_html::clean_json_body('{"title":"T","html":' . $html . '}'), true);
+            $this->assertArrayNotHasKey('html', $data, $html);
+            $this->assertSame('T', $data['title'], $html);
+            $data = json_decode(oembed_html::clean_response('{"title":"T","html":' . $html . '}'), true);
+            $this->assertArrayNotHasKey('html', $data, $html);
+        }
+        // Control: a string html stays, cleaned.
+        $data = json_decode(oembed_html::clean_json_body('{"html":"<iframe src=\\"https://a.example/\\"></iframe>"}'), true);
+        $this->assertSame('<iframe src="https://a.example/"></iframe>', $data['html']);
+    }
+
+    /**
      * A named HTML 5 character reference cannot rebuild a script scheme, whatever the serialiser does with it.
      *
      * @return void
@@ -370,7 +427,8 @@ final class oembed_html_test extends \advanced_testcase {
     }
 
     /**
-     * The player's metadata lookup in ajax.php relays the answer through the JSON cleaner, cached or not.
+     * The player's metadata lookup in ajax.php asks metadata_lookup which URL the caller may have, answers a refusal as a
+     * failed lookup, and relays the answer through the JSON cleaner, cached or not.
      *
      * @return void
      */
@@ -379,12 +437,16 @@ final class oembed_html_test extends \advanced_testcase {
         $source = file_get_contents($CFG->dirroot . '/mod/interactivevideo/ajax.php');
         $case = substr($source, strpos($source, "case 'get_from_url':"));
         $case = substr($case, 0, strpos($case, 'break;'));
-        $this->assertMatchesRegularExpression(
-            '/echo\s+\\\\mod_interactivevideo\\\\local\\\\oembed_html::clean_json_body\(\s*'
-                . 'interactivevideo_util::fetch_remote_metadata\(/',
+        $this->assertStringContainsString(
+            "\$answer = \\mod_interactivevideo\\local\\metadata_lookup::answer(\$context, \$url);\n"
+                . "        if (\$answer === '') {\n"
+                . "            throw new moodle_exception('invalidurl', 'error');\n"
+                . "        }\n"
+                . "        echo \\mod_interactivevideo\\local\\oembed_html::clean_json_body(\$answer);\n",
             $case
         );
         $this->assertSame(1, preg_match_all('/\becho\b/', $case), 'one answer, and it is the cleaned one');
+        $this->assertStringNotContainsString('fetch_remote_metadata', $case, 'the lookup goes through the URL rule');
     }
 
     /**
