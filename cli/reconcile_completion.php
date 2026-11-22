@@ -78,10 +78,13 @@ learners whose completion row is complete while core's activity completion is no
 incomplete without a teacher's override): the grade, the outcomes and core's completion, which raises
 completion events as the save would have. Safe to run repeatedly.
 
-The completion detail is what counts as evidence. A log row on its own is not: interactivevideo_log
+The completion detail is what counts as evidence, when it reads as a finished completion: it carries
+a completion time and does not say it is unfinished. A log row on its own is not: interactivevideo_log
 is also where content types keep per-user state — the H5P resume snapshot, the last PDF page, the
 analytics watch log — all written while the interaction is unfinished, and indistinguishable in the
-row from an answer. See --promote-from-logs.
+row from an answer. Nor is the detail a content type keeps while it still tracks an interaction (the
+analytics watch percentage, a video track in progress). A completed analytics interaction keeps such a
+detail too, so one that lost its id is not put back. See --promote-from-logs.
 
 By default a run is incremental: it looks only at learners with activity since the scheduled task's
 last completed run, less a day (a log row modified, for the repair; a completion row created, for
@@ -123,7 +126,8 @@ Options:
                                  (H5P resume, PDF page, analytics watch data) are indistinguishable
                                  from answers there, so this grants XP for unfinished attempts. Use
                                  it only against data you have checked, ideally with --instanceid, and
-                                 run --dry-run first.
+                                 run --dry-run first. An interaction whose detail says it is still in
+                                 progress is never promoted.
       --skip-state               Do not look for learners complete in their row and not in core
                                  (the [STATE] lines).
       --repair-from-details      Also walk every completion row (by id, whatever --since says) and put
