@@ -3,6 +3,10 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Changed
+- **The report labels a cleared interaction "Completion cleared".** The icon read "Deleted by instructor", which was
+  wrong when the learner cleared or un-marked the interaction themself; Flexbook's report shows the same label.
+
 ### Fixed (version `2026112026`)
 - **A restore writes a course's Interactive Video settings and per-type defaults only for a user who may manage
   them.** The package's course settings and defaults were written into the destination course for whoever ran the
