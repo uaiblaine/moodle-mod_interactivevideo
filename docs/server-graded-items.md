@@ -186,3 +186,35 @@ Behaviour inherited from `save_progress` that a grader should know:
   the learner their own grade, never raise it, so it is left as the activity configures it.
 - Teacher paths that already exist and remain client-free: `override_completion_xp` and
   `delete_completion_data` are teacher actions with their own capability checks and are unchanged.
+
+## 5. Declare that the type keeps its own log rows: `$ownslog`
+
+```php
+public $ownslog = true;
+```
+
+`interactivevideo_log` is shared by every content type, and several keep their own records in it, told
+apart by `char1`, and validate them in services of their own (votes in `local_ivpoll`, submissions in
+`local_ivform`, posts and reactions in `local_ivreaction`). A public property on the content type's
+main class (the base declares it `false`) says the type's log rows are its own. Read through
+`interactivevideo_util::is_log_owned_type($type)`, which uses `empty()` as `is_server_graded_type()`
+does and resolves through `static::get_contenttype_handler()`, so `\mod_flexbook\util` inherits it.
+
+For an interaction of such a type (the type taken from the stored row, never from the posted
+`annotationtype`), the module's generic log writes leave its rows alone:
+
+- `ajax.php` `save_log` and `upload_recording` refuse it with
+  `moodle_exception('ownedlogitem', static::lang_component())`, through
+  `require_client_writable_log_type($type)`, which first applies everything
+  `require_client_writable_type()` refuses (section 2). A module that inherits the class and words
+  its refusals in its own component needs the same string id (`ownedlogitem`) in its language file.
+- A client `save_progress` (mark-done or un-mark) saves the completion as usual (completed items,
+  detail, XP, percentage, grade, state) and skips the log block whole: no row is inserted, none is
+  overwritten with the client's `annotationtype` and details, and an un-mark deletes none.
+
+Not changed, on purpose: `record_graded_completion()` still writes and withdraws the log row a
+server-graded type's grader hands it; the teacher's clear (`delete_completion_data`), the progress
+deletes (`delete_progress_by_*`) and privacy erasure still delete the rows and their files; and so does
+a learner's own clear (`delete_own_completion_data`, `delete_own_progress_by_id`) where the activity
+offers it, which goes through the teacher's helper. The type's own services are responsible for
+everything they write.

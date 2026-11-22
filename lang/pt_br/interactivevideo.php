@@ -426,6 +426,7 @@ $string['outcomethresholdlowest'] = 'A partir de 0 %';
 $string['outcomethresholds_desc'] = 'Cada valor é a menor parcela do XP da interação, em porcentagem, que garante aquele nível. Concluir uma interação que concede o XP integral na conclusão, como um H5P sem "Conceder pontos parciais" ou uma acompanhada por visualização, conta como 100 %.';
 $string['overridexperror'] = 'Não foi possível salvar o XP substituído. Tente novamente.';
 $string['overridexpsaved'] = 'XP atualizado.';
+$string['ownedlogitem'] = 'Esta interação mantém os próprios registros, então eles não podem ser salvos aqui pelo navegador.';
 $string['panopto'] = 'Panopto';
 $string['participant'] = 'Participante';
 $string['passwordprotected'] = 'Protegido por senha';

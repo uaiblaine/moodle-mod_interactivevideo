@@ -28,6 +28,16 @@ All notable changes to this project will be documented in this file.
   rest to the next night; it still also stops after 15 minutes. `cli/reconcile_completion.php` gains
   `--max-windows=N` to cap a run by hand; without it the command line reads every window, as before, since it
   cannot resume a stopped run.
+### Fixed
+- **A content type's own records in the shared log are written only through its own services.** Several content
+  types keep their records in `interactivevideo_log` (votes, form submissions, posts and reactions) and check them in
+  services of their own, but the module's generic writes did not know those rules: `save_log` wrote any column the
+  browser named, `upload_recording` attached a file to such a row, and a learner's save of the interaction's
+  completion created or overwrote the row with the browser's details, or deleted it on an un-mark. A content type
+  now declares `public $ownslog = true;` on its main class; `save_log` and `upload_recording` refuse its
+  interactions (`ownedlogitem`), and a learner's completion save leaves its log rows alone while saving the
+  completion, XP and grade as before. Teacher clears, progress deletion and privacy erasure still delete those rows.
+  See `docs/server-graded-items.md`. Nothing changes until a content type declares it.
 
 ### Fixed (version `2026112025`)
 - **The completion reconciler can repair interactions that keep no log row, when an operator asks.** Its repair
