@@ -495,6 +495,7 @@ final class delete_progress_test extends \advanced_testcase {
             ]),
         ]);
 
+        $before = time() * 1000;
         \interactivevideo_util::delete_completion_data($completionid, (int) $item->id, (int) $user->id, $context->id);
 
         $row = $DB->get_record('interactivevideo_completion', ['id' => $completionid], '*', MUST_EXIST);
@@ -502,6 +503,11 @@ final class delete_progress_test extends \advanced_testcase {
         $details = json_decode($row->completiondetails);
         $this->assertSame('not json', $details[0]);
         $this->assertEquals((object) ['id' => $item->id + 1], json_decode($details[1]));
-        $this->assertEquals((object) ['id' => $item->id, 'deleted' => true], json_decode($details[2]));
+        // The tombstone carries the time of the clear, in milliseconds, which a merge of duplicate rows weighs.
+        $tombstone = json_decode($details[2]);
+        $this->assertGreaterThanOrEqual($before, $tombstone->timedeleted);
+        $this->assertLessThanOrEqual(time() * 1000, $tombstone->timedeleted);
+        unset($tombstone->timedeleted);
+        $this->assertEquals((object) ['id' => $item->id, 'deleted' => true], $tombstone);
     }
 }
