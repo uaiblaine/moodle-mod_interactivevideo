@@ -18,7 +18,8 @@
  * Reconcile interactivevideo_completion against interactivevideo_log.
  *
  * Puts back into completeditems every interaction the record still holds a completion detail for,
- * recomputes completionpercentage and merges duplicate completion rows of one (instance, user); it is
+ * recomputes completionpercentage and merges duplicate completion rows of one (instance, user), then
+ * finishes the grade and completion work of learners whose row is complete while core is not; it is
  * idempotent. The scheduled task {@see \mod_interactivevideo\task\reconcile_completion} runs the same
  * repair unattended; this script adds the operator options (--promote-from-logs, --backdate-completion),
  * which --help describes.
@@ -53,6 +54,7 @@ require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
         'update-completion-state' => false,
         'backdate-completion' => false,
         'promote-from-logs' => false,
+        'skip-state' => false,
     ],
     [
         'h' => 'help',
@@ -70,7 +72,10 @@ if ($options['help']) {
 
 Repairs completion records whose completeditems lost an interaction the record still holds a
 completion detail for, recomputes completionpercentage, and merges any duplicate completion rows for
-the same (instance, user). Safe to run repeatedly.
+the same (instance, user). Then, unless --skip-state, finishes what a save does after its commit for
+learners whose completion row is complete while core's activity completion is not (no state, or
+incomplete without a teacher's override): the grade, the outcomes and core's completion, which raises
+completion events as the save would have. Safe to run repeatedly.
 
 The completion detail is what counts as evidence. A log row on its own is not: interactivevideo_log
 is also where content types keep per-user state — the H5P resume snapshot, the last PDF page, the
@@ -79,8 +84,8 @@ row from an answer. See --promote-from-logs.
 
 By default a run is incremental: it looks only at learners with activity since the scheduled task's
 last completed run, less a day (a log row modified, for the repair; a completion row created, for
-the merge). Before the task has ever completed, and with --full, it looks at everyone. The command
-line never moves the task's watermark or cursor.
+the merge; a completion row completed, for the state pass). Before the task has ever completed, and
+with --full, it looks at everyone. The command line never moves the task's watermark or cursor.
 
 Note: there is intentionally no UNIQUE index on interactivevideo_completion(cmid, userid) so large
 sites avoid a heavy dedupe migration; concurrent first-time creates are serialised by a lock and this
@@ -96,13 +101,17 @@ Options:
       --courseid=N               Limit to every interactive video in one course.
       --since=T                  Only learners with activity after T: a unix time, or YYYY-MM-DD
                                  (midnight, server timezone). Overrides the watermark.
-      --full                     Ignore the watermark and look at every learner.
+      --full                     Ignore the watermark and look at every learner. The state pass then
+                                 reads every completed row too, which the scheduled task's weekly full
+                                 sweep does not: use it after a change that leaves completions owed
+                                 without a save (an administrator's change of a completion setting).
       --time-limit=S             Stop after S seconds and print where it stopped (0 = no limit).
       --update-completion-state  Also refresh core activity completion (course_modules_completion) for
                                  affected users with automatic completion. May raise completion
                                  events/notifications, so it is off by default. A merge of duplicate
                                  rows always refreshes it, as a learner's save would.
       --backdate-completion      With --update-completion-state, backdate the activity completion date
+                                 the repair and the state pass refresh
                                  (course_modules_completion.timemodified) to the historical completion
                                  instant instead of the reconcile run time. Note: only the activity row
                                  is backdated; course-level completion and events still use the current
@@ -114,6 +123,8 @@ Options:
                                  from answers there, so this grants XP for unfinished attempts. Use
                                  it only against data you have checked, ideally with --instanceid, and
                                  run --dry-run first.
+      --skip-state               Do not look for learners complete in their row and not in core
+                                 (the [STATE] lines).
 
 Examples:
   php cli/reconcile_completion.php --dry-run
@@ -158,6 +169,7 @@ cli_writeln("  Duplicates merged:    {$summary['deduped']}");
 cli_writeln("  Records changed:      {$summary['changed']}");
 cli_writeln("  Completions created:  {$summary['created']}");
 cli_writeln("  Items re-added:       {$summary['addeditems']}");
+cli_writeln("  Stale states found:   {$summary['stalestate']}");
 cli_writeln("  Completion refreshed: {$summary['stateupdated']}");
 cli_writeln("  Completion backdated: {$summary['backdated']}");
 cli_writeln("  Skipped (rerun):      {$summary['skipped']}");

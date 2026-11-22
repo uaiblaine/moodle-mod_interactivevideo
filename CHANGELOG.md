@@ -16,6 +16,27 @@ All notable changes to this project will be documented in this file.
 - An answer preceded by Unicode white space (a no-break space, a line separator) is no longer relayed uncleaned: only
   a body whose first character is `<` passes as it came, and an `html` member that is not a string is dropped.
 
+### Fixed (version `2026112024`)
+- **The completion reconciler finishes a save that died after its commit.** A save commits the learner's row and
+  only then writes the grade and asks core to update the activity's completion; a request that died in between
+  (a timeout, a restart, a failing gradebook or completion observer) left a learner complete in the activity and
+  not in the gradebook or the course, until a save that never comes. The nightly reconciler, and the command line
+  unless `--skip-state` is given, now finds the learners whose row is complete while core has no completion or an
+  incomplete one no teacher overrode, in activities with automatic completion, and writes their grade, outcomes
+  and completion (`[STATE]` lines). A stored cursor from an earlier build still resumes. The scheduled run's state
+  pass never walks history again: incremental runs read the rows completed since the last run, and the weekly full
+  sweep reads only those completed since the previous full sweep began (every row on the very first run), over a
+  new index on `timecompleted`. So a scheduled run no longer revisits a completion that became owed without a
+  save, for instance after an administrator changes a completion setting; `cli/reconcile_completion.php --full`
+  walks every row for that.
+- **A clear survives the merge of a learner's duplicate completion rows.** Clearing an interaction now stamps its
+  tombstone with the time of the clear, and the merge keeps the interaction cleared unless another row completed
+  it after that time, without handing its XP back through the other row's stored total; a merge the clear left
+  below the completion rule loses its completion instant. Clears recorded before this change count as later than
+  any completion.
+- The repair reads at most two completion rows under the learner's lock and skips a learner who has two, as the
+  window's probe does, instead of repairing whichever row the database returned first.
+
 ### Security (version `2026112016`)
 - **Activity and interaction names stay text wherever a page puts them into an attribute or a dialogue.** A quote
   in a name, or a name written with numeric entities such as `&#60;`, could end an attribute or become markup in

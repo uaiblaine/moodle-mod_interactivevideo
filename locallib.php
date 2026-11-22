@@ -4157,6 +4157,8 @@ class interactivevideo_util {
      * The interaction leaves the completed list, its XP leaves the stored total, the percentage and the
      * completion instant are derived again as save_progress() derives them, and the grade and core's
      * activity completion follow. Both the teacher's clear and the learner's own go through here.
+     * The interaction's detail becomes a tombstone, {id, deleted: true, timedeleted: milliseconds},
+     * which the reconciler's merge of duplicate rows weighs against the other rows' details.
      *
      * @param int $id The completion id.
      * @param int $itemid The item id.
@@ -4220,8 +4222,11 @@ class interactivevideo_util {
                 unset($completeditems[$key]);
                 $completion->completeditems = json_encode(array_values($completeditems));
             }
-            // Update the item with id = $itemid to mark its detail as "deleted".
-            $completiondetails = array_map(function ($item) use ($itemid) {
+            /* Update the item with id = $itemid to mark its detail as "deleted". The tombstone carries the
+               time of the clear, in milliseconds as a detail's timecompleted is, so a merge of duplicate rows
+               can tell a completion made after the clear from one the clear undid. */
+            $timedeleted = time() * 1000;
+            $completiondetails = array_map(function ($item) use ($itemid, $timedeleted) {
                 $decoded = is_string($item) ? json_decode($item) : null;
                 if (!is_object($decoded) || !isset($decoded->id)) {
                     return $item;
@@ -4230,6 +4235,7 @@ class interactivevideo_util {
                     $new = [
                         'id' => $decoded->id,
                         'deleted' => true,
+                        'timedeleted' => $timedeleted,
                     ];
                     return json_encode($new);
                 }

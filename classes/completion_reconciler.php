@@ -22,6 +22,24 @@ use completion_info;
 /**
  * Completion reconciler for interactivevideo module.
  *
+ * Three passes, each a keyset walk of one table in windows ({@see self::reconcile()}): dedupe merges a
+ * learner's duplicate completion rows; repair puts back an interaction whose completion detail survived
+ * while completeditems lost its id; state re-runs the work a save does after its commit (the grade, the
+ * outcomes, core's activity completion) for a learner whose row says complete while core does not.
+ *
+ * The scheduled run's state pass never walks history again: even on the weekly full sweep, which walks
+ * every row for dedupe and repair, it reads only the rows completed since the previous full sweep began,
+ * less WATERMARK_OVERLAP (all of them on the very first run). A learner complete in the row whose other
+ * completion condition is unmet (watched to the end, a view, a content type's own rule) would otherwise
+ * cost a grade write and a completion re-derivation every week. The limit: a completion that becomes owed
+ * without a save, such as one an administrator's change of a completion setting leaves for core to
+ * re-derive, is not revisited by the schedule. cli/reconcile_completion.php --full walks every row for it.
+ *
+ * Nothing here is node-local. The walks read the database; the cursor, the watermarks and the retry
+ * list are plugin config; the learner's completion lock comes from the core lock factory. A cold node,
+ * or a cron container that is new on every run, resumes from the stored cursor as the node that left it
+ * would, and the scheduled task's own lock keeps two nodes from running it at once.
+ *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
@@ -54,7 +72,10 @@ class completion_reconciler {
      * The drift this repairs is one shape: the historic race in which a stale client snapshot
      * overwrote completeditems while completiondetails, which was merged per item, kept the entry.
      * A completion detail is therefore the evidence, and by default an id is only put back into
-     * completeditems when the record already carries its detail. It is idempotent.
+     * completeditems when the record already carries its live detail. The repair also needs a log row
+     * for the interaction: it walks the log table and weighs only the ids a learner has logged, so an
+     * interaction completed without one (marked done with no details) is out of its reach. It is
+     * idempotent.
      *
      * A log row on its own is not that evidence. interactivevideo_log is also where content types
      * keep per-user state: the H5P resume snapshot, the last PDF page, the analytics watch log are
@@ -62,13 +83,17 @@ class completion_reconciler {
      * from an answer. Promoting them would grant the interaction's full configured XP for having
      * opened it, so only $promotefromlogs turns that on.
      *
-     * A full run over every pair; {@see self::reconcile()} takes the incremental and bounded forms.
+     * A full run over every pair, with the state pass; {@see self::reconcile()} takes the incremental
+     * and bounded forms.
      *
      * @param int $cmidfilter Limit to a single interactive video instance (0 = all).
      * @param bool $dryrun When true, compute changes without writing them.
      * @param callable|null $report Optional callback invoked as $report(string $message) per changed record.
-     * @param bool $updatecompletionstate When true, also refresh core activity completion state.
-     * @param bool $backdatecompletion When true, backdate activity completion timestamp.
+     * @param bool $updatecompletionstate When true, the repair pass also refreshes core activity
+     *             completion for the learners it writes. A merge of duplicate rows and the state pass
+     *             always refresh it, as a learner's save would.
+     * @param bool $backdatecompletion When true, backdate the activity completion timestamp the repair
+     *             and state passes refresh to the row's recorded completion instant.
      * @param bool $promotefromlogs When true, also treat a log row with no completion detail as a
      *             completed interaction, inventing the detail and crediting the configured XP.
      * @return array The summary {@see self::reconcile()} returns.
@@ -87,6 +112,7 @@ class completion_reconciler {
             'updatecompletionstate' => (bool) $updatecompletionstate,
             'backdatecompletion' => (bool) $backdatecompletion,
             'promotefromlogs' => (bool) $promotefromlogs,
+            'state' => true,
         ], $report);
     }
 
@@ -98,15 +124,18 @@ class completion_reconciler {
      * WATERMARK_OVERLAP; a full sweep is made instead when the last one is older than
      * FULL_SWEEP_INTERVAL. The cursor is stored after every window, so a run that dies resumes there;
      * a run stopped by the time limit or the window cap leaves it too. The watermark moves, to the
-     * start time of the run that began the period, only when a period is finished.
+     * start time of the run that began the period, only when a period is finished. The three passes run
+     * in order; a cursor a two-pass build stored (dedupe or repair) resumes there and goes on to the
+     * state pass. The state pass's lower bound ({@see self::state_since()}) is fixed when the period
+     * begins and stored with the cursor, so a period resumed over several runs walks it with one bound.
      *
      * @param callable|null $report Called as $report(string $message).
      * @param callable|null $clock Returns the current unix time; time() when null.
      * @param int $timelimit Seconds to work before stopping (0 = no limit).
      * @param int $maxwindows Windows to read before stopping (0 = no cap).
      * @param int $windowsize Rows per window.
-     * @return array The summary {@see self::reconcile()} returns, plus full (bool), since (int) and
-     *      retried (learners taken off the retry list).
+     * @return array The summary {@see self::reconcile()} returns, plus full (bool), since (int),
+     *      statesince (int, the state pass's lower bound) and retried (learners taken off the retry list).
      */
     public static function run_scheduled(
         ?callable $report = null,
@@ -125,6 +154,9 @@ class completion_reconciler {
             $start = (int) $state['start'];
             $since = (int) $state['since'];
             $full = !empty($state['full']);
+            // A cursor stored before the state pass had a bound carries none; the previous full sweep it is
+            // computed from moves only when a period finishes, so computing it again gives the same bound.
+            $statesince = isset($state['statesince']) ? (int) $state['statesince'] : self::state_since($full, $since);
             $resume = ['pass' => (string) $state['pass'], 't' => (int) $state['t'], 'id' => (int) $state['id']];
         } else {
             $start = $now;
@@ -132,6 +164,7 @@ class completion_reconciler {
             $lastfull = (int) get_config('mod_interactivevideo', 'reconcile_lastfull');
             $full = $lastrun === 0 || $lastfull <= $now - self::FULL_SWEEP_INTERVAL;
             $since = $full ? 0 : self::since_watermark();
+            $statesince = self::state_since($full, $since);
             $resume = null;
         }
 
@@ -146,11 +179,13 @@ class completion_reconciler {
 
         // Backdating is left to an operator who has decided the history should move, and so is
         // promoting log rows without a detail.
-        $period = ['start' => $start, 'since' => $since, 'full' => $full];
+        $period = ['start' => $start, 'since' => $since, 'full' => $full, 'statesince' => $statesince];
         $summary = self::reconcile([
             'since' => $since,
+            'statesince' => $statesince,
             'until' => $start,
             'updatecompletionstate' => true,
+            'state' => true,
             'deadline' => $deadline,
             'maxwindows' => $maxwindows,
             'windowsize' => $windowsize,
@@ -176,8 +211,30 @@ class completion_reconciler {
         }
         $summary['full'] = $full;
         $summary['since'] = $since;
+        $summary['statesince'] = $statesince;
         $summary['retried'] = $retried;
         return $summary;
+    }
+
+    /**
+     * The earliest completion a scheduled period's state pass reads.
+     *
+     * An incremental period reads what the other passes read. A full one does not walk history again:
+     * only the rows completed since the previous full sweep began, less WATERMARK_OVERLAP, or every row
+     * when no full sweep has finished yet. What came before was read by an earlier sweep, and a learner
+     * still owed something there is one whose row cannot complete core (another condition unmet), whom
+     * every weekly sweep would otherwise take again.
+     *
+     * @param bool $full Whether the period is a full sweep.
+     * @param int $since The period's lower bound for the other passes.
+     * @return int A unix time, or 0 for every row.
+     */
+    private static function state_since(bool $full, int $since): int {
+        if (!$full) {
+            return $since;
+        }
+        $lastfull = (int) get_config('mod_interactivevideo', 'reconcile_lastfull');
+        return $lastfull > 0 ? max(0, $lastfull - self::WATERMARK_OVERLAP) : 0;
     }
 
     /**
@@ -312,7 +369,7 @@ class completion_reconciler {
      *
      * --cmid is the old name of --instanceid: both hold an interactive video instance id, which is
      * what completion.cmid and log.cmid store. Without --full or --since a run is incremental from
-     * the scheduled run's watermark.
+     * the scheduled run's watermark. The state pass runs unless --skip-state is given.
      *
      * @param array $cli Options as cli_get_params() returns them.
      * @return array Options for reconcile().
@@ -371,6 +428,7 @@ class completion_reconciler {
             'updatecompletionstate' => !empty($cli['update-completion-state']),
             'backdatecompletion' => !empty($cli['backdate-completion']),
             'promotefromlogs' => !empty($cli['promote-from-logs']),
+            'state' => empty($cli['skip-state']),
         ];
     }
 
@@ -404,6 +462,7 @@ class completion_reconciler {
             'created' => 0,
             'addeditems' => 0,
             'deduped' => 0,
+            'stalestate' => 0,
             'stateupdated' => 0,
             'backdated' => 0,
             'failed' => 0,
@@ -416,16 +475,19 @@ class completion_reconciler {
     }
 
     /**
-     * Merge duplicate completion rows, then put back items whose evidence survived.
+     * Merge duplicate completion rows, put back items whose evidence survived, then, with the state
+     * option, finish the post-commit work of learners whose row is complete while core is not.
      *
      * Options, all optional: instanceids (array of interactive video instance ids, null for every
      * one), since (only rows changed after this unix time: completion rows created, for the merge;
-     * log rows modified, for the repair; 0 for every row), until (with since, the latest change
-     * looked at; the start of the run by default), dryrun, updatecompletionstate,
-     * backdatecompletion and promotefromlogs (see run()), timelimit (seconds, 0 for none), deadline
-     * (a unix time to stop at instead of a time limit),
-     * maxwindows (0 for none), clock (callable returning the time, for tests), resume (a cursor a
-     * stopped run returned), checkpoint (called after every window with the cursor and the
+     * log rows modified, for the repair; completion rows completed, for the state pass; 0 for every
+     * row), until (with since, the latest change looked at; the start of the run by default), dryrun,
+     * updatecompletionstate, backdatecompletion and promotefromlogs (see run()), state (run the state
+     * pass, {@see self::sweep_states()}; off unless asked, as run(), run_scheduled() and the command
+     * line ask), statesince (the state pass's own lower bound, a unix time, 0 for every row; since when
+     * null), timelimit (seconds, 0 for none), deadline (a unix time to stop at instead of a time
+     * limit), maxwindows (0 for none), clock (callable returning the time, for tests), resume (a cursor
+     * a stopped run returned), checkpoint (called after every window with the cursor and the
      * learners to retry so far) and windowsize.
      *
      * Each pass walks its own table in windows of WINDOW_SIZE rows: by primary key for a full run,
@@ -434,13 +496,16 @@ class completion_reconciler {
      * window, then all their completion rows or log rows. A learner whose rows show nothing to repair
      * costs no statement of their own; only those that need a write take the lock and are re-read
      * from the primary, and the grade, outcome and completion work follows after the lock is gone.
+     * The state pass writes no row of its own, so it takes no lock: that work alone is re-run.
      * The windows and probes are not routed to the primary: a stale read postpones a repair, it
-     * cannot cause a bad write. The time limit is checked before every window and every learner that
+     * cannot cause a bad write, and a stale state probe at worst re-runs work that re-reads the
+     * primary and is idempotent. The time limit is checked before every window and every learner that
      * needs a write, the window cap before every window.
      *
      * @param array $options See above.
      * @param callable|null $report Called as $report(string $message).
-     * @return array Summary keys: scanned, changed, created, addeditems, deduped, stateupdated,
+     * @return array Summary keys: scanned, changed, created, addeditems, deduped, stalestate (learners
+     *      the state pass found complete in their row and not in core), stateupdated,
      *      backdated, failed (learners whose repair threw; each is reported as [FAIL] and the run
      *      carries on), skipped (learners left for a later run), windows (windows read), stopped
      *      (the time limit or the window cap was reached), cursor (when stopped, the resume value:
@@ -460,6 +525,8 @@ class completion_reconciler {
             'updatecompletionstate' => false,
             'backdatecompletion' => false,
             'promotefromlogs' => false,
+            'state' => false,
+            'statesince' => null,
             'timelimit' => 0,
             'deadline' => 0,
             'maxwindows' => 0,
@@ -503,17 +570,34 @@ class completion_reconciler {
             return ($sweep->late)();
         };
 
+        // The state pass has a lower bound of its own, which the scheduled run sets on its full sweeps.
+        $statesince = $options['statesince'] === null ? $since : (int) $options['statesince'];
+        $statesweep = clone $sweep;
+        $statesweep->incremental = $statesince > 0;
+        $statesweep->until = $statesince > 0 ? ((int) $options['until'] ?: time()) : 0;
+
         $first = ['t' => $since, 'id' => 0];
         $resume = is_array($options['resume']) ? $options['resume'] : null;
-        $passes = ['dedupe', 'repair'];
-        if ($resume && $resume['pass'] === 'repair') {
-            $passes = ['repair'];
+        // A cursor names the pass it stopped in; the passes before it are finished. A cursor stored by
+        // a two-pass build names dedupe or repair, and resumes there as it always did.
+        $passes = ['dedupe', 'repair', 'state'];
+        $at = $resume ? array_search($resume['pass'], $passes, true) : false;
+        if ($at !== false) {
+            $passes = array_slice($passes, $at);
+        }
+        if (!$options['state']) {
+            $passes = array_diff($passes, ['state']);
         }
         foreach ($passes as $pass) {
-            $from = $resume && $resume['pass'] === $pass ? ['t' => (int) $resume['t'], 'id' => (int) $resume['id']] : $first;
-            $stoppedat = $pass === 'dedupe'
-                ? self::sweep_duplicates($sweep, $from, $summary)
-                : self::sweep_logs($sweep, $from, $summary);
+            $origin = $pass === 'state' ? ['t' => $statesince, 'id' => 0] : $first;
+            $from = $resume && $resume['pass'] === $pass ? ['t' => (int) $resume['t'], 'id' => (int) $resume['id']] : $origin;
+            if ($pass === 'dedupe') {
+                $stoppedat = self::sweep_duplicates($sweep, $from, $summary);
+            } else if ($pass === 'repair') {
+                $stoppedat = self::sweep_logs($sweep, $from, $summary);
+            } else {
+                $stoppedat = self::sweep_states($statesweep, $from, $summary);
+            }
             if ($stoppedat !== null) {
                 $summary['stopped'] = true;
                 $summary['cursor'] = ['pass' => $pass] + $stoppedat;
@@ -869,6 +953,133 @@ class completion_reconciler {
     }
 
     /**
+     * Finish the post-commit work of the learners in each window of the completion table whose row
+     * is complete while core's activity completion is not.
+     *
+     * A save commits the row, releases the lock and only then writes the grade, rates the outcomes
+     * and asks core to re-derive the activity's completion. A request that dies in between (a
+     * timeout, a restart, an exception in a gradebook or completion observer) leaves the row complete
+     * and core behind it, and a learner who has finished never saves again. This pass re-runs that
+     * work, after_commit(), for them. It writes no row of its own and so takes no lock.
+     *
+     * Decided in one statement per window: the window's rows with a completion instant, in an
+     * activity that tracks completion automatically, in a course with completion on, of a learner
+     * who is not deleted, where course_modules_completion has no row or an incomplete one that no
+     * teacher overrode. An override is excluded whatever it says: core keeps an override to
+     * complete, and one to incomplete is a teacher's decision this pass has no evidence against.
+     * Left out, with the reason:
+     * - A stale grade on its own. The grade is the stored XP over the configured XP of the
+     *   reachable interactions, and reachability (the trim window, the enabled content types)
+     *   is decided in PHP, not in SQL; after_commit() rewrites the grade for every learner found.
+     * - A row incomplete while core says complete. Another condition (a grade, a view, a content
+     *   type's own rule) or a teacher can make that legitimate, and nothing in the rows tells it
+     *   apart from a clear whose post-commit work died.
+     * - A row complete while another of the activity's conditions is unmet (watched to the end, a
+     *   view, a content type's own rule) is not told apart: those conditions live in the display
+     *   options and in the content types' code. Such a learner is found again, with a [STATE] line,
+     *   on every full sweep, and costs one run of the post-commit work, which leaves the grade and
+     *   the state as they were.
+     *
+     * An incremental walk goes by (timecompleted, id), over the timecompletedid index, from the
+     * statesince option: a save that reaches completion stamps the instant in the same commit, so a
+     * crash after it is inside the period. A walk with no lower bound goes by id. The scheduled run
+     * bounds the walk on its weekly full sweeps too ({@see self::state_since()}). Nothing node-local is
+     * read: what a cold node or a fresh cron container sees is what any node sees, the rows and the
+     * cursor in plugin config.
+     *
+     * @param stdClass $sweep The run.
+     * @param array $cursor Where to start: ['t' => time, 'id' => id].
+     * @param array $summary The run's summary, updated in place.
+     * @return array|null The cursor to resume after when the run stopped, null when the pass finished.
+     */
+    private static function sweep_states(stdClass $sweep, array $cursor, array &$summary): ?array {
+        global $CFG, $DB;
+        require_once($CFG->libdir . '/completionlib.php');
+        // With completion off for the site core re-derives nothing, so there is nothing to finish.
+        if (!completion_info::is_enabled_for_site()) {
+            return null;
+        }
+        $options = $sweep->options;
+        $handled = [];
+        while (true) {
+            if (($sweep->stop)()) {
+                return $cursor;
+            }
+            $window = self::read_window($sweep, 'interactivevideo_completion', 'timecompleted', $cursor);
+            if (!$window) {
+                return null;
+            }
+            $summary['windows']++;
+            $last = end($window);
+
+            [$rowsql, $params] = self::window_rows_sql($sweep, 'timecompleted', $cursor, $last);
+            $stale = [];
+            $rows = $DB->get_recordset_sql(
+                "SELECT c.id, c.cmid, c.userid, c.timecompleted, cmc.completionstate
+                   FROM (SELECT id
+                           FROM {interactivevideo_completion}
+                          WHERE $rowsql) w
+                   JOIN {interactivevideo_completion} c ON c.id = w.id
+                   JOIN {user} u ON u.id = c.userid AND u.deleted = 0
+                   JOIN {course_modules} cm ON cm.instance = c.cmid
+                   JOIN {modules} m ON m.id = cm.module AND m.name = :modname AND m.visible = 1
+                   JOIN {course} co ON co.id = cm.course AND co.enablecompletion = 1
+              LEFT JOIN {course_modules_completion} cmc ON cmc.coursemoduleid = cm.id AND cmc.userid = c.userid
+                  WHERE c.timecompleted > 0
+                    AND cm.completion = :automatic
+                    AND cm.deletioninprogress = 0
+                    AND (cmc.id IS NULL OR (cmc.completionstate = :incomplete AND cmc.overrideby IS NULL))",
+                $params + [
+                    'modname' => 'interactivevideo',
+                    'automatic' => COMPLETION_TRACKING_AUTOMATIC,
+                    'incomplete' => COMPLETION_INCOMPLETE,
+                ]
+            );
+            foreach ($rows as $row) {
+                $stale[$row->cmid . ':' . $row->userid] = $row;
+            }
+            $rows->close();
+
+            foreach (self::window_learners($window) as $key => [$cmid, $userid, $firstrow]) {
+                if (!isset($stale[$key]) || isset($handled[$key])) {
+                    continue;
+                }
+                if (($sweep->late)()) {
+                    return self::cursor_before($window, $firstrow, $cursor);
+                }
+                $handled[$key] = true;
+                $summary['stalestate']++;
+                if ($sweep->report) {
+                    ($sweep->report)(sprintf(
+                        '[STATE] cmid=%d userid=%d  complete since %d, core %s: grade and completion re-derived',
+                        $cmid,
+                        $userid,
+                        $stale[$key]->timecompleted,
+                        $stale[$key]->completionstate === null ? 'has no state' : 'says incomplete'
+                    ));
+                }
+                if ($options['dryrun']) {
+                    continue;
+                }
+                try {
+                    self::after_commit($cmid, $userid, true, (bool) $options['backdatecompletion'], $summary);
+                } catch (\Throwable $e) {
+                    // The row is right; only the work that follows it is owed.
+                    self::note_failure($summary, $sweep->report, $cmid, $userid, $e, true);
+                }
+            }
+
+            $cursor = self::position($last);
+            if ($options['checkpoint']) {
+                ($options['checkpoint'])(['pass' => 'state'] + $cursor, $summary['retry']);
+            }
+            if (count($window) < $sweep->size) {
+                return null;
+            }
+        }
+    }
+
+    /**
      * Count, report and queue for retry a learner whose repair threw.
      *
      * @param array $summary The run's summary, updated in place.
@@ -1050,7 +1261,17 @@ class completion_reconciler {
      * and the earliest completion instant and the
      * earliest reached-the-end instant survive, because dropping either revokes a completion already
      * awarded. When the union meets the completion rule and no row has an instant, one is stamped as
-     * save_progress() stamps it. The resume point stays the survivor's: no write time is recorded for
+     * save_progress() stamps it.
+     *
+     * A clear survives the merge. An interaction any row holds the tombstone of
+     * ({@see \interactivevideo_util::delete_completion_data()}) leaves the union and keeps the newest
+     * tombstone as its detail, unless another row's live detail was completed after the clear, which
+     * only its timecompleted, in milliseconds, later than the clear's can show; a tombstone without a
+     * time is a clear later than everything. Each row's stored XP is then a floor only less what the
+     * cleared interaction was worth in it ({@see self::xp_of_cleared()}), and a union a clear left
+     * below the completion rule loses its completion instant, as the clear itself does.
+     *
+     * The resume point stays the survivor's: no write time is recorded for
      * it, so which row holds the latest one cannot be told, and a removed row's is used only to fill
      * an empty one. The logs of the removed rows are repointed and none is deleted; two for one
      * interaction are read as the newest by {@see \interactivevideo_util::get_newest_log()}.
@@ -1123,35 +1344,94 @@ class completion_reconciler {
             $keep = array_shift($rows);
 
             $items = [];
-            $details = [];
+            // Per interaction, in the order first seen: its live details in row order, and its newest clear.
+            $live = [];
+            $tombstones = [];
+            $rowdetails = [];
+            $rowitems = [];
             $percentage = 0;
-            $fallbackxp = 0.0;
             $timecompleted = 0;
             $timeended = 0;
-            foreach (array_merge([$keep], $rows) as $row) {
+            foreach (array_merge([$keep], $rows) as $index => $row) {
                 $decoded = json_decode((string) $row->completeditems);
-                foreach (is_array($decoded) ? $decoded : [] as $itemid) {
-                    $items[(string) $itemid] = true;
+                $rowitems[$index] = array_map('strval', is_array($decoded) ? $decoded : []);
+                foreach ($rowitems[$index] as $itemid) {
+                    $items[$itemid] = true;
                 }
+                $rowdetails[$index] = [];
                 $decoded = json_decode((string) $row->completiondetails);
                 foreach (is_array($decoded) ? $decoded : [] as $entry) {
                     $detail = json_decode((string) $entry);
                     if (!is_object($detail) || !isset($detail->id)) {
                         continue;
                     }
+                    $rowdetails[$index][] = $detail;
                     $id = (string) $detail->id;
-                    if (!isset($details[$id]) || self::detail_shows_more_progress($detail, $details[$id]['decoded'])) {
-                        $details[$id] = ['entry' => $entry, 'decoded' => $detail];
+                    $live[$id] = $live[$id] ?? [];
+                    if (empty($detail->deleted)) {
+                        $live[$id][] = ['entry' => $entry, 'decoded' => $detail];
+                        continue;
+                    }
+                    $clearedat = self::time_of_clear($detail);
+                    if (!isset($tombstones[$id]) || $clearedat > $tombstones[$id]['time']) {
+                        $tombstones[$id] = ['entry' => $entry, 'decoded' => $detail, 'time' => $clearedat];
                     }
                 }
                 $percentage = max($percentage, (int) $row->completionpercentage);
-                $fallbackxp = max($fallbackxp, (float) $row->xp);
                 $timecompleted = self::earliest($timecompleted, (int) $row->timecompleted);
                 $timeended = self::earliest($timeended, (int) ($row->timeended ?? 0));
             }
-            $items = array_map('strval', array_keys($items));
+
+            /* A clear in any row decides the interaction unless another row completed it again after the
+               clear, which only a live detail's timecompleted (milliseconds) later than the clear's time
+               proves. Otherwise the interaction leaves the union and keeps the tombstone as its detail. */
+            $details = [];
+            $cleared = [];
+            foreach ($live as $id => $candidates) {
+                if (isset($tombstones[$id])) {
+                    $time = $tombstones[$id]['time'];
+                    $candidates = array_values(array_filter($candidates, function ($candidate) use ($time) {
+                        $completed = $candidate['decoded']->timecompleted ?? null;
+                        return is_numeric($completed) && (float) $completed > $time;
+                    }));
+                }
+                if (!$candidates) {
+                    $details[$id] = $tombstones[$id];
+                    $cleared[$id] = true;
+                    continue;
+                }
+                $details[$id] = array_shift($candidates);
+                foreach ($candidates as $candidate) {
+                    if (self::detail_shows_more_progress($candidate['decoded'], $details[$id]['decoded'])) {
+                        $details[$id] = $candidate;
+                    }
+                }
+            }
+            $removedbyclear = array_intersect_key($items, $cleared);
+            $items = array_map('strval', array_keys(array_diff_key($items, $cleared)));
             $detailstrings = array_values(array_column($details, 'entry'));
             $decodeddetails = array_values(array_column($details, 'decoded'));
+
+            /* The highest XP a row stored is the floor, less what a clear took out of the union is worth in
+               that row, so the floor cannot hand a cleared interaction's XP back. */
+            $configured = [];
+            if ($removedbyclear) {
+                [$insql, $inparams] = $DB->get_in_or_equal(array_keys($removedbyclear), SQL_PARAMS_NAMED, 'cl');
+                $configured = $DB->get_records_select_menu(
+                    'interactivevideo_items',
+                    "annotationid = :instance AND id $insql",
+                    ['instance' => $interactivevideo] + $inparams,
+                    '',
+                    'id, xp'
+                );
+            }
+            $fallbackxp = 0.0;
+            foreach (array_merge([$keep], $rows) as $index => $row) {
+                $charge = $removedbyclear
+                    ? self::xp_of_cleared($row, $rowdetails[$index], $rowitems[$index], $removedbyclear, $configured)
+                    : 0.0;
+                $fallbackxp = max($fallbackxp, (float) $row->xp - $charge);
+            }
 
             // The newest removed row's resume point, for a survivor that has none.
             $lastviewed = 0;
@@ -1164,9 +1444,10 @@ class completion_reconciler {
 
             $inputs = \interactivevideo_util::get_completion_inputs($interactivevideo);
             $earnedxp = \mod_interactivevideo\report_helper::sum_earned_xp($decodeddetails, $items);
-            /* The highest stored XP is a floor, as in save_progress(): a detail without an xp (a legacy one,
-               or one the reconciler wrote before details carried it) sums as zero, so the details alone
-               undercount. Kept as a decimal: the column is number(10,2) and save_progress stores fractions. */
+            /* The highest stored XP, less any cleared interaction's share, is a floor, as in save_progress(): a
+               detail without an xp (a legacy one, or one the reconciler wrote before details carried it) sums as
+               zero, so the details alone undercount. Kept as a decimal: the column is number(10,2) and
+               save_progress stores fractions. */
             $keep->xp = max($earnedxp, $fallbackxp);
             $keep->completeditems = json_encode($items);
             $keep->completiondetails = json_encode($detailstrings);
@@ -1185,6 +1466,20 @@ class completion_reconciler {
                 )
             ) {
                 $timecompleted = time();
+            }
+            /* A clear that took an interaction out of the union takes away the completion the union no longer
+               meets, as delete_completion_data() does on the row it clears; without a clear, the earliest
+               instant survives, because dropping it revokes a completion already awarded. */
+            if (
+                $removedbyclear
+                && !\interactivevideo_util::is_progress_complete(
+                    $items,
+                    $inputs['items'],
+                    $inputs['threshold'],
+                    (int) $keep->completionpercentage
+                )
+            ) {
+                $timecompleted = 0;
             }
             $keep->timecompleted = $timecompleted;
 
@@ -1282,6 +1577,63 @@ class completion_reconciler {
     }
 
     /**
+     * When a tombstone says its interaction was cleared, in milliseconds, as details record theirs.
+     *
+     * @param \stdClass $tombstone A detail whose deleted flag is set.
+     * @return float The time of the clear; INF for a tombstone written before clears carried one, which
+     *      is read as later than any completion, since the clear is the deliberate act.
+     */
+    private static function time_of_clear(\stdClass $tombstone): float {
+        return isset($tombstone->timedeleted) && is_numeric($tombstone->timedeleted) ? (float) $tombstone->timedeleted : INF;
+    }
+
+    /**
+     * What the interactions a clear took out of a merge's union are worth in one row's stored XP.
+     *
+     * Charged as delete_completion_data() charges a clear: for each cleared interaction the row lists,
+     * its live detail's xp, or, for a detail without one, the interaction's configured XP capped at what
+     * the row's stored XP holds above its xp-bearing details. An interaction the row does not list is
+     * charged nothing. The configured XP stands in for what a legacy detail earned, so the charge is off
+     * by the difference when the interaction was reconfigured or scored a fraction; it never exceeds the
+     * row's unattributed XP.
+     *
+     * @param \stdClass $row A completion row of the merge.
+     * @param array $details Its decoded details.
+     * @param array $listed Its completed interaction ids, as strings.
+     * @param array $cleared Interaction id => true, for each interaction a clear took out of the union.
+     * @param array $configured Interaction id => configured xp, for those of $cleared that exist.
+     * @return float The XP to take off the row's stored XP before it is used as a floor.
+     */
+    private static function xp_of_cleared(\stdClass $row, array $details, array $listed, array $cleared, array $configured): float {
+        $charged = 0.0;
+        $legacy = [];
+        foreach (array_keys($cleared) as $id) {
+            $id = (string) $id;
+            if (!in_array($id, $listed, true)) {
+                continue;
+            }
+            $xp = null;
+            foreach ($details as $detail) {
+                if ((string) $detail->id === $id && empty($detail->deleted) && isset($detail->xp) && is_numeric($detail->xp)) {
+                    $xp = (float) $detail->xp;
+                }
+            }
+            if ($xp === null) {
+                $legacy[] = $id;
+            } else {
+                $charged += $xp;
+            }
+        }
+        $unattributed = max(0.0, (float) $row->xp - \mod_interactivevideo\report_helper::sum_earned_xp($details, $listed));
+        foreach ($legacy as $id) {
+            $charge = min($unattributed, (float) ($configured[$id] ?? 0));
+            $charged += $charge;
+            $unattributed -= $charge;
+        }
+        return $charged;
+    }
+
+    /**
      * The earlier of two instants, where zero means "not set".
      *
      * @param int $current The instant so far, or 0.
@@ -1325,7 +1677,8 @@ class completion_reconciler {
      * @param bool $promotefromlogs Treat a log row with no completion detail as a completion.
      * @param array $summary The run's summary, updated in place.
      * @return bool|null True when the row was written, false when there was nothing to write (or a
-     *      dry run), null when the learner's lock was busy.
+     *      dry run), null when the learner's lock was busy or the learner has duplicate rows the merge
+     *      has not reached yet; either way the learner is left for a later run.
      */
     private static function reconcile_pair(
         int $cmid,
@@ -1367,13 +1720,33 @@ class completion_reconciler {
             $loggedids = array_keys($logrows);
 
             /* From the primary: a replica reporting no row makes $createrecord true, and the
-               insert that follows would be a duplicate completion row. */
-            $record = \interactivevideo_util::read_from_primary(
+               insert that follows would be a duplicate completion row. At most two, so a learner the
+               replica showed with one row and the primary with two is skipped, as the window probe
+               skips them, instead of repairing whichever row came first. */
+            $records = \interactivevideo_util::read_from_primary(
                 function () use ($DB, $cmid, $userid) {
-                    return $DB->get_record('interactivevideo_completion', ['cmid' => $cmid, 'userid' => $userid]);
+                    return $DB->get_records(
+                        'interactivevideo_completion',
+                        ['cmid' => $cmid, 'userid' => $userid],
+                        'id ASC',
+                        '*',
+                        0,
+                        2
+                    );
                 },
                 'interactivevideo_completion'
             );
+            if (count($records) > 1) {
+                if ($report) {
+                    $report(sprintf(
+                        '[SKIP] cmid=%d userid=%d  duplicate completion rows left unmerged',
+                        $cmid,
+                        $userid
+                    ));
+                }
+                return null;
+            }
+            $record = $records ? reset($records) : false;
             $createrecord = false;
             if (!$record) {
                 $record = new stdClass();
@@ -1429,8 +1802,12 @@ class completion_reconciler {
                 return json_decode($entry);
             }, $details);
             /* The stored XP is a floor, as in save_progress() and merge_rows(): details without an xp sum as
-               zero, so a recompute alone would lower the grade of a legacy row. A cleared interaction does not
-               come back through it, because delete_completion_data() lowers the stored XP itself. */
+               zero, so a recompute alone would lower the grade of a legacy row. A cleared interaction whose
+               detail carried its xp does not come back through it, because delete_completion_data() lowers the
+               stored XP by exactly that xp. That holds only for such a detail: for a legacy one without an
+               xp, the clear charges the interaction's configured XP, capped at what the row held above its
+               xp-bearing details, so when what it earned differs, the difference stays in the floor (the
+               interaction itself stays cleared: its tombstone is no evidence). */
             $record->xp = max(
                 (float) ($record->xp ?? 0),
                 \mod_interactivevideo\report_helper::sum_earned_xp($decodeddetails, $completedset)
