@@ -17,9 +17,13 @@
 namespace mod_interactivevideo\local;
 
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 
 /**
  * A theme named in the player's URL is honoured only where core would honour it, or as the activity's own.
+ *
+ * Core 5.3 ships boost alone, and boost is honoured on its own account, so the other cases use a theme mocked
+ * into the plugin list. Mocking a plugin needs an isolated process, hence the class attribute.
  *
  * @package    mod_interactivevideo
  * @category   test
@@ -27,18 +31,30 @@ use PHPUnit\Framework\Attributes\CoversClass;
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 #[CoversClass(url_theme::class)]
+#[RunTestsInSeparateProcesses]
 final class url_theme_test extends \advanced_testcase {
+    /** @var string An installed theme other than boost, mocked for these tests. */
+    private const OTHER = 'ivtestother';
+
+    /**
+     * Install the mocked theme.
+     *
+     * @return void
+     */
+    protected function setUp(): void {
+        parent::setUp();
+        $this->resetAfterTest();
+        $this->add_mocked_plugin('theme', self::OTHER, dirname(__DIR__) . '/fixtures');
+        $this->assertArrayHasKey(self::OTHER, \core_component::get_plugin_list('theme'), 'the mocked theme is installed');
+    }
+
     /**
      * An installed theme other than boost, so a test can tell a refused request from boost, which is always honoured.
      *
      * @return string
      */
     private function other_installed_theme(): string {
-        $others = array_diff(array_keys(\core_component::get_plugin_list('theme')), [url_theme::BASE_THEME]);
-        if (!$others) {
-            $this->markTestSkipped('No installed theme other than boost.');
-        }
-        return (string) reset($others);
+        return self::OTHER;
     }
 
     /**
