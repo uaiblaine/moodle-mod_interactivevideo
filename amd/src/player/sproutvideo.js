@@ -24,6 +24,25 @@ import {dispatchEvent} from 'core/event_dispatcher';
 import $ from 'jquery';
 import allowAutoplay from 'mod_interactivevideo/player/checkautoplay';
 import fetchOembed from 'mod_interactivevideo/player/oembed';
+import {iframeFromHtml, buildIframe} from 'mod_interactivevideo/player/embediframe';
+
+/** The player iframe's attributes, set by the player rather than taken from the answer. */
+const IFRAME_ATTRIBUTES = {
+    'class': 'sproutvideo-player',
+    frameborder: '0',
+    referrerpolicy: 'no-referrer-when-downgrade',
+    allow: 'autoplay; fullscreen; picture-in-picture; encrypted-media;',
+};
+
+/**
+ * The embed address of a video id taken from the author's link, each path segment encoded.
+ *
+ * An embed link carries the id and a security token as two segments, which stay as they are.
+ *
+ * @param {string} videoId The id, with any segments after it
+ * @return {string}
+ */
+const embedUrl = (videoId) => 'https://videos.sproutvideo.com/embed/' + videoId.split('/').map(encodeURIComponent).join('/');
 
 let player = {};
 
@@ -66,8 +85,10 @@ class SproutVideo {
 
         let data = await getData();
         let iframeurl = '';
-        if (data.error) {
-            iframeurl = `https://videos.sproutvideo.com/embed/${videoId}`;
+        // The iframe's address is read from the answer without building its markup.
+        const embed = data.error ? null : iframeFromHtml(data.html);
+        if (!embed) {
+            iframeurl = embedUrl(videoId);
             self.title = 'Private Video';
             self.aspectratio = 16 / 9;
             if (!url.includes('embed')) {
@@ -77,16 +98,12 @@ class SproutVideo {
             self.title = data.title;
             self.aspectratio = data.width / data.height;
             self.posterImage = data.thumbnail_url;
-            // Get iframe url from data.html
-            let iframe = $(data.html);
-            iframeurl = iframe.attr('src');
+            iframeurl = embed.src;
         }
 
         iframeurl += '?fullscreenButton=false&volume=0';
 
-        $(`#${node}`).replaceWith(`<iframe id="${node}" class='sproutvideo-player'
-                 src='${iframeurl}' frameborder='0' referrerpolicy="no-referrer-when-downgrade"
-                  allow="autoplay; fullscreen; picture-in-picture; encrypted-media;"></iframe>`);
+        $(`#${node}`).replaceWith(buildIframe(node, iframeurl, IFRAME_ATTRIBUTES));
 
         return new Promise((resolve, reject) => {
             const executeFunction = (playerInstance) => {
@@ -264,8 +281,10 @@ class SproutVideo {
         };
         let data = await getData();
         let iframeurl = '';
-        if (data.error) {
-            iframeurl = `https://videos.sproutvideo.com/embed/${videoId}`;
+        // The iframe's address is read from the answer without building its markup.
+        const embed = data.error ? null : iframeFromHtml(data.html);
+        if (!embed) {
+            iframeurl = embedUrl(videoId);
             self.title = 'Private Video';
             self.aspectratio = 16 / 9;
             if (!url.includes('embed')) {
@@ -275,9 +294,7 @@ class SproutVideo {
             self.title = data.title;
             self.aspectratio = data.width / data.height;
             self.posterImage = data.thumbnail_url;
-            // Get iframe url from data.html
-            let iframe = $(data.html);
-            iframeurl = iframe.attr('src');
+            iframeurl = embed.src;
         }
 
         iframeurl += '?fullscreenButton=false&volume=0';
@@ -294,9 +311,7 @@ class SproutVideo {
 
         $('.video-block').remove();
         $('#annotation-canvas').removeClass('d-none w-0');
-        $(`#${node}`).replaceWith(`<iframe id="${node}" class='sproutvideo-player'
-                 src='${iframeurl}' frameborder='0' referrerpolicy="no-referrer-when-downgrade"
-                  allow="autoplay; fullscreen; picture-in-picture; encrypted-media;"></iframe>`);
+        $(`#${node}`).replaceWith(buildIframe(node, iframeurl, IFRAME_ATTRIBUTES));
 
         // Create a player instance.
         if (!window.SV) {

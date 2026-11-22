@@ -24,6 +24,13 @@
 import {dispatchEvent} from 'core/event_dispatcher';
 import $ from 'jquery';
 import allowAutoplay from 'mod_interactivevideo/player/checkautoplay';
+import {iframeFromHtml, buildIframe} from 'mod_interactivevideo/player/embediframe';
+
+/** The attributes of Bunny's own embed iframe, set by the player rather than taken from the answer. */
+const IFRAME_ATTRIBUTES = {
+    allow: 'accelerometer; gyroscope; autoplay; encrypted-media; picture-in-picture;',
+    allowfullscreen: 'true',
+};
 
 var player = {};
 class BunnyStream {
@@ -84,12 +91,13 @@ class BunnyStream {
         self.title = data.title;
         self.posterImage = data.thumbnail_url;
 
-        // Replace 'iframe.' with 'player.' in the HTML.
-        data.html = data.html.replace(/iframe\./g, 'player.');
-        let $parent = $(`#${node}`).parent();
-        $(`#${node}`)
-            .replaceWith(data.html);
-        $parent.find('iframe').attr('id', node);
+        // Read the iframe's address without building the answer's markup, then point it at 'player.' for 'iframe.'.
+        const embed = iframeFromHtml(data.html);
+        if (!embed) {
+            _this.sendEvent('iv:playerError', {error: data}, _this.node);
+            return;
+        }
+        $(`#${node}`).replaceWith(buildIframe(node, embed.src.replace(/iframe\./g, 'player.'), IFRAME_ATTRIBUTES));
         player[node] = new window.playerjs.Player(document.getElementById(node));
 
         // eslint-disable-next-line consistent-return
@@ -169,13 +177,14 @@ class BunnyStream {
         self.posterImage = data.thumbnail_url;
         self.aspectratio = data.width / data.height;
 
-        // Replace 'iframe.' with 'player.' in the HTML.
-        data.html = data.html.replace(/iframe\./g, 'player.');
-
+        // Read the iframe's address without building the answer's markup, then point it at 'player.' for 'iframe.'.
+        const embed = iframeFromHtml(data.html);
+        if (!embed) {
+            this.sendEvent('iv:playerError', {error: data}, this.node);
+            return;
+        }
         let $parent = $(`#${node}`).parent();
-        $(`#${node}`)
-            .replaceWith(data.html);
-        $parent.find('iframe').attr('id', node);
+        $(`#${node}`).replaceWith(buildIframe(node, embed.src.replace(/iframe\./g, 'player.'), IFRAME_ATTRIBUTES));
         $parent.removeClass('d-none w-0');
         $('.video-block, #video-block').remove();
         player[node] = new window.playerjs.Player(document.getElementById(node));

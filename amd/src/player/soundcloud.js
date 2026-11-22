@@ -24,6 +24,17 @@
 import {dispatchEvent} from 'core/event_dispatcher';
 import $ from 'jquery';
 import allowAutoplay from 'mod_interactivevideo/player/checkautoplay';
+import {iframeFromHtml, buildIframe} from 'mod_interactivevideo/player/embediframe';
+
+/** The widget iframe's attributes, set by the player rather than taken from the answer. */
+const IFRAME_ATTRIBUTES = {
+    width: '100%',
+    height: '100%',
+    scrolling: 'no',
+    frameborder: 'no',
+    allow: 'autoplay; fullscreen;',
+    allowfullscreen: 'true',
+};
 
 var player = {};
 class SoundCloud {
@@ -61,15 +72,12 @@ class SoundCloud {
         self.posterImage = json.thumbnail_url;
         let ready = false;
 
-        let $parent = $(`#${node}`).parent();
-        $(`#${node}`).replaceWith(json.html);
-        $parent.find('iframe').attr({
-            id: node,
-            width: '100%',
-            height: '100%',
-            allow: 'autoplay; fullscreen;',
-            allowfullscreen: 'true',
-        });
+        const embed = iframeFromHtml(json.html);
+        if (!embed) {
+            self.sendEvent('iv:playerError', {error: json}, self.node);
+            return undefined;
+        }
+        $(`#${node}`).replaceWith(buildIframe(node, embed.src, IFRAME_ATTRIBUTES));
         return new Promise((resolve) => {
             let SC;
             const callback = function() {
@@ -169,14 +177,12 @@ class SoundCloud {
         self.aspectratio = 16 / 9;
         let ready = false;
 
-        $(`#${node}`).replaceWith(json.html);
-        $(`#video-wrapper`).find('iframe').attr({
-            id: node,
-            width: '100%',
-            height: '100%',
-            allow: 'autoplay; fullscreen;',
-            allowfullscreen: 'true',
-        });
+        const embed = iframeFromHtml(json.html);
+        if (!embed) {
+            self.sendEvent('iv:playerError', {error: json}, self.node);
+            return;
+        }
+        $(`#${node}`).replaceWith(buildIframe(node, embed.src, IFRAME_ATTRIBUTES));
         let SC;
         const callback = function() {
             SC = window.SC || SC;
