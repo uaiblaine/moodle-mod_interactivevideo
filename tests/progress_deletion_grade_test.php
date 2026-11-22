@@ -259,7 +259,7 @@ final class progress_deletion_grade_test extends \advanced_testcase {
             'completiondetails' => json_encode([
                 json_encode(['id' => $ten->id, 'hasDetails' => true]),
                 json_encode(['id' => $twenty->id, 'hasDetails' => true]),
-                json_encode(['id' => $five->id, 'hasDetails' => true, 'xp' => 5]),
+                json_encode(['id' => $five->id, 'hasDetails' => true, 'xp' => 5, 'timecompleted' => 1700000000000]),
             ]),
         ]);
         foreach ([$ten, $five] as $item) {
