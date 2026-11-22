@@ -101,7 +101,10 @@ Options:
       --courseid=N               Limit to every interactive video in one course.
       --since=T                  Only learners with activity after T: a unix time, or YYYY-MM-DD
                                  (midnight, server timezone). Overrides the watermark.
-      --full                     Ignore the watermark and look at every learner.
+      --full                     Ignore the watermark and look at every learner. The state pass then
+                                 reads every completed row too, which the scheduled task's weekly full
+                                 sweep does not: use it after a change that leaves completions owed
+                                 without a save (an administrator's change of a completion setting).
       --time-limit=S             Stop after S seconds and print where it stopped (0 = no limit).
       --update-completion-state  Also refresh core activity completion (course_modules_completion) for
                                  affected users with automatic completion. May raise completion

@@ -27,6 +27,14 @@ use completion_info;
  * while completeditems lost its id; state re-runs the work a save does after its commit (the grade, the
  * outcomes, core's activity completion) for a learner whose row says complete while core does not.
  *
+ * The scheduled run's state pass never walks history again: even on the weekly full sweep, which walks
+ * every row for dedupe and repair, it reads only the rows completed since the previous full sweep began,
+ * less WATERMARK_OVERLAP (all of them on the very first run). A learner complete in the row whose other
+ * completion condition is unmet (watched to the end, a view, a content type's own rule) would otherwise
+ * cost a grade write and a completion re-derivation every week. The limit: a completion that becomes owed
+ * without a save, such as one an administrator's change of a completion setting leaves for core to
+ * re-derive, is not revisited by the schedule. cli/reconcile_completion.php --full walks every row for it.
+ *
  * Nothing here is node-local. The walks read the database; the cursor, the watermarks and the retry
  * list are plugin config; the learner's completion lock comes from the core lock factory. A cold node,
  * or a cron container that is new on every run, resumes from the stored cursor as the node that left it
@@ -118,15 +126,16 @@ class completion_reconciler {
      * a run stopped by the time limit or the window cap leaves it too. The watermark moves, to the
      * start time of the run that began the period, only when a period is finished. The three passes run
      * in order; a cursor a two-pass build stored (dedupe or repair) resumes there and goes on to the
-     * state pass.
+     * state pass. The state pass's lower bound ({@see self::state_since()}) is fixed when the period
+     * begins and stored with the cursor, so a period resumed over several runs walks it with one bound.
      *
      * @param callable|null $report Called as $report(string $message).
      * @param callable|null $clock Returns the current unix time; time() when null.
      * @param int $timelimit Seconds to work before stopping (0 = no limit).
      * @param int $maxwindows Windows to read before stopping (0 = no cap).
      * @param int $windowsize Rows per window.
-     * @return array The summary {@see self::reconcile()} returns, plus full (bool), since (int) and
-     *      retried (learners taken off the retry list).
+     * @return array The summary {@see self::reconcile()} returns, plus full (bool), since (int),
+     *      statesince (int, the state pass's lower bound) and retried (learners taken off the retry list).
      */
     public static function run_scheduled(
         ?callable $report = null,
@@ -145,6 +154,9 @@ class completion_reconciler {
             $start = (int) $state['start'];
             $since = (int) $state['since'];
             $full = !empty($state['full']);
+            // A cursor stored before the state pass had a bound carries none; the previous full sweep it is
+            // computed from moves only when a period finishes, so computing it again gives the same bound.
+            $statesince = isset($state['statesince']) ? (int) $state['statesince'] : self::state_since($full, $since);
             $resume = ['pass' => (string) $state['pass'], 't' => (int) $state['t'], 'id' => (int) $state['id']];
         } else {
             $start = $now;
@@ -152,6 +164,7 @@ class completion_reconciler {
             $lastfull = (int) get_config('mod_interactivevideo', 'reconcile_lastfull');
             $full = $lastrun === 0 || $lastfull <= $now - self::FULL_SWEEP_INTERVAL;
             $since = $full ? 0 : self::since_watermark();
+            $statesince = self::state_since($full, $since);
             $resume = null;
         }
 
@@ -166,9 +179,10 @@ class completion_reconciler {
 
         // Backdating is left to an operator who has decided the history should move, and so is
         // promoting log rows without a detail.
-        $period = ['start' => $start, 'since' => $since, 'full' => $full];
+        $period = ['start' => $start, 'since' => $since, 'full' => $full, 'statesince' => $statesince];
         $summary = self::reconcile([
             'since' => $since,
+            'statesince' => $statesince,
             'until' => $start,
             'updatecompletionstate' => true,
             'state' => true,
@@ -197,8 +211,30 @@ class completion_reconciler {
         }
         $summary['full'] = $full;
         $summary['since'] = $since;
+        $summary['statesince'] = $statesince;
         $summary['retried'] = $retried;
         return $summary;
+    }
+
+    /**
+     * The earliest completion a scheduled period's state pass reads.
+     *
+     * An incremental period reads what the other passes read. A full one does not walk history again:
+     * only the rows completed since the previous full sweep began, less WATERMARK_OVERLAP, or every row
+     * when no full sweep has finished yet. What came before was read by an earlier sweep, and a learner
+     * still owed something there is one whose row cannot complete core (another condition unmet), whom
+     * every weekly sweep would otherwise take again.
+     *
+     * @param bool $full Whether the period is a full sweep.
+     * @param int $since The period's lower bound for the other passes.
+     * @return int A unix time, or 0 for every row.
+     */
+    private static function state_since(bool $full, int $since): int {
+        if (!$full) {
+            return $since;
+        }
+        $lastfull = (int) get_config('mod_interactivevideo', 'reconcile_lastfull');
+        return $lastfull > 0 ? max(0, $lastfull - self::WATERMARK_OVERLAP) : 0;
     }
 
     /**
@@ -448,7 +484,8 @@ class completion_reconciler {
      * row), until (with since, the latest change looked at; the start of the run by default), dryrun,
      * updatecompletionstate, backdatecompletion and promotefromlogs (see run()), state (run the state
      * pass, {@see self::sweep_states()}; off unless asked, as run(), run_scheduled() and the command
-     * line ask), timelimit (seconds, 0 for none), deadline (a unix time to stop at instead of a time
+     * line ask), statesince (the state pass's own lower bound, a unix time, 0 for every row; since when
+     * null), timelimit (seconds, 0 for none), deadline (a unix time to stop at instead of a time
      * limit), maxwindows (0 for none), clock (callable returning the time, for tests), resume (a cursor
      * a stopped run returned), checkpoint (called after every window with the cursor and the
      * learners to retry so far) and windowsize.
@@ -489,6 +526,7 @@ class completion_reconciler {
             'backdatecompletion' => false,
             'promotefromlogs' => false,
             'state' => false,
+            'statesince' => null,
             'timelimit' => 0,
             'deadline' => 0,
             'maxwindows' => 0,
@@ -532,6 +570,12 @@ class completion_reconciler {
             return ($sweep->late)();
         };
 
+        // The state pass has a lower bound of its own, which the scheduled run sets on its full sweeps.
+        $statesince = $options['statesince'] === null ? $since : (int) $options['statesince'];
+        $statesweep = clone $sweep;
+        $statesweep->incremental = $statesince > 0;
+        $statesweep->until = $statesince > 0 ? ((int) $options['until'] ?: time()) : 0;
+
         $first = ['t' => $since, 'id' => 0];
         $resume = is_array($options['resume']) ? $options['resume'] : null;
         // A cursor names the pass it stopped in; the passes before it are finished. A cursor stored by
@@ -545,13 +589,14 @@ class completion_reconciler {
             $passes = array_diff($passes, ['state']);
         }
         foreach ($passes as $pass) {
-            $from = $resume && $resume['pass'] === $pass ? ['t' => (int) $resume['t'], 'id' => (int) $resume['id']] : $first;
+            $origin = $pass === 'state' ? ['t' => $statesince, 'id' => 0] : $first;
+            $from = $resume && $resume['pass'] === $pass ? ['t' => (int) $resume['t'], 'id' => (int) $resume['id']] : $origin;
             if ($pass === 'dedupe') {
                 $stoppedat = self::sweep_duplicates($sweep, $from, $summary);
             } else if ($pass === 'repair') {
                 $stoppedat = self::sweep_logs($sweep, $from, $summary);
             } else {
-                $stoppedat = self::sweep_states($sweep, $from, $summary);
+                $stoppedat = self::sweep_states($statesweep, $from, $summary);
             }
             if ($stoppedat !== null) {
                 $summary['stopped'] = true;
@@ -935,11 +980,12 @@ class completion_reconciler {
      *   on every full sweep, and costs one run of the post-commit work, which leaves the grade and
      *   the state as they were.
      *
-     * An incremental run walks the rows by (timecompleted, id): a save that reaches completion
-     * stamps the instant in the same commit, so a crash after it is inside the period. The column
-     * has no index, so each incremental window reads the table through; a full run walks by id.
-     * Nothing node-local is read: what a cold node or a fresh cron container sees is what any node
-     * sees, the rows and the cursor in plugin config.
+     * An incremental walk goes by (timecompleted, id), over the timecompletedid index, from the
+     * statesince option: a save that reaches completion stamps the instant in the same commit, so a
+     * crash after it is inside the period. A walk with no lower bound goes by id. The scheduled run
+     * bounds the walk on its weekly full sweeps too ({@see self::state_since()}). Nothing node-local is
+     * read: what a cold node or a fresh cron container sees is what any node sees, the rows and the
+     * cursor in plugin config.
      *
      * @param stdClass $sweep The run.
      * @param array $cursor Where to start: ['t' => time, 'id' => id].

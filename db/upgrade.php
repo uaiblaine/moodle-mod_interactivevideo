@@ -597,6 +597,18 @@ function xmldb_interactivevideo_upgrade($oldversion) {
         upgrade_mod_savepoint(true, 2026112003, 'interactivevideo');
     }
 
+    if ($oldversion < 2026112024) {
+        // The reconciler's state pass walks completion rows by (timecompleted, id) from its watermark; without the
+        // index every window of an incremental run reads the whole table.
+        $table = new xmldb_table('interactivevideo_completion');
+        $index = new xmldb_index('timecompletedid', XMLDB_INDEX_NOTUNIQUE, ['timecompleted', 'id']);
+        if (!$dbman->index_exists($table, $index)) {
+            $dbman->add_index($table, $index);
+        }
+
+        upgrade_mod_savepoint(true, 2026112024, 'interactivevideo');
+    }
+
     // Enforcement is otherwise silent: an unactivated content type simply stops appearing. Say so
     // while the administrator is looking at the upgrade output.
     interactivevideo_report_unactivated_contenttypes($OUTPUT);

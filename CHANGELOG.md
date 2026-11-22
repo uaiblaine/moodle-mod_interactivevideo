@@ -22,7 +22,12 @@ All notable changes to this project will be documented in this file.
   not in the gradebook or the course, until a save that never comes. The nightly reconciler, and the command line
   unless `--skip-state` is given, now finds the learners whose row is complete while core has no completion or an
   incomplete one no teacher overrode, in activities with automatic completion, and writes their grade, outcomes
-  and completion (`[STATE]` lines). A stored cursor from an earlier build still resumes.
+  and completion (`[STATE]` lines). A stored cursor from an earlier build still resumes. The scheduled run's state
+  pass never walks history again: incremental runs read the rows completed since the last run, and the weekly full
+  sweep reads only those completed since the previous full sweep began (every row on the very first run), over a
+  new index on `timecompleted`. So a scheduled run no longer revisits a completion that became owed without a
+  save, for instance after an administrator changes a completion setting; `cli/reconcile_completion.php --full`
+  walks every row for that.
 - **A clear survives the merge of a learner's duplicate completion rows.** Clearing an interaction now stamps its
   tombstone with the time of the clear, and the merge keeps the interaction cleared unless another row completed
   it after that time, without handing its XP back through the other row's stored total; a merge the clear left
