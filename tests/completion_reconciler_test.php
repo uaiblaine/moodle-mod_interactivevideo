@@ -29,6 +29,7 @@ require_once(__DIR__ . '/fixtures/completion_lock_probe.php');
 require_once(__DIR__ . '/fixtures/dying_observer.php');
 require_once(__DIR__ . '/fixtures/racing_lock_factory.php');
 
+use mod_interactivevideo\local\reconciler_state;
 use mod_interactivevideo\tests\fixtures\completion_lock_probe;
 use mod_interactivevideo\tests\fixtures\dying_observer;
 use mod_interactivevideo\tests\fixtures\racing_lock_factory;
@@ -657,7 +658,7 @@ final class completion_reconciler_test extends \advanced_testcase {
 
         // Without --since or --full, the window starts at the task's watermark less the overlap.
         $this->assertSame(0, completion_reconciler::options_from_cli([])['since'], 'before any run, everything');
-        set_config('reconcile_lastrun', 1000000, 'mod_interactivevideo');
+        reconciler_state::load()->set(reconciler_state::LAST_RUN, '1000000');
         $this->assertSame(1000000 - completion_reconciler::WATERMARK_OVERLAP, completion_reconciler::options_from_cli([])['since']);
         $this->assertSame(0, completion_reconciler::options_from_cli(['full' => true])['since']);
     }
@@ -681,8 +682,8 @@ final class completion_reconciler_test extends \advanced_testcase {
             $this->insert_completion($id, $userid, [], [], ['timecreated' => $created]);
             $this->insert_completion($id, $userid, [], [], ['timecreated' => $created]);
         }
-        set_config('reconcile_lastrun', $now - 3 * DAYSECS, 'mod_interactivevideo');
-        set_config('reconcile_lastfull', $now - DAYSECS, 'mod_interactivevideo');
+        reconciler_state::load()->set(reconciler_state::LAST_RUN, (string) ($now - 3 * DAYSECS));
+        reconciler_state::load()->set(reconciler_state::LAST_FULL, (string) ($now - DAYSECS));
         $count = function (int $userid) use ($DB, $id) {
             return $DB->count_records('interactivevideo_completion', ['cmid' => $id, 'userid' => $userid]);
         };
@@ -697,7 +698,7 @@ final class completion_reconciler_test extends \advanced_testcase {
         $this->assertSame(1, $count($newdupe), 'the control: the recent duplicate was merged');
         $this->assertFalse($this->repaired($oldrepair), 'an incremental run read a pair with no new activity');
         $this->assertSame(2, $count($olddupe), 'an incremental run merged rows created before the window');
-        $this->assertEquals($now, get_config('mod_interactivevideo', 'reconcile_lastrun'));
+        $this->assertEquals($now, reconciler_state::read(reconciler_state::LAST_RUN));
 
         // The command line's --full looks at everyone.
         completion_reconciler::reconcile(completion_reconciler::options_from_cli(['full' => true]));
@@ -705,13 +706,16 @@ final class completion_reconciler_test extends \advanced_testcase {
         $this->assertSame(1, $count($olddupe));
 
         // And the scheduled run makes a full sweep of its own once the last one is a week old.
-        set_config('reconcile_lastfull', $now - completion_reconciler::FULL_SWEEP_INTERVAL - 1, 'mod_interactivevideo');
+        reconciler_state::load()->set(
+            reconciler_state::LAST_FULL,
+            (string) ($now - completion_reconciler::FULL_SWEEP_INTERVAL - 1)
+        );
         $summary = completion_reconciler::run_scheduled(null, function () use ($now) {
             return $now + 60;
         });
         $this->assertTrue($summary['full']);
         $this->assertSame(0, $summary['since']);
-        $this->assertEquals($now + 60, get_config('mod_interactivevideo', 'reconcile_lastfull'));
+        $this->assertEquals($now + 60, reconciler_state::read(reconciler_state::LAST_FULL));
     }
 
     /**
@@ -749,8 +753,8 @@ final class completion_reconciler_test extends \advanced_testcase {
         $this->assertSame(4, $first['windows']);
         $this->assertSame('repair', $first['cursor']['pass']);
         $this->assertSame([true, false, false], array_map([$this, 'repaired'], $learners));
-        $this->assertFalse(get_config('mod_interactivevideo', 'reconcile_lastrun'), 'a stopped run moved the watermark');
-        $this->assertNotEmpty(get_config('mod_interactivevideo', 'reconcile_cursor'));
+        $this->assertNull(reconciler_state::read(reconciler_state::LAST_RUN), 'a stopped run moved the watermark');
+        $this->assertNotEmpty(reconciler_state::read(reconciler_state::CURSOR));
 
         $second = completion_reconciler::run_scheduled(null, function () {
             return 5000;
@@ -759,9 +763,9 @@ final class completion_reconciler_test extends \advanced_testcase {
         $this->assertFalse($second['stopped']);
         $this->assertSame(2, $second['scanned'], 'the resumed run started over instead of after the cursor');
         $this->assertSame([true, true, true], array_map([$this, 'repaired'], $learners));
-        $this->assertFalse(get_config('mod_interactivevideo', 'reconcile_cursor'), 'a finished period kept its cursor');
-        $this->assertEquals(1000, get_config('mod_interactivevideo', 'reconcile_lastrun'), 'the watermark is not the period start');
-        $this->assertEquals(1000, get_config('mod_interactivevideo', 'reconcile_lastfull'));
+        $this->assertNull(reconciler_state::read(reconciler_state::CURSOR), 'a finished period kept its cursor');
+        $this->assertEquals(1000, reconciler_state::read(reconciler_state::LAST_RUN), 'the watermark is not the period start');
+        $this->assertEquals(1000, reconciler_state::read(reconciler_state::LAST_FULL));
     }
 
     /**
@@ -1010,7 +1014,7 @@ final class completion_reconciler_test extends \advanced_testcase {
 
         $this->assertSame(1, $next['scanned'], 'the run after a crash started over');
         $this->assertSame([true, true, true], array_map([$this, 'repaired'], $learners));
-        $this->assertEquals(1000, get_config('mod_interactivevideo', 'reconcile_lastrun'));
+        $this->assertEquals(1000, reconciler_state::read(reconciler_state::LAST_RUN));
     }
 
     /**
@@ -1064,7 +1068,7 @@ final class completion_reconciler_test extends \advanced_testcase {
         $first = completion_reconciler::run_scheduled();
         $this->assertSame(2, $first['failed']);
         $this->assertFalse($this->repaired($failingrow));
-        $retry = json_decode(get_config('mod_interactivevideo', 'reconcile_retry'), true);
+        $retry = reconciler_state::load()->retry_list();
         $this->assertSame(["{$id}:{$failing}", "{$id}:{$stuck}"], array_keys($retry));
 
         // The next run is incremental: the rows are a month old, so only the retry list reaches them.
@@ -1074,7 +1078,7 @@ final class completion_reconciler_test extends \advanced_testcase {
         $this->assertSame(0, $second['scanned']);
         $this->assertSame(1, $second['retried']);
         $this->assertTrue($this->repaired($failingrow), 'the retry list did not repair the learner');
-        $retry = json_decode(get_config('mod_interactivevideo', 'reconcile_retry'), true);
+        $retry = reconciler_state::load()->retry_list();
         $this->assertSame(["{$id}:{$stuck}"], array_keys($retry));
 
         $said = [];
@@ -1084,7 +1088,7 @@ final class completion_reconciler_test extends \advanced_testcase {
             });
         }
         throwing_lock_factory::$failon = [];
-        $this->assertFalse(get_config('mod_interactivevideo', 'reconcile_retry'), 'a learner that never succeeds stays forever');
+        $this->assertSame([], reconciler_state::load()->retry_list(), 'a learner that never succeeds stays forever');
         $this->assertCount(1, array_filter($said, function ($message) {
             return strpos($message, '[DROP]') === 0;
         }));
@@ -1115,14 +1119,14 @@ final class completion_reconciler_test extends \advanced_testcase {
 
         $this->assertSame(1, $first['deduped']);
         $this->assertSame(1, $first['failed']);
-        $retry = json_decode(get_config('mod_interactivevideo', 'reconcile_retry'), true);
+        $retry = reconciler_state::load()->retry_list();
         $this->assertSame(['n' => 0, 'post' => true], $retry["{$instance->id}:{$student->id}"]);
 
         $DB->import_record('course', $courserecord);
         $second = completion_reconciler::run_scheduled();
 
         $this->assertSame(1, $second['retried']);
-        $this->assertFalse(get_config('mod_interactivevideo', 'reconcile_retry'));
+        $this->assertSame([], reconciler_state::load()->retry_list());
         $completion = new \completion_info(get_course($course->id));
         $cminfo = get_fast_modinfo($course->id)->get_cm($cm->id);
         $this->assertEquals(COMPLETION_COMPLETE, $completion->get_data($cminfo, false, $student->id)->completionstate);
@@ -1270,7 +1274,7 @@ final class completion_reconciler_test extends \advanced_testcase {
             throwing_lock_factory::$failon = [];
         }
 
-        $retry = json_decode((string) get_config('mod_interactivevideo', 'reconcile_retry'), true);
+        $retry = reconciler_state::load()->retry_list();
         $this->assertSame(["{$id}:{$learners[0][0]}"], array_keys((array) $retry), 'the failure died with the run');
     }
 
@@ -1290,7 +1294,7 @@ final class completion_reconciler_test extends \advanced_testcase {
             $learners[] = $completionid;
             $list["{$id}:{$userid}"] = ['n' => 0, 'post' => false];
         }
-        set_config('reconcile_retry', json_encode($list), 'mod_interactivevideo');
+        reconciler_state::load()->save_retry_list($list);
         $first = $learners[0];
         $clock = function () use ($first) {
             return $this->repaired($first) ? 1000000 : 1000;
@@ -1301,7 +1305,7 @@ final class completion_reconciler_test extends \advanced_testcase {
         $this->assertSame(1, $summary['retried']);
         $this->assertTrue($summary['stopped'], 'the walk started after the deadline');
         $this->assertSame([true, false, false], array_map([$this, 'repaired'], $learners));
-        $retry = json_decode((string) get_config('mod_interactivevideo', 'reconcile_retry'), true);
+        $retry = reconciler_state::load()->retry_list();
         $this->assertSame(array_slice($list, 1, null, true), $retry, 'the entries after the deadline were touched');
     }
 
@@ -1336,7 +1340,7 @@ final class completion_reconciler_test extends \advanced_testcase {
         $this->assertTrue($summary['stopped']);
         $this->assertSame('repair', $summary['cursor']['pass']);
         $this->assertFalse($this->repaired($waiting), 'the control: the run stopped inside the window');
-        $retry = json_decode((string) get_config('mod_interactivevideo', 'reconcile_retry'), true);
+        $retry = reconciler_state::load()->retry_list();
         $this->assertSame(["{$id}:{$failing}" => ['n' => 0, 'post' => false]], $retry, 'the failure was not kept');
     }
 
@@ -1586,14 +1590,14 @@ final class completion_reconciler_test extends \advanced_testcase {
         [$course, $instance, $cm, $items] = $this->tracked_activity();
         $id = (int) $instance->id;
         $stale = $this->completed_learner($course, $id, $items);
-        set_config('reconcile_cursor', json_encode([
+        reconciler_state::load()->set(reconciler_state::CURSOR, json_encode([
             'start' => 1000,
             'since' => 0,
             'full' => true,
             'pass' => 'repair',
             't' => 0,
             'id' => 0,
-        ]), 'mod_interactivevideo');
+        ]));
 
         $summary = completion_reconciler::run_scheduled(null, function () {
             return 2000;
@@ -1602,8 +1606,8 @@ final class completion_reconciler_test extends \advanced_testcase {
         $this->assertFalse($summary['stopped']);
         $this->assertSame(1, $summary['stalestate'], 'the resumed period never reached the state pass');
         $this->assertEquals(COMPLETION_COMPLETE, $this->core_state((int) $cm->id, $stale)->completionstate);
-        $this->assertFalse(get_config('mod_interactivevideo', 'reconcile_cursor'));
-        $this->assertEquals(1000, get_config('mod_interactivevideo', 'reconcile_lastrun'));
+        $this->assertNull(reconciler_state::read(reconciler_state::CURSOR));
+        $this->assertEquals(1000, reconciler_state::read(reconciler_state::LAST_RUN));
     }
 
     /**
@@ -1695,13 +1699,13 @@ final class completion_reconciler_test extends \advanced_testcase {
         }
         $this->assertSame(1, $first['stalestate']);
         $this->assertSame(1, $first['failed']);
-        $retry = json_decode(get_config('mod_interactivevideo', 'reconcile_retry'), true);
+        $retry = reconciler_state::load()->retry_list();
         $this->assertSame(['n' => 0, 'post' => true], $retry["{$id}:{$student->id}"]);
 
         $second = completion_reconciler::run_scheduled();
 
         $this->assertSame(1, $second['retried']);
-        $this->assertFalse(get_config('mod_interactivevideo', 'reconcile_retry'));
+        $this->assertSame([], reconciler_state::load()->retry_list());
         $this->assertEquals(COMPLETION_COMPLETE, $this->core_state((int) $cm->id, (int) $student->id)->completionstate);
         $this->assertEquals(100, $this->grade_of((int) $course->id, $id, (int) $student->id));
     }
@@ -1898,7 +1902,7 @@ final class completion_reconciler_test extends \advanced_testcase {
         [, $drifted] = $this->drifted_learner($id, $items[0], $month);
         $DB->set_field('interactivevideo_completion', 'timecreated', $month, ['id' => $drifted]);
         $lastfull = $now - completion_reconciler::FULL_SWEEP_INTERVAL - 60;
-        set_config('reconcile_lastfull', $lastfull, 'mod_interactivevideo');
+        reconciler_state::load()->set(reconciler_state::LAST_FULL, (string) $lastfull);
         $said = [];
 
         $second = completion_reconciler::run_scheduled($report, fn() => $now + 60);
@@ -1931,7 +1935,7 @@ final class completion_reconciler_test extends \advanced_testcase {
         $bound = $now - 10 * DAYSECS;
         $before = $this->completed_learner($course, $id, $items, ['timecompleted' => $bound - DAYSECS]);
         $after = $this->completed_learner($course, $id, $items, ['timecompleted' => $bound + DAYSECS]);
-        set_config('reconcile_cursor', json_encode([
+        reconciler_state::load()->set(reconciler_state::CURSOR, json_encode([
             'start' => $now,
             'since' => 0,
             'full' => true,
@@ -1939,7 +1943,7 @@ final class completion_reconciler_test extends \advanced_testcase {
             'pass' => 'state',
             't' => $bound,
             'id' => 0,
-        ]), 'mod_interactivevideo');
+        ]));
 
         $summary = completion_reconciler::run_scheduled(null, fn() => $now + 60);
 

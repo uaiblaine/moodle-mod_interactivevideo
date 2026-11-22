@@ -37,8 +37,9 @@ use mod_interactivevideo\completion_reconciler;
  * told from an un-mark or a clear that raced an old write of the details column, so this task never runs
  * it ({@see completion_reconciler::sweep_details()}).
  *
- * Each run looks only at what changed since the last one, stops at a time limit and resumes where it
- * stopped, with a full sweep weekly: {@see completion_reconciler::run_scheduled()}.
+ * Each run looks only at what changed since the last one, stops at a time limit or after the windows the
+ * reconcilemaxwindows setting allows and resumes where it stopped, with a full sweep weekly:
+ * {@see completion_reconciler::run_scheduled()}.
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine
@@ -62,9 +63,14 @@ class reconcile_completion extends \core\task\scheduled_task {
     public function execute() {
         // The scheduled run also refreshes core activity completion for the records it changes: without
         // that the row is repaired but the mark the learner sees is not, until their next interaction.
-        $summary = completion_reconciler::run_scheduled(function ($message) {
-            mtrace($message);
-        });
+        $summary = completion_reconciler::run_scheduled(
+            function ($message) {
+                mtrace($message);
+            },
+            null,
+            completion_reconciler::TASK_TIME_LIMIT,
+            completion_reconciler::max_windows_setting()
+        );
 
         mtrace(sprintf(
             'mod_interactivevideo: %s run since %d; scanned %d, changed %d, deduped %d, re-added %d items, '

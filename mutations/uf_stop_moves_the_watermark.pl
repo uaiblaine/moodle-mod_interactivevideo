@@ -2,8 +2,8 @@
 # Literal text on both sides: \Q quotes the pattern and the replacement is a variable.
 BEGIN {
     $from = q~        if ($summary['stopped']) {
-            set_config(~;
+            $store->set(~;
     $to = q~        if (false) {
-            set_config(~;
+            $store->set(~;
 }
 s/\Q$from\E/$to/;

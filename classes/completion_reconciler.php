@@ -18,6 +18,7 @@ namespace mod_interactivevideo;
 
 use stdClass;
 use completion_info;
+use mod_interactivevideo\local\reconciler_state;
 
 /**
  * Completion reconciler for interactivevideo module.
@@ -54,9 +55,11 @@ use completion_info;
  * re-derive, is not revisited by the schedule. cli/reconcile_completion.php --full walks every row for it.
  *
  * Nothing here is node-local. The walks read the database; the cursor, the watermarks and the retry
- * list are plugin config; the learner's completion lock comes from the core lock factory. A cold node,
- * or a cron container that is new on every run, resumes from the stored cursor as the node that left it
- * would, and the scheduled task's own lock keeps two nodes from running it at once. The details pass
+ * list are rows of interactivevideo_reconcile ({@see reconciler_state}), read from the primary and
+ * written without touching the config cache, which every node would otherwise reload after each window;
+ * the learner's completion lock comes from the core lock factory. A cold node, or a cron container that
+ * is new on every run, resumes from the stored cursor as the node that left it would, and the scheduled
+ * task's own lock keeps two nodes from running it at once. The details pass
  * keeps nothing at all between runs: the scheduled run never starts it, so no node or cron container
  * ever resumes one.
  *
@@ -74,8 +77,17 @@ class completion_reconciler {
     /** @var int Rows of the swept table read per window. */
     public const WINDOW_SIZE = 1000;
 
-    /** @var int Windows the scheduled run reads at most, whatever the clock says. */
+    /** @var int Windows the scheduled run reads at most, whatever the clock says, unless reconcilemaxwindows says otherwise. */
     public const MAX_WINDOWS_PER_RUN = 500;
+
+    /** @var int The smallest window cap the reconcilemaxwindows setting takes: the least that still makes progress. */
+    public const MIN_WINDOWS_SETTING = 1;
+
+    /**
+     * @var int The largest window cap the reconcilemaxwindows setting takes. Reaching it inside TASK_TIME_LIMIT
+     *      means reading over 11,000 rows a second, so a larger cap would never be the one that stops a run.
+     */
+    public const MAX_WINDOWS_SETTING = 10000;
 
     /** @var int Seconds the scheduled run works before it stops and leaves a cursor for the next. */
     public const TASK_TIME_LIMIT = 900;
@@ -140,7 +152,7 @@ class completion_reconciler {
     /**
      * The scheduled run: incremental from the watermark, bounded, resumable, retrying what failed.
      *
-     * Each run first retries the learners earlier runs failed or skipped (the reconcile_retry list),
+     * Each run first retries the learners earlier runs failed or skipped (the retry list),
      * then looks only at rows changed since the start of the last completed run, less
      * WATERMARK_OVERLAP; a full sweep is made instead when the last one is older than
      * FULL_SWEEP_INTERVAL. The cursor is stored after every window, so a run that dies resumes there;
@@ -153,7 +165,8 @@ class completion_reconciler {
      * @param callable|null $report Called as $report(string $message).
      * @param callable|null $clock Returns the current unix time; time() when null.
      * @param int $timelimit Seconds to work before stopping (0 = no limit).
-     * @param int $maxwindows Windows to read before stopping (0 = no cap).
+     * @param int $maxwindows Windows to read before stopping (0 = no cap). The scheduled task passes
+     *             {@see self::max_windows_setting()}; the default is that setting's default.
      * @param int $windowsize Rows per window.
      * @return array The summary {@see self::reconcile()} returns, plus full (bool), since (int),
      *      statesince (int, the state pass's lower bound) and retried (learners taken off the retry list).
@@ -170,7 +183,8 @@ class completion_reconciler {
 
         $clock = $clock ?? 'time';
         $now = (int) $clock();
-        $state = json_decode((string) get_config('mod_interactivevideo', 'reconcile_cursor'), true);
+        $store = reconciler_state::load();
+        $state = json_decode((string) $store->get(reconciler_state::CURSOR), true);
         if (is_array($state) && isset($state['start'], $state['since'], $state['pass'], $state['t'], $state['id'])) {
             $start = (int) $state['start'];
             $since = (int) $state['since'];
@@ -181,10 +195,10 @@ class completion_reconciler {
             $resume = ['pass' => (string) $state['pass'], 't' => (int) $state['t'], 'id' => (int) $state['id']];
         } else {
             $start = $now;
-            $lastrun = (int) get_config('mod_interactivevideo', 'reconcile_lastrun');
-            $lastfull = (int) get_config('mod_interactivevideo', 'reconcile_lastfull');
+            $lastrun = (int) $store->get(reconciler_state::LAST_RUN);
+            $lastfull = (int) $store->get(reconciler_state::LAST_FULL);
             $full = $lastrun === 0 || $lastfull <= $now - self::FULL_SWEEP_INTERVAL;
-            $since = $full ? 0 : self::since_watermark();
+            $since = $full ? 0 : self::watermark($lastrun);
             $statesince = self::state_since($full, $since);
             $resume = null;
         }
@@ -195,8 +209,8 @@ class completion_reconciler {
             return $deadline > 0 && (int) $clock() >= $deadline;
         };
         $retried = 0;
-        $retry = self::process_retries(self::read_retry_list(), $report, $retried, $late);
-        self::write_retry_list($retry);
+        $retry = self::process_retries(self::read_retry_list($store), $report, $retried, $late);
+        self::write_retry_list($store, $retry);
 
         // Backdating is left to an operator who has decided the history should move, and so is
         // promoting log rows without a detail.
@@ -214,20 +228,20 @@ class completion_reconciler {
             'resume' => $resume,
             // The failures of the windows done so far are kept with the position, or a killed run
             // would resume past learners nobody is left to retry.
-            'checkpoint' => function (array $cursor, array $failed) use ($period) {
-                set_config('reconcile_cursor', json_encode($period + $cursor), 'mod_interactivevideo');
-                self::write_retry_list(self::merge_retry_lists(self::read_retry_list(), $failed));
+            'checkpoint' => function (array $cursor, array $failed) use ($period, $store) {
+                $store->set(reconciler_state::CURSOR, json_encode($period + $cursor));
+                self::write_retry_list($store, self::merge_retry_lists(self::read_retry_list($store), $failed));
             },
         ], $report);
 
-        self::write_retry_list(self::merge_retry_lists(self::read_retry_list(), $summary['retry']));
+        self::write_retry_list($store, self::merge_retry_lists(self::read_retry_list($store), $summary['retry']));
         if ($summary['stopped']) {
-            set_config('reconcile_cursor', json_encode($period + $summary['cursor']), 'mod_interactivevideo');
+            $store->set(reconciler_state::CURSOR, json_encode($period + $summary['cursor']));
         } else {
-            unset_config('reconcile_cursor', 'mod_interactivevideo');
-            set_config('reconcile_lastrun', $start, 'mod_interactivevideo');
+            $store->clear(reconciler_state::CURSOR);
+            $store->set(reconciler_state::LAST_RUN, (string) $start);
             if ($full) {
-                set_config('reconcile_lastfull', $start, 'mod_interactivevideo');
+                $store->set(reconciler_state::LAST_FULL, (string) $start);
             }
         }
         $summary['full'] = $full;
@@ -254,32 +268,29 @@ class completion_reconciler {
         if (!$full) {
             return $since;
         }
-        $lastfull = (int) get_config('mod_interactivevideo', 'reconcile_lastfull');
+        $lastfull = (int) reconciler_state::read(reconciler_state::LAST_FULL);
         return $lastfull > 0 ? max(0, $lastfull - self::WATERMARK_OVERLAP) : 0;
     }
 
     /**
      * The stored retry list.
      *
+     * @param reconciler_state $store The run's state.
      * @return array "cmid:userid" => ['n' => attempts so far, 'post' => only the post-commit work is owed]
      */
-    private static function read_retry_list(): array {
-        $list = json_decode((string) get_config('mod_interactivevideo', 'reconcile_retry'), true);
-        return is_array($list) ? $list : [];
+    private static function read_retry_list(reconciler_state $store): array {
+        return $store->retry_list();
     }
 
     /**
      * Store the retry list, keeping the RETRY_CAP most recently added learners.
      *
+     * @param reconciler_state $store The run's state.
      * @param array $list As read_retry_list() returns it.
      * @return void
      */
-    private static function write_retry_list(array $list): void {
-        if (!$list) {
-            unset_config('reconcile_retry', 'mod_interactivevideo');
-            return;
-        }
-        set_config('reconcile_retry', json_encode(array_slice($list, -self::RETRY_CAP, null, true)), 'mod_interactivevideo');
+    private static function write_retry_list(reconciler_state $store, array $list): void {
+        $store->save_retry_list(array_slice($list, -self::RETRY_CAP, null, true));
     }
 
     /**
@@ -361,8 +372,34 @@ class completion_reconciler {
      * @return int A unix time, or 0 when no run has completed yet (everything).
      */
     public static function since_watermark(): int {
-        $lastrun = (int) get_config('mod_interactivevideo', 'reconcile_lastrun');
+        return self::watermark((int) reconciler_state::read(reconciler_state::LAST_RUN));
+    }
+
+    /**
+     * The earliest activity a period that follows a run completed at $lastrun looks at.
+     *
+     * @param int $lastrun The start of the last completed period, 0 when none has completed.
+     * @return int A unix time, or 0 for everything.
+     */
+    private static function watermark(int $lastrun): int {
         return $lastrun > 0 ? max(0, $lastrun - self::WATERMARK_OVERLAP) : 0;
+    }
+
+    /**
+     * The window cap of a scheduled run: the reconcilemaxwindows setting, within its bounds.
+     *
+     * The setting's page refuses a value outside MIN_WINDOWS_SETTING..MAX_WINDOWS_SETTING, but a value
+     * forced in config.php or written by admin/cli/cfg.php never passes through it, so the bounds are
+     * applied here too; anything that is not a whole number reads as the default, MAX_WINDOWS_PER_RUN.
+     *
+     * @return int The number of windows.
+     */
+    public static function max_windows_setting(): int {
+        $value = get_config('mod_interactivevideo', 'reconcilemaxwindows');
+        if (!is_numeric($value) || (string) (int) $value !== trim((string) $value)) {
+            return self::MAX_WINDOWS_PER_RUN;
+        }
+        return min(self::MAX_WINDOWS_SETTING, max(self::MIN_WINDOWS_SETTING, (int) $value));
     }
 
     /**
@@ -391,7 +428,8 @@ class completion_reconciler {
      * --cmid is the old name of --instanceid: both hold an interactive video instance id, which is
      * what completion.cmid and log.cmid store. Without --full or --since a run is incremental from
      * the scheduled run's watermark. The state pass runs unless --skip-state is given; the details pass
-     * only with --repair-from-details.
+     * only with --repair-from-details. --max-windows caps the windows of the run (0 or absent: no cap);
+     * the reconcilemaxwindows setting bounds the scheduled run only.
      *
      * @param array $cli Options as cli_get_params() returns them.
      * @return array Options for reconcile().
@@ -441,11 +479,18 @@ class completion_reconciler {
         if (!preg_match('/^\d+$/', $timelimit)) {
             throw new \moodle_exception('generalexceptionmessage', 'error', '', '--time-limit takes a number of seconds');
         }
+        // The setting is the scheduled run's: a stopped scheduled run resumes from its cursor, a command line
+        // run cannot, so the command line is capped only when it asks to be.
+        $maxwindows = (string) ($cli['max-windows'] ?? '0');
+        if (!preg_match('/^\d+$/', $maxwindows)) {
+            throw new \moodle_exception('generalexceptionmessage', 'error', '', '--max-windows takes a number of windows');
+        }
 
         return [
             'instanceids' => $instanceids,
             'since' => $since,
             'timelimit' => (int) $timelimit,
+            'maxwindows' => (int) $maxwindows,
             'dryrun' => !empty($cli['dry-run']),
             'updatecompletionstate' => !empty($cli['update-completion-state']),
             'backdatecompletion' => !empty($cli['backdate-completion']),
@@ -1031,7 +1076,7 @@ class completion_reconciler {
      * crash after it is inside the period. A walk with no lower bound goes by id. The scheduled run
      * bounds the walk on its weekly full sweeps too ({@see self::state_since()}). Nothing node-local is
      * read: what a cold node or a fresh cron container sees is what any node sees, the rows and the
-     * cursor in plugin config.
+     * cursor in interactivevideo_reconcile.
      *
      * @param stdClass $sweep The run.
      * @param array $cursor Where to start: ['t' => time, 'id' => id].
