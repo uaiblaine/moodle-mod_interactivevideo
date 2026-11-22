@@ -24,6 +24,7 @@ require_once($CFG->dirroot . '/course/lib.php');
 
 use core_privacy\local\request\approved_contextlist;
 use core_privacy\local\request\approved_userlist;
+use mod_interactivevideo\local\reconciler_state;
 use mod_interactivevideo\privacy\provider;
 use PHPUnit\Framework\Attributes\CoversMethod;
 
@@ -56,6 +57,9 @@ use PHPUnit\Framework\Attributes\CoversMethod;
 #[CoversMethod(\mod_interactivevideo\privacy\provider::class, 'delete_data_for_user')]
 #[CoversMethod(\mod_interactivevideo\privacy\provider::class, 'delete_data_for_users')]
 #[CoversMethod(\mod_interactivevideo\hook_callbacks::class, 'delete_video_acknowledgements')]
+#[CoversMethod(\mod_interactivevideo\privacy\provider::class, 'get_contexts_for_userid')]
+#[CoversMethod(\mod_interactivevideo\privacy\provider::class, 'get_users_in_context')]
+#[CoversMethod(\mod_interactivevideo\local\reconciler_state::class, 'forget_learners')]
 final class privacy_provider_test extends \advanced_testcase {
     /**
      * The learner-owned file areas, named here rather than read from the code under test.
@@ -603,5 +607,57 @@ final class privacy_provider_test extends \advanced_testcase {
         delete_user($a);
 
         $this->assertSame(['b1'], $this->surviving($rows));
+    }
+
+    /**
+     * The retry list of the progress repair names learners: each erasure path takes off its own learners'
+     * entries and nobody else's, and a learner who is only on the list is still found.
+     *
+     * @return void
+     */
+    public function test_erasures_take_learners_off_the_retry_list(): void {
+        $this->resetAfterTest();
+        $one = $this->create_video();
+        $two = $this->create_video();
+        $alice = (int) $this->getDataGenerator()->create_user()->id;
+        $bob = (int) $this->getDataGenerator()->create_user()->id;
+        $store = reconciler_state::load();
+        $store->set(reconciler_state::CURSOR, '{"pass":"repair"}');
+        $entry = ['n' => 0, 'post' => false];
+        $store->save_retry_list([
+            "{$one->id}:{$alice}" => $entry,
+            "{$one->id}:{$bob}" => $entry,
+            "{$two->id}:{$alice}" => $entry,
+            "{$two->id}:{$bob}" => $entry,
+        ]);
+        $onecontext = \context_module::instance($one->cmid);
+        $twocontext = \context_module::instance($two->cmid);
+        $listed = function () {
+            return array_keys(reconciler_state::load()->retry_list());
+        };
+
+        // Bob has nothing in either activity but the retry entries, and is found by them.
+        $this->assertEqualsCanonicalizing(
+            [$onecontext->id, $twocontext->id],
+            provider::get_contexts_for_userid($bob)->get_contextids()
+        );
+        $userlist = new \core_privacy\local\request\userlist($onecontext, 'mod_interactivevideo');
+        provider::get_users_in_context($userlist);
+        $this->assertEqualsCanonicalizing([$alice, $bob], $userlist->get_userids());
+
+        provider::delete_data_for_user(new approved_contextlist(
+            \core_user::get_user($alice),
+            'mod_interactivevideo',
+            [$onecontext->id]
+        ));
+        $this->assertSame(["{$one->id}:{$bob}", "{$two->id}:{$alice}", "{$two->id}:{$bob}"], $listed());
+
+        provider::delete_data_for_users(new approved_userlist($twocontext, 'mod_interactivevideo', [$bob]));
+        $this->assertSame(["{$one->id}:{$bob}", "{$two->id}:{$alice}"], $listed());
+
+        provider::delete_data_for_all_users_in_context($onecontext);
+        $this->assertSame(["{$two->id}:{$alice}"], $listed());
+
+        $this->assertSame('{"pass":"repair"}', reconciler_state::read(reconciler_state::CURSOR), 'an erasure took the cursor');
     }
 }

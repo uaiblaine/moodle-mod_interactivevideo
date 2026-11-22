@@ -193,6 +193,16 @@ $gsettings->add(new admin_setting_configcheckbox(
     1,
 ));
 
+// How many windows of rows one run of the nightly repair task reads at most; the bounds are the reconciler's
+// MIN_WINDOWS_SETTING and MAX_WINDOWS_SETTING, which max_windows_setting() applies again to a forced value.
+$gsettings->add(new admin_setting_configtext(
+    'mod_interactivevideo/reconcilemaxwindows',
+    get_string('reconcilemaxwindows', 'mod_interactivevideo'),
+    get_string('reconcilemaxwindows_desc', 'mod_interactivevideo'),
+    \mod_interactivevideo\completion_reconciler::MAX_WINDOWS_PER_RUN,
+    '/^([1-9][0-9]{0,3}|10000)$/'
+));
+
 $ADMIN->add('modivfolder', $gsettings);
 
 // Default appearance settings page.

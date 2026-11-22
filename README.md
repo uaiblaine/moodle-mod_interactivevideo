@@ -166,8 +166,8 @@ content types list marks such a site with a
 
 ## Data stored ##
 
-Nine tables. The two learner tables, the video acknowledgements and the video upload sessions hold
-personal data.
+Ten tables. The two learner tables, the video acknowledgements, the video upload sessions and the
+retry list of the progress repair hold personal data.
 
 | Table | What it keeps | How long | What removes it |
 |---|---|---|---|
@@ -178,6 +178,7 @@ personal data.
 | `interactivevideo_settings` | Course defaults for new activities. No user data | As long as the row | Replaced when the course defaults are saved or reset |
 | `interactivevideo_defaults` | Course defaults for new interactions, per content type. No user data | As long as the row | Replaced when the defaults of that content type are saved again |
 | `interactivevideo_videoprobe` | One row per uploaded video file the server measured (none for a video accepted without ffprobe), keyed by its content hash: what the server measured (container, codecs, size, frame rate, bitrate, duration and the rest, as JSON), the verdict of the video rules on it, its outcome and the rules revision it was computed under, and its origin (`browser` when the uploading browser said it converted the file, else empty; the first origin recorded stays); or, for a file that could not be read for measuring, an error row with no measurement. No user data | As long as any file of the site (an activity's video, a draft, a flexbook item, a backup) has that content hash, and at least a day after the row was last written; it outlives the uploader | The daily _Delete video measurements and extracted captions no video uses_ task |
+| `interactivevideo_reconcile` | The working state of the nightly _Repair interactive video progress records_ task: where a run that stopped part-way resumes (`cursor`), when the last run and the last full weekly sweep began (`lastrun`, `lastfull`), and one row per learner whose repair failed (`retry:<activity>:<user>`: the activity, the user, the attempts so far and whether only the grade and completion update is left). At most 500 learners | A retry entry until the repair succeeds or has failed five nightly runs in a row; the rest as long as the plugin is installed | The task itself; a privacy deletion for the learner or the activity |
 | `interactivevideo_videoack` | One row per acknowledged upload of a video outside the standard: the user, the course context the upload belonged to (an acknowledgement serves every activity of that course), the video's content hash, the rules it failed with the mode each had, the acknowledgement text shown, the time | Until removed | Deleting the user account or the course; a privacy deletion |
 | `interactivevideo_upload` | One row per video being uploaded in chunks: the user, the course, a fingerprint of the file computed by the browser, the file name and size, the bytes received, the state, the lease that lets one browser window write it, the content hash, the verdict of the video rules and the draft item once checked, whether an acknowledgement is pending, why it was refused, whether the browser said it converted the file before the upload (`converted`, a report column only), where the upload started and in which language (`cmid`, `section`, `lang`, for the notification's link and language), when the upload panel last polled it (`lastpolled`), when an activity was saved with the video (`usedtime`) and when the user was notified (`notifiedtime`), the times. While the upload is not finished, the bytes received so far are kept in a part file under `$CFG->dataroot/mod_interactivevideo/uploads/`. A user has at most three unfinished uploads at a time | An unfinished upload, until it has been idle for _Keep incomplete uploads for_ (3 days by default): it is then expired and its part file deleted. A finished one (ready, refused, discarded, expired) for that long plus four days, core's lifetime of an unused draft area | The cleanup task; the user discarding it; deleting the user account or the course; a privacy deletion |
 
@@ -216,10 +217,11 @@ activity's own video.
 of the four learner areas, and the activity's own data, and gives any user their video
 acknowledgements and video upload sessions, under the course or activity they were made in (the
 session rows, not the part file of an unfinished upload, which is the user's own file). A deletion, for
-one learner or for the whole activity, removes the completion and log rows and those files; a deletion
-for a user or a context removes the acknowledgements and the upload sessions there, with their part
-files. The provider declares the four tables column by column, the gradebook and messaging links, and
-VdoCipher, the licence server, Embedly, jsDelivr and the video metadata lookups as external locations.
+one learner or for the whole activity, removes the completion and log rows and those files, and the
+learner's entries on the progress repair's retry list; a deletion for a user or a context removes the
+acknowledgements and the upload sessions there, with their part files. The retry list is not exported:
+an entry says only that the learner's completion row, exported with the rest, awaits a repair. The
+provider declares the five tables column by column, the gradebook and messaging links, and VdoCipher, the licence server, Embedly, jsDelivr and the video metadata lookups as external locations.
 The video measurements hold no user and are not declared.
 
 **Caches** (all application caches; see "Running this plugin on a cluster"): `userprogress` (a
@@ -230,7 +232,9 @@ manifest) and `ffprobestatus` (whether ffprobe is usable, one answer per node).
 
 **Tasks.** _Record whether this node has ffprobe_ (scheduled, hourly) makes the node that runs cron record its own
 ffprobe answer, which keeps the site's record current; _Repair interactive video progress records_ (scheduled, nightly) merges duplicate
-completion rows and puts back a completed interaction whose completion detail survived; _Refresh Interactive Video
+completion rows and puts back a completed interaction whose completion detail survived, reading at most
+`reconcilemaxwindows` windows of 1000 rows or 15 minutes a night and keeping its place in
+`interactivevideo_reconcile` (`cli/reconcile_completion.php` runs it by hand, with `--max-windows` for a cap of its own); _Refresh Interactive Video
 content type licensing_ (scheduled, nightly) refreshes the plugins catalog and queues the
 re-confirmation of activations; _Clean up incomplete video uploads_ (scheduled, daily) expires uploads
 idle for longer than the retention, deletes their part files and the finished sessions past their
@@ -300,7 +304,10 @@ Site administration > Plugins > Activity modules > Interactive video. Every sett
   sources offered), `defaultvideosource` (file or link), `allowedfetchhosts` (extra hosts video metadata
   may be fetched from), `disablecustomtime` (hide start and end time on the activity form),
   `videosharinginstructions` (text shown at the top of the activity form), `fontfamilies` (fonts offered
-  in the editor), `enablecoursesettings` (allow course-level defaults).
+  in the editor), `enablecoursesettings` (allow course-level defaults), `reconcilemaxwindows` (_Progress
+  repair: windows per run_, 500 by default, from 1 to 10000: how many windows of 1000 rows one nightly
+  run of the progress repair reads before it stops and leaves the rest to the next night; it also stops
+  after 15 minutes).
 - **Appearance:** `defaulttheme`, `allowcustomtheme`, `defaultappearance`, `cardsize`.
 - **Behaviour:** `defaultbehavior` (autoplay, pause on blur, letting learners delete their progress,
   preventing skipping and seeking, interaction clicks).
