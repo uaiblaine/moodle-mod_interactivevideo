@@ -32,6 +32,7 @@ require_once(__DIR__ . '/fixtures/racing_lock_factory.php');
 use mod_interactivevideo\tests\fixtures\completion_lock_probe;
 use mod_interactivevideo\tests\fixtures\dying_observer;
 use mod_interactivevideo\tests\fixtures\racing_lock_factory;
+use mod_interactivevideo\tests\fixtures\recording_lock_factory;
 use mod_interactivevideo\tests\fixtures\throwing_lock_factory;
 use mod_interactivevideo\tests\fixtures\tracking_lock_factory;
 use PHPUnit\Framework\Attributes\CoversClass;
@@ -214,7 +215,7 @@ final class completion_reconciler_test extends \advanced_testcase {
             $userid = (int) $this->getDataGenerator()->create_user()->id;
             // The drift the pass repairs: the detail survived, completeditems lost the id.
             $rows[$name] = [$userid, $this->insert_completion((int) $instance->id, $userid, [], [
-                ['id' => $item, 'hasDetails' => true, 'xp' => 10],
+                ['id' => $item, 'hasDetails' => true, 'xp' => 10, 'timecompleted' => 1700000000000],
             ])];
             $this->insert_log((int) $instance->id, $userid, $item, $rows[$name][1], time(), '');
         }
@@ -504,7 +505,7 @@ final class completion_reconciler_test extends \advanced_testcase {
             [
                 ['id' => $one, 'hasDetails' => true],
                 ['id' => $two, 'hasDetails' => true],
-                ['id' => $three, 'hasDetails' => true, 'xp' => 10],
+                ['id' => $three, 'hasDetails' => true, 'xp' => 10, 'timecompleted' => 1700000000000],
             ],
             ['xp' => 20, 'completionpercentage' => 67]
         );
@@ -583,7 +584,9 @@ final class completion_reconciler_test extends \advanced_testcase {
      */
     private function drifted_learner(int $instanceid, int $item, int $logtime): array {
         $userid = (int) $this->getDataGenerator()->create_user()->id;
-        $completionid = $this->insert_completion($instanceid, $userid, [], [['id' => $item, 'hasDetails' => true, 'xp' => 10]]);
+        // A finished completion, as the player's mark-done records it: with its completion time.
+        $detail = ['id' => $item, 'hasDetails' => true, 'xp' => 10, 'timecompleted' => 1700000000000];
+        $completionid = $this->insert_completion($instanceid, $userid, [], [$detail]);
         $this->insert_log($instanceid, $userid, $item, $completionid, $logtime, '');
         return [$userid, $completionid];
     }
@@ -780,13 +783,13 @@ final class completion_reconciler_test extends \advanced_testcase {
                 return $userid;
             };
             return [
-                'drifted' => $make([], [['id' => $gradable, 'xp' => 10]], [$gradable]),
+                'drifted' => $make([], [['id' => $gradable, 'xp' => 10, 'timecompleted' => 1700000000000]], [$gradable]),
                 'consistent' => $make([$gradable], [['id' => $gradable, 'xp' => 10]], [$gradable]),
                 'draftonly' => $make([], [], [$gradable]),
                 'tombstone' => $make([], [['id' => $gradable, 'deleted' => true]], [$gradable]),
                 'commented' => $make([], [['id' => $comment, 'xp' => 0]], [$comment]),
                 // Two log rows, so with one row per window the learner spans two windows.
-                'twologs' => $make([], [['id' => $gradable, 'xp' => 10]], [$gradable, $gradable]),
+                'twologs' => $make([], [['id' => $gradable, 'xp' => 10, 'timecompleted' => 1700000000000]], [$gradable, $gradable]),
             ];
         };
         $outcome = function (int $id, array $learners) use ($DB) {
@@ -1140,7 +1143,7 @@ final class completion_reconciler_test extends \advanced_testcase {
         );
         $student = $this->getDataGenerator()->create_and_enrol($course, 'student');
         $completionid = $this->insert_completion((int) $instance->id, (int) $student->id, [], [
-            ['id' => $item, 'hasDetails' => true, 'xp' => 10],
+            ['id' => $item, 'hasDetails' => true, 'xp' => 10, 'timecompleted' => 1700000000000],
         ]);
         $this->insert_log((int) $instance->id, (int) $student->id, $item, $completionid, time(), '');
 
@@ -1174,7 +1177,10 @@ final class completion_reconciler_test extends \advanced_testcase {
         $learners = [];
         foreach (['reached' => [$one, $two], 'below' => [$one]] as $name => $items) {
             $userid = (int) $this->getDataGenerator()->create_user()->id;
-            $details = array_map(fn($item) => ['id' => $item, 'hasDetails' => true, 'xp' => 10], $items);
+            $details = array_map(
+                fn($item) => ['id' => $item, 'hasDetails' => true, 'xp' => 10, 'timecompleted' => 1700000000000],
+                $items
+            );
             $completionid = $this->insert_completion($id, $userid, [], $details);
             foreach ($items as $item) {
                 $this->insert_log($id, $userid, $item, $completionid, time(), '');
@@ -1941,5 +1947,399 @@ final class completion_reconciler_test extends \advanced_testcase {
         $this->assertSame($bound, $summary['statesince']);
         $this->assertEquals(COMPLETION_COMPLETE, $this->core_state((int) $cm->id, $after)->completionstate, 'the control');
         $this->assertFalse($this->core_state((int) $cm->id, $before), 'the resumed pass lost the bound it began with');
+    }
+
+    /**
+     * A completion detail as the player's mark-done writes it for an interaction that keeps no log row.
+     *
+     * @param int $item The interaction.
+     * @param array $fields Fields to add or replace.
+     * @return array The detail, as insert_completion() takes it.
+     */
+    private function done_detail(int $item, array $fields = []): array {
+        return $fields + [
+            'id' => $item,
+            'hasDetails' => false,
+            'xp' => 10,
+            'percent' => 1,
+            'timecompleted' => 1700000000000,
+        ];
+    }
+
+    /**
+     * A learner whose row holds the live detail of every interaction and lists only the first: the race's
+     * row for interactions that keep no log row.
+     *
+     * @param int $instanceid The interactive video instance id.
+     * @param array $items The interactions; the first stays listed.
+     * @param \stdClass|null $course A course to enrol the learner in, or null for none.
+     * @return array [userid, completion id]
+     */
+    private function detail_drifted_learner(int $instanceid, array $items, ?\stdClass $course = null): array {
+        $generator = $this->getDataGenerator();
+        $userid = (int) ($course ? $generator->create_and_enrol($course, 'student') : $generator->create_user())->id;
+        $details = array_map(fn($item) => $this->done_detail($item), $items);
+        $completionid = $this->insert_completion($instanceid, $userid, [reset($items)], $details, ['xp' => 10]);
+        return [$userid, $completionid];
+    }
+
+    /**
+     * The interactions a completion row lists, as ints, sorted.
+     *
+     * @param int $completionid The completion row.
+     * @return array
+     */
+    private function listed(int $completionid): array {
+        global $DB;
+        $items = array_map('intval', (array) json_decode($DB->get_field('interactivevideo_completion', 'completeditems', [
+            'id' => $completionid,
+        ])));
+        sort($items);
+        return $items;
+    }
+
+    /**
+     * The details pass puts back an interaction whose live detail survived with no log row, as the log
+     * repair would: the XP, the percentage, the completion instant, the cache, the grade and core's
+     * completion follow. Without the pass, the log-driven repair leaves the row as it is.
+     *
+     * Change that must make it fail: leave the pass out of reconcile(), or let reconcile_pair() require a log row.
+     *
+     * @return void
+     */
+    public function test_a_live_detail_without_a_log_row_is_put_back_from_details(): void {
+        $this->resetAfterTest();
+        [$course, $instance, $cm, [$one, $two]] = $this->tracked_activity(2);
+        $id = (int) $instance->id;
+        [$userid, $completionid] = $this->detail_drifted_learner($id, [$one, $two], $course);
+        // The cache holds the drifted row, as the learner's own page load leaves it.
+        $this->setUser($userid);
+        $this->assertSame([(string) $one], json_decode(\interactivevideo_util::get_progress($id, $userid)->completeditems));
+
+        // The control: the log-driven repair and the state pass never see it.
+        $summary = completion_reconciler::reconcile(['updatecompletionstate' => true, 'state' => true]);
+        $this->assertSame(0, $summary['changed']);
+        $this->assertSame([$one], $this->listed($completionid));
+
+        $said = [];
+        $before = time();
+        $summary = completion_reconciler::reconcile(
+            ['details' => true, 'updatecompletionstate' => true],
+            function ($message) use (&$said) {
+                $said[] = $message;
+            }
+        );
+
+        $this->assertSame(1, $summary['fromdetails']);
+        $this->assertSame(1, $summary['addeditems']);
+        $lines = array_values(array_filter($said, fn($message) => str_starts_with($message, '[DETAIL]')));
+        $this->assertSame(
+            ["[DETAIL] cmid={$id} userid={$userid}  +1 item(s) from live details without a log row "
+                . "[{$two} completed 1700000000 xp 10]  -> 100%"],
+            $lines
+        );
+        [$row] = $this->merged($id, $userid);
+        $this->assertSame([$one, $two], $this->listed($completionid));
+        $this->assertEquals(100, (int) $row->completionpercentage);
+        $this->assertEquals(20, (float) $row->xp);
+        $this->assertGreaterThanOrEqual($before, (int) $row->timecompleted, 'the repaired threshold has no completion instant');
+        $this->assertSame(
+            [(string) $one, (string) $two],
+            json_decode(\interactivevideo_util::get_progress($id, $userid)->completeditems),
+            'the cache still serves the drifted row'
+        );
+        $this->assertEquals(100, $this->grade_of((int) $course->id, $id, $userid));
+        $this->assertEquals(COMPLETION_COMPLETE, $this->core_state((int) $cm->id, $userid)->completionstate);
+    }
+
+    /**
+     * Only a live detail that reads as a finished completion of a reachable gradable interaction keeping no
+     * log row is put back: not a tombstone, not an interaction that is gone or grades nothing, not the
+     * analytics watch percentage, not a video track in progress, not a completion that wrote a log row.
+     *
+     * Change that must make it fail: drop any one condition of is_completion_without_log(), or weigh details
+     * of interactions outside the activity's gradable set.
+     *
+     * @return void
+     */
+    public function test_only_a_finished_detail_of_a_gradable_interaction_is_put_back(): void {
+        global $DB;
+        $this->resetAfterTest();
+        [, $instance, , [$one, $two]] = $this->activity([], 2);
+        $id = (int) $instance->id;
+        $generator = $this->getDataGenerator()->get_plugin_generator('mod_interactivevideo');
+        $comment = (int) $generator->create_item($instance, ['hascompletion' => 0, 'timestamp' => 9])->id;
+        $gone = (int) $generator->create_item($instance, ['timestamp' => 10])->id;
+        $DB->delete_records('interactivevideo_items', ['id' => $gone]);
+        \interactivevideo_util::invalidate_items_cache($id);
+        $time = 1700000000000;
+        $shapes = [
+            'drifted' => $this->done_detail($two),
+            'tombstone' => ['id' => $two, 'deleted' => true, 'timedeleted' => $time],
+            'tombstone with a time' => ['id' => $two, 'deleted' => true, 'timedeleted' => $time, 'timecompleted' => $time],
+            'grades nothing' => $this->done_detail($comment),
+            'gone' => $this->done_detail($gone),
+            'watch percentage' => ['id' => $two, 'percentage' => 40, 'xp' => 0, 'hasDetails' => false,
+                'reportView' => '<span>40%</span>'],
+            'track in progress' => $this->done_detail($two, ['completed' => false, 'xp' => 3]),
+            'track view in progress' => $this->done_detail($two, [
+                'xp' => 3,
+                'reportView' => json_encode(['xp' => 3, 'completed' => false, 'count' => '1 / 3']),
+            ]),
+            'track finished' => $this->done_detail($two, [
+                'completed' => true,
+                'reportView' => json_encode(['xp' => 10, 'completed' => true, 'count' => '3 / 3']),
+            ]),
+            'wrote a log row' => $this->done_detail($two, ['hasDetails' => true]),
+        ];
+        $rows = [];
+        foreach ($shapes as $shape => $detail) {
+            $userid = (int) $this->getDataGenerator()->create_user()->id;
+            $rows[$shape] = $this->insert_completion($id, $userid, [$one], [$this->done_detail($one), $detail], ['xp' => 10]);
+        }
+
+        $summary = completion_reconciler::reconcile(['details' => true]);
+
+        $listed = array_map([$this, 'listed'], $rows);
+        $expected = array_fill_keys(array_keys($shapes), [$one]);
+        $expected['drifted'] = [$one, $two];
+        $expected['track finished'] = [$one, $two];
+        $this->assertSame($expected, $listed);
+        $this->assertSame(2, $summary['fromdetails']);
+    }
+
+    /**
+     * A learner whose row is missing nothing takes no lock and costs no write; one learner who is missing
+     * something takes exactly one.
+     *
+     * Change that must make it fail: send every learner of a window to the locked repair.
+     *
+     * @return void
+     */
+    public function test_a_row_with_nothing_missing_costs_no_lock_and_no_write(): void {
+        global $CFG, $DB;
+        $this->resetAfterTest();
+        [, $instance, , [$item]] = $this->activity([], 1);
+        $id = (int) $instance->id;
+        for ($i = 0; $i < 5; $i++) {
+            $userid = (int) $this->getDataGenerator()->create_user()->id;
+            $this->insert_completion($id, $userid, [$item], [$this->done_detail($item)], ['xp' => 10]);
+        }
+        $CFG->lock_factory = '\\' . recording_lock_factory::class;
+        recording_lock_factory::reset();
+
+        $writes = $DB->perf_get_writes();
+        $summary = completion_reconciler::reconcile(['instanceids' => [$id], 'details' => true]);
+
+        $this->assertSame(5, $summary['scanned']);
+        $this->assertSame(0, $summary['changed']);
+        $this->assertSame([], recording_lock_factory::requests(), 'a learner with nothing missing took the lock');
+        $this->assertSame($writes, $DB->perf_get_writes(), 'a learner with nothing missing cost a write');
+
+        // The control: a learner who is missing something takes the lock once and is written.
+        [, $two, , $items] = $this->activity([], 2);
+        [$userid] = $this->detail_drifted_learner((int) $two->id, $items);
+        recording_lock_factory::reset();
+        $writes = $DB->perf_get_writes();
+        completion_reconciler::reconcile(['instanceids' => [(int) $two->id], 'details' => true]);
+        $this->assertSame(["completion_{$two->id}_{$userid}"], array_column(recording_lock_factory::requests(), 'resource'));
+        $this->assertGreaterThan($writes, $DB->perf_get_writes());
+    }
+
+    /**
+     * A learner with two completion rows is left for the merge, on the retry list, without a lock; the next
+     * learner of the same run is repaired.
+     *
+     * Change that must make it fail: let the window's probe send a learner with two rows to the locked repair.
+     *
+     * @return void
+     */
+    public function test_the_details_pass_skips_a_learner_with_two_rows(): void {
+        global $CFG, $DB;
+        $this->resetAfterTest();
+        [, $instance, , $items] = $this->activity([], 2);
+        $id = (int) $instance->id;
+        [$twice, $first] = $this->detail_drifted_learner($id, $items);
+        $details = array_map(fn($item) => $this->done_detail($item), $items);
+        $second = $this->insert_completion($id, $twice, [reset($items)], $details, ['xp' => 10]);
+        [, $control] = $this->detail_drifted_learner($id, $items);
+        $CFG->lock_factory = '\\' . recording_lock_factory::class;
+        recording_lock_factory::reset();
+
+        // Resumed at the details pass, so the merge does not run first.
+        $said = [];
+        $summary = completion_reconciler::reconcile(
+            ['details' => true, 'resume' => ['pass' => 'details', 't' => 0, 'id' => 0]],
+            function ($message) use (&$said) {
+                $said[] = $message;
+            }
+        );
+
+        $this->assertSame(1, $summary['skipped']);
+        $this->assertSame(["{$id}:{$twice}" => ['post' => false]], $summary['retry']);
+        $this->assertContains("[SKIP] cmid={$id} userid={$twice}  duplicate completion rows left unmerged", $said);
+        $this->assertSame([reset($items)], $this->listed($first));
+        $this->assertSame([reset($items)], $this->listed($second));
+        $this->assertSame(2, $DB->count_records('interactivevideo_completion', ['cmid' => $id, 'userid' => $twice]));
+        $locked = array_column(recording_lock_factory::requests(), 'resource');
+        $this->assertNotContains("completion_{$id}_{$twice}", $locked, 'the learner with two rows took the lock');
+        $this->assertSame($items, $this->listed($control), 'the control was not repaired');
+    }
+
+    /**
+     * A dry run of the details pass reports what it would put back and writes nothing.
+     *
+     * Change that must make it fail: drop the dry run from the details pass's write.
+     *
+     * @return void
+     */
+    public function test_a_details_dry_run_writes_nothing(): void {
+        global $DB;
+        $this->resetAfterTest();
+        [, $instance, , $items] = $this->activity([], 2);
+        $id = (int) $instance->id;
+        [$userid, $completionid] = $this->detail_drifted_learner($id, $items);
+        $row = $DB->get_record('interactivevideo_completion', ['id' => $completionid]);
+
+        $said = [];
+        $writes = $DB->perf_get_writes();
+        $summary = completion_reconciler::reconcile(['details' => true, 'dryrun' => true], function ($message) use (&$said) {
+            $said[] = $message;
+        });
+
+        $this->assertSame(1, $summary['fromdetails']);
+        $prefix = "[DETAIL] cmid={$id} userid={$userid} ";
+        $this->assertCount(1, array_filter($said, fn($message) => str_starts_with($message, $prefix)));
+        $this->assertEquals($row, $DB->get_record('interactivevideo_completion', ['id' => $completionid]));
+        $this->assertSame($writes, $DB->perf_get_writes(), 'a dry run wrote');
+    }
+
+    /**
+     * A details pass stopped by the window cap leaves a cursor in its own pass that the next run resumes
+     * after; a cursor an older build stored, which names an earlier pass, still resumes and goes on to it.
+     *
+     * Change that must make it fail: walk the details pass by its own time instead of by id, or start it over.
+     *
+     * @return void
+     */
+    public function test_the_details_pass_resumes_from_its_cursor_and_an_older_one(): void {
+        $this->resetAfterTest();
+        [, $instance, , $items] = $this->activity([], 2);
+        $id = (int) $instance->id;
+        $rows = [];
+        foreach ([1, 2, 3] as $unused) {
+            $rows[] = $this->detail_drifted_learner($id, $items)[1];
+        }
+        $repaired = fn() => array_map(fn($row) => count($this->listed($row)) === 2, $rows);
+
+        $first = completion_reconciler::reconcile([
+            'details' => true,
+            'resume' => ['pass' => 'details', 't' => 0, 'id' => 0],
+            'windowsize' => 1,
+            'maxwindows' => 1,
+        ]);
+        $this->assertTrue($first['stopped']);
+        $this->assertSame(['pass' => 'details', 't' => 0, 'id' => $rows[0]], $first['cursor']);
+        $this->assertSame([true, false, false], $repaired());
+
+        $second = completion_reconciler::reconcile([
+            'details' => true,
+            'resume' => $first['cursor'],
+            'windowsize' => 1,
+            'maxwindows' => 1,
+        ]);
+        $this->assertSame(['pass' => 'details', 't' => 0, 'id' => $rows[1]], $second['cursor']);
+        $this->assertSame(1, $second['scanned'], 'the resumed pass started over');
+        $this->assertSame([true, true, false], $repaired());
+
+        // A cursor a three-pass build stored names the state pass at the latest; it resumes there and goes on.
+        $older = completion_reconciler::reconcile([
+            'details' => true,
+            'state' => true,
+            'resume' => ['pass' => 'state', 't' => 0, 'id' => 0],
+        ]);
+        $this->assertFalse($older['stopped']);
+        $this->assertSame(1, $older['fromdetails']);
+        $this->assertSame([true, true, true], $repaired());
+    }
+
+    /**
+     * The details pass runs on the command line's --repair-from-details only, over every row whatever the
+     * watermark; neither the scheduled run, on its first full sweep or a later one, nor run() starts it.
+     *
+     * Change that must make it fail: let the scheduled run or run() start the pass, or bound its walk by since.
+     *
+     * @return void
+     */
+    public function test_the_details_pass_runs_on_the_command_line_only(): void {
+        $this->resetAfterTest();
+        [, $instance, , $items] = $this->activity([], 2);
+        $id = (int) $instance->id;
+        [, $completionid] = $this->detail_drifted_learner($id, $items);
+        $now = time();
+
+        $this->assertFalse(completion_reconciler::options_from_cli([])['details']);
+        $this->assertTrue(completion_reconciler::options_from_cli(['repair-from-details' => true])['details']);
+
+        // The first scheduled run is a full sweep, and so is one a week later: neither repairs from details.
+        $summary = completion_reconciler::run_scheduled(null, fn() => $now);
+        $this->assertTrue($summary['full']);
+        $this->assertSame(0, $summary['fromdetails']);
+        $summary = completion_reconciler::run_scheduled(null, fn() => $now + completion_reconciler::FULL_SWEEP_INTERVAL + 60);
+        $this->assertTrue($summary['full']);
+        $this->assertSame(0, $summary['fromdetails']);
+        $this->assertSame(0, completion_reconciler::run($id)['fromdetails']);
+        $this->assertSame([reset($items)], $this->listed($completionid), 'a run nobody asked to repair from details did');
+
+        // The command line, incremental from the watermark the scheduled runs left, still walks every row.
+        $options = completion_reconciler::options_from_cli(['repair-from-details' => true]);
+        $this->assertGreaterThan(0, $options['since'], 'the precondition: an incremental run');
+        $summary = completion_reconciler::reconcile($options);
+        $this->assertSame(1, $summary['fromdetails']);
+        $this->assertSame($items, $this->listed($completionid));
+    }
+
+    /**
+     * A gradable interaction a content type is still tracking, with its log row and its live in-progress
+     * detail, is not completed by the scheduled run nor by $promotefromlogs: the analytics watch percentage
+     * (no completion time) and a video track in progress (completed false). A finished detail beside a log
+     * row is still put back, and $promotefromlogs still takes a log row with no detail at all.
+     *
+     * Change that must make it fail: take any live detail as evidence again, or let $promotefromlogs take an
+     * interaction whose detail is unfinished.
+     *
+     * @return void
+     */
+    public function test_an_interaction_still_tracked_is_not_completed_by_the_log_repair(): void {
+        $this->resetAfterTest();
+        [, $instance, , [$one, $two]] = $this->activity([], 2);
+        $id = (int) $instance->id;
+        $shapes = [
+            'watch percentage' => ['id' => $two, 'percentage' => 40, 'xp' => 0, 'hasDetails' => false,
+                'reportView' => '<span>40%</span>'],
+            'track in progress' => $this->done_detail($two, ['completed' => false, 'xp' => 3]),
+            'finished' => $this->done_detail($two),
+            'no detail' => null,
+        ];
+        $rows = [];
+        foreach ($shapes as $shape => $detail) {
+            $userid = (int) $this->getDataGenerator()->create_user()->id;
+            $details = $detail === null ? [$this->done_detail($one)] : [$this->done_detail($one), $detail];
+            $rows[$shape] = $this->insert_completion($id, $userid, [$one], $details, ['xp' => 10]);
+            $this->insert_log($id, $userid, $two, $rows[$shape], time(), '');
+        }
+        // A gradable interaction: the precondition that makes the log repair weigh it.
+        $this->assertArrayHasKey((string) $two, \interactivevideo_util::get_completion_items($id));
+
+        completion_reconciler::run_scheduled(null, fn() => time());
+
+        $expected = array_fill_keys(array_keys($shapes), [$one]);
+        $expected['finished'] = [$one, $two];
+        $this->assertSame($expected, array_map([$this, 'listed'], $rows), 'the scheduled run');
+
+        completion_reconciler::reconcile(['promotefromlogs' => true]);
+
+        $expected['no detail'] = [$one, $two];
+        $this->assertSame($expected, array_map([$this, 'listed'], $rows), 'the promotion from logs');
     }
 }

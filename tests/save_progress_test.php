@@ -1460,7 +1460,7 @@ final class save_progress_test extends \advanced_testcase {
             'completionpercentage' => 50,
             'completiondetails' => json_encode([
                 json_encode(['id' => $one, 'hasDetails' => true, 'xp' => 5]),
-                json_encode(['id' => $two, 'hasDetails' => true, 'xp' => 7]),
+                json_encode(['id' => $two, 'hasDetails' => true, 'xp' => 7, 'timecompleted' => 1700000000000]),
             ]),
         ];
         $completion->id = $DB->insert_record('interactivevideo_completion', $completion);
@@ -1512,7 +1512,9 @@ final class save_progress_test extends \advanced_testcase {
             'xp' => 5,
             'completeditems' => json_encode([]),
             'completionpercentage' => 0,
-            'completiondetails' => json_encode([json_encode(['id' => $answered, 'hasDetails' => true, 'xp' => 5])]),
+            'completiondetails' => json_encode([
+                json_encode(['id' => $answered, 'hasDetails' => true, 'xp' => 5, 'timecompleted' => 1700000000000]),
+            ]),
         ];
         $completion->id = $DB->insert_record('interactivevideo_completion', $completion);
 
@@ -1911,7 +1913,7 @@ final class save_progress_test extends \advanced_testcase {
             'completeditems' => json_encode([]),
             'completionpercentage' => 0,
             'completiondetails' => json_encode([
-                json_encode(['id' => $answered, 'hasDetails' => true, 'xp' => 5]),
+                json_encode(['id' => $answered, 'hasDetails' => true, 'xp' => 5, 'timecompleted' => 1700000000000]),
             ]),
         ];
         $completion->id = $DB->insert_record('interactivevideo_completion', $completion);
@@ -1977,7 +1979,7 @@ final class save_progress_test extends \advanced_testcase {
                 'completionpercentage' => 50,
                 'completiondetails' => json_encode([
                     json_encode(['id' => $one, 'hasDetails' => true, 'xp' => 5]),
-                    json_encode(['id' => $two, 'hasDetails' => true, 'xp' => 7]),
+                    json_encode(['id' => $two, 'hasDetails' => true, 'xp' => 7, 'timecompleted' => 1700000000000]),
                 ]),
             ];
             $completion->id = $DB->insert_record('interactivevideo_completion', $completion);
