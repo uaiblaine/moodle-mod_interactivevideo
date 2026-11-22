@@ -12,6 +12,7 @@ All notable changes to this project will be documented in this file.
 - **A backup no longer carries the name and settings of a content bank item that lives outside the activity's course.**
   An interaction pointing at such an item is still backed up, without that item's metadata; restore treats it as it
   treats an item whose source row is gone.
+
 ### Changed (version `2026112027`)
 - **The nightly progress repair keeps its place in a table of its own, not in the plugin settings.** The task
   _Repair interactive video progress records_ used to store where it stopped, when it last ran and the learners
@@ -28,7 +29,8 @@ All notable changes to this project will be documented in this file.
   rest to the next night; it still also stops after 15 minutes. `cli/reconcile_completion.php` gains
   `--max-windows=N` to cap a run by hand; without it the command line reads every window, as before, since it
   cannot resume a stopped run.
-### Fixed
+
+### Fixed (version `2026112028`)
 - **A content type's own records in the shared log are written only through its own services.** Several content
   types keep their records in `interactivevideo_log` (votes, form submissions, posts and reactions) and check them in
   services of their own, but the module's generic writes did not know those rules: `save_log` wrote any column the
