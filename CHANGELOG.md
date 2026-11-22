@@ -12,6 +12,7 @@ All notable changes to this project will be documented in this file.
 - **A backup no longer carries the name and settings of a content bank item that lives outside the activity's course.**
   An interaction pointing at such an item is still backed up, without that item's metadata; restore treats it as it
   treats an item whose source row is gone.
+
 ### Changed (version `2026112027`)
 - **The nightly progress repair keeps its place in a table of its own, not in the plugin settings.** The task
   _Repair interactive video progress records_ used to store where it stopped, when it last ran and the learners
@@ -28,6 +29,22 @@ All notable changes to this project will be documented in this file.
   rest to the next night; it still also stops after 15 minutes. `cli/reconcile_completion.php` gains
   `--max-windows=N` to cap a run by hand; without it the command line reads every window, as before, since it
   cannot resume a stopped run.
+
+### Fixed (version `2026112028`)
+- **A content type's own records in the shared log are written only through its own services.** Several content
+  types keep their records in `interactivevideo_log` (votes, form submissions, posts and reactions) and check them in
+  services of their own, but the module's generic writes did not know those rules: `save_log` wrote any column the
+  browser named, `upload_recording` attached a file to such a row, and a learner's save of the interaction's
+  completion created or overwrote the row with the browser's details, or deleted it on an un-mark. A content type
+  now declares `public $ownslog = true;` on its main class; `save_log` and `upload_recording` refuse its
+  interactions (`ownedlogitem`), and a learner's completion save leaves its log rows alone while saving the
+  completion, XP and grade as before. Teacher clears, progress deletion and privacy erasure still delete those rows.
+  See `docs/server-graded-items.md`. Nothing changes until a content type declares it.
+- **The player page no longer lets any link choose the site theme.** `view.php` forced whatever installed theme the
+  `forcetheme` parameter named, for every viewer. It now honours the parameter only when the site allows a theme in
+  the URL (`allowthemechangeonurl`), when it names the theme the activity itself forces, or when it names Boost,
+  core's base theme, which format_mtube's "Force Boost theme" option asks for when it opens an activity; otherwise
+  the page keeps its usual theme.
 
 ### Fixed (version `2026112025`)
 - **The completion reconciler can repair interactions that keep no log row, when an operator asks.** Its repair

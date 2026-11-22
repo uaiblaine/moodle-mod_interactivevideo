@@ -107,7 +107,7 @@ final class page_guards_test extends \advanced_testcase {
     }
 
     /**
-     * view.php takes a forced theme only by the name of an installed theme, else the activity's.
+     * view.php takes a forced theme only by the name of an installed theme, and only through url_theme.
      *
      * Structural: view.php is a page script. Change that must make it fail: read forcetheme as text again.
      *
@@ -118,6 +118,9 @@ final class page_guards_test extends \advanced_testcase {
 
         $this->assertStringContainsString("\$ft = optional_param('forcetheme', '', PARAM_THEME);", $view);
         $this->assertSame(1, preg_match_all("/optional_param\\('forcetheme'/", $view), 'forcetheme is read once');
+        // Whether the URL may choose the theme at all is url_theme's decision (tests/local/url_theme_test.php).
+        $this->assertStringContainsString('\mod_interactivevideo\local\url_theme::page_theme($ft, ', $view);
+        $this->assertSame(2, preg_match_all('/\$ft\b/', $view), 'the requested theme is assigned once and read only by url_theme');
         $this->assertSame('', clean_param('../../evil', PARAM_THEME), 'control: a path is not a theme name');
         $this->assertSame('boost', clean_param('boost', PARAM_THEME), 'control: an installed theme is');
     }

@@ -243,9 +243,9 @@ if ($moduleinstance->displayoptions['darkmode'] && $moduleinstance->displayoptio
 }
 
 // Force theme.
-// PARAM_THEME answers '' for a name that is not an installed theme, which then falls back to the activity's.
+// PARAM_THEME answers '' for a name that is not an installed theme; url_theme decides whether the URL may choose one.
 $ft = optional_param('forcetheme', '', PARAM_THEME);
-$theme = $ft !== '' ? $ft : (string) ($moduleinstance->displayoptions['theme'] ?? '');
+$theme = \mod_interactivevideo\local\url_theme::page_theme($ft, (string) ($moduleinstance->displayoptions['theme'] ?? ''));
 if ($theme !== '') {
     $PAGE->force_theme($theme);
 }

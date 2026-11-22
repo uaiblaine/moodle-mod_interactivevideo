@@ -493,7 +493,8 @@ final class server_graded_items_test extends \advanced_testcase {
         foreach (['save_log', 'upload_recording'] as $action) {
             $this->assertSame(1, preg_match("/case '{$action}':(.*?)\n    case '/s", $ajax, $case));
             $this->assertStringContainsString(
-                'interactivevideo_util::require_client_writable_type((string) $item->type);',
+                // The log helper starts with require_client_writable_type(); owned_log_rows_test covers it.
+                'interactivevideo_util::require_client_writable_log_type((string) $item->type);',
                 $case[1],
                 "{$action} writes the log row of any type"
             );
