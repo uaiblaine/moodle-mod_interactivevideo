@@ -3,6 +3,18 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Fixed
+- **The completion reconciler can repair interactions that keep no log row, when an operator asks.** Its repair
+  starts from the log, so an interaction completed without a log row (a mark-as-done interaction, or any whose
+  completion detail has no details) that lost its id from the completed list while its detail stayed was never
+  looked at. `cli/reconcile_completion.php --repair-from-details` now walks every completion row and puts such an
+  interaction back from its detail, with the XP, percentage, completion instant, grade and activity completion the
+  repair gives (`[DETAIL]` lines naming each interaction, its completion time and XP). A detail counts only when it
+  reads as a finished completion (an analytics watch percentage or a video track in progress does not) of a
+  gradable interaction the activity still reaches. It is off by default and the scheduled task never runs it:
+  before the completion lock, a rewrite of the details column that raced a learner's un-mark or a teacher's clear
+  left the same row, so the option can bring such an interaction back. Run it with `--dry-run` first.
+
 ### Security (version `2026112023`)
 - **A learner's video metadata lookup is limited to the activity's own videos.** The player's provider lookup
   (`get_from_url`) fetched any address on an allow-listed provider host for anyone who could view an activity, and
