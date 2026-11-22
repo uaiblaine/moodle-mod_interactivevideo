@@ -118,9 +118,8 @@ switch ($action) {
         if ($context->contextlevel == CONTEXT_MODULE) {
             // Several providers resolve their oEmbed metadata server-side from inside the player's
             // load(), so this sits on the learner playback path and cannot require an authoring
-            // capability. What stops the SSRF is the allow list behind the helper below, not the
-            // capability level. The module is resolved without naming its type: the players are
-            // shared with mod_flexbook, which posts its own module context.
+            // capability. The module is resolved without naming its type: the players are shared with
+            // mod_flexbook, which posts its own module context.
             $urlcm = get_coursemodule_from_id('', $context->instanceid, 0, false, MUST_EXIST);
             require_login($urlcm->course, false, $urlcm);
             require_capability('mod/interactivevideo:view', $context);
@@ -130,13 +129,18 @@ switch ($action) {
             throw new moodle_exception('invalidcontext');
         }
         $url = required_param('url', PARAM_URL);
-        /* The helper applies Moodle's curl security checks and the provider host allow list, sets a
-           total timeout, and caches the answer so a cohort opening the same video makes one request
-           to the provider. See interactivevideo_util::fetch_remote_metadata().
-           Several players build their embed from an answer's html, so a JSON answer is cleaned on the way out
-           (a fresh one and a cached one alike); a body that is not a JSON object passes as it is, since some
-           providers answer with a page the player reads itself. */
-        echo \mod_interactivevideo\local\oembed_html::clean_json_body(interactivevideo_util::fetch_remote_metadata($url));
+        /* metadata_lookup decides which URL this caller may have fetched (a learner only those the players build
+           from the module's own videos), and fetches it through the provider allow list with a bounded, shared
+           cache, a remembered failure and a per-caller ceiling. A refusal answers exactly as a failed fetch always
+           has, the invalidurl error: the players raise their error event on that envelope, while an empty body
+           leaves some of them (soundcloud, rumble, rutube) waiting on a parse that throws.
+           Several players build their embed from an answer's html, so the answer is cleaned on the way out (a fresh
+           one and a cached one alike); only a page, which two players read themselves, passes as it is. */
+        $answer = \mod_interactivevideo\local\metadata_lookup::answer($context, $url);
+        if ($answer === '') {
+            throw new moodle_exception('invalidurl', 'error');
+        }
+        echo \mod_interactivevideo\local\oembed_html::clean_json_body($answer);
         break;
     case 'update_videotime':
         $id = required_param('id', PARAM_INT);
