@@ -3,6 +3,16 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Fixed
+- **A restore writes a course's Interactive Video settings and per-type defaults only for a user who may manage
+  them.** The package's course settings and defaults were written into the destination course for whoever ran the
+  restore. They are now written only when the restoring user holds `mod/interactivevideo:manage` in that course
+  (a site administrator always does, so a whole-course restore by an administrator is unchanged); otherwise the
+  activity restores normally and the course keeps its own settings.
+- **A backup no longer carries the name and settings of a content bank item that lives outside the activity's course.**
+  An interaction pointing at such an item is still backed up, without that item's metadata; restore treats it as it
+  treats an item whose source row is gone.
+
 ### Fixed (version `2026112025`)
 - **The completion reconciler can repair interactions that keep no log row, when an operator asks.** Its repair
   starts from the log, so an interaction completed without a log row (a mark-as-done interaction, or any whose
