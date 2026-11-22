@@ -916,15 +916,59 @@ final class completion_reconciler_test extends \advanced_testcase {
         }
         // At least this step's savepoint: later steps run after it in the same upgrade.
         $this->assertGreaterThanOrEqual(2026101401, (int) get_config('mod_interactivevideo', 'version'));
+        // The state pass's (timecompleted, id) index comes from a later step of the same upgrade.
+        $statewalk = new \xmldb_index('timecompletedid', XMLDB_INDEX_NOTUNIQUE, ['timecompleted', 'id']);
+        $this->assertTrue($dbman->index_exists(new \xmldb_table('interactivevideo_completion'), $statewalk), 'upgrade: state walk');
 
         // A fresh install builds from install.xml, which this test site was installed from before any edit.
         $xmldb = new \xmldb_file($CFG->dirroot . '/mod/interactivevideo/db/install.xml');
         $this->assertTrue($xmldb->loadXMLStructure());
-        foreach ($indexes as $tablename => [$column, $name]) {
+        $indexes['interactivevideo_completion_state'] = ['timecompleted', 'timecompletedid'];
+        foreach ($indexes as $key => [$column, $name]) {
+            $tablename = str_replace('_state', '', $key);
             $declared = $xmldb->getStructure()->getTable($tablename)->getIndex($name);
-            $this->assertNotNull($declared, "install.xml does not declare the {$tablename} index");
+            $this->assertNotNull($declared, "install.xml does not declare the {$name} index of {$tablename}");
             $this->assertSame([$column, 'id'], $declared->getFields());
         }
+    }
+
+    /**
+     * The step that adds the state pass's index adds it where it is missing and leaves a site that has it, as a
+     * fresh install from install.xml does, alone.
+     *
+     * The test site may have been installed before the index was declared, so the test makes each state itself.
+     * Change that must make it fail: add the index without asking whether it exists.
+     *
+     * @return void
+     */
+    public function test_the_state_walk_index_step_adds_it_once(): void {
+        global $CFG, $DB;
+        $this->resetAfterTest();
+        require_once($CFG->libdir . '/upgradelib.php');
+        require_once($CFG->dirroot . '/mod/interactivevideo/db/upgrade.php');
+        $dbman = $DB->get_manager();
+        $table = new \xmldb_table('interactivevideo_completion');
+        $index = new \xmldb_index('timecompletedid', XMLDB_INDEX_NOTUNIQUE, ['timecompleted', 'id']);
+        $upgrade = function () {
+            set_config('version', 2026112023, 'mod_interactivevideo');
+            ob_start();
+            try {
+                xmldb_interactivevideo_upgrade(2026112023);
+            } finally {
+                ob_end_clean();
+            }
+        };
+
+        if ($dbman->index_exists($table, $index)) {
+            $dbman->drop_index($table, $index);
+        }
+        $upgrade();
+        $this->assertTrue($dbman->index_exists($table, $index), 'the step added no index');
+
+        // A site that has it, such as one installed from install.xml, runs the step again.
+        $upgrade();
+        $this->assertTrue($dbman->index_exists($table, $index));
+        $this->assertGreaterThanOrEqual(2026112024, (int) get_config('mod_interactivevideo', 'version'));
     }
 
     /**
@@ -1810,5 +1854,92 @@ final class completion_reconciler_test extends \advanced_testcase {
         [$row] = $this->merged($id, $userid);
         $this->assertSame([(string) $kept], json_decode($row->completeditems));
         $this->assertEquals(10, (float) $row->xp, 'the legacy floor kept the cleared XP, or lost the other\'s');
+    }
+
+    /**
+     * The scheduled full sweep's state pass reads only the rows completed since the previous full sweep began; the
+     * first sweep reads every row, the command line's --full reads every row, and dedupe and repair keep walking
+     * every row on a full sweep.
+     *
+     * A learner complete in the row with core incomplete stands for one owed without a save: core's row is taken
+     * away after the first sweep, as an administrator's change of a completion setting can leave it.
+     * Change that must make it fail: let a scheduled full sweep's state pass walk every row.
+     *
+     * @return void
+     */
+    public function test_a_scheduled_full_sweep_does_not_walk_old_completions_again(): void {
+        global $DB;
+        $this->resetAfterTest();
+        [$course, $instance, $cm, $items] = $this->tracked_activity();
+        $id = (int) $instance->id;
+        $now = time();
+        $month = $now - 30 * DAYSECS;
+        $old = $this->completed_learner($course, $id, $items, ['timecreated' => $month, 'timecompleted' => $month]);
+        $said = [];
+        $report = function ($message) use (&$said) {
+            $said[] = $message;
+        };
+
+        $first = completion_reconciler::run_scheduled($report, fn() => $now);
+        $this->assertTrue($first['full']);
+        $this->assertSame(0, $first['statesince']);
+        $this->assertSame([$old], $this->state_lines($said), 'the first sweep did not read every row');
+
+        // A week on: core's record of the old completion is gone, and a learner completed three days ago is owed.
+        $DB->delete_records('course_modules_completion', ['coursemoduleid' => $cm->id, 'userid' => $old]);
+        $recent = $this->completed_learner($course, $id, $items, ['timecompleted' => $now - 3 * DAYSECS]);
+        // Its log row and its completion row are a month old: only a walk of every row reaches them.
+        [, $drifted] = $this->drifted_learner($id, $items[0], $month);
+        $DB->set_field('interactivevideo_completion', 'timecreated', $month, ['id' => $drifted]);
+        $lastfull = $now - completion_reconciler::FULL_SWEEP_INTERVAL - 60;
+        set_config('reconcile_lastfull', $lastfull, 'mod_interactivevideo');
+        $said = [];
+
+        $second = completion_reconciler::run_scheduled($report, fn() => $now + 60);
+
+        $this->assertTrue($second['full']);
+        $this->assertSame($lastfull - completion_reconciler::WATERMARK_OVERLAP, $second['statesince']);
+        $this->assertSame([$recent], $this->state_lines($said), 'a scheduled full sweep read the old completion again');
+        $this->assertTrue($this->repaired($drifted), 'the control: the repair still walks every row on a full sweep');
+        $this->assertFalse($this->core_state((int) $cm->id, $old));
+
+        // The operator's full run reads every row.
+        $said = [];
+        completion_reconciler::reconcile(completion_reconciler::options_from_cli(['full' => true]), $report);
+        $this->assertSame([$old], $this->state_lines($said));
+        $this->assertEquals(COMPLETION_COMPLETE, $this->core_state((int) $cm->id, $old)->completionstate);
+    }
+
+    /**
+     * A full period stopped in its state pass resumes with the bound it began with, which the cursor carries.
+     *
+     * Change that must make it fail: compute the bound again instead of reading it from the cursor.
+     *
+     * @return void
+     */
+    public function test_a_stopped_full_period_resumes_its_state_pass_with_its_bound(): void {
+        $this->resetAfterTest();
+        [$course, $instance, $cm, $items] = $this->tracked_activity();
+        $id = (int) $instance->id;
+        $now = time();
+        $bound = $now - 10 * DAYSECS;
+        $before = $this->completed_learner($course, $id, $items, ['timecompleted' => $bound - DAYSECS]);
+        $after = $this->completed_learner($course, $id, $items, ['timecompleted' => $bound + DAYSECS]);
+        set_config('reconcile_cursor', json_encode([
+            'start' => $now,
+            'since' => 0,
+            'full' => true,
+            'statesince' => $bound,
+            'pass' => 'state',
+            't' => $bound,
+            'id' => 0,
+        ]), 'mod_interactivevideo');
+
+        $summary = completion_reconciler::run_scheduled(null, fn() => $now + 60);
+
+        $this->assertFalse($summary['stopped']);
+        $this->assertSame($bound, $summary['statesince']);
+        $this->assertEquals(COMPLETION_COMPLETE, $this->core_state((int) $cm->id, $after)->completionstate, 'the control');
+        $this->assertFalse($this->core_state((int) $cm->id, $before), 'the resumed pass lost the bound it began with');
     }
 }
