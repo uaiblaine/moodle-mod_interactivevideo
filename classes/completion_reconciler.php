@@ -27,9 +27,11 @@ use completion_info;
  * - dedupe walks the completion rows; two rows of one learner in one activity are the evidence, and
  *   the merge unions them, a tombstone deciding its interaction ({@see self::merge_pair()}).
  * - repair walks the log rows; it puts an interaction back into completeditems when the learner has a
- *   log row for it AND the row still carries its live completion detail. The detail is the evidence
- *   (a log row alone is unfinished state as often as an answer); the log row only decides which
- *   interactions are looked at, so a completion that writes none is out of its reach.
+ *   log row for it AND the row still carries a live detail that reads as a finished completion
+ *   ({@see self::is_finished_completion()}). The detail is the evidence (a log row alone is unfinished
+ *   state as often as an answer, and so is the detail a content type keeps while it tracks an
+ *   interaction); the log row only decides which interactions are looked at, so a completion that
+ *   writes none is out of its reach.
  * - state walks the completion rows; a completion instant in the row with core's activity completion
  *   absent or incomplete (and not overridden) is the evidence, and the work a save does after its
  *   commit (the grade, the outcomes, core's completion) is run again. It writes no row of its own.
@@ -39,7 +41,10 @@ use completion_info;
  *   command line only: those rows are not all the race's, and the pass can undo a learner's un-mark or a
  *   teacher's clear that raced an old write of the details column.
  *
-
+ * The known limit of both repairs: a completed local_ivanalytics interaction keeps a detail with no
+ * completion time (its own save overwrites the player's), which reads as unfinished, so neither puts one
+ * back when it lost its id. The class never grants what the rows do not show was earned.
+ *
  * The scheduled run's state pass never walks history again: even on the weekly full sweep, which walks
  * every row for dedupe and repair, it reads only the rows completed since the previous full sweep began,
  * less WATERMARK_OVERLAP (all of them on the very first run). A learner complete in the row whose other
@@ -110,7 +115,8 @@ class completion_reconciler {
      * @param bool $backdatecompletion When true, backdate the activity completion timestamp the repair
      *             and state passes refresh to the row's recorded completion instant.
      * @param bool $promotefromlogs When true, also treat a log row with no completion detail as a
-     *             completed interaction, inventing the detail and crediting the configured XP.
+     *             completed interaction, inventing the detail and crediting the configured XP. Never one
+     *             whose live detail says it is unfinished ({@see self::is_finished_completion()}).
      * @return array The summary {@see self::reconcile()} returns.
      */
     public static function run(
@@ -1133,7 +1139,7 @@ class completion_reconciler {
      *
      * What it can undo, and why it runs only when an operator asks. No writer ever meant to leave the live
      * detail of a completion without its id (details of unfinished interactions are another matter,
-     * {@see self::is_completion_without_log()}): an un-mark has always dropped the detail with the id, and
+     * {@see self::is_finished_completion()}): an un-mark has always dropped the detail with the id, and
      * a clear has written a tombstone ({id, deleted: true}) since it first existed. But every writer of
      * completiondetails was once a read-modify-write of the whole column without the completion lock:
      * save_progress until the lock arrived, and the content types local_ivanalytics, local_ivvideotrack and
@@ -1376,10 +1382,13 @@ class completion_reconciler {
      *
      * Shared by the window probes in sweep_logs() and sweep_details() and the locked repair in
      * reconcile_pair(), so a probe and the write it leads to cannot disagree about whether a pair needs
-     * one. The candidates are the logged interactions, or with $fromdetails the interactions whose live
-     * detail reads as a completion that keeps no log row ({@see self::is_completion_without_log()}),
-     * whatever the log holds. Either way a candidate counts only when it is one of the activity's
-     * reachable gradable interactions.
+     * one. The candidates are the logged interactions, or with $fromdetails the interactions whose
+     * detail reads as a finished completion ({@see self::is_finished_completion()}) without hasDetails,
+     * whatever the log holds; a completion with hasDetails wrote a log row, which the log mode weighs, and
+     * one whose log row is gone was most likely un-marked or cleared, which deletes it. Either way a
+     * candidate counts only when it is one of the activity's reachable gradable interactions, and a logged
+     * one only when its detail reads as a finished completion by the same rule. $promotefromlogs also
+     * takes a logged interaction with no live detail at all, never one whose live detail is unfinished.
      *
      * @param stdClass|null $record The completion row, or null when the learner has none.
      * @param array $loggedids Interaction ids the learner has a log row for; unread with $fromdetails.
@@ -1404,23 +1413,32 @@ class completion_reconciler {
 
         $detailids = [];
         $liveddetailids = [];
+        $finished = [];
         $recorded = [];
         foreach ($details as $entry) {
             $decoded = json_decode($entry);
             if (isset($decoded->id)) {
-                $detailids[(string) $decoded->id] = true;
+                $id = (string) $decoded->id;
+                $detailids[$id] = true;
                 /* When a teacher clears one interaction, delete_completion_data() replaces its
                    detail with {id, deleted: true} and takes the id out of completeditems. That
                    tombstone is not evidence: otherwise the resume-state log row written when the
                    learner reopens the interaction would put the id back and undo the deletion. */
                 if (empty($decoded->deleted)) {
-                    $liveddetailids[(string) $decoded->id] = true;
+                    $liveddetailids[$id] = true;
                 }
-                if ($fromdetails && self::is_completion_without_log($decoded)) {
-                    $recorded[(string) $decoded->id] = $decoded;
+                if (!self::is_finished_completion($decoded)) {
+                    continue;
+                }
+                $finished[$id] = true;
+                // A completion that wrote a log row is the log mode's to weigh.
+                if ($fromdetails && empty($decoded->hasDetails)) {
+                    $recorded[$id] = $decoded;
                 }
             }
         }
+        // A live detail that is not a finished completion: a content type still tracking the interaction.
+        $unfinished = array_diff_key($liveddetailids, $finished);
 
         $qualifying = [];
         $missing = [];
@@ -1434,10 +1452,16 @@ class completion_reconciler {
             if (!isset($completionitems[$logid])) {
                 continue;
             }
-            /* A live completion detail is the evidence. Without one, this row may just as
+            /* A live detail of an interaction a content type is still tracking (the analytics watch
+               percentage, a video track in progress) says the interaction is unfinished, so not even
+               $promotefromlogs takes it. */
+            if (isset($unfinished[$logid])) {
+                continue;
+            }
+            /* A finished completion detail is the evidence. Without one, this row may just as
                easily be the H5P resume state or the last PDF page, written while the
                interaction was unfinished and carrying no sign of which it is. */
-            if (!$promotefromlogs && !isset($liveddetailids[$logid])) {
+            if (!$promotefromlogs && !isset($finished[$logid])) {
                 continue;
             }
             $qualifying[] = $logid;
@@ -1457,31 +1481,33 @@ class completion_reconciler {
     }
 
     /**
-     * Whether a decoded detail reads as a completion of an interaction that keeps no log row.
+     * Whether a decoded detail reads as a finished completion: the one rule both repair modes take evidence by.
      *
      * Not every live detail is a completion. local_ivanalytics stores the watch percentage of an
      * analytics interaction as its detail ({id, percentage, xp, hasDetails: false, reportView}, no
-     * timecompleted) long before the learner reaches the rule, and keeps rewriting it after;
+     * timecompleted) from the first seconds watched, and keeps it beside a log row of its own;
      * local_ivvideotrack stores its tracks' progress as {completed: false, ...} and, through the
      * player's own save, as a detail whose reportView is JSON with completed false. Both sit live beside
      * an id that is not in completeditems: the analytics entry under any server, the video track's under
      * one that wrote completeditems from the browser's snapshot (upstream's, and this fork's before the
-     * completion lock). So a detail counts
-     * only when it is live, carries the completion instant every completing writer stamps (the player's
-     * mark-done since details exist, record_graded_completion()'s content types, the reconciler's own),
-     * and says nowhere that it is unfinished. A detail with hasDetails true is left out as well: that
-     * completion wrote a log row, which the repair pass weighs, and one whose log row is gone was most
-     * likely un-marked or cleared, which deletes it.
+     * completion lock). So a detail counts only when it is live, carries the completion instant every
+     * completing writer stamps (the player's mark-done since details exist, record_graded_completion()'s
+     * content types, the reconciler's own), and says nowhere that it is unfinished.
+     *
+     * The known limit: a finished analytics interaction usually fails this too. local_ivanalytics'
+     * merge_detail() replaces the whole entry whenever the watched percentage rises, and the player's
+     * mark-done detail carries no percentage, so the next save after the completion overwrites it with an
+     * entry that has none of timecompleted; the stored detail of a completed analytics interaction is then
+     * indistinguishable from one in progress. A completed analytics interaction that lost its id is not
+     * put back by either mode. Video track details keep timecompleted and completed true once finished,
+     * and stay repairable.
      *
      * @param \stdClass $detail A decoded completion detail.
      * @return bool
      */
-    private static function is_completion_without_log(\stdClass $detail): bool {
+    private static function is_finished_completion(\stdClass $detail): bool {
         // A tombstone is a clear, whatever else it carries.
         if (!empty($detail->deleted)) {
-            return false;
-        }
-        if (!empty($detail->hasDetails)) {
             return false;
         }
         if (!isset($detail->timecompleted) || !is_numeric($detail->timecompleted) || (float) $detail->timecompleted <= 0) {
@@ -1919,7 +1945,8 @@ class completion_reconciler {
      * @param int $userid The learner.
      * @param bool $dryrun When true, report and write nothing.
      * @param callable|null $report Called as $report(string $message).
-     * @param bool $promotefromlogs Treat a log row with no completion detail as a completion.
+     * @param bool $promotefromlogs Treat a log row with no completion detail as a completion; never one whose
+     *      live detail is unfinished.
      * @param array $summary The run's summary, updated in place.
      * @param bool $fromdetails Decide from the record's details alone, as the details pass does
      *      ({@see self::sweep_details()}), and report each interaction put back with a [DETAIL] line.

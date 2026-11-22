@@ -215,7 +215,7 @@ final class completion_reconciler_test extends \advanced_testcase {
             $userid = (int) $this->getDataGenerator()->create_user()->id;
             // The drift the pass repairs: the detail survived, completeditems lost the id.
             $rows[$name] = [$userid, $this->insert_completion((int) $instance->id, $userid, [], [
-                ['id' => $item, 'hasDetails' => true, 'xp' => 10],
+                ['id' => $item, 'hasDetails' => true, 'xp' => 10, 'timecompleted' => 1700000000000],
             ])];
             $this->insert_log((int) $instance->id, $userid, $item, $rows[$name][1], time(), '');
         }
@@ -505,7 +505,7 @@ final class completion_reconciler_test extends \advanced_testcase {
             [
                 ['id' => $one, 'hasDetails' => true],
                 ['id' => $two, 'hasDetails' => true],
-                ['id' => $three, 'hasDetails' => true, 'xp' => 10],
+                ['id' => $three, 'hasDetails' => true, 'xp' => 10, 'timecompleted' => 1700000000000],
             ],
             ['xp' => 20, 'completionpercentage' => 67]
         );
@@ -584,7 +584,9 @@ final class completion_reconciler_test extends \advanced_testcase {
      */
     private function drifted_learner(int $instanceid, int $item, int $logtime): array {
         $userid = (int) $this->getDataGenerator()->create_user()->id;
-        $completionid = $this->insert_completion($instanceid, $userid, [], [['id' => $item, 'hasDetails' => true, 'xp' => 10]]);
+        // A finished completion, as the player's mark-done records it: with its completion time.
+        $detail = ['id' => $item, 'hasDetails' => true, 'xp' => 10, 'timecompleted' => 1700000000000];
+        $completionid = $this->insert_completion($instanceid, $userid, [], [$detail]);
         $this->insert_log($instanceid, $userid, $item, $completionid, $logtime, '');
         return [$userid, $completionid];
     }
@@ -781,13 +783,13 @@ final class completion_reconciler_test extends \advanced_testcase {
                 return $userid;
             };
             return [
-                'drifted' => $make([], [['id' => $gradable, 'xp' => 10]], [$gradable]),
+                'drifted' => $make([], [['id' => $gradable, 'xp' => 10, 'timecompleted' => 1700000000000]], [$gradable]),
                 'consistent' => $make([$gradable], [['id' => $gradable, 'xp' => 10]], [$gradable]),
                 'draftonly' => $make([], [], [$gradable]),
                 'tombstone' => $make([], [['id' => $gradable, 'deleted' => true]], [$gradable]),
                 'commented' => $make([], [['id' => $comment, 'xp' => 0]], [$comment]),
                 // Two log rows, so with one row per window the learner spans two windows.
-                'twologs' => $make([], [['id' => $gradable, 'xp' => 10]], [$gradable, $gradable]),
+                'twologs' => $make([], [['id' => $gradable, 'xp' => 10, 'timecompleted' => 1700000000000]], [$gradable, $gradable]),
             ];
         };
         $outcome = function (int $id, array $learners) use ($DB) {
@@ -1141,7 +1143,7 @@ final class completion_reconciler_test extends \advanced_testcase {
         );
         $student = $this->getDataGenerator()->create_and_enrol($course, 'student');
         $completionid = $this->insert_completion((int) $instance->id, (int) $student->id, [], [
-            ['id' => $item, 'hasDetails' => true, 'xp' => 10],
+            ['id' => $item, 'hasDetails' => true, 'xp' => 10, 'timecompleted' => 1700000000000],
         ]);
         $this->insert_log((int) $instance->id, (int) $student->id, $item, $completionid, time(), '');
 
@@ -1175,7 +1177,10 @@ final class completion_reconciler_test extends \advanced_testcase {
         $learners = [];
         foreach (['reached' => [$one, $two], 'below' => [$one]] as $name => $items) {
             $userid = (int) $this->getDataGenerator()->create_user()->id;
-            $details = array_map(fn($item) => ['id' => $item, 'hasDetails' => true, 'xp' => 10], $items);
+            $details = array_map(
+                fn($item) => ['id' => $item, 'hasDetails' => true, 'xp' => 10, 'timecompleted' => 1700000000000],
+                $items
+            );
             $completionid = $this->insert_completion($id, $userid, [], $details);
             foreach ($items as $item) {
                 $this->insert_log($id, $userid, $item, $completionid, time(), '');
@@ -2292,5 +2297,49 @@ final class completion_reconciler_test extends \advanced_testcase {
         $summary = completion_reconciler::reconcile($options);
         $this->assertSame(1, $summary['fromdetails']);
         $this->assertSame($items, $this->listed($completionid));
+    }
+
+    /**
+     * A gradable interaction a content type is still tracking, with its log row and its live in-progress
+     * detail, is not completed by the scheduled run nor by $promotefromlogs: the analytics watch percentage
+     * (no completion time) and a video track in progress (completed false). A finished detail beside a log
+     * row is still put back, and $promotefromlogs still takes a log row with no detail at all.
+     *
+     * Change that must make it fail: take any live detail as evidence again, or let $promotefromlogs take an
+     * interaction whose detail is unfinished.
+     *
+     * @return void
+     */
+    public function test_an_interaction_still_tracked_is_not_completed_by_the_log_repair(): void {
+        $this->resetAfterTest();
+        [, $instance, , [$one, $two]] = $this->activity([], 2);
+        $id = (int) $instance->id;
+        $shapes = [
+            'watch percentage' => ['id' => $two, 'percentage' => 40, 'xp' => 0, 'hasDetails' => false,
+                'reportView' => '<span>40%</span>'],
+            'track in progress' => $this->done_detail($two, ['completed' => false, 'xp' => 3]),
+            'finished' => $this->done_detail($two),
+            'no detail' => null,
+        ];
+        $rows = [];
+        foreach ($shapes as $shape => $detail) {
+            $userid = (int) $this->getDataGenerator()->create_user()->id;
+            $details = $detail === null ? [$this->done_detail($one)] : [$this->done_detail($one), $detail];
+            $rows[$shape] = $this->insert_completion($id, $userid, [$one], $details, ['xp' => 10]);
+            $this->insert_log($id, $userid, $two, $rows[$shape], time(), '');
+        }
+        // A gradable interaction: the precondition that makes the log repair weigh it.
+        $this->assertArrayHasKey((string) $two, \interactivevideo_util::get_completion_items($id));
+
+        completion_reconciler::run_scheduled(null, fn() => time());
+
+        $expected = array_fill_keys(array_keys($shapes), [$one]);
+        $expected['finished'] = [$one, $two];
+        $this->assertSame($expected, array_map([$this, 'listed'], $rows), 'the scheduled run');
+
+        completion_reconciler::reconcile(['promotefromlogs' => true]);
+
+        $expected['no detail'] = [$one, $two];
+        $this->assertSame($expected, array_map([$this, 'listed'], $rows), 'the promotion from logs');
     }
 }

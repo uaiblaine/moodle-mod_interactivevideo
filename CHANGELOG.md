@@ -14,6 +14,18 @@ All notable changes to this project will be documented in this file.
   gradable interaction the activity still reaches. It is off by default and the scheduled task never runs it:
   before the completion lock, a rewrite of the details column that raced a learner's un-mark or a teacher's clear
   left the same row, so the option can bring such an interaction back. Run it with `--dry-run` first.
+- **The nightly completion repair no longer completes an interaction a content type is still tracking.** It took any
+  live completion detail beside a log row as proof of a completion, but local_ivanalytics keeps the watch percentage
+  of a gradable analytics interaction as such a detail (with a log row) from the first seconds watched, and
+  local_ivvideotrack keeps a track in progress as one (`completed: false`); the repair put those interactions into
+  the completed list, with the grade and activity completion that follow. A detail now counts only when it carries
+  a completion time and nowhere says it is unfinished, and `--promote-from-logs` never takes an interaction whose
+  detail says it is unfinished. The known limit: a completed analytics interaction keeps a detail without a
+  completion time (its own save usually overwrites the player's), so one that lost its id is no longer put back. Rows the
+  repair may already have completed are not undone by the plugin: look for an interaction id in `completeditems`
+  whose detail in `completiondetails` has no `timecompleted`, `xp` 0 and a `percentage` below the interaction's
+  requirement (an analytics interaction tracked by `completionwatchedpercentage` keeps it in its `char1`), or whose
+  detail says `completed: false`.
 
 ### Security (version `2026112023`)
 - **A learner's video metadata lookup is limited to the activity's own videos.** The player's provider lookup
