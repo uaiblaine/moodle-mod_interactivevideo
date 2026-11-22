@@ -61,7 +61,8 @@ All notable changes to this project will be documented in this file.
 - The cleanup task also removes an antivirus link left without its upload part file.
 - The report shows the alternative full name by the viewer's capability in the activity, on both report modes.
 - The player and the poster image read only files, never the directory entry of an empty area.
-### Security
+
+### Security (version `2026112021`)
 - **A video provider's answer can no longer run script in the activity.** The oEmbed cleaner now also removes
   comments, processing instructions and anything inside an iframe (a browser and the server's parser read those
   differently), allows only http and https in `src`, `href` and `data`, and keeps an answer's width and height only
