@@ -3,7 +3,7 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
-### Fixed
+### Fixed (version `2026112025`)
 - **The completion reconciler can repair interactions that keep no log row, when an operator asks.** Its repair
   starts from the log, so an interaction completed without a log row (a mark-as-done interaction, or any whose
   completion detail has no details) that lost its id from the completed list while its detail stayed was never
