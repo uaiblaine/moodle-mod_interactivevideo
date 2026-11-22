@@ -74,7 +74,8 @@ All notable changes to this project will be documented in this file.
   deep nesting) is no longer passed through raw: a JSON-shaped body is relayed only as a cleaned object. Named HTML 5
   references (`&Tab;`, `&colon;`) cannot rebuild a script scheme in an address. The padding is checked again where it
   is printed, for rows saved before the check, and the editor writes it without exponent notation.
-### Security (unreleased, hardening)
+
+### Security (version `2026112022`)
 - **A video's embedded captions are read within bounds, outside the upload's finalisation.** The server lists a
   video's streams first and reads only its caption streams (tx3g and WebVTT; never a camera's telemetry or a timecode
   track), at most 16, one at a time, each capped at 40,000 packets and 16 MB of ffprobe output, a packet over 64 KB
