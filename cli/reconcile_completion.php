@@ -51,6 +51,7 @@ require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
         'since' => '',
         'full' => false,
         'time-limit' => 0,
+        'max-windows' => 0,
         'update-completion-state' => false,
         'backdate-completion' => false,
         'promote-from-logs' => false,
@@ -110,6 +111,9 @@ Options:
                                  sweep does not: use it after a change that leaves completions owed
                                  without a save (an administrator's change of a completion setting).
       --time-limit=S             Stop after S seconds and print where it stopped (0 = no limit).
+      --max-windows=N            Stop after reading N windows of 1000 rows and print where it stopped
+                                 (0 = no cap, the default). The site setting reconcilemaxwindows caps
+                                 the scheduled task only; this flag sets the cap of this run instead.
       --update-completion-state  Also refresh core activity completion (course_modules_completion) for
                                  affected users with automatic completion. May raise completion
                                  events/notifications, so it is off by default. A merge of duplicate
@@ -150,6 +154,7 @@ Options:
 Examples:
   php cli/reconcile_completion.php --dry-run
   php cli/reconcile_completion.php --full --time-limit=1800
+  php cli/reconcile_completion.php --full --max-windows=200
   php cli/reconcile_completion.php --instanceid=123 --full
   php cli/reconcile_completion.php --courseid=45 --since=2026-10-01
   php cli/reconcile_completion.php --update-completion-state
@@ -199,8 +204,8 @@ cli_writeln("  Skipped (rerun):      {$summary['skipped']}");
 cli_writeln("  Failed (see [FAIL]):  {$summary['failed']}");
 cli_writeln("  Windows read:         {$summary['windows']}");
 if ($summary['stopped']) {
-    cli_writeln("  Stopped by --time-limit in the {$summary['cursor']['pass']} pass after row id {$summary['cursor']['id']}; "
-        . "the rows after it were not examined.");
+    cli_writeln("  Stopped by --time-limit or --max-windows in the {$summary['cursor']['pass']} pass after row id "
+        . "{$summary['cursor']['id']}; the rows after it were not examined.");
 }
 if ($dryrun) {
     cli_writeln('  (dry run — nothing was written)');

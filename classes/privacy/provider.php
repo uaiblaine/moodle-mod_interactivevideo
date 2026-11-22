@@ -24,6 +24,7 @@ use core_privacy\local\request\helper;
 use core_privacy\local\request\transform;
 use core_privacy\local\request\userlist;
 use core_privacy\local\request\writer;
+use mod_interactivevideo\local\reconciler_state;
 use mod_interactivevideo\local\video\upload_session;
 use stdClass;
 
@@ -82,6 +83,17 @@ class provider implements
             "char5" => "privacy:metadata:char5",
             "char6" => "privacy:metadata:char6",
         ], "privacy:metadata:interactivevideo_log");
+
+        /* The scheduled reconciler's retry list: a learner whose repair failed, in an activity, to be tried again.
+           The table's other rows (the reconciler's cursor and watermarks) hold no user. Nothing is exported for
+           it: an entry says only that the learner's completion row, which is exported, awaits a repair, and it
+           lives for a few nightly runs at most. */
+        $collection->add_database_table(reconciler_state::TABLE, [
+            'userid' => 'privacy:metadata:userid',
+            'instanceid' => 'privacy:metadata:reconcile:instanceid',
+            'value' => 'privacy:metadata:reconcile:value',
+            'timemodified' => 'privacy:metadata:reconcile:timemodified',
+        ], 'privacy:metadata:interactivevideo_reconcile');
 
         /* A user's acknowledgement of an uploaded video outside the video standard. The measurements of the
            video (interactivevideo_videoprobe) hold no user and are not declared. */
@@ -207,6 +219,16 @@ class provider implements
                 WHERE ivc.userid = :userid";
         $contextlist->add_from_sql($sql, $params);
 
+        // Retry entries of the scheduled reconciler.
+        $sql = "SELECT ctx.id
+                FROM {context} ctx
+                JOIN {course_modules} cm ON cm.id = ctx.instanceid AND ctx.contextlevel = :contextlevel
+                JOIN {modules} m ON m.id = cm.module AND m.name = :modname
+                JOIN {interactivevideo} iv ON iv.id = cm.instance
+                JOIN {interactivevideo_reconcile} r ON r.instanceid = iv.id
+                WHERE r.userid = :userid";
+        $contextlist->add_from_sql($sql, $params);
+
         // Video acknowledgements, in the context they were recorded in: a course or a module context.
         $sql = "SELECT ctx.id
                   FROM {context} ctx
@@ -267,6 +289,14 @@ class provider implements
                 JOIN {interactivevideo} iv ON iv.id = cm.instance
                 JOIN {interactivevideo_log} d ON d.cmid = iv.id
                 WHERE cm.id = :instanceid";
+        $userlist->add_from_sql("userid", $sql, $params);
+
+        $sql = "SELECT d.userid
+                FROM {course_modules} cm
+                JOIN {modules} m ON m.id = cm.module AND m.name = :modulename
+                JOIN {interactivevideo} iv ON iv.id = cm.instance
+                JOIN {interactivevideo_reconcile} d ON d.instanceid = iv.id
+                WHERE cm.id = :instanceid AND d.userid > 0";
         $userlist->add_from_sql("userid", $sql, $params);
     }
 
@@ -478,6 +508,7 @@ class provider implements
         if (empty($instanceids)) {
             return;
         }
+        reconciler_state::forget_learners($instanceids);
         [$insql, $inparams] = $DB->get_in_or_equal($instanceids, SQL_PARAMS_NAMED);
 
         /* From the primary: rows written within the replica-latency window would otherwise survive
@@ -546,6 +577,7 @@ class provider implements
         }
 
         $instanceids = self::instance_ids_in_contexts([$context->id]);
+        reconciler_state::forget_learners($instanceids, $userids);
         foreach ($instanceids as $instanceid) {
             foreach ($userlist->get_userids() as $userid) {
                 \interactivevideo_util::delete_user_data_for_instance($instanceid, $userid);
@@ -707,7 +739,9 @@ class provider implements
             return;
         }
         $userid = $contextlist->get_user()->id;
-        foreach (self::instance_ids_in_contexts($contextids) as $instanceid) {
+        $instanceids = self::instance_ids_in_contexts($contextids);
+        reconciler_state::forget_learners($instanceids, [$userid]);
+        foreach ($instanceids as $instanceid) {
             \interactivevideo_util::delete_user_data_for_instance($instanceid, $userid);
         }
     }
