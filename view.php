@@ -342,15 +342,8 @@ $captiontracks = [];
 if ($moduleinstance->source == 'url') {
     $url = $moduleinstance->videourl;
 } else {
-    $fs = get_file_storage();
-    $files = $fs->get_area_files(
-        $modulecontext->id,
-        'mod_interactivevideo',
-        'video',
-        0,
-        'filesize DESC',
-    );
-    $file = reset($files);
+    // The largest file of the video area, directories left out: the one the captions endpoint reads too.
+    $file = \mod_interactivevideo\local\video\embedded_captions::activity_video($modulecontext);
     if (!$file) {
         $url = '';
     } else {
@@ -461,6 +454,7 @@ if (isset($moduleinstance->displayoptions['usecustomposterimage']) && $moduleins
         'posterimage',
         0,
         'filesize DESC',
+        false
     );
     $posterfiles = reset($posterfiles);
     if ($posterfiles) {

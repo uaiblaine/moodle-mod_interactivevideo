@@ -68,7 +68,8 @@ final class upload_store {
      *
      * Core's ClamAV deletes the file it was given when the scan fails and its failure setting is "try again", whatever
      * the caller asked: scanning a second name of the part file keeps a received video when only the scan failed.
-     * The name does not end in {@see self::EXTENSION}, so {@see self::part_ids()} never reads it as a session.
+     * The name does not end in {@see self::EXTENSION}: {@see self::part_ids()} reads it as its session's id, never as a
+     * session of its own.
      *
      * @param int $uploadid The session id.
      * @return string An absolute path.
@@ -91,11 +92,14 @@ final class upload_store {
     /**
      * Delete the part file of a session, if there is one, and the antivirus's link to it, which a run cut short leaves.
      *
+     * The link goes first: a process that dies between the two leaves the part file, which {@see self::part_ids()}
+     * finds, rather than a link alone.
+     *
      * @param int $uploadid The session id.
      * @return void
      */
     public static function delete_part(int $uploadid): void {
-        foreach ([self::part_path($uploadid), self::scan_path($uploadid)] as $path) {
+        foreach ([self::scan_path($uploadid), self::part_path($uploadid)] as $path) {
             if (is_file($path)) {
                 @unlink($path);
             }
@@ -103,9 +107,11 @@ final class upload_store {
     }
 
     /**
-     * The session ids that have a part file, without creating the directory.
+     * The session ids that have a part file or an antivirus link to one, without creating the directory.
      *
-     * @return array Session ids, as ints.
+     * A link without its part file is the leftover of a deletion cut short; listing it lets the cleanup task sweep it.
+     *
+     * @return array Session ids, as ints, each once.
      */
     public static function part_ids(): array {
         $directory = self::directory();
@@ -113,12 +119,14 @@ final class upload_store {
             return [];
         }
         $ids = [];
-        foreach (glob($directory . '/*' . self::EXTENSION) ?: [] as $path) {
-            $name = basename($path, self::EXTENSION);
-            if (ctype_digit($name)) {
-                $ids[] = (int) $name;
+        foreach ([self::EXTENSION, self::EXTENSION . self::SCAN_SUFFIX] as $suffix) {
+            foreach (glob($directory . '/*' . $suffix) ?: [] as $path) {
+                $name = basename($path, $suffix);
+                if (ctype_digit($name)) {
+                    $ids[(int) $name] = (int) $name;
+                }
             }
         }
-        return $ids;
+        return array_values($ids);
     }
 }
