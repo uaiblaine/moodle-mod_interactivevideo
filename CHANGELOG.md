@@ -3,7 +3,7 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
-### Fixed
+### Fixed (version `2026112026`)
 - **A restore writes a course's Interactive Video settings and per-type defaults only for a user who may manage
   them.** The package's course settings and defaults were written into the destination course for whoever ran the
   restore. They are now written only when the restoring user holds `mod/interactivevideo:manage` in that course
