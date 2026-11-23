@@ -26,6 +26,21 @@ import $ from 'jquery';
 import allowAutoplay from 'mod_interactivevideo/player/checkautoplay';
 import {iframeFromHtml, buildIframe} from 'mod_interactivevideo/player/embediframe';
 
+/** The hosts Bunny serves its embeds from: the player's link pattern and the answer name these two. */
+const EMBED_HOSTS = ['iframe.mediadelivery.net', 'player.mediadelivery.net'];
+
+/**
+ * The embed address on Bunny's player host, changed in the hostname only.
+ *
+ * @param {string} src An address iframeFromHtml() accepted
+ * @return {string}
+ */
+const playerAddress = (src) => {
+    const url = new URL(src);
+    url.hostname = url.hostname.replace(/^iframe\./, 'player.');
+    return url.href;
+};
+
 /** The attributes of Bunny's own embed iframe, set by the player rather than taken from the answer. */
 const IFRAME_ATTRIBUTES = {
     allow: 'accelerometer; gyroscope; autoplay; encrypted-media; picture-in-picture;',
@@ -92,12 +107,12 @@ class BunnyStream {
         self.posterImage = data.thumbnail_url;
 
         // Read the iframe's address without building the answer's markup, then point it at 'player.' for 'iframe.'.
-        const embed = iframeFromHtml(data.html);
+        const embed = iframeFromHtml(data.html, EMBED_HOSTS);
         if (!embed) {
             _this.sendEvent('iv:playerError', {error: data}, _this.node);
             return;
         }
-        $(`#${node}`).replaceWith(buildIframe(node, embed.src.replace(/iframe\./g, 'player.'), IFRAME_ATTRIBUTES));
+        $(`#${node}`).replaceWith(buildIframe(node, playerAddress(embed.src), IFRAME_ATTRIBUTES));
         player[node] = new window.playerjs.Player(document.getElementById(node));
 
         // eslint-disable-next-line consistent-return
@@ -178,13 +193,13 @@ class BunnyStream {
         self.aspectratio = data.width / data.height;
 
         // Read the iframe's address without building the answer's markup, then point it at 'player.' for 'iframe.'.
-        const embed = iframeFromHtml(data.html);
+        const embed = iframeFromHtml(data.html, EMBED_HOSTS);
         if (!embed) {
             this.sendEvent('iv:playerError', {error: data}, this.node);
             return;
         }
         let $parent = $(`#${node}`).parent();
-        $(`#${node}`).replaceWith(buildIframe(node, embed.src.replace(/iframe\./g, 'player.'), IFRAME_ATTRIBUTES));
+        $(`#${node}`).replaceWith(buildIframe(node, playerAddress(embed.src), IFRAME_ATTRIBUTES));
         $parent.removeClass('d-none w-0');
         $('.video-block, #video-block').remove();
         player[node] = new window.playerjs.Player(document.getElementById(node));

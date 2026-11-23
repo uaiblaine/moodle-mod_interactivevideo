@@ -26,6 +26,9 @@ import {dispatchEvent} from 'core/event_dispatcher';
 import allowAutoplay from 'mod_interactivevideo/player/checkautoplay';
 import {iframeFromHtml} from 'mod_interactivevideo/player/embediframe';
 
+/** The hosts Rumble serves its embeds from (rumble.com/embed/{id}/). */
+const EMBED_HOSTS = ['rumble.com'];
+
 var player = {};
 
 class Rumble {
@@ -64,7 +67,7 @@ class Rumble {
                 self.posterImage = data.thumbnail_url;
                 self.duration = Number(data.duration).toFixed(2);
                 // Regex to get the video id from the embed url https://rumble.com/embed/{id}/
-                const embed = iframeFromHtml(data.html);
+                const embed = iframeFromHtml(data.html, EMBED_HOSTS);
                 const found = embed ? embed.src.match(/embed\/([a-zA-Z0-9]+)/) : null;
                 if (!found) {
                     self.sendEvent('iv:playerError', {error: data}, self.node);
@@ -162,7 +165,7 @@ class Rumble {
             self.totaltime = totaltime;
             self.duration = self.end - self.start;
             // Regex to get the video id from the embed url https://rumble.com/embed/{id}/
-            const embed = iframeFromHtml(data.html);
+            const embed = iframeFromHtml(data.html, EMBED_HOSTS);
             const found = embed ? embed.src.match(/embed\/([a-zA-Z0-9]+)/) : null;
             if (!found) {
                 self.sendEvent('iv:playerError', {error: data}, self.node);

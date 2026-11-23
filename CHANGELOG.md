@@ -22,6 +22,20 @@ All notable changes to this project will be documented in this file.
 - **The upload panel's check no longer runs ffprobe in the web request.** It reads the recorded ffprobe status, as the
   activity page does. Captions read in the browser write the same capped WebVTT timestamps as the server.
 
+### Security (version `2026112030`)
+- **Embed code fetched from a provider keeps no `class`, `style`, `id` or `data-*` attribute, and no relative
+  address.** The code the iframe content type fetches from a provider, and the answers a player reads, lose those
+  attributes on every element, and a `src` or `data` address that does not name a host is removed. Some embeds may
+  look plainer than the provider styled them; their size still comes from the provider's width and height.
+- **The edit and report shortcuts follow only a page of this site.** The quick settings and report links on the
+  course page, the activity's navigation bar and the manage page open their address only when it is an http or https
+  page of this site; anything else is ignored.
+- **The Bunny Stream, DynTube, SoundCloud, Rutube, Rumble and SproutVideo players embed only from their provider's
+  own hosts.** An answer naming an address on any other host, or with a user name or password in it, is treated as
+  a failed lookup. A Rutube answer without plain numeric sizes keeps the 16:9 frame instead of an undefined one.
+- **The iframe content type's preview shows a provider's embed code that holds no tag as text.** It was read as a
+  selector of the editing page.
+
 ### Changed
 - **The report labels a cleared interaction "Completion cleared".** The icon read "Deleted by instructor", which was
   wrong when the learner cleared or un-marked the interaction themself; Flexbook's report shows the same label.

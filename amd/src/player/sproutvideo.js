@@ -26,6 +26,9 @@ import allowAutoplay from 'mod_interactivevideo/player/checkautoplay';
 import fetchOembed from 'mod_interactivevideo/player/oembed';
 import {iframeFromHtml, buildIframe} from 'mod_interactivevideo/player/embediframe';
 
+/** The hosts SproutVideo serves its embeds from: those of the link pattern (videos.sproutvideo.com, vids.io). */
+const EMBED_HOSTS = ['sproutvideo.com', 'vids.io'];
+
 /** The player iframe's attributes, set by the player rather than taken from the answer. */
 const IFRAME_ATTRIBUTES = {
     'class': 'sproutvideo-player',
@@ -86,7 +89,7 @@ class SproutVideo {
         let data = await getData();
         let iframeurl = '';
         // The iframe's address is read from the answer without building its markup.
-        const embed = data.error ? null : iframeFromHtml(data.html);
+        const embed = data.error ? null : iframeFromHtml(data.html, EMBED_HOSTS);
         if (!embed) {
             iframeurl = embedUrl(videoId);
             self.title = 'Private Video';
@@ -282,7 +285,7 @@ class SproutVideo {
         let data = await getData();
         let iframeurl = '';
         // The iframe's address is read from the answer without building its markup.
-        const embed = data.error ? null : iframeFromHtml(data.html);
+        const embed = data.error ? null : iframeFromHtml(data.html, EMBED_HOSTS);
         if (!embed) {
             iframeurl = embedUrl(videoId);
             self.title = 'Private Video';
@@ -305,7 +308,8 @@ class SproutVideo {
             iframeurl += `&t=${start}`;
         }
 
-        $.get(iframeurl).catch(() => {
+        // Only whether the address answers matters: as text, jQuery evaluates nothing it is sent back.
+        $.ajax({url: iframeurl, dataType: 'text'}).catch(() => {
             self.sendEvent('iv:playerError', {message: 'Video not found'}, self.node);
         });
 

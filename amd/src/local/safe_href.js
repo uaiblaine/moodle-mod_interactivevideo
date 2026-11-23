@@ -1,0 +1,54 @@
+// This file is part of Moodle - http://moodle.org/
+//
+// Moodle is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Moodle is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
+
+/**
+ * The check every navigation from an element's data-href goes through.
+ *
+ * The click handlers that follow a data-href are delegated from the document, so they also answer elements that did
+ * not come from this plugin's templates, such as markup a teacher or a provider placed in an interaction. Callers read
+ * the attribute raw (`.attr('data-href')`): jQuery's `.data()` parses a value that looks like JSON, and an array of one
+ * string turns back into that string when it is used as an address, past any test of its type.
+ *
+ * @module     mod_interactivevideo/local/safe_href
+ * @copyright  2026 Anderson Blaine
+ * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ */
+
+/**
+ * An address this site may navigate to: http or https, and of the page's own origin.
+ *
+ * Every data-href the plugin writes is a page of this site (the activity's settings, its report).
+ *
+ * @param {*} value The attribute's value as written
+ * @return {string|null} The resolved address, or null when the value is anything else
+ */
+export const siteHref = (value) => {
+    if (typeof value !== 'string' || value.trim() === '') {
+        return null;
+    }
+    let url;
+    try {
+        url = new URL(value, window.location.href);
+    } catch (e) {
+        return null;
+    }
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+        return null;
+    }
+    if (url.origin !== window.location.origin) {
+        return null;
+    }
+    return url.href;
+};
