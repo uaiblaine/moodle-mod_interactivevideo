@@ -116,8 +116,8 @@ final class oembed_html_test extends \advanced_testcase {
     }
 
     /**
-     * The embeds that are not a lone iframe come through: a blockquote (its loader script goes), a video with its
-     * sources, and object and embed.
+     * The embeds that are not a lone iframe come through: a blockquote (its loader script, class and style go), a video
+     * with its sources, and object and embed.
      *
      * @return void
      */
@@ -127,9 +127,9 @@ final class oembed_html_test extends \advanced_testcase {
             . '<script async src="//www.instagram.com/embed.js"></script>';
         $clean = oembed_html::clean($blockquote);
         $this->assertStringContainsString(
-            '<blockquote class="instagram-media" style="max-width:540px; min-width:326px;">',
+            '<blockquote><a href="https://www.instagram.com/p/abc/">A post</a></blockquote>',
             $clean,
-            'an inline style attribute stays'
+            'the element and its content stay without the provider\'s class and style'
         );
         $this->assertStringNotContainsString('<script', $clean);
 
@@ -137,7 +137,7 @@ final class oembed_html_test extends \advanced_testcase {
             . '<a href="https://twitter.com/x/status/1">May 1, 2026</a></blockquote>'
             . '<script async src="https://platform.twitter.com/widgets.js" charset="utf-8"></script>';
         $clean = oembed_html::clean($blockquote);
-        $this->assertStringContainsString('<blockquote class="twitter-tweet">', $clean);
+        $this->assertStringContainsString('<blockquote><p lang="en">Hello</p>', $clean);
         $this->assertStringContainsString('href="https://twitter.com/x/status/1"', $clean);
         $this->assertStringNotContainsString('<script', $clean);
 
@@ -243,6 +243,105 @@ final class oembed_html_test extends \advanced_testcase {
     }
 
     /**
+     * Provider markup loses every class, style, id and data-* attribute, on every element, whatever their case; the
+     * attributes an embed needs stay.
+     *
+     * The page's own delegated handlers act on class names and data-* attributes (a data-href is followed on a click),
+     * and nothing of the plugin reads them from a provider.
+     *
+     * @return void
+     */
+    public function test_provider_markup_loses_page_hooks(): void {
+        $clean = oembed_html::clean(
+            '<div class="iv_quickform launch-report" style="position:fixed;inset:0" id="message" data-id="7"'
+                . ' DATA-HREF="https://example.com/" Data-Toggle="modal" data-bs-target="#x">'
+                . '<iframe src="https://player.vimeo.com/video/1" width="640" height="360" allowfullscreen'
+                . ' allow="autoplay; fullscreen" title="Video" frameborder="0" class="player"'
+                . ' style="border:0" id="player" data-ready="true"></iframe></div>'
+        );
+
+        foreach (['class=', 'style=', 'id=', 'data-', 'DATA-', 'Data-'] as $attribute) {
+            $this->assertStringNotContainsString($attribute, $clean, $attribute);
+        }
+        foreach (['iv_quickform', 'position:fixed', 'message', '#x', 'player"'] as $value) {
+            $this->assertStringNotContainsString($value, $clean, $value);
+        }
+        // The controls: what the embed needs stays as the provider wrote it.
+        $this->assertSame(
+            '<div><iframe src="https://player.vimeo.com/video/1" width="640" height="360" allowfullscreen'
+                . ' allow="autoplay; fullscreen" title="Video" frameborder="0"></iframe></div>',
+            $clean
+        );
+    }
+
+    /**
+     * The shape of markup that reached a click handler: an element with a class the page acts on, an inline style
+     * covering the page, and a data-href holding a JSON array whose one string is a script address. None of the three
+     * survives, and the element's text does.
+     *
+     * @return void
+     */
+    public function test_a_clickable_overlay_loses_its_class_style_and_address(): void {
+        $body = json_encode([
+            'type' => 'rich',
+            'html' => '<a class="iv_quickform" style="position:fixed;top:0;left:0;width:100%;height:100%"'
+                . " data-href='[\"javascript:alert(document.cookie)\"]'>Watch</a>"
+                . '<iframe src="https://w.soundcloud.com/player/?url=x" width="100%" height="166"></iframe>',
+        ]);
+
+        $html = json_decode(oembed_html::clean_response($body), true)['html'];
+
+        $this->assertStringNotContainsString('iv_quickform', $html);
+        $this->assertStringNotContainsString('position:fixed', $html);
+        $this->assertStringNotContainsString('data-href', $html);
+        $this->assertStringNotContainsString('javascript', $html);
+        $this->assertStringContainsString('<a>Watch</a>', $html);
+        $this->assertStringContainsString('<iframe src="https://w.soundcloud.com/player/?url=x" width="100%" height="166">', $html);
+    }
+
+    /**
+     * A src or data attribute must name a host: an absolute http(s) address or a protocol-relative one. A relative
+     * address goes, the element and its other attributes stay; href keeps its own rule.
+     *
+     * @return void
+     */
+    public function test_src_and_data_name_a_host(): void {
+        $removed = [
+            '<iframe src="/course/view.php?id=2" title="path"></iframe>',
+            '<iframe src="embed/1" title="relative"></iframe>',
+            '<iframe src="?x=1" title="query"></iframe>',
+            '<iframe src="" title="empty"></iframe>',
+            '<iframe src="https:/evil.example/x" title="one slash"></iframe>',
+            '<iframe src="https:evil.example/x" title="no slash"></iframe>',
+            '<object data="/pluginfile.php/1/x.pdf" title="object"></object>',
+            '<img src=" &#9;/user/profile.php" title="spaced">',
+            '<embed src="&sol;/evil.example/x" title="reference">',
+        ];
+        foreach ($removed as $input) {
+            $clean = oembed_html::clean($input);
+            $this->assertDoesNotMatchRegularExpression('/\s(src|data)=/', $clean, $input);
+            $this->assertMatchesRegularExpression('/title="[a-z ]+"/', $clean, 'the element stays: ' . $input);
+        }
+
+        $kept = [
+            '<iframe src="https://player.vimeo.com/video/1"></iframe>' => 'src="https://player.vimeo.com/video/1"',
+            '<iframe src="//player.vimeo.com/video/1"></iframe>' => 'src="//player.vimeo.com/video/1"',
+            '<img src="HTTP://example.com/a.png">' => 'src="HTTP://example.com/a.png"',
+            '<object data="https://cdn.example/a.pdf"></object>' => 'data="https://cdn.example/a.pdf"',
+            '<a href="/relative/path">r</a>' => 'href="/relative/path"',
+        ];
+        foreach ($kept as $input => $attribute) {
+            $this->assertStringContainsString($attribute, oembed_html::clean($input), $input);
+        }
+
+        $method = new \ReflectionMethod(oembed_html::class, 'relative_address');
+        $this->assertTrue($method->invoke(null, 'SRC', '/x'));
+        $this->assertTrue($method->invoke(null, 'data', '&sol;/x'), 'the decoded reading is checked as well');
+        $this->assertFalse($method->invoke(null, 'src', 'https://example.com/'));
+        $this->assertFalse($method->invoke(null, 'href', '/x'), 'href is not one of them');
+    }
+
+    /**
      * Width and height are kept as finite non-negative numbers, width also as "100%", and dropped otherwise.
      *
      * The iframe content type writes them into a style attribute.
@@ -302,7 +401,7 @@ final class oembed_html_test extends \advanced_testcase {
      * @return void
      */
     public function test_a_json_shaped_body_php_cannot_decode_is_emptied(): void {
-        $payload = '"html":"<img src=x onerror=alert(1)>"';
+        $payload = '"html":"<img src=https://a.example/x onerror=alert(1)>"';
         $bodies = [
             'a NUL-named member' => '{' . $payload . ',"\u0000":1}',
             'nesting 600 levels deep' => '{' . $payload . ',"deep":' . str_repeat('[', 600) . str_repeat(']', 600) . '}',
@@ -317,7 +416,7 @@ final class oembed_html_test extends \advanced_testcase {
         foreach (["\xEF\xBB\xBF{", "\xEF\xBB\xBF \n\t{"] as $prefix) {
             $clean = oembed_html::clean_json_body($prefix . $payload . '}');
             $this->assertStringNotContainsString('onerror', $clean);
-            $this->assertSame('<img src="x">', json_decode($clean, true)['html']);
+            $this->assertSame('<img src="https://a.example/x">', json_decode($clean, true)['html']);
         }
 
         // Invalid UTF-8 is substituted, not a reason to relay the body raw.
@@ -338,7 +437,7 @@ final class oembed_html_test extends \advanced_testcase {
      * @return void
      */
     public function test_unicode_white_space_does_not_hide_an_object(): void {
-        $payload = '{"html":"<img src=x onerror=alert(1)>"}';
+        $payload = '{"html":"<img src=https://a.example/x onerror=alert(1)>"}';
         $spaces = [
             "\u{0009}", "\u{000A}", "\u{000B}", "\u{000C}", "\u{000D}", "\u{0020}", "\u{00A0}", "\u{1680}", "\u{2000}",
             "\u{2005}", "\u{200A}", "\u{2028}", "\u{2029}", "\u{202F}", "\u{205F}", "\u{3000}", "\u{FEFF}",
@@ -347,8 +446,12 @@ final class oembed_html_test extends \advanced_testcase {
             $label = sprintf('U+%04X', \core_text::utf8ord($space));
             $clean = oembed_html::clean_json_body($space . $space . $payload);
             $this->assertStringNotContainsString('onerror', $clean, $label);
-            $this->assertSame('<img src="x">', json_decode($clean, true)['html'], $label);
-            $this->assertSame('<img src="x">', json_decode(oembed_html::clean_response($space . $payload), true)['html'], $label);
+            $this->assertSame('<img src="https://a.example/x">', json_decode($clean, true)['html'], $label);
+            $this->assertSame(
+                '<img src="https://a.example/x">',
+                json_decode(oembed_html::clean_response($space . $payload), true)['html'],
+                $label
+            );
         }
 
         $page = "\u{00A0}\u{2028}<!DOCTYPE html><html></html>";

@@ -26,8 +26,10 @@ define([
     'core/templates',
     'mod_interactivevideo/spreadsheet_export',
     'mod_interactivevideo/sink_text',
-], function($, Templates, SpreadsheetExport, SinkText) {
+    'mod_interactivevideo/local/safe_href',
+], function($, Templates, SpreadsheetExport, SinkText, SafeHref) {
     const {escapeHtml, plainText} = SinkText;
+    const {siteHref} = SafeHref;
     const bsAffix = $('body').hasClass('bs-5') ? '-bs' : '';
     window.M.version = $('#iv-m-version').data('value');
 
@@ -582,7 +584,10 @@ define([
             let ModalFactory;
             $(document).on('click', '.launch-report', async function(e) {
                 e.preventDefault();
-                const href = $(this).data('href');
+                const href = siteHref($(this).attr('data-href'));
+                if (!href) {
+                    return;
+                }
                 let $this = $(this);
                 if (!ModalFactory) {
                     if ((window.M.version && window.M.version >= 403) || $('#iv-m-version').data('value') >= 403) {

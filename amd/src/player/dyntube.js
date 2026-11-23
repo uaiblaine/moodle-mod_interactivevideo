@@ -27,6 +27,9 @@ import allowAutoplay from 'mod_interactivevideo/player/checkautoplay';
 import fetchOembed from 'mod_interactivevideo/player/oembed';
 import {iframeFromHtml, buildIframe} from 'mod_interactivevideo/player/embediframe';
 
+/** The hosts DynTube serves its embeds from: dyntube.com, which the link pattern names, and its subdomains. */
+const EMBED_HOSTS = ['dyntube.com'];
+
 /** The player iframe's attributes, set by the player rather than taken from the answer. */
 const IFRAME_ATTRIBUTES = {
     allow: 'autoplay; fullscreen',
@@ -94,7 +97,7 @@ class Dyntube {
         self.posterImage = data.thumbnail_url;
         self.aspectratio = data.width / data.height;
         self.duration = data.duration; // Duration in seconds.
-        const embed = iframeFromHtml(data.html);
+        const embed = iframeFromHtml(data.html, EMBED_HOSTS);
         if (!embed) {
             _this.sendEvent('iv:playerError', {error: data}, _this.node);
             return;
@@ -197,7 +200,7 @@ class Dyntube {
         self.posterImage = data.thumbnail_url;
         self.aspectratio = data.width / data.height;
         self.duration = data.duration; // Duration in seconds.
-        const embed = iframeFromHtml(data.html);
+        const embed = iframeFromHtml(data.html, EMBED_HOSTS);
         if (!embed) {
             this.sendEvent('iv:playerError', {error: data}, this.node);
             return;
