@@ -35,7 +35,8 @@ All notable changes to this project will be documented in this file.
   a failed lookup. A Rutube answer without plain numeric sizes keeps the 16:9 frame instead of an undefined one.
 - **The iframe content type's preview shows a provider's embed code that holds no tag as text.** It was read as a
   selector of the editing page.
-### Security
+
+### Security (version `2026112031`)
 - **Every content type refuses to save an interaction of a type the site may not use.** Some content types save
   through code of their own, and those let an editor save an interaction of a paid type that is not activated, or
   create one with no type at all from a form no enabled content type declares. Every save is now refused in those
