@@ -320,11 +320,11 @@ final class save_progress_test extends \advanced_testcase {
     }
 
     /**
-     * Mark-undone must remove the item from completeditems and delete its log row.
+     * Mark-undone must remove the item from completeditems and keep its log row: only a clear deletes it.
      *
      * @return void
      */
-    public function test_mark_undone_removes_item_and_log(): void {
+    public function test_mark_undone_removes_item_and_keeps_log(): void {
         global $DB;
         $this->resetAfterTest();
 
@@ -347,7 +347,7 @@ final class save_progress_test extends \advanced_testcase {
         $this->assertSame([], $this->decode_details($record));
         $this->assertEquals(0, (int) $record->xp);
         $this->assertEquals(0, (int) $record->completionpercentage);
-        $this->assertFalse($DB->record_exists('interactivevideo_log', [
+        $this->assertTrue($DB->record_exists('interactivevideo_log', [
             'cmid' => $video->id,
             'userid' => $user->id,
             'annotationid' => $one,
