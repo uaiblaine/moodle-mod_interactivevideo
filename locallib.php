@@ -801,7 +801,8 @@ class interactivevideo_util {
      * that keeps records of its own were refused above.
      *
      * Called after require_own_clearable_item(), which resolves the item against the completion row and
-     * keeps its behaviour for the callers in other plugins. Reads this module's tables.
+     * keeps its behaviour for the callers in other plugins. Reads this module's tables. The deletion settings
+     * are decided by own_withdrawal_offered(), which the learner's un-mark through save_progress() asks too.
      *
      * @param \stdClass $item The interaction as require_own_clearable_item() returns it: id, annotationid, type.
      * @param \stdClass|\cm_info $cm The course module of the completion row.
@@ -811,24 +812,12 @@ class interactivevideo_util {
      *         interaction does not offer the clear in the learner's state.
      */
     public static function require_own_clear_allowed(\stdClass $item, $cm, int $userid): void {
-        global $CFG, $DB;
-        require_once($CFG->libdir . '/completionlib.php');
+        global $DB;
 
         if (static::is_log_owned_type((string) $item->type)) {
             throw new \moodle_exception('ownedlogitem', static::lang_component());
         }
-        // From the primary: the settings decide a deletion, and a lagging replica could still offer it.
-        $settings = self::read_from_primary(
-            function () use ($DB, $item, $cm) {
-                return $DB->get_record(
-                    'interactivevideo_items',
-                    ['id' => $item->id, 'annotationid' => $cm->instance],
-                    'id, advanced, hascompletion, completiontracking',
-                    IGNORE_MISSING
-                );
-            },
-            'interactivevideo_items'
-        );
+        $settings = self::read_own_withdrawal_settings((int) $item->id, $cm);
         if (!$settings) {
             throw new \moodle_exception('nopermission', 'error');
         }
@@ -836,25 +825,8 @@ class interactivevideo_util {
             throw new \moodle_exception('nopermission', 'error');
         }
 
-        $completed = false;
-        $completion = new \completion_info(get_course($cm->course));
-        if ($completion->is_enabled($cm)) {
-            if (self::uses_read_replica()) {
-                self::pin_tables_to_primary('course_modules_completion', 'course_modules_viewed');
-            }
-            $completed = (int) $completion->get_data($cm, false, $userid)->completionstate !== COMPLETION_INCOMPLETE;
-        }
-        $advanced = json_decode((string) $settings->advanced, true);
-        // The player tests a flag with ==, so 1, "1" and true all offer it.
-        $offers = function (string $setting) use ($advanced): bool {
-            $value = is_array($advanced) ? ($advanced[$setting] ?? 0) : 0;
-            return is_numeric($value) ? (float) $value == 1 : $value === true;
-        };
-        $flag = $completed ? 'deleteaftercomplete' : 'deletebeforecomplete';
-        if ($offers($flag)) {
-            return;
-        }
-        if (!$completed && $offers('deleteaftercomplete')) {
+        // Asked only of an incomplete activity whose interaction sets deleteaftercomplete alone.
+        $counted = function () use ($DB, $cm, $userid, $item): bool {
             $rows = self::read_from_primary(
                 function () use ($DB, $cm, $userid) {
                     return $DB->get_fieldset_select(
@@ -869,12 +841,119 @@ class interactivevideo_util {
             foreach ($rows as $completeditems) {
                 $ids = json_decode((string) $completeditems);
                 if (is_array($ids) && in_array((string) $item->id, array_map('strval', $ids), true)) {
-                    throw new \moodle_exception('nopermission', 'error');
+                    return true;
                 }
             }
+            return false;
+        };
+        if (!self::own_withdrawal_offered((string) $settings->advanced, $cm, $userid, $counted)) {
+            throw new \moodle_exception('nopermission', 'error');
+        }
+    }
+
+    /**
+     * Require that a learner's un-mark of an interaction they have completed is one the activity offers.
+     *
+     * The browser's un-mark withdraws the completion, its XP and its share of the grade just as the learner's own
+     * clear does, so it follows the same deletion settings in the same activity state (own_withdrawal_offered()),
+     * with one addition: an interaction with manual completion tracking is marked and un-marked by hand, which is
+     * the feature, so its un-mark is always offered. A type that owns its log rows follows the settings like any
+     * other; its rows are not touched by an un-mark, so the clear's refusal of it does not apply here.
+     *
+     * Only for an interaction among the learner's completed ones: un-marking any other changes no completion.
+     * Called by commit_item_completion() under the completion lock, for a save from the browser only; a grader's
+     * withdrawal through record_graded_completion() and a teacher's clear never come here.
+     *
+     * @param int $itemid The interaction id, already known to be a reachable gradable one of the activity.
+     * @param \stdClass|\cm_info $cm The activity's course module.
+     * @param int $userid The learner whose completion is un-marked.
+     * @return void
+     * @throws \moodle_exception nopermission when the interaction does not offer it in the learner's state.
+     */
+    private static function require_own_unmark_allowed(int $itemid, $cm, int $userid): void {
+        $settings = self::read_own_withdrawal_settings($itemid, $cm);
+        if (!$settings) {
+            throw new \moodle_exception('nopermission', 'error');
+        }
+        if ($settings->completiontracking === 'manual') {
             return;
         }
-        throw new \moodle_exception('nopermission', 'error');
+        // The interaction is among the completed ones, so the clause for one that no longer counts never offers it.
+        $counted = function (): bool {
+            return true;
+        };
+        if (!self::own_withdrawal_offered((string) $settings->advanced, $cm, $userid, $counted)) {
+            throw new \moodle_exception('nopermission', 'error');
+        }
+    }
+
+    /**
+     * The columns of an interaction that decide whether its learner may withdraw their own completion of it.
+     *
+     * From the primary: the settings decide a deletion, and a lagging replica could still offer it.
+     *
+     * @param int $itemid The interaction id.
+     * @param \stdClass|\cm_info $cm The activity's course module; an interaction of another activity is not found.
+     * @return \stdClass|false id, advanced, hascompletion and completiontracking, or false when there is no such row.
+     */
+    private static function read_own_withdrawal_settings(int $itemid, $cm) {
+        global $DB;
+        return self::read_from_primary(
+            function () use ($DB, $itemid, $cm) {
+                return $DB->get_record(
+                    'interactivevideo_items',
+                    ['id' => $itemid, 'annotationid' => $cm->instance],
+                    'id, advanced, hascompletion, completiontracking',
+                    IGNORE_MISSING
+                );
+            },
+            'interactivevideo_items'
+        );
+    }
+
+    /**
+     * Whether an interaction's own deletion settings offer the learner's withdrawal of it in their activity state.
+     *
+     * The one decision the learner's own clear (require_own_clear_allowed()) and their un-mark
+     * (require_own_unmark_allowed()) share, so that the two cannot disagree. deletebeforecomplete offers it while
+     * the activity is not complete for the learner and deleteaftercomplete once it is; the player's "complete" is
+     * any recorded state other than incomplete, failed included. deleteaftercomplete also offers it, whatever the
+     * state, for an interaction that is no longer among the learner's completed ones (see
+     * require_own_clear_allowed() for why).
+     *
+     * @param string $advanced The interaction's advanced column, as read_own_withdrawal_settings() returns it.
+     * @param \stdClass|\cm_info $cm The activity's course module.
+     * @param int $userid The learner, whose activity completion decides.
+     * @param callable $counted Answers whether the interaction is still among the learner's completed ones; called
+     *      only when the answer decides.
+     * @return bool
+     */
+    private static function own_withdrawal_offered(string $advanced, $cm, int $userid, callable $counted): bool {
+        global $CFG;
+        require_once($CFG->libdir . '/completionlib.php');
+
+        $completed = false;
+        $completion = new \completion_info(get_course($cm->course));
+        if ($completion->is_enabled($cm)) {
+            if (self::uses_read_replica()) {
+                self::pin_tables_to_primary('course_modules_completion', 'course_modules_viewed');
+            }
+            $completed = (int) $completion->get_data($cm, false, $userid)->completionstate !== COMPLETION_INCOMPLETE;
+        }
+        $settings = json_decode($advanced, true);
+        // The player tests a flag with ==, so 1, "1" and true all offer it.
+        $offers = function (string $setting) use ($settings): bool {
+            $value = is_array($settings) ? ($settings[$setting] ?? 0) : 0;
+            return is_numeric($value) ? (float) $value == 1 : $value === true;
+        };
+        $flag = $completed ? 'deleteaftercomplete' : 'deletebeforecomplete';
+        if ($offers($flag)) {
+            return true;
+        }
+        if (!$completed && $offers('deleteaftercomplete')) {
+            return !$counted();
+        }
+        return false;
     }
 
     /**
@@ -2206,7 +2285,9 @@ class interactivevideo_util {
      * @param int $courseid Ignored; resolved from the course module.
      * @return stdClass The updated progress record.
      * @throws \invalid_parameter_exception When the details name no reachable gradable interaction of the activity.
-     * @throws \moodle_exception When the interaction's content type is server-graded, or the lock cannot be had.
+     * @throws \moodle_exception When the interaction's content type is server-graded, or the lock cannot be had;
+     *         nopermission when it un-marks a completed interaction that does not offer the learner's own clear
+     *         in their state and is not tracked by hand (require_own_unmark_allowed()).
      */
     public static function save_progress(
         $interactivevideo,
@@ -2225,7 +2306,9 @@ class interactivevideo_util {
         $courseid = 0
     ) {
         global $SESSION;
-        // If guess user, save progress in the session; otherwise in the database.
+        /* If guess user, save progress in the session; otherwise in the database. The own un-mark rule below
+           is not applied here: this progress writes no completion row, log row, grade or activity state, and it
+           ends with the session, so an un-mark withdraws nothing the server keeps. */
         if ($userid == 1 || isguestuser()) {
             // First get the progress from the session.
             $progress = [
@@ -2305,7 +2388,9 @@ class interactivevideo_util {
             false,
             // A type that owns its log rows writes them through its own services; the browser's save of
             // its completion neither creates, overwrites nor deletes them. The stored type decides.
-            !self::is_log_owned_type($storedtype)
+            !self::is_log_owned_type($storedtype),
+            // The browser's un-mark of a completed interaction follows the learner's own-clear rule.
+            true
         );
     }
 
@@ -2355,8 +2440,11 @@ class interactivevideo_util {
      * @param bool $replace Whether the new detail may lower the stored XP total by what the old one carried.
      * @param bool $writelog Whether the learner's log row for the interaction is written or deleted; false for
      *      a browser save of a type that owns its log rows (see is_log_owned_type()).
+     * @param bool $ownunmark Whether an un-mark of a completed interaction is the learner's own and must be one the
+     *      interaction offers (require_own_unmark_allowed()); true for save_progress() only.
      * @return \stdClass The updated progress record.
-     * @throws \moodle_exception When the completion lock cannot be acquired.
+     * @throws \moodle_exception When the completion lock cannot be acquired; nopermission for an own un-mark the
+     *      interaction does not offer.
      */
     private static function commit_item_completion(
         $interactivevideo,
@@ -2369,7 +2457,8 @@ class interactivevideo_util {
         array $completioninputs,
         \stdClass $cm,
         bool $replace = false,
-        bool $writelog = true
+        bool $writelog = true,
+        bool $ownunmark = false
     ): \stdClass {
         global $DB, $CFG;
 
@@ -2387,6 +2476,16 @@ class interactivevideo_util {
             // Ensure the completion row exists. We already hold the lock, so the create path must not
             // try to take it again — the configured lock factory may not be reentrant.
             $record = self::get_or_create_completion($interactivevideo, $userid, true);
+
+            // An own un-mark of a completed interaction is decided before anything is written or a transaction is
+            // opened, from the row this write replaces and under the lock, so a refusal leaves nothing to roll back
+            // and no concurrent save can slip a completion past it.
+            if ($ownunmark && !$markdone) {
+                $before = json_decode($record->completeditems);
+                if (is_array($before) && in_array($toggledid, array_map('strval', $before), true)) {
+                    self::require_own_unmark_allowed((int) $toggledid, $cm, (int) $userid);
+                }
+            }
 
             // Keep the completion update and the log writes atomic so the two tables can never
             // diverge because of a partial failure.

@@ -1228,13 +1228,18 @@ class Base {
                     this.applyLocalCompletionState(id, action == 'mark-done', completionDetails.xp || 0);
                     const annotations = this.annotations;
 
+                    // The activity's state as the server now holds it, before the controls are drawn from it: the
+                    // server judges an un-mark and a clear by that state. A save that did not update it sends none.
+                    const completion = JSON.parse(res).overallcomplete;
+                    if (completion !== undefined && completion !== null) {
+                        this.options.isCompleted = Number(completion) > 0;
+                    }
+
                     renderAnnotationItems(annotations, this.start, this.totaltime);
                     thisItem.earned = completionDetails.xp || 0;
                     if (callback == true) {
                         this.completionCallback(annotations, thisItem, action, type);
                     }
-                    let completion = JSON.parse(res).overallcomplete;
-                    this.options.isCompleted = completion && completion > 0;
 
                     dispatchEvent('completionupdated', {
                         annotations,
