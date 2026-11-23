@@ -330,6 +330,9 @@ final class pluginfile_test extends \advanced_testcase {
      * @return bool True when the file was served; a refusal throws.
      */
     private function request_in(\context $context, \stdClass $course, ?\stdClass $cm, string $filearea, int $itemid): bool {
+        global $PAGE;
+        // Each request has its own page: a page whose theme an earlier call set up refuses the next require_login().
+        $PAGE = new \moodle_page();
         $file = get_file_storage()->get_file($context->id, 'mod_interactivevideo', $filearea, $itemid, '/', 'answer.pdf');
         $_SERVER['HTTP_IF_NONE_MATCH'] = $file ? '"' . $file->get_contenthash() . '"' : '';
         try {
