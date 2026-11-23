@@ -2624,13 +2624,17 @@ define([
 
                 $(document).on('iv:playerRateChange', function(e) {
                     $('.changerate').find('i').removeClass('bi-check');
-                    $(`.changerate[data-rate="${e.originalEvent.detail.rate}"]`).find('i').addClass('bi-check');
+                    // Compared, not put in a selector: the value comes from the player, a quote in it would throw.
+                    const rate = String(e.originalEvent.detail.rate);
+                    $('.changerate').filter((_, el) => el.getAttribute('data-rate') === rate).find('i').addClass('bi-check');
                 });
 
                 $(document).on('iv:playerQualityChange', function(e) {
                     $('#changequality').attr('data-current', e.originalEvent.detail.quality);
                     $('.changequality').find('i').removeClass('bi-check');
-                    $(`.changequality[data-quality="${e.originalEvent.detail.quality}"]`).find('i').addClass('bi-check');
+                    const quality = String(e.originalEvent.detail.quality);
+                    $('.changequality').filter((_, el) => el.getAttribute('data-quality') === quality)
+                        .find('i').addClass('bi-check');
                 });
             };
 

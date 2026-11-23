@@ -83,13 +83,15 @@ class base_form extends \core_form\dynamic_form {
      * (backup/moodle2/restore_interactivevideo_stepslib.php). contextid is a stored column that the
      * content types render the interaction's files from, so a row written with a foreign context
      * serves its files out of that context. The type is the fifth: it picks the content type that
-     * renders and grades the row, see authoritative_type().
+     * renders and grades the row, see authoritative_type(). The id is the row the form was opened for,
+     * or 0 when it creates one: the content types' own saves pick the row to update from it.
      *
      * @return array Field name => value, keyed as the interactivevideo_items columns.
      */
     protected function authoritative_fields(): array {
         $cm = $this->get_target_cm();
         return [
+            'id' => $this->targetitem !== null ? (int) $this->targetitem->id : 0,
             'annotationid' => (int) $cm->instance,
             'cmid' => (int) $cm->id,
             'courseid' => (int) $cm->course,
@@ -196,9 +198,15 @@ class base_form extends \core_form\dynamic_form {
      * Keep the signature formslib's (no parameters, no return type): the content types that override
      * get_data() call parent first.
      *
+     * The type is checked here for the same reason: a save of a type that is not activated, or of a form
+     * no enabled content type declares (the empty type), is refused before any content type writes. Only
+     * a submission reaches this point, so opening an existing interaction of a locked type still works.
+     *
      * @return \stdClass|null The submitted data, or null when the form did not validate.
+     * @throws \moodle_exception contenttypeunknown or contenttypenotusable, from require_usable_type().
      */
     public function get_data() {
+        global $CFG;
         $data = parent::get_data();
         if ($data === null) {
             return null;
@@ -206,6 +214,9 @@ class base_form extends \core_form\dynamic_form {
         foreach ($this->authoritative_fields() as $field => $value) {
             $data->{$field} = $value;
         }
+        // The interactivevideo_util class lives in locallib.php and is not autoloaded.
+        require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
+        \interactivevideo_util::require_usable_type($this->authoritative_type());
         return $data;
     }
 
@@ -358,12 +369,6 @@ class base_form extends \core_form\dynamic_form {
            and keeps its type. */
         $fromform->id = $this->targetitem !== null ? (int) $this->targetitem->id : 0;
         $fromform->type = $this->authoritative_type();
-
-        // The chooser hides interaction types whose content type is not activated, but the form
-        // class is named by the browser, so the check has to happen here too. This is the shared
-        // parent of every content type form, so one call covers them all.
-        require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
-        \interactivevideo_util::require_usable_type($fromform->type ?? '');
 
         $fromform = $this->pre_processing_data($fromform);
         $fromform->advanced = $this->process_advanced_settings($fromform);

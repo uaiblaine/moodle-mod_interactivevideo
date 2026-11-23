@@ -494,6 +494,7 @@ $string['privacy:metadata:licenseserver:sitename'] = 'O endereço do site.';
 $string['privacy:metadata:oembed'] = 'Quando um editor adiciona o link de um vídeo, e quando o player precisa do título, da imagem de capa ou da duração de um vídeo, o site os pede ao provedor do vídeo.';
 $string['privacy:metadata:oembed:url'] = 'O endereço do vídeo. Nada sobre o usuário que pediu é enviado.';
 $string['privacy:metadata:reconcile:instanceid'] = 'A atividade de vídeo interativo cujo registro de progresso o reparo deve tentar de novo.';
+$string['privacy:metadata:reconcile:name'] = 'A chave da entrada, que identifica a atividade e o aluno.';
 $string['privacy:metadata:reconcile:timemodified'] = 'Quando a entrada foi alterada pela última vez.';
 $string['privacy:metadata:reconcile:value'] = 'Quantas tentativas falharam até agora, e se falta apenas atualizar a nota e a conclusão.';
 $string['privacy:metadata:text1'] = 'Dados armazenados como Text1.';

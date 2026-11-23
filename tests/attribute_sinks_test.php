@@ -143,4 +143,41 @@ final class attribute_sinks_test extends \advanced_testcase {
         }
         $this->assertContains($openlabel, $labels);
     }
+
+    /**
+     * The card prints a section name and a subsection it is handed as text, in its label and in its content.
+     *
+     * The display options are the activity's stored JSON, which a restored backup brings whole; nothing here
+     * builds either key, so neither is trusted markup. The control is the tag, drawn with the name as its text.
+     *
+     * @return void
+     */
+    public function test_card_prints_the_section_name_as_text(): void {
+        global $OUTPUT;
+        $this->resetAfterTest();
+        $name = self::QUOTE_NAME . '<img src=x onerror=alert(1)>';
+
+        $html = $OUTPUT->render_from_template('mod_interactivevideo/card', [
+            'displayoptions' => ['sectionname' => $name, 'sectionid' => 3, 'subsection' => $name],
+            'cm' => ['id' => 12, 'uservisible' => false],
+        ]);
+
+        $doc = new \DOMDocument();
+        $previous = libxml_use_internal_errors(true);
+        $doc->loadHTML('<?xml encoding="utf-8"?><div>' . $html . '</div>');
+        libxml_clear_errors();
+        libxml_use_internal_errors($previous);
+        $xpath = new \DOMXPath($doc);
+
+        $this->assertSame(0, $xpath->query('//@*[starts-with(name(), "on")]')->length, $html);
+        $this->assertSame(0, $xpath->query('//img')->length, $html);
+        $tags = $xpath->query('//*[contains(@class, "sectionname-tag")]');
+        $this->assertSame(1, $tags->length, 'control: the section tag is drawn');
+        $this->assertSame('#' . $name, $tags->item(0)->textContent);
+        $this->assertSame(
+            get_string('cardsection', 'mod_interactivevideo', $name),
+            $tags->item(0)->getAttribute('aria-label')
+        );
+        $this->assertSame($name, $xpath->query('//*[contains(@class, "subsection-tag")]')->item(0)->textContent);
+    }
 }
