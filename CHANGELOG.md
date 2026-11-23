@@ -3,6 +3,11 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Security (version `2026112033`)
+- **A `data-href` that is not an absolute address of this site is ignored.** Before, a value that was not an address
+  (or was a relative one) was resolved against the current page and could send the browser to a page of this site that
+  does not exist. Now the click does nothing.
+
 ### Security (version `2026112029`)
 - **A viewer of another module no longer gets video metadata lookups.** A learner (anyone not editing) could have the
   server fetch provider metadata in the context of any module of a course, a forum for instance, because a module that

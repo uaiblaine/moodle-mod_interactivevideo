@@ -27,12 +27,14 @@
  */
 
 /**
- * An address this site may navigate to: http or https, and of the page's own origin.
+ * An address this site may navigate to: absolute, http or https, and of the page's own origin.
  *
- * Every data-href the plugin writes is a page of this site (the activity's settings, its report).
+ * Every data-href the plugin writes is the full address of a page of this site (the activity's settings, its report).
+ * The value is parsed without a base, so a relative or root-relative value, or text that is not an address at all, is
+ * refused rather than resolved against the current page.
  *
  * @param {*} value The attribute's value as written
- * @return {string|null} The resolved address, or null when the value is anything else
+ * @return {string|null} The address, or null when the value is anything else
  */
 export const siteHref = (value) => {
     if (typeof value !== 'string' || value.trim() === '') {
@@ -40,7 +42,7 @@ export const siteHref = (value) => {
     }
     let url;
     try {
-        url = new URL(value, window.location.href);
+        url = new URL(value.trim());
     } catch (e) {
         return null;
     }
