@@ -3,11 +3,7 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
-### Security (version `2026112033`)
-- **A `data-href` that is not an absolute address of this site is ignored.** Before, a value that was not an address
-  (or was a relative one) was resolved against the current page and could send the browser to a page of this site that
-  does not exist. Now the click does nothing.
-### Security
+### Security (version `2026112034`)
 - **A learner can take back an interaction they completed only where the interaction lets them delete it.** Un-marking
   a completed interaction from the player, which withdraws its XP and its share of the grade, now follows the
   interaction's "delete before completion" and "delete after completion" settings in the learner's activity state, the
@@ -16,6 +12,11 @@ All notable changes to this project will be documented in this file.
   content types are unchanged.
 - **The player draws an interaction's delete button from the activity's current state.** After a save it took the
   state too late, or dropped it when the save sent none, so it could offer a delete the server now refuses.
+
+### Security (version `2026112033`)
+- **A `data-href` that is not an absolute address of this site is ignored.** Before, a value that was not an address
+  (or was a relative one) was resolved against the current page and could send the browser to a page of this site that
+  does not exist. Now the click does nothing.
 
 ### Security (version `2026112029`)
 - **A viewer of another module no longer gets video metadata lookups.** A learner (anyone not editing) could have the
