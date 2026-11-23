@@ -13,6 +13,8 @@ var __name = (target, value) => __defProp(target, "name", { value, configurable:
 const MIB = 1048576;
 const MIN_CHUNK = MIB;
 const TARGET_CHUNK_MS = 8e3;
+const SHRINK_FLOOR = 262144;
+const MAX_RESYNCS = 5;
 const BACKOFF_BASE_MS = 1e3;
 const BACKOFF_CAP_MS = 6e4;
 const NOTHING_LOST_AFTER_MS = 18e4;
@@ -47,6 +49,11 @@ const adaptChunkSize = /* @__PURE__ */ __name((current, elapsedMs, serverMax) =>
   return Math.floor(Math.max(floor, Math.min(serverMax, next)));
 }, "adaptChunkSize");
 const initialChunkSize = /* @__PURE__ */ __name((serverMax) => Math.floor(Math.max(Math.min(MIN_CHUNK, serverMax), Math.min(serverMax, 4 * MIB))), "initialChunkSize");
+const shrunkChunkSize = /* @__PURE__ */ __name((sent, told) => {
+  const fromserver = typeof told === "number" && Number.isFinite(told) && told > 0 && told < sent;
+  const next = fromserver ? Math.floor(told) : Math.max(SHRINK_FLOOR, Math.floor(sent / 2));
+  return next >= SHRINK_FLOOR && next < sent ? next : null;
+}, "shrunkChunkSize");
 const backoffDelay = /* @__PURE__ */ __name((attempt, random) => {
   const step = Math.min(BACKOFF_CAP_MS, BACKOFF_BASE_MS * 2 ** Math.max(0, attempt - 1));
   return Math.round(step / 2 + step / 2 * Math.min(Math.max(random, 0), 1));
@@ -576,6 +583,7 @@ export {
   FPS_TOLERANCE,
   KEYFRAME_SECONDS,
   LONG_ON_PHONE_SECONDS,
+  MAX_RESYNCS,
   MIB,
   MIN_CHUNK,
   MIN_VIDEO_KBPS,
@@ -586,6 +594,7 @@ export {
   REMUX_SPACE_MARGIN,
   SECOND_TRY_SHARE,
   SECOND_TRY_SOURCE_SHARE,
+  SHRINK_FLOOR,
   SPACE_MARGIN,
   TARGET_CHUNK_MS,
   VALUE_MARK,
@@ -655,6 +664,7 @@ export {
   scaledSize,
   secondsLeft,
   showCost,
+  shrunkChunkSize,
   smallerRows,
   smoothSpeed,
   sourceVideoKbps,

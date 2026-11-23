@@ -372,6 +372,28 @@ final class check_video_test extends \advanced_testcase {
     }
 
     /**
+     * The check reads the recorded ffprobe status and never detects this node: a web request runs no "ffprobe -version".
+     * The record of another node decides; the control is the detecting question, which adds this node's entry.
+     *
+     * @return void
+     */
+    public function test_the_check_runs_no_ffprobe_in_the_request(): void {
+        $this->require_bitrate();
+        ffprobe_status::use_hostname_for_tests('web-node');
+        $record = fn(): array => (array) \cache::make('mod_interactivevideo', ffprobe_status::CACHE)
+            ->get(sha1(\mod_interactivevideo\local\video\upload_settings::ffprobe_path()));
+
+        $result = $this->call($this->teacher, $this->args(9800));
+
+        $this->assertFalse($result['error'], json_encode($result['exception'] ?? null));
+        $this->assertSame('block', $result['data']['outcome'], 'another node recorded the binary');
+        $this->assertArrayNotHasKey('web-node', $record(), 'this node was not detected');
+        // Control: the question that detects this node records it.
+        ffprobe_status::site_has_ffprobe();
+        $this->assertArrayHasKey('web-node', $record());
+    }
+
+    /**
      * A node without ffprobe on a site that has it elsewhere keeps the rules: the verdict stays a block, not an informative
      * pass, since the finalisation would measure the file on a node that has the binary. The control is the test above.
      *

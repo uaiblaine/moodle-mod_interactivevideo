@@ -155,8 +155,8 @@ class remote_fetcher {
     }
 
     /**
-     * Whether a URL has the shape of a fetchable one: an http(s) URL for a host name, with no credentials and no port
-     * other than 80 and 443.
+     * Whether a URL has the shape of a fetchable one: an http(s) URL for a dotted host name, with no credentials and no
+     * port other than 80 and 443.
      *
      * Holds on every hop of every fetch, the federated ones included; it says nothing about which host may be asked.
      * A URL containing a backslash, whitespace or a control character is refused first, because parse_url() and libcurl
@@ -166,6 +166,9 @@ class remote_fetcher {
      * such as `::`, `fd00:ec2::254` and `169.254.170.2` through. A NAME that resolves to such an address still
      * passes here: only the site's `curlsecurityblockedhosts` stops that, so a site should add `::`, `fe80::/10`,
      * `fc00::/7`, `169.254.0.0/16` and `100.64.0.0/10` to it.
+     *
+     * A name without a dot (`metadata`, `redis`, `localhost`) is refused as well: no provider is served from one, and
+     * inside a cluster such a name is a neighbouring service resolved through the local search domain.
      *
      * @param string $url The URL to test.
      * @return bool
@@ -194,7 +197,7 @@ class remote_fetcher {
         $host = rtrim(\core_text::strtolower($parts['host']), '.');
         // Only a host name may match a pattern: parse_url() keeps characters such as a backslash in the host, and
         // "evil.com\.panopto.com" ends with ".panopto.com" while a client resolves it to evil.com.
-        return \core\ip_utils::is_domain_name($host);
+        return str_contains($host, '.') && \core\ip_utils::is_domain_name($host);
     }
 
     /**

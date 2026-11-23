@@ -21,6 +21,7 @@
  */
 
 import {
+    MAX_SECONDS,
     MAX_TRACKS,
     captionsOutcome,
     cleanPayload,
@@ -250,6 +251,14 @@ describe('cues', () => {
     it('writes WebVTT timestamps with hours', () => {
         expect(vttTimestamp(3723.5)).toBe('01:02:03.500');
         expect(vttTimestamp(0.0004)).toBe('00:00:00.000');
+    });
+
+    it('writes a time that is not a number as zero and caps one past the last two-digit hour', () => {
+        expect(vttTimestamp(NaN)).toBe('00:00:00.000');
+        expect(vttTimestamp(-5)).toBe('00:00:00.000');
+        expect(vttTimestamp(MAX_SECONDS)).toBe('99:59:59.999');
+        expect(vttTimestamp(MAX_SECONDS + 1)).toBe('99:59:59.999');
+        expect(vttTimestamp(Infinity)).toBe('99:59:59.999');
     });
 
     it('writes a document Mediabunny\'s parser takes: a preamble, a blank line, one block per cue', () => {

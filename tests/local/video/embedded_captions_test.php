@@ -831,6 +831,97 @@ final class embedded_captions_test extends \advanced_testcase {
     }
 
     /**
+     * A stream the deadline leaves unread keeps the track an earlier read wrote for it, listed and on disk, as a stream
+     * that fails does; the control is the stream read before the deadline, listed from this read.
+     *
+     * @return void
+     */
+    public function test_streams_past_the_deadline_keep_their_earlier_tracks(): void {
+        $this->resetAfterTest();
+        $clock = $this->mock_clock_with_frozen();
+        $fixture = fake_caption_probe::fixture('captions_tx3g');
+        $first = (new embedded_captions(new fake_caption_probe($fixture, 'ffprobefailed', [1 => 'ffprobefailed'])))
+            ->extract(self::HASH, '/file');
+        $this->assertSame([embedded_captions::STATUS_ERROR, [2]], [$first['status'], array_column($first['tracks'], 'stream')]);
+        $vtt = embedded_captions::track_file(self::HASH, 2)->get_content();
+
+        $clock->bump(embedded_captions::ERROR_RETRY_AFTER);
+        $slow = new class ($fixture) extends fake_caption_probe {
+            /**
+             * Read the stream's packets, taking the whole deadline of the clock.
+             *
+             * @param string $path The file.
+             * @param int $index The stream.
+             * @return array
+             */
+            public function packets(string $path, int $index): array {
+                \core\di::get(\core\clock::class)->bump(embedded_captions::DEADLINE);
+                return parent::packets($path, $index);
+            }
+        };
+        $second = (new embedded_captions($slow))->extract(self::HASH, '/file');
+
+        $this->assertSame([1], $slow->streamsread, 'the second stream is not read');
+        $this->assertSame(
+            [embedded_captions::STATUS_ERROR, [1, 2]],
+            [$second['status'], array_column($second['tracks'], 'stream')]
+        );
+        $this->assertSame($vtt, embedded_captions::track_file(self::HASH, 2)->get_content(), 'its earlier track is served');
+        $this->assertSame(3, $this->count_caption_files(self::HASH), 'the manifest and two tracks');
+    }
+
+    /**
+     * Under the lock the manifest is read from its file: a manifest another node wrote while this process waited is
+     * found, though this process's cache entry still holds the error manifest it read before, and nothing is read again
+     * and no error marker written over it.
+     *
+     * @return void
+     */
+    public function test_the_lock_holder_finds_what_another_node_wrote(): void {
+        $this->resetAfterTest();
+        $clock = $this->mock_clock_with_frozen();
+        (new embedded_captions(new fake_caption_probe(null, 'ffprobefailed')))->extract(self::HASH, '/file');
+        $clock->bump(embedded_captions::ERROR_RETRY_AFTER);
+        $this->assertNull(embedded_captions::manifest(self::HASH), 'this process read the error manifest, due again');
+
+        // Another node writes its manifest to the pool; this process's cache is not told.
+        $ok = ['version' => 1, 'status' => embedded_captions::STATUS_OK, 'time' => $clock->time(), 'tracks' => []];
+        $record = [
+            'contextid' => \context_system::instance()->id,
+            'component' => 'mod_interactivevideo',
+            'filearea' => embedded_captions::FILEAREA,
+            'itemid' => 0,
+            'filepath' => '/' . self::HASH . '/',
+            'filename' => embedded_captions::MANIFEST,
+        ];
+        $fs = get_file_storage();
+        $fs->get_file(...array_values($record))->delete();
+        $fs->create_file_from_string($record, json_encode($ok));
+        $this->assertNull(embedded_captions::manifest(self::HASH), 'the cached copy is still the error manifest');
+
+        $probe = new fake_caption_probe(fake_caption_probe::fixture('captions_tx3g'));
+        $this->assertSame($ok, (new embedded_captions($probe))->extract(self::HASH, '/file'));
+        $this->assertSame([], $probe->paths, 'nothing read again');
+        $this->assertSame($ok, json_decode($fs->get_file(...array_values($record))->get_content(), true), 'no marker written');
+        $this->assertSame($ok, embedded_captions::manifest(self::HASH), 'and the cache follows the file');
+    }
+
+    /**
+     * The manifest cache keeps no copy in the process: a long cron run would otherwise go on reading its own copy after
+     * another node wrote a newer manifest. The control is a definition of the plugin that does keep one.
+     *
+     * @return void
+     */
+    public function test_the_manifest_cache_has_no_static_acceleration(): void {
+        global $CFG;
+        $definitions = [];
+        require($CFG->dirroot . '/mod/interactivevideo/db/caches.php');
+        $this->assertArrayHasKey(embedded_captions::CACHE, $definitions);
+        $this->assertEmpty($definitions[embedded_captions::CACHE]['staticacceleration'] ?? false);
+        $this->assertTrue($definitions['oembed_by_url']['staticacceleration']);
+    }
+
+    /**
      * The player's tracks never run ffprobe's "-version" in the page: with nothing recorded, nothing is detected and
      * nothing queued; another node's recorded answer queues the extraction, still without detecting this node.
      *
