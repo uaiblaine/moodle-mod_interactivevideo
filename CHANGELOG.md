@@ -3,7 +3,7 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
-### Security
+### Security (version `2026112029`)
 - **A viewer of another module no longer gets video metadata lookups.** A learner (anyone not editing) could have the
   server fetch provider metadata in the context of any module of a course, a forum for instance, because a module that
   lists no videos fell back to free lookups under the usual bounds. Now a viewer is answered only in a module that lists
