@@ -215,7 +215,7 @@ final class owned_log_rows_test extends \advanced_testcase {
     }
 
     /**
-     * An un-mark deletes no owned log row; the control's row goes.
+     * An un-mark deletes no owned log row, nor the control's; a clear takes the control's row.
      */
     public function test_an_unmark_deletes_no_owned_log_row(): void {
         $this->resetAfterTest();
@@ -231,10 +231,15 @@ final class owned_log_rows_test extends \advanced_testcase {
         $this->assertNotContains((string) $owned->id, json_decode($record->completeditems));
         $this->assertSame([(int) $before->id => (array) $before], $this->rows_as_arrays($owned, $userid));
 
-        // Control: un-marking a richtext interaction drops the learner's row for it.
+        // The un-mark of a richtext interaction keeps the learner's row for it too; only a clear drops it.
         $this->own_log_row($instance, $plain, $userid);
         $this->client_save($instance, $userid, $plain, true);
-        $this->client_save($instance, $userid, $plain, false);
+        $record = $this->client_save($instance, $userid, $plain, false);
+        $this->assertCount(1, $this->log_rows($plain, $userid));
+
+        // Control: a clear of the interaction drops its rows, so this fixture can lose them.
+        $contextid = \context_module::instance(get_coursemodule_from_instance('interactivevideo', $instance->id)->id)->id;
+        \interactivevideo_util::delete_completion_data((int) $record->id, (int) $plain->id, $userid, $contextid);
         $this->assertSame([], $this->log_rows($plain, $userid));
     }
 }
