@@ -35,6 +35,25 @@ All notable changes to this project will be documented in this file.
   a failed lookup. A Rutube answer without plain numeric sizes keeps the 16:9 frame instead of an undefined one.
 - **The iframe content type's preview shows a provider's embed code that holds no tag as text.** It was read as a
   selector of the editing page.
+### Security
+- **Every content type refuses to save an interaction of a type the site may not use.** Some content types save
+  through code of their own, and those let an editor save an interaction of a paid type that is not activated, or
+  create one with no type at all from a form no enabled content type declares. Every save is now refused in those
+  cases; opening an existing interaction of a locked type in the editor works as before.
+- **The nightly progress repair forgets learners with their activity, their course and their account.** Its list
+  of learners to try again kept their entries after the activity or the course was deleted, after a course reset
+  of completion data and after the account was deleted; each of those now removes them. The privacy declaration
+  of the table now names the entry's key, which identifies the activity and the learner.
+- **A course's default poster image and end screen are served only to those who may author them.** The files
+  saved on the course's Interactive Video settings page were readable at their course-level address by anyone (the
+  poster) or by anyone who could enter the course (the end screen). They are now served only to a user who can
+  enter the course and holds `mod/interactivevideo:manage` or `mod/interactivevideo:addinstance` there.
+  Activities keep their own copies, so what learners see is unchanged.
+- **The activity card prints a section name and a subsection it is given as text,** and the player and the
+  editor no longer build page selectors from the playback speed or quality a player reports, nor markup from
+  activity names in the import dialogue.
+- **A package whose content bank interactions share a file name imports.** Importing an interactions package
+  in which two content bank items had the same file name failed and imported nothing; both are now created.
 
 ### Changed
 - **The report labels a cleared interaction "Completion cleared".** The icon read "Deleted by instructor", which was

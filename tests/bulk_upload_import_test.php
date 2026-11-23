@@ -291,9 +291,9 @@ final class bulk_upload_import_test extends \advanced_testcase {
     /**
      * A content bank interaction whose packed file the package does not hold refuses the whole import.
      *
-     * The second interaction names, as its packed file, the name the first one's rename creates, so the check
-     * before any row is written cannot judge it, and it would be created under a name nobody judged. The control
-     * imports the first interaction alone, which creates its item.
+     * The second interaction names, as its packed file, the name the first one is created under, which the package
+     * does not hold, so the check before any row is written cannot judge it. The control imports the first
+     * interaction alone, which creates its item.
      *
      * @return void
      */
@@ -325,6 +325,36 @@ final class bulk_upload_import_test extends \advanced_testcase {
             '1_filltheblanks.h5p' => $h5p,
         ]));
         $this->assertSame(1, $DB->count_records('contentbank_content', ['contextid' => $coursecontext->id]), 'control');
+    }
+
+    /**
+     * Two content bank interactions of one package whose items share a file name are both imported.
+     *
+     * The export keeps each packed file apart by a prefix and names the item it re-creates by its own file name, so
+     * two items exported from one activity can share it.
+     *
+     * @return void
+     */
+    public function test_two_items_sharing_a_file_name_are_both_imported(): void {
+        global $CFG, $DB;
+        $h5p = file_get_contents($CFG->dirroot . '/h5p/tests/fixtures/filltheblanks.h5p');
+        $first = $this->contentbank_row(null, [
+            (object) ['formattedfilename' => '$$1$$filltheblanks.h5p', 'filename' => 'filltheblanks.h5p'],
+        ]);
+        $second = $this->contentbank_row(null, [
+            (object) ['formattedfilename' => '$$2$$filltheblanks.h5p', 'filename' => 'filltheblanks.h5p'],
+        ]);
+
+        $this->submit($this->package([
+            'annotations.json' => json_encode([$first, $second]),
+            '$$1$$filltheblanks.h5p' => $h5p,
+            '$$2$$filltheblanks.h5p' => $h5p,
+        ]));
+
+        $coursecontext = \context_course::instance($this->course->id);
+        $this->assertSame(2, $DB->count_records('contentbank_content', ['contextid' => $coursecontext->id]));
+        $contentids = array_filter($this->imported_contentids());
+        $this->assertCount(2, array_unique($contentids), 'each interaction names an item of its own');
     }
 
     /**

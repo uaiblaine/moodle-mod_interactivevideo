@@ -515,6 +515,9 @@ function interactivevideo_delete_instance($id) {
     // Delete all the logs.
     $DB->delete_records('interactivevideo_log', ['cmid' => $id]);
 
+    // The scheduled reconciler's retry entries name the learners of this activity.
+    \mod_interactivevideo\local\reconciler_state::forget_learners([$id]);
+
     return true;
 }
 
@@ -701,13 +704,15 @@ function interactivevideo_pluginfile($course, $cm, $context, $filearea, $args, $
     $openareas = ['public', 'posterimage'];
 
     if ($context->contextlevel == CONTEXT_COURSE) {
-        /* The course defaults: the poster image, open as at module level, and the default end screen, which
-           anyone who may enter the course reads (an activity created from the defaults copies both). */
+        /* The course defaults, the poster image and the end screen. Only the pages that author them read them
+           (the course settings, the activity form, the drag-and-drop upload); an activity created from the
+           defaults copies both into its own context, which is where its learners read them. */
         if (!in_array($filearea, ['posterimage', 'endscreentext'], true)) {
             send_file_not_found();
         }
-        if ($filearea === 'endscreentext') {
-            require_login($course, true);
+        require_login($course, true);
+        if (!has_any_capability(['mod/interactivevideo:manage', 'mod/interactivevideo:addinstance'], $context)) {
+            throw new required_capability_exception($context, 'mod/interactivevideo:manage', 'nopermissions', '');
         }
     } else {
         if ($context->contextlevel != CONTEXT_MODULE || empty($cm)) {
@@ -1623,6 +1628,11 @@ function interactivevideo_reset_userdata($data) {
             'interactivevideo_log',
             'cmid IN (SELECT id FROM {interactivevideo} WHERE course = :courseid)',
             ['courseid' => $courseid]
+        );
+
+        // The reconciler's retry entries would repair progress the reset has just removed.
+        \mod_interactivevideo\local\reconciler_state::forget_learners(
+            $DB->get_fieldset('interactivevideo', 'id', ['course' => $courseid])
         );
 
         // Delete interactivevideo associated files in text1, text2, text3 and attachments areas.

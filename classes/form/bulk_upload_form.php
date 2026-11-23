@@ -195,8 +195,8 @@ class bulk_upload_form extends \core_form\dynamic_form {
                 '/',
                 (string) ($packed->formattedfilename ?? '')
             );
-            /* A packed file missing now could be one an earlier interaction's rename creates below, under a name
-               nobody judged here, so the package is refused rather than the check skipped. */
+            /* A packed file missing now is refused rather than its check skipped, so no item is created below
+               under a name nobody judged here. */
             if (!$packedfile) {
                 throw new \moodle_exception('importmissingfile', 'mod_interactivevideo');
             }
@@ -300,7 +300,9 @@ class bulk_upload_form extends \core_form\dynamic_form {
                     );
 
                     if ($contentbankfile) {
-                        $contentbankfile->rename($contentbankfile->get_filepath(), $file->filename);
+                        /* Into a folder of this interaction's own: two items of one package may share a file name,
+                           and a second rename to the same path in the unpacked area would fail the import. */
+                        $contentbankfile->rename('/' . $newannotation->id . '/', $file->filename);
                         $content = $contentbank->create_content_from_file($coursecontext, $USER->id, $contentbankfile);
                         if ($content) {
                             $newannotation->contentid = $content->get_id();

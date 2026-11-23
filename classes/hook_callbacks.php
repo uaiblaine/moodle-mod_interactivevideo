@@ -128,4 +128,32 @@ class hook_callbacks {
     public static function delete_course_video_uploads(\core_course\hook\before_course_deleted $hook): void {
         local\video\upload_session::delete_sessions('courseid = :courseid', ['courseid' => $hook->course->id]);
     }
+
+    /**
+     * Take a deleted account off the scheduled reconciler's retry list, in every activity.
+     *
+     * Core's delete_user() calls no privacy provider, and the entry names the learner.
+     *
+     * @param \core_user\hook\before_user_deleted $hook The hook carrying the user being deleted.
+     * @return void
+     */
+    public static function delete_reconcile_retries(\core_user\hook\before_user_deleted $hook): void {
+        local\reconciler_state::forget_user((int) $hook->user->id);
+    }
+
+    /**
+     * Take the learners of a course that is about to be deleted off the scheduled reconciler's retry list.
+     *
+     * Deleting each activity does the same later; this runs when the deletion is asked for, so an asynchronous
+     * deletion, which reaches the activities in a later cron run, leaves no entry for the reconciler meanwhile.
+     *
+     * @param \core_course\hook\before_course_deleted $hook The hook carrying the course being deleted.
+     * @return void
+     */
+    public static function delete_course_reconcile_retries(\core_course\hook\before_course_deleted $hook): void {
+        global $DB;
+        local\reconciler_state::forget_learners(
+            $DB->get_fieldset('interactivevideo', 'id', ['course' => $hook->course->id])
+        );
+    }
 }
