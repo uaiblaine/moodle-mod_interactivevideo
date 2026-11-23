@@ -783,6 +783,69 @@ class interactivevideo_util {
     }
 
     /**
+     * Require that a learner's own clear of one interaction is one the activity offers.
+     *
+     * The rules the player applies before it shows the delete control (buildMessageTitle() in
+     * amd/src/displaycontent.js), which a request can skip: an interaction with completion that is not
+     * manual or none, whose deletebeforecomplete applies while the activity is not complete for the
+     * learner and deleteaftercomplete once it is. The player's "complete" is any recorded state other than
+     * incomplete, failed included. And a type that owns its log rows is never cleared this way, whatever its
+     * settings: a vote or a submission withdrawn here could be cast again past the type's own rules.
+     *
+     * Called after require_own_clearable_item(), which resolves the item against the completion row and
+     * keeps its behaviour for the callers in other plugins. Reads this module's tables.
+     *
+     * @param \stdClass $item The interaction as require_own_clearable_item() returns it: id, annotationid, type.
+     * @param \stdClass|\cm_info $cm The course module of the completion row.
+     * @param int $userid The owner of the completion row, whose activity completion decides.
+     * @return void
+     * @throws \moodle_exception ownedlogitem for a type that owns its log rows; nopermission when the
+     *         interaction does not offer the clear in the learner's state.
+     */
+    public static function require_own_clear_allowed(\stdClass $item, $cm, int $userid): void {
+        global $CFG, $DB;
+        require_once($CFG->libdir . '/completionlib.php');
+
+        if (static::is_log_owned_type((string) $item->type)) {
+            throw new \moodle_exception('ownedlogitem', static::lang_component());
+        }
+        // From the primary: the settings decide a deletion, and a lagging replica could still offer it.
+        $settings = self::read_from_primary(
+            function () use ($DB, $item, $cm) {
+                return $DB->get_record(
+                    'interactivevideo_items',
+                    ['id' => $item->id, 'annotationid' => $cm->instance],
+                    'id, advanced, hascompletion, completiontracking',
+                    IGNORE_MISSING
+                );
+            },
+            'interactivevideo_items'
+        );
+        if (!$settings) {
+            throw new \moodle_exception('nopermission', 'error');
+        }
+        if (empty($settings->hascompletion) || in_array($settings->completiontracking, ['manual', 'none'], true)) {
+            throw new \moodle_exception('nopermission', 'error');
+        }
+
+        $completed = false;
+        $completion = new \completion_info(get_course($cm->course));
+        if ($completion->is_enabled($cm)) {
+            if (self::uses_read_replica()) {
+                self::pin_tables_to_primary('course_modules_completion', 'course_modules_viewed');
+            }
+            $completed = (int) $completion->get_data($cm, false, $userid)->completionstate !== COMPLETION_INCOMPLETE;
+        }
+        $advanced = json_decode((string) $settings->advanced, true);
+        $flag = $completed ? 'deleteaftercomplete' : 'deletebeforecomplete';
+        // The player tests the flag with ==, so 1, "1" and true all offer it.
+        $value = is_array($advanced) ? ($advanced[$flag] ?? 0) : 0;
+        if (!(is_numeric($value) ? (float) $value == 1 : $value === true)) {
+            throw new \moodle_exception('nopermission', 'error');
+        }
+    }
+
+    /**
      * Resolve the source activity of an import and require that the caller may edit it.
      *
      * Import copies whole rows, answer keys included, so reading the source is an editor's right, not a
@@ -1659,11 +1722,11 @@ class interactivevideo_util {
      * Store the playback window the player reports, within what the caller may change.
      *
      * An editor writes both values. Anyone else may only fill an end that was never set, with a value
-     * that keeps every interaction inside the window, and never moves the start: an end of 1 on an
-     * empty window would otherwise drop every later interaction from the grade and completion
-     * denominator of the whole class. A stored start beyond the real length needs no write from a
-     * learner, as the player clamps it locally and get_reachable_gradable_items() reads an end below
-     * the start as "not trimmed". Neither writes a value outside {@see self::video_window_is_storable()}:
+     * above the stored start that keeps every interaction and every skip segment inside the window, and
+     * never moves the start: an end of 1 on an empty window would otherwise drop every later interaction
+     * from the grade and completion denominator of the whole class. A stored start beyond the real length
+     * needs no write from a learner, as the player clamps it locally and get_reachable_gradable_items()
+     * reads an unset end as "not trimmed". Neither writes a value outside {@see self::video_window_is_storable()}:
      * the stored window is returned instead.
      *
      * @param stdClass $cm The activity's course module, resolved from the instance.
@@ -1694,10 +1757,25 @@ class interactivevideo_util {
             'SELECT MAX(timestamp) FROM {interactivevideo_items} WHERE annotationid = :id',
             ['id' => $id]
         );
-        // A float test, not empty(): the decimal column reads back as the string "0.00".
+        /* A skip segment ends where its title says (plugins/skipsegment), and an end inside one would move the
+           interactions it hides back into the denominator. Compared in PHP: the column is text. */
+        $skipends = $DB->get_fieldset_select(
+            'interactivevideo_items',
+            'title',
+            'annotationid = :id AND type = :type',
+            ['id' => $id, 'type' => 'skipsegment']
+        );
+        foreach ($skipends as $skipend) {
+            if (is_numeric($skipend)) {
+                $lastinteraction = max($lastinteraction, (float) $skipend);
+            }
+        }
+        // A float test, not empty(): the decimal column reads back as the string "0.00". An end at or below the start
+        // reads as no window at all, which would bring back every interaction the author's start leaves out.
         if (
             (float) $current->endtime > 0
             || (float) $end <= 0
+            || (float) $end <= (float) $current->starttime
             || (float) $end < $lastinteraction
         ) {
             return ['id' => $id, 'start' => $current->starttime, 'end' => $current->endtime];
@@ -2012,6 +2090,39 @@ class interactivevideo_util {
     }
 
     /**
+     * The keys of a completion detail posted by the browser that the server's own writers decide.
+     *
+     * @param mixed $detail The decoded detail from the request.
+     * @return stdClass The detail with an id in its stored spelling, a completion time no later than now, and no
+     *      clear markers.
+     * @throws \invalid_parameter_exception When the detail is not an object whose id is a positive integer.
+     */
+    private static function clean_posted_completion_detail($detail): stdClass {
+        if (!is_object($detail) || !isset($detail->id) || !is_numeric($detail->id)) {
+            throw new \invalid_parameter_exception('completiondetails must be an object with a numeric id');
+        }
+        // The spelling the player posts and every reader compares against: the id's integer value as a string.
+        $id = (string) (int) $detail->id;
+        if ((int) $id <= 0 || $id !== (string) $detail->id) {
+            throw new \invalid_parameter_exception('completiondetails must be an object with a numeric id');
+        }
+        $detail->id = $id;
+        /* A tombstone is written only by a clear. A posted one, or a completion time in the future, would win a
+           merge of duplicate rows against the clear's own tombstone (completion_reconciler::merge_rows()). A
+           detail without a completion time reads as in progress, so none is added where the browser sent none. */
+        unset($detail->deleted, $detail->timedeleted);
+        if (property_exists($detail, 'timecompleted')) {
+            $now = (int) floor(microtime(true) * 1000);
+            if (!is_numeric($detail->timecompleted)) {
+                unset($detail->timecompleted);
+            } else if ((float) $detail->timecompleted > $now) {
+                $detail->timecompleted = $now;
+            }
+        }
+        return $detail;
+    }
+
+    /**
      * Bound a completion detail's XP to the interaction's maximum, and keep its percent and report view in step.
      *
      * @param stdClass $detail The completion detail.
@@ -2097,6 +2208,11 @@ class interactivevideo_util {
             $currentprogress = $SESSION->ivprogress[$interactivevideo] ?? null;
             if ($currentprogress) {
                 $completion = json_decode($completiondetails);
+                if ($markdone) {
+                    // Stored for the rest of the session, so held to what the database branch stores.
+                    $completion = self::clean_posted_completion_detail($completion);
+                    $completiondetails = json_encode($completion);
+                }
                 // The session entry get_progress() seeds holds an empty string, not a JSON list.
                 $cdetails = json_decode((string) ($currentprogress['completiondetails'] ?? ''));
                 if (!is_array($cdetails)) {
@@ -2121,10 +2237,7 @@ class interactivevideo_util {
         $cm = get_coursemodule_from_instance('interactivevideo', $interactivevideo, 0, false, MUST_EXIST);
 
         // The payload's shape is checked before anything can create a row for it.
-        $completion = json_decode($completiondetails);
-        if (!is_object($completion) || !isset($completion->id) || !is_numeric($completion->id)) {
-            throw new \invalid_parameter_exception('completiondetails must be an object with a numeric id');
-        }
+        $completion = self::clean_posted_completion_detail(json_decode($completiondetails));
         $completion->hasDetails = !empty($completion->hasDetails);
 
         $toggledid = (string) (int) $completion->id;
@@ -2232,7 +2345,6 @@ class interactivevideo_util {
         $modulecontext = \context_module::instance($cm->id);
         $completionitems = $completioninputs['items'];
         $toggledid = (string) (int) $completion->id;
-        $completiondetails = json_encode($completion);
 
         $lock = self::get_completion_lock($interactivevideo, $userid, self::SAVE_LOCK_TIMEOUT);
         if (!$lock) {
@@ -2257,6 +2369,7 @@ class interactivevideo_util {
             if (!is_array($completeditemsarr)) {
                 $completeditemsarr = [];
             }
+            $wascompleted = in_array($toggledid, array_map('strval', $completeditemsarr), true);
             $completeditemsarr = array_values(array_filter($completeditemsarr, function ($itemid) use ($toggledid) {
                 return (string) $itemid !== $toggledid;
             }));
@@ -2271,12 +2384,24 @@ class interactivevideo_util {
             }
             // The XP the interaction's previous detail carried, which a replacing write takes out of the floor below.
             $previousxp = 0.0;
+            $livexp = null;
             foreach ($cdetails as $entry) {
                 $entry = json_decode($entry);
                 if (is_object($entry) && isset($entry->id, $entry->xp) && $entry->id == $completion->id) {
                     $previousxp = (float) $entry->xp;
+                    if (empty($entry->deleted)) {
+                        $livexp = (float) $entry->xp;
+                    }
                 }
             }
+            /* The floor below keeps the row's total when a later save of a completed interaction carries less, so
+               the detail keeps the higher XP too: a clear takes off what the detail says
+               ({@see self::xp_of_cleared_interaction()}), and a lower one would leave the difference in the total
+               and the grade. A replacing write is the grader lowering the score on purpose. */
+            if (!$replace && $markdone && $wascompleted && $livexp !== null && $livexp > (float) ($completion->xp ?? 0)) {
+                $completion = self::clamp_completion_detail($completion, (float) $completionitems[$toggledid], $livexp);
+            }
+            $completiondetails = json_encode($completion);
             // Remove the detail item with the same id. A stored entry that no longer decodes is dropped
             // rather than allowed to abort the save.
             $cdetails = array_filter($cdetails, function ($item) use ($completion) {

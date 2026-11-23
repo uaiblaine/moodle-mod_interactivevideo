@@ -635,6 +635,10 @@ final class server_graded_items_test extends \advanced_testcase {
             ''
         );
         $this->assertEquals(20, (float) $record->xp, 'the floor no longer holds without replace');
+        // And the detail keeps the XP the floor keeps, so a later clear takes all of it off.
+        $details = array_map('json_decode', json_decode($record->completiondetails));
+        $theirs = array_values(array_filter($details, fn($d) => (int) $d->id === (int) $othergraded->id));
+        $this->assertEquals(10, $theirs[0]->xp);
         $this->assertTrue($DB->record_exists('interactivevideo_completion', ['cmid' => $other->id, 'userid' => $student->id]));
     }
 }
