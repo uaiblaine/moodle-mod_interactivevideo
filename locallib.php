@@ -2477,6 +2477,16 @@ class interactivevideo_util {
             // try to take it again — the configured lock factory may not be reentrant.
             $record = self::get_or_create_completion($interactivevideo, $userid, true);
 
+            // An own un-mark of a completed interaction is decided before anything is written or a transaction is
+            // opened, from the row this write replaces and under the lock, so a refusal leaves nothing to roll back
+            // and no concurrent save can slip a completion past it.
+            if ($ownunmark && !$markdone) {
+                $before = json_decode($record->completeditems);
+                if (is_array($before) && in_array($toggledid, array_map('strval', $before), true)) {
+                    self::require_own_unmark_allowed((int) $toggledid, $cm, (int) $userid);
+                }
+            }
+
             // Keep the completion update and the log writes atomic so the two tables can never
             // diverge because of a partial failure.
             $transaction = $DB->start_delegated_transaction();
@@ -2491,10 +2501,6 @@ class interactivevideo_util {
                 $completeditemsarr = [];
             }
             $wascompleted = in_array($toggledid, array_map('strval', $completeditemsarr), true);
-            // Decided here, from the row this write replaces, so a concurrent save cannot slip a completion past it.
-            if ($ownunmark && !$markdone && $wascompleted) {
-                self::require_own_unmark_allowed((int) $toggledid, $cm, (int) $userid);
-            }
             $completeditemsarr = array_values(array_filter($completeditemsarr, function ($itemid) use ($toggledid) {
                 return (string) $itemid !== $toggledid;
             }));

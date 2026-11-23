@@ -182,15 +182,18 @@ final class own_unmark_rules_test extends \advanced_testcase {
      * @return void
      */
     private function assert_unmark_refused(\stdClass $instance, \stdClass $item, int $userid): void {
+        global $DB;
         $this->assertTrue($this->is_completed($instance, $item, $userid), 'the interaction is not completed to begin with');
         $rowbefore = $this->row($instance, $userid);
         $logsbefore = $this->log_rows($item, $userid);
+        $transactionbefore = $DB->is_transaction_started();
         try {
             $this->save($instance, $item, $userid, false);
             $this->fail('the un-mark was accepted');
         } catch (\moodle_exception $e) {
             $this->assertSame('nopermission', $e->errorcode);
         }
+        $this->assertSame($transactionbefore, $DB->is_transaction_started(), 'a refusal left a transaction open or closed one');
         $this->assertEquals($rowbefore, $this->row($instance, $userid), 'a refused un-mark changed the completion row');
         $this->assertEquals($logsbefore, $this->log_rows($item, $userid), 'a refused un-mark changed the log');
     }
