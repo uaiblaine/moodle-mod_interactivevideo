@@ -226,6 +226,99 @@ final class own_unmark_rules_test extends \advanced_testcase {
     }
 
     /**
+     * Save an un-mark the way a crafted request can post it: the detail claims it carries details.
+     *
+     * @param \stdClass $instance The instance.
+     * @param \stdClass $item The interaction.
+     * @param int $userid The learner.
+     * @return \stdClass The progress record.
+     */
+    private function save_unmark_claiming_details(\stdClass $instance, \stdClass $item, int $userid): \stdClass {
+        return \interactivevideo_util::save_progress(
+            $instance->id,
+            $userid,
+            '[]',
+            json_encode(['id' => (string) $item->id, 'hasDetails' => true]),
+            false,
+            (string) $item->type,
+            '"an answer"',
+            0,
+            0,
+            0,
+            0,
+            0,
+            true,
+            0
+        );
+    }
+
+    /**
+     * A log row of the learner's for an interaction, with a file in each of the areas a log row owns.
+     *
+     * @param \stdClass $instance The instance.
+     * @param \stdClass $item The interaction.
+     * @param int $userid The learner.
+     * @return int The log row id.
+     */
+    private function add_log_row_with_files(\stdClass $instance, \stdClass $item, int $userid): int {
+        global $DB;
+        $logid = (int) $DB->insert_record('interactivevideo_log', (object) [
+            'userid' => $userid,
+            'cmid' => $instance->id,
+            'annotationid' => $item->id,
+            'char1' => 'vote',
+            'text1' => '{"option":"A"}',
+            'timecreated' => 1000,
+            'timemodified' => 1000,
+        ]);
+        $contextid = \context_module::instance(get_coursemodule_from_instance('interactivevideo', $instance->id)->id)->id;
+        foreach (\interactivevideo_util::LOG_FILE_AREAS as $area) {
+            get_file_storage()->create_file_from_string([
+                'contextid' => $contextid,
+                'component' => 'mod_interactivevideo',
+                'filearea' => $area,
+                'itemid' => $logid,
+                'filepath' => '/',
+                'filename' => 'answer.txt',
+            ], 'an answer');
+        }
+        return $logid;
+    }
+
+    /**
+     * How many of a log row's files are stored, one per area of LOG_FILE_AREAS when all are.
+     *
+     * @param \stdClass $instance The instance.
+     * @param int $logid The log row id.
+     * @return int
+     */
+    private function count_log_files(\stdClass $instance, int $logid): int {
+        $contextid = \context_module::instance(get_coursemodule_from_instance('interactivevideo', $instance->id)->id)->id;
+        $count = 0;
+        foreach (\interactivevideo_util::LOG_FILE_AREAS as $area) {
+            $count += count(get_file_storage()->get_area_files($contextid, 'mod_interactivevideo', $area, $logid, 'id', false));
+        }
+        return $count;
+    }
+
+    /**
+     * Assert that the log row and all its files are still there.
+     *
+     * @param \stdClass $instance The instance.
+     * @param int $logid The log row id.
+     * @return void
+     */
+    private function assert_log_row_kept(\stdClass $instance, int $logid): void {
+        global $DB;
+        $this->assertTrue($DB->record_exists('interactivevideo_log', ['id' => $logid]), 'the un-mark deleted the log row');
+        $this->assertSame(
+            count(\interactivevideo_util::LOG_FILE_AREAS),
+            $this->count_log_files($instance, $logid),
+            'the un-mark deleted the log row\'s files'
+        );
+    }
+
+    /**
      * A completed interaction that offers no withdrawal keeps its completion; one that does gives it up.
      *
      * A re-save marking it done again is still accepted: the rule is about withdrawing a completion.
@@ -376,5 +469,73 @@ final class own_unmark_rules_test extends \advanced_testcase {
 
         // Control: the browser's un-mark of a plain interaction in that state is refused by the rule.
         $this->assert_unmark_refused($instance, $plain, $userid);
+    }
+
+    /**
+     * An un-mark of an interaction that is not completed deletes no log row or file, whatever its detail claims.
+     */
+    public function test_an_unmark_of_an_uncompleted_interaction_keeps_its_log_row_and_files(): void {
+        global $DB;
+        $this->resetAfterTest();
+        [$instance, $cm, $userid] = $this->setup_activity();
+        $item = $this->create_item($instance, self::NEITHER);
+        $other = $this->create_item($instance, self::NEITHER);
+        $this->save($instance, $other, $userid, true);
+        $logid = $this->add_log_row_with_files($instance, $item, $userid);
+        $this->assertFalse($this->is_completed($instance, $item, $userid));
+
+        $this->save_unmark_claiming_details($instance, $item, $userid);
+        $this->assert_log_row_kept($instance, $logid);
+
+        // Control: a clear of the same interaction deletes the row and its files, so this fixture can lose them.
+        $record = $this->row($instance, $userid);
+        $context = \context_module::instance($cm->id);
+        \interactivevideo_util::delete_completion_data((int) $record->id, (int) $item->id, $userid, $context->id);
+        $this->assertFalse($DB->record_exists('interactivevideo_log', ['id' => $logid]));
+        $this->assertSame(0, $this->count_log_files($instance, $logid));
+    }
+
+    /**
+     * An accepted un-mark of a completed interaction withdraws the completion and keeps the log row and files.
+     */
+    public function test_an_accepted_unmark_of_a_completed_interaction_keeps_its_log_row_and_files(): void {
+        $this->resetAfterTest();
+        [$instance, , $userid] = $this->setup_activity();
+        $before = $this->create_item($instance, self::BEFORE);
+        $this->save($instance, $before, $userid, true);
+        $logid = (int) array_key_first($this->log_rows($before, $userid));
+        $this->assertGreaterThan(0, $logid, 'marking the interaction wrote no log row, so this test proves nothing');
+        $contextid = \context_module::instance(get_coursemodule_from_instance('interactivevideo', $instance->id)->id)->id;
+        foreach (\interactivevideo_util::LOG_FILE_AREAS as $area) {
+            get_file_storage()->create_file_from_string([
+                'contextid' => $contextid,
+                'component' => 'mod_interactivevideo',
+                'filearea' => $area,
+                'itemid' => $logid,
+                'filepath' => '/',
+                'filename' => 'answer.txt',
+            ], 'an answer');
+        }
+        $this->assertTrue($this->is_completed($instance, $before, $userid));
+
+        $this->save_unmark_claiming_details($instance, $before, $userid);
+        $this->assertFalse($this->is_completed($instance, $before, $userid), 'the un-mark did not withdraw the completion');
+        $this->assert_log_row_kept($instance, $logid);
+    }
+
+    /**
+     * A type that owns its log rows keeps them through an accepted un-mark that claims details.
+     */
+    public function test_an_unmark_of_an_owned_log_type_keeps_its_rows(): void {
+        $this->resetAfterTest();
+        [$instance, , $userid] = $this->setup_activity();
+        $before = $this->create_item($instance, self::BEFORE, ['type' => 'testownslog']);
+        $this->save($instance, $before, $userid, true);
+        $logid = $this->add_log_row_with_files($instance, $before, $userid);
+        $this->assertTrue($this->is_completed($instance, $before, $userid));
+
+        $this->save_unmark_claiming_details($instance, $before, $userid);
+        $this->assertFalse($this->is_completed($instance, $before, $userid), 'the un-mark did not withdraw the completion');
+        $this->assert_log_row_kept($instance, $logid);
     }
 }

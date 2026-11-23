@@ -373,14 +373,13 @@ final class privacy_provider_test extends \advanced_testcase {
     }
 
     /**
-     * Un-marking an interaction takes the learner's files with the log row it drops.
+     * Un-marking an interaction keeps the learner's log row and the files keyed by it.
      *
-     * Not a privacy path, but the deletion a learner triggers most often: it drops a log row, so the
-     * files keyed by it would accumulate faster here than anywhere else.
+     * The learner's own un-mark withdraws the completion only; the row and its files leave through a clear.
      *
      * @return void
      */
-    public function test_unmarking_an_interaction_deletes_its_files(): void {
+    public function test_unmarking_an_interaction_keeps_its_log_row_and_files(): void {
         global $DB;
 
         $this->resetAfterTest();
@@ -426,7 +425,7 @@ final class privacy_provider_test extends \advanced_testcase {
         $this->assertGreaterThan(0, $logid, 'marking the interaction wrote no log row, so this test proves nothing');
         $this->store_submission_file($contextid, $logid, 'answer.pdf');
 
-        // Un-mark it: the row goes, and the files must go with it.
+        // Un-mark it: the row and its files stay.
         \interactivevideo_util::save_progress(
             $video->id,
             $learner->id,
@@ -437,11 +436,11 @@ final class privacy_provider_test extends \advanced_testcase {
             'answer text'
         );
 
-        $this->assertFalse($DB->record_exists('interactivevideo_log', ['id' => $logid]));
+        $this->assertTrue($DB->record_exists('interactivevideo_log', ['id' => $logid]));
         $this->assertSame(
-            0,
+            count(self::EXPECTED_LOG_FILE_AREAS),
             $this->count_submission_areas($contextid, $logid),
-            'un-marking dropped the log row and left the learner\'s upload on disk'
+            'un-marking deleted the learner\'s upload'
         );
     }
 
