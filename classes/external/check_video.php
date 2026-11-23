@@ -177,7 +177,8 @@ class check_video extends external_api {
         unset($params['courseid']);
 
         $verdict = evaluator::evaluate(measurement::from_array($params), rule_set::load(), upload_settings::max_bytes());
-        if (!ffprobe_status::site_has_ffprobe()) {
+        // From the record alone, as the view reads it: a web request never runs "ffprobe -version" here.
+        if (!ffprobe_status::site_has_ffprobe_recorded()) {
             // No node of the site can measure the upload, and the browser's word alone never blocks. Advisory either way:
             // the finalisation decides again from the same record.
             $verdict = $verdict->informative();

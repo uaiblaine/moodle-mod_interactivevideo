@@ -33,6 +33,16 @@ export const MIN_CHUNK = MIB;
 /** How long one chunk should take to send, in milliseconds: far below any gateway timeout. */
 export const TARGET_CHUNK_MS = 8000;
 
+/**
+ * The smallest chunk the server ever asks for: its maxchunkbytes is never below this
+ * (\mod_interactivevideo\local\video\upload_session::MIN_CHUNK_BYTES, keep the two in step). A chunk this small
+ * refused as too large was refused by something in between, which a smaller chunk does not satisfy either.
+ */
+export const SHRINK_FLOOR = 262144;
+
+/** How many range corrections in a row, with no chunk written between them, before the run gives up. */
+export const MAX_RESYNCS = 5;
+
 /** The first retry waits about this long, in milliseconds. */
 export const BACKOFF_BASE_MS = 1000;
 
@@ -143,6 +153,24 @@ export const adaptChunkSize = (current: number, elapsedMs: number, serverMax: nu
  */
 export const initialChunkSize = (serverMax: number): number =>
     Math.floor(Math.max(Math.min(MIN_CHUNK, serverMax), Math.min(serverMax, 4 * MIB)));
+
+/**
+ * The largest chunk to send after one of sent bytes was refused as too large, or null when there is none to try.
+ *
+ * The server's maxchunkbytes is taken only when it is a finite number above zero and below what was sent; otherwise,
+ * as when a proxy refused the chunk with a body of its own, half of what was sent. Never below {@link SHRINK_FLOOR}:
+ * when the next size would not be smaller than what was sent and at least the floor, the run stops instead of sending
+ * the same refusal again.
+ *
+ * @param sent The size of the refused chunk, in bytes.
+ * @param told The maxchunkbytes of the answer, whatever its type.
+ * @returns The next largest chunk, or null.
+ */
+export const shrunkChunkSize = (sent: number, told: unknown): number | null => {
+    const fromserver = typeof told === 'number' && Number.isFinite(told) && told > 0 && told < sent;
+    const next = fromserver ? Math.floor(told) : Math.max(SHRINK_FLOOR, Math.floor(sent / 2));
+    return next >= SHRINK_FLOOR && next < sent ? next : null;
+};
 
 /**
  * How long to wait before retry number attempt (1 for the first), with jitter.

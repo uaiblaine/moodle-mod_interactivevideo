@@ -28,8 +28,9 @@ namespace mod_interactivevideo\local;
  *    context, gets a lookup only for a URL the players build from a video that module plays: the owning module lists
  *    its videos through {@see video_source_provider} and {@see self::expected_urls()} rebuilds, in PHP, the URLs each
  *    player's JavaScript builds. Before they are compared, both URLs have their scheme and host lower-cased
- *    ({@see self::normalise()}); every other byte must match, because the players build each URL in one fixed order.
- *    A module that implements nothing (mod_flexbook today) keeps the free form, under rules 2 and 3.
+ *    ({@see self::normalise()}) and any fragment dropped; every other byte must match, because the players build each
+ *    URL in one fixed order. In a module that lists no videos (no `\mod_<modname>\local\video_sources`), such a
+ *    caller gets no lookup at all: nothing that module plays can need one.
  * 2. What is kept. A JSON answer is cached and relayed only when it decodes as an object of at most
  *    {@see self::JSON_MAX_BYTES} bytes. A page (a body whose first character after white space is "<",
  *    {@see oembed_html::is_page_shaped()}) is accepted only from the hosts of the two players that read one,
@@ -107,13 +108,8 @@ final class metadata_lookup {
             }
             $cm = get_coursemodule_from_id('', $context->instanceid, 0, false, MUST_EXIST);
             $expected = self::expected_for_cm($cm);
-            // Null: the owning module lists no videos, so the bounded fallback of rules 2 and 3 is all that applies.
-            if ($expected !== null && !in_array(self::normalise($url), $expected, true)) {
-                return '';
-            }
-            // In that fallback a page host is refused outright: a page is read only while authoring, and it is the
-            // one answer that may be megabytes, so a viewer the module does not vouch for never fetches one.
-            if ($expected === null && self::page_allowed($url)) {
+            // Null: the owning module lists no videos, so it vouches for no lookup.
+            if ($expected === null || !in_array(self::normalise($url), $expected, true)) {
                 return '';
             }
         }
@@ -138,7 +134,8 @@ final class metadata_lookup {
     }
 
     /**
-     * The normalised lookup URLs a learner of a course module may ask for, or null when its module lists no videos.
+     * The normalised lookup URLs a learner of a course module may ask for, or null when its module lists no videos
+     * (then such a caller may ask for none).
      *
      * @param \stdClass $cm The course module row, with modname.
      * @return string[]|null
@@ -161,7 +158,7 @@ final class metadata_lookup {
      * The videos the owning module of a course module lists, through `\mod_<modname>\local\video_sources`.
      *
      * Keyed on the module name, as {@see outcome_mapping::source_for()} is, so another module opts in by declaring the
-     * class and nothing here names it. A module without the class returns null, which is the fallback, not a refusal.
+     * class and nothing here names it. A module without the class returns null, and its learners get no lookup.
      *
      * @param \stdClass $cm The course module row, with modname.
      * @return array|null A list of ['type' => ..., 'url' => ...], or null.
@@ -280,12 +277,16 @@ final class metadata_lookup {
     }
 
     /**
-     * A URL with its scheme and host lower-cased, the rest as it is.
+     * A URL with its scheme and host lower-cased and its fragment dropped, the rest as it is.
+     *
+     * The fragment never reaches the provider, so keeping it would only make one lookup many cache entries, each fetched
+     * and counted anew.
      *
      * @param string $url The URL.
      * @return string
      */
     public static function normalise(string $url): string {
+        $url = explode('#', $url, 2)[0];
         if (preg_match('~^([A-Za-z][A-Za-z0-9+.\-]*)://([^/?#]*)(.*)$~s', $url, $match)) {
             return strtolower($match[1]) . '://' . strtolower($match[2]) . $match[3];
         }

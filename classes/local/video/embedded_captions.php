@@ -182,7 +182,16 @@ class embedded_captions {
      *     video was never extracted, or only failed more than {@see self::ERROR_RETRY_AFTER} seconds ago.
      */
     public static function manifest(string $contenthash): ?array {
-        $manifest = self::stored_manifest($contenthash);
+        return self::standing(self::stored_manifest($contenthash));
+    }
+
+    /**
+     * A stored manifest, unless it is an error manifest whose day has passed.
+     *
+     * @param array|null $manifest From {@see self::stored_manifest()} or {@see self::file_manifest()}.
+     * @return array|null The manifest, or null when there is none or the video is due again.
+     */
+    protected static function standing(?array $manifest): ?array {
         // An error manifest carries its time and stands for a day; one with no time (an older write) stands for none.
         if (
             $manifest !== null
@@ -204,24 +213,50 @@ class embedded_captions {
         if (!self::is_hash($contenthash)) {
             return null;
         }
-        $cache = \cache::make('mod_interactivevideo', self::CACHE);
-        $json = $cache->get($contenthash);
+        $json = \cache::make('mod_interactivevideo', self::CACHE)->get($contenthash);
         if ($json === false) {
-            $file = get_file_storage()->get_file(
-                \context_system::instance()->id,
-                'mod_interactivevideo',
-                self::FILEAREA,
-                0,
-                self::filepath($contenthash),
-                self::MANIFEST
-            );
-            if (!$file) {
-                return null;
-            }
-            $json = $file->get_content();
-            $cache->set($contenthash, $json);
+            return self::file_manifest($contenthash);
         }
-        $manifest = json_decode((string) $json, true);
+        return self::decode_manifest((string) $json);
+    }
+
+    /**
+     * The manifest the pool holds for a video, read from its file whatever the cache says, and cached again.
+     *
+     * The extraction reads this under its lock: the cache may hold what this process read before it waited for the lock,
+     * while the node that held it wrote a newer manifest.
+     *
+     * @param string $contenthash The video's content hash.
+     * @return array|null The manifest, or null when there is none or it is malformed.
+     */
+    protected static function file_manifest(string $contenthash): ?array {
+        if (!self::is_hash($contenthash)) {
+            return null;
+        }
+        $file = get_file_storage()->get_file(
+            \context_system::instance()->id,
+            'mod_interactivevideo',
+            self::FILEAREA,
+            0,
+            self::filepath($contenthash),
+            self::MANIFEST
+        );
+        if (!$file) {
+            return null;
+        }
+        $json = $file->get_content();
+        \cache::make('mod_interactivevideo', self::CACHE)->set($contenthash, $json);
+        return self::decode_manifest($json);
+    }
+
+    /**
+     * A manifest's JSON, decoded.
+     *
+     * @param string $json The JSON.
+     * @return array|null The manifest, or null when it is malformed.
+     */
+    protected static function decode_manifest(string $json): ?array {
+        $manifest = json_decode($json, true);
         if (!is_array($manifest) || !isset($manifest['tracks']) || !is_array($manifest['tracks'])) {
             return null;
         }
@@ -281,16 +316,18 @@ class embedded_captions {
     /**
      * Extract the captions of a video file into the pool, once per content hash.
      *
-     * Under the content hash's lock the manifest is looked for again, so a second node waiting for the first finds its
-     * work done. Then an error manifest is written before ffprobe runs, the evidence a process that dies leaves; the read
-     * replaces it. The marker replaces only the manifest: it lists the tracks an earlier read left (an error manifest past
-     * its day), whose files stay and are served until the new manifest is written, and only then are the files it does
-     * not name deleted ({@see self::prune()}). A file whose streams ffprobe cannot list keeps that error manifest when
-     * $recordfailure is set, so it is not read again on every view; a missing binary or a listing that timed out records
-     * nothing and is thrown, since either may pass: the earlier manifest is put back as it was, or the path emptied when
-     * there was none. A caption stream that cannot be read is left out, or keeps its earlier track, and the manifest then
-     * says error, so the video is read again after {@see self::ERROR_RETRY_AFTER}. So does an extraction that reaches
-     * {@see self::DEADLINE}: no further stream is read, and each read is given at most the time left.
+     * Under the content hash's lock the manifest is looked for again, in its file ({@see self::file_manifest()}), so a
+     * second node waiting for the first finds its work done. Then an error manifest is written before ffprobe runs, the
+     * evidence a process that dies leaves; the read replaces it. The marker replaces only the manifest: it lists the
+     * tracks an earlier read left (an error manifest past its day), whose files stay and are served until the new
+     * manifest is written, and only then are the files it does not name deleted ({@see self::prune()}). A file whose
+     * streams ffprobe cannot list keeps that error manifest when $recordfailure is set, so it is not read again on
+     * every view; a missing binary or a listing that timed out records nothing and is thrown, since either may pass:
+     * the earlier manifest is put back as it was, or the path emptied when there was none. A caption stream that cannot
+     * be read is left out, or keeps its earlier track, and the manifest then says error, so the video is read again
+     * after {@see self::ERROR_RETRY_AFTER}. So does an extraction that reaches {@see self::DEADLINE}: no further stream
+     * is read, each read is given at most the time left, and a stream not read keeps its earlier track as a failed one
+     * does.
      *
      * @param string $contenthash The video's content hash, as the pool names it.
      * @param string $path A readable local path of the video.
@@ -308,12 +345,13 @@ class embedded_captions {
             throw new \moodle_exception('captionsbusy', 'mod_interactivevideo');
         }
         try {
-            $existing = self::manifest($contenthash);
+            // From the file: another node may have written the manifest while this process waited for the lock.
+            $previous = self::file_manifest($contenthash);
+            $existing = self::standing($previous);
             if ($existing !== null) {
                 return $existing;
             }
             // What an earlier read left, an error manifest past its day: its tracks stay listed and served meanwhile.
-            $previous = self::stored_manifest($contenthash);
             $kept = self::listed_tracks($previous);
             $marker = $this->write_manifest($contenthash, self::STATUS_ERROR, array_values($kept));
             if ($unreadable) {
@@ -331,11 +369,17 @@ class embedded_captions {
             }
             $status = self::STATUS_OK;
             $listed = [];
-            foreach ($streams as $stream) {
+            foreach ($streams as $i => $stream) {
                 $left = $deadline - self::now();
                 if ($left <= 0) {
-                    // Out of time: the streams not read yet are lost this time, and read again in a day.
+                    // Out of time: the streams not read yet are read again in a day, and the tracks an earlier read
+                    // wrote for them stay meanwhile.
                     $status = self::STATUS_ERROR;
+                    foreach (array_slice($streams, $i) as $unread) {
+                        if (isset($kept[$unread['stream']])) {
+                            $listed[] = $kept[$unread['stream']];
+                        }
+                    }
                     break;
                 }
                 try {

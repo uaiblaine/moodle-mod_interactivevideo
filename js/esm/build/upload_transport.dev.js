@@ -25,9 +25,11 @@ import {
   fingerprintMaterial,
   fingerprintRanges,
   initialChunkSize,
+  MAX_RESYNCS,
   nextChunk,
   sameOrigin,
   secondsLeft,
+  shrunkChunkSize,
   smoothSpeed,
   toHex
 } from "./upload_logic";
@@ -275,6 +277,8 @@ class UploadRun {
     let max = this.session.maxchunkbytes;
     let size = initialChunkSize(max);
     let attempt = 0;
+    let shrinks = 0;
+    let resyncs = 0;
     this.lastwritten = Date.now();
     this.report(this.session.state);
     while (!this.stoppedflag) {
@@ -301,6 +305,8 @@ class UploadRun {
       if (action === "written") {
         const elapsed = performance.now() - began;
         attempt = 0;
+        shrinks = 0;
+        resyncs = 0;
         this.lastwritten = Date.now();
         this.session.receivedbytes = Number(body.receivedbytes ?? range.end);
         this.session.state = String(body.state ?? "uploading");
@@ -323,13 +329,28 @@ class UploadRun {
         continue;
       }
       if (action === "shrink") {
-        const told = Number(body.maxchunkbytes ?? 0);
-        max = told > 0 ? told : Math.max(1, Math.floor(max / 2));
+        const next = shrunkChunkSize(range.end - range.start, body.maxchunkbytes);
+        if (next === null) {
+          this.events.stopped("fatal", { error: "toolarge" });
+          return;
+        }
+        max = next;
         size = Math.min(size, max);
+        shrinks++;
+        await this.wait(backoffDelay(shrinks, Math.random()));
         continue;
       }
       if (action === "resync") {
-        this.session.receivedbytes = Number(body.receivedbytes ?? this.session.receivedbytes);
+        resyncs++;
+        if (resyncs > MAX_RESYNCS) {
+          this.events.stopped("fatal", body);
+          return;
+        }
+        const told = Number(body.receivedbytes);
+        if (Number.isFinite(told) && told >= 0) {
+          this.session.receivedbytes = told;
+        }
+        await this.wait(backoffDelay(resyncs, Math.random()));
         continue;
       }
       if (action === "leaseexpired") {
