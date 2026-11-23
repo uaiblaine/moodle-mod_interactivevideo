@@ -135,13 +135,12 @@ class custom_completion extends activity_custom_completion {
                 return COMPLETION_INCOMPLETE;
             }
             $usercompletion = json_decode($usercompletion, true);
-            $usercompletion = array_intersect($usercompletion, $relevantitems);
-            $usercompletion = count($usercompletion);
-            if ($usercompletion > 0) {
-                $usercompletion = ($usercompletion / count($relevantitems)) * 100;
-            } else {
-                $usercompletion = 0;
-            }
+            /* The rounded percentage the completion row stores and stamps its completion instant from, so the
+               activity completes exactly when the report says it does (2 of 3 is 67, not 66.67). */
+            $usercompletion = \interactivevideo_util::calculate_completion_percentage(
+                is_array($usercompletion) ? $usercompletion : [],
+                array_fill_keys(array_map('strval', $relevantitems), 0)
+            );
             if ($usercompletion >= $completionpercentage) {
                 return COMPLETION_COMPLETE;
             }

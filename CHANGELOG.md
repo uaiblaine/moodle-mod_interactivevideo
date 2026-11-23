@@ -56,6 +56,27 @@ All notable changes to this project will be documented in this file.
 - **A package whose content bank interactions share a file name imports.** Importing an interactions package
   in which two content bank items had the same file name failed and imported nothing; both are now created.
 
+### Security (version `2026112032`)
+- **A learner clears their own interaction only where the player offers it.** The server now applies the
+  interaction's own _Delete completion_ settings (_Before completion_, _After completion_) against the learner's
+  activity completion, and refuses an interaction without automatic completion, as the player already did before
+  showing the control. An interaction allowing deletion after completion can still be cleared once it no longer
+  counts as completed, which is what the player's own clear does first. A poll, form, reaction or other content
+  type that keeps its own records can never be cleared by the learner, whatever its settings; a teacher clearing
+  from the report is unaffected.
+- **A learner's saved progress no longer records what only the server decides.** An interaction id that is not
+  a whole number is refused, a completion time later than now is stored as now, and a posted clear marker is not
+  stored.
+- **Clearing an interaction takes away all the XP it was worth.** A later save of a completed interaction with a
+  lower score kept the higher total but recorded the lower score, so a clear afterwards left the difference in
+  the learner's XP and grade. The interaction now keeps its higher score until it is cleared or a grader replaces
+  it, and an outcome rated from its score keeps the best attempt as the XP and the grade already did.
+- **The first viewer can no longer set a video end inside a skip segment, or at or before the start.** Either
+  would change which interactions count for every learner.
+- **The completion percentage rule completes the activity exactly when the report says it does.** With two of
+  three interactions done and a threshold of 67 %, the report showed 67 % and complete while the course kept the
+  activity incomplete; the rule now compares the same rounded percentage.
+
 ### Changed
 - **The report labels a cleared interaction "Completion cleared".** The icon read "Deleted by instructor", which was
   wrong when the learner cleared or un-marked the interaction themself; Flexbook's report shows the same label.
