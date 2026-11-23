@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Security (version `2026112035`)
+- **A learner's own un-mark no longer deletes their saved answers.** Taking back a completed interaction from the
+  player withdraws the completion only; the answer the learner gave (a vote, a form submission, a recording) and its
+  files stay, and leave only through the interaction's delete button, which follows the delete settings, or a
+  teacher's clear. Before, a crafted request could remove them past those settings.
+
 ### Security (version `2026112034`)
 - **A learner can take back an interaction they completed only where the interaction lets them delete it.** Un-marking
   a completed interaction from the player, which withdraws its XP and its share of the grade, now follows the
