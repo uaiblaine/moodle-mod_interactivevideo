@@ -104,7 +104,7 @@ final class provider_markup_readers_test extends \basic_testcase {
      * Each reader of data-href navigates only through the shared check, and that check keeps http(s) of this origin.
      *
      * Change that must make it fail: navigate to the raw attribute at any of the five readers, or drop the protocol or
-     * the origin test from the shared check.
+     * the origin test from the shared check, or give the address parser a base again.
      *
      * @return void
      */
@@ -140,7 +140,10 @@ final class provider_markup_readers_test extends \basic_testcase {
         $this->assertStringContainsString("'mod_interactivevideo/local/safe_href',", $this->source('amd/src/manage.js'));
 
         $check = $this->source('amd/src/local/safe_href.js');
-        $this->assertStringContainsString('url = new URL(value, window.location.href);', $check);
+        $this->assertStringContainsString('url = new URL(value.trim());', $check);
+        // Parsed without a base: a relative value must throw, not resolve against the page.
+        $this->assertDoesNotMatchRegularExpression('/new URL\([^)]*,/', $check);
+        $this->assertStringNotContainsString('window.location.href', $check);
         $this->assertMatchesRegularExpression(
             "/if \\(url\\.protocol !== 'http:' && url\\.protocol !== 'https:'\\) \\{\\s*return null;/",
             $check
