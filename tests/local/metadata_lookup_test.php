@@ -110,6 +110,30 @@ final class metadata_lookup_test extends \advanced_testcase {
     }
 
     /**
+     * Give the activity a video track interaction playing one Rumble video per number, so a learner has that many lookups
+     * of their own.
+     *
+     * @param array $numbers The numbers naming the videos.
+     * @return callable Maps a number to the lookup the Rumble player builds for its video.
+     */
+    private function add_tracks(array $numbers): callable {
+        global $DB;
+        $video = fn(int $n): string => 'https://rumble.com/v' . $n . '-title.html';
+        $files = array_map(fn(int $n): array => ['video' => $video($n), 'type' => 'rumble'], $numbers);
+        $DB->insert_record('interactivevideo_items', (object) [
+            'annotationid' => $this->video->id,
+            'courseid' => $this->course->id,
+            'contextid' => $this->context->id,
+            'type' => video_sources::VIDEOTRACK_TYPE,
+            'timestamp' => 0,
+            'content' => json_encode(['files' => $files]),
+        ]);
+        \interactivevideo_util::invalidate_items_cache($this->video->id);
+        return fn(int $n): string => 'https://rumble.com/api/Media/oembed.json?url='
+            . metadata_lookup::encode_uri_component($video($n));
+    }
+
+    /**
      * A learner gets the lookup the player builds from the activity's own video, and nothing else.
      *
      * The refusal is checked before anything is fetched (the scripted answer stays unused); the control, the activity's
@@ -209,39 +233,55 @@ final class metadata_lookup_test extends \advanced_testcase {
     }
 
     /**
-     * A module that lists no videos keeps the bounded free form: no URL rule, the same bounds and ceiling.
+     * In a module that lists no videos, a caller who is not authoring gets no lookup at all, not even one the activity
+     * next door would answer; an author there still may look up what the allow list accepts.
      *
      * @return void
      */
-    public function test_a_module_that_lists_nothing_falls_back_to_the_bounds(): void {
+    public function test_a_module_that_lists_nothing_answers_no_learner(): void {
         $page = $this->getDataGenerator()->create_module('page', ['course' => $this->course->id]);
         $pagecm = get_coursemodule_from_id('', $page->cmid, 0, false, MUST_EXIST);
+        $pagecontext = \context_module::instance($page->cmid);
         $this->assertNull(metadata_lookup::sources_for($pagecm));
         $this->assertNull(metadata_lookup::expected_for_cm($pagecm));
 
         $this->setUser($this->student);
-        $url = 'https://vimeo.com/api/oembed.json?url=https%3A%2F%2Fvimeo.com%2F5';
-        \curl::mock_response('{"title":"elsewhere"}');
-        $this->assertSame('{"title":"elsewhere"}', metadata_lookup::answer(\context_module::instance($page->cmid), $url));
+        \curl::mock_response('{"title":"own"}');
+        foreach ([self::OWN_LOOKUP, 'https://vimeo.com/api/oembed.json?url=https%3A%2F%2Fvimeo.com%2F5'] as $url) {
+            $this->assertSame('', metadata_lookup::answer($pagecontext, $url), $url);
+            $this->assertSame(1, $this->pending_mocks(), "nothing was fetched for {$url}");
+        }
+        $this->assertSame('', metadata_lookup::answer($pagecontext, 'https://share.viostream.com/ritie6zritioc1'));
+        $this->assertSame(1, $this->pending_mocks(), 'nor for a page host');
 
-        // A page from a host whose player reads JSON is still a failed lookup there.
-        \curl::mock_response('<html><body>home page</body></html>');
-        $this->assertSame('', metadata_lookup::answer(\context_module::instance($page->cmid), 'https://vimeo.com/?x=2'));
+        // Control: the same learner and URL in the activity that plays the video.
+        $this->assertSame('{"title":"own"}', metadata_lookup::answer($this->context, self::OWN_LOOKUP));
         $this->assertSame(0, $this->pending_mocks());
 
-        // And a page host is not asked at all for a viewer the module does not vouch for; an author still reads it.
+        $this->setUser($this->teacher);
         $pagehtml = '<!DOCTYPE html><html><head><meta name="twitter:title" content="T"></head></html>';
         \curl::mock_response($pagehtml);
-        $this->assertSame(
-            '',
-            metadata_lookup::answer(\context_module::instance($page->cmid), 'https://share.viostream.com/ritie6zritioc1')
-        );
-        $this->assertSame(1, $this->pending_mocks(), 'nothing was fetched');
-        $this->setUser($this->teacher);
-        $this->assertSame(
-            $pagehtml,
-            metadata_lookup::answer(\context_module::instance($page->cmid), 'https://share.viostream.com/ritie6zritioc1')
-        );
+        $this->assertSame($pagehtml, metadata_lookup::answer($pagecontext, 'https://share.viostream.com/ritie6zritioc1'));
+    }
+
+    /**
+     * A fragment is dropped before the comparison and the cache: it never reaches the provider, so a learner may add one
+     * to an own lookup, and it neither makes a new cache entry nor causes a new request.
+     *
+     * @return void
+     */
+    public function test_a_fragment_is_dropped(): void {
+        $this->assertSame(self::OWN_LOOKUP, metadata_lookup::normalise(self::OWN_LOOKUP . '#t=10'));
+        $this->assertSame('https://vimeo.com/x', metadata_lookup::normalise('HTTPS://Vimeo.COM/x#a#b'));
+
+        $this->setUser($this->student);
+        \curl::mock_response('{"title":"own"}');
+        $this->assertSame('{"title":"own"}', metadata_lookup::answer($this->context, self::OWN_LOOKUP . '#first'));
+        $this->assertSame(0, $this->pending_mocks());
+        // A second request would hit the blocked host and come back empty, with a debugging() call.
+        $this->assertSame('{"title":"own"}', metadata_lookup::answer($this->context, self::OWN_LOOKUP . '#second'));
+        $this->assertSame('{"title":"own"}', metadata_lookup::answer($this->context, self::OWN_LOOKUP));
+        $this->assertNotFalse(\cache::make('mod_interactivevideo', 'oembed_by_url')->get(sha1(self::OWN_LOOKUP)));
     }
 
     /**
@@ -326,10 +366,9 @@ final class metadata_lookup_test extends \advanced_testcase {
      * @return void
      */
     public function test_uncached_lookups_stop_at_the_callers_ceiling(): void {
-        $page = $this->getDataGenerator()->create_module('page', ['course' => $this->course->id]);
-        $context = \context_module::instance($page->cmid);
+        $context = $this->context;
         $this->setUser($this->student);
-        $url = fn(int $n): string => 'https://vimeo.com/api/oembed.json?url=https%3A%2F%2Fvimeo.com%2F' . $n;
+        $url = $this->add_tracks([...range(1, metadata_lookup::VIEWER_RATE_LIMIT), 100, 101]);
 
         for ($n = 1; $n <= metadata_lookup::VIEWER_RATE_LIMIT; $n++) {
             \curl::mock_response('{"title":"' . $n . '"}');
@@ -365,15 +404,14 @@ final class metadata_lookup_test extends \advanced_testcase {
      * @return void
      */
     public function test_guests_are_counted_by_address(): void {
+        $url = $this->add_tracks([...range(1, metadata_lookup::VIEWER_RATE_LIMIT), 200]);
         $this->setGuestUser();
-        $url = fn(int $n): string => 'https://vimeo.com/api/oembed.json?url=https%3A%2F%2Fvimeo.com%2F' . $n;
 
         $_SERVER['REMOTE_ADDR'] = '192.0.2.1';
         $first = metadata_lookup::rate_key();
         $this->assertSame('g' . sha1('192.0.2.1'), $first);
-        // A guest is no author anywhere, so the fallback and the viewer ceiling apply; an unknown module stands in.
-        $page = $this->getDataGenerator()->create_module('page', ['course' => $this->course->id]);
-        $context = \context_module::instance($page->cmid);
+        // A guest is no author anywhere, so the activity's own lookups and the viewer ceiling apply.
+        $context = $this->context;
         for ($n = 1; $n <= metadata_lookup::VIEWER_RATE_LIMIT; $n++) {
             \curl::mock_response('{"title":"' . $n . '"}');
             metadata_lookup::answer($context, $url($n));

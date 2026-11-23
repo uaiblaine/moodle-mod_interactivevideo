@@ -19,11 +19,11 @@ namespace mod_interactivevideo\local;
 /**
  * The videos a module plays to its learners, which decide what provider lookups a learner may ask for in its context.
  *
- * The players of this plugin are shared: another module (mod_flexbook) loads them on its own pages, and they post that
- * module's context to ajax.php's get_from_url action. {@see metadata_lookup::sources_for()} looks for a class named
+ * The players of this plugin can be loaded by another module on its own pages, and they post that module's context to
+ * ajax.php's get_from_url action. {@see metadata_lookup::sources_for()} looks for a class named
  * `\mod_<modname>\local\video_sources` implementing this interface; when it finds one, a caller who is not authoring in
- * that context gets a lookup only for the URLs the players build from the videos it lists. A module that implements
- * nothing keeps the bounded fallback described on {@see metadata_lookup}.
+ * that context gets a lookup only for the URLs the players build from the videos it lists. In a module that implements
+ * nothing, such a caller gets no lookup.
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine

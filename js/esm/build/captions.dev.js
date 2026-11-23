@@ -23,6 +23,7 @@ const MAX_MOOV_BYTES = 64 * 1024 * 1024;
 const MAX_CUES = 2e4;
 const MAX_TRACKS = 16;
 const MAX_SAMPLE_BYTES = 65536;
+const MAX_SECONDS = 359999.999;
 const childBoxes = /* @__PURE__ */ __name((bytes, start, end) => {
   const boxes = [];
   let offset = start;
@@ -202,7 +203,7 @@ const sampleCues = /* @__PURE__ */ __name((codec, bytes, start, end) => {
   return texts.filter((text) => text !== "").map((text) => ({ start, end, text }));
 }, "sampleCues");
 const vttTimestamp = /* @__PURE__ */ __name((seconds) => {
-  const ms = Math.round(Math.max(0, seconds) * 1e3);
+  const ms = Math.round((Number.isNaN(seconds) ? 0 : Math.min(Math.max(0, seconds), MAX_SECONDS)) * 1e3);
   const pad = /* @__PURE__ */ __name((value, width = 2) => String(value).padStart(width, "0"), "pad");
   return `${pad(Math.floor(ms / 36e5))}:${pad(Math.floor(ms / 6e4) % 60)}:${pad(Math.floor(ms / 1e3) % 60)}.` + pad(ms % 1e3, 3);
 }, "vttTimestamp");
@@ -284,6 +285,7 @@ export {
   MAX_CUES,
   MAX_MOOV_BYTES,
   MAX_SAMPLE_BYTES,
+  MAX_SECONDS,
   MAX_TRACKS,
   READABLE_CODECS,
   SUBTITLE_HANDLERS,

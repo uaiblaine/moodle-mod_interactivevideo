@@ -54,6 +54,8 @@ import {
     roughDuration,
     sameOrigin,
     showCost,
+    SHRINK_FLOOR,
+    shrunkChunkSize,
     stageForState,
     toHex,
     VALUE_MARK,
@@ -122,6 +124,25 @@ describe('chunk planning', () => {
         expect(adaptChunkSize(16 * MIB, 100, 16 * MIB)).toBe(16 * MIB);
         expect(adaptChunkSize(MIB, 600000, 16 * MIB)).toBe(MIB);
         expect(adaptChunkSize(MIB, 100, 512 * 1024)).toBe(512 * 1024);
+    });
+
+    it('shrinks a refused chunk to the server\'s maximum when it is a usable number below what was sent', () => {
+        expect(shrunkChunkSize(4 * MIB, 2 * MIB)).toBe(2 * MIB);
+        expect(shrunkChunkSize(4 * MIB, SHRINK_FLOOR)).toBe(SHRINK_FLOOR);
+    });
+
+    it('halves what was sent when the answer names no usable maximum', () => {
+        for (const told of [undefined, null, 0, -1, NaN, Infinity, '1048576', 4 * MIB, 8 * MIB]) {
+            expect(shrunkChunkSize(4 * MIB, told)).toBe(2 * MIB);
+        }
+    });
+
+    it('never goes below the floor, and stops when the chunk cannot get smaller', () => {
+        expect(shrunkChunkSize(SHRINK_FLOOR + 1000, undefined)).toBe(SHRINK_FLOOR);
+        expect(shrunkChunkSize(SHRINK_FLOOR, undefined)).toBeNull();
+        expect(shrunkChunkSize(1000, undefined)).toBeNull();
+        expect(shrunkChunkSize(SHRINK_FLOOR, 1000)).toBeNull();
+        expect(shrunkChunkSize(4 * MIB, 1000)).toBeNull();
     });
 });
 

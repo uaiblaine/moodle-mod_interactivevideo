@@ -238,6 +238,35 @@ final class remote_fetcher_test extends \advanced_testcase {
     }
 
     /**
+     * A host name without a dot is refused, as a first URL and as a redirect target, allow-listed or federated; the
+     * controls are a dotted name and a fully qualified one with its trailing dot.
+     *
+     * @return void
+     */
+    public function test_a_dotless_host_is_refused(): void {
+        foreach (['http://metadata/computeMetadata/v1/', 'http://redis/', 'http://localhost/', 'http://metadata./'] as $url) {
+            $this->assertFalse(remote_fetcher::url_is_fetchable($url), $url);
+            $this->assertFalse(remote_fetcher::url_is_allowed($url, ['metadata', 'redis', 'localhost']), $url);
+            $fetcher = $this->fetcher([[200, '', 'secret', null]]);
+            $this->assertSame('', $fetcher::fetch_federated($url), $url);
+            $this->assertSame([], $fetcher::$requested, $url);
+        }
+        $this->assertTrue(remote_fetcher::url_is_fetchable('https://peertube.example/x'));
+        $this->assertTrue(remote_fetcher::url_is_fetchable('https://vimeo.com./x'));
+
+        foreach (['vimeo', 'federated'] as $kind) {
+            $start = $kind === 'vimeo' ? 'https://vimeo.com/api/oembed.json?url=x' : 'https://peertube.example/api/v1/videos/a';
+            $fetcher = $this->fetcher([
+                [302, 'http://metadata/computeMetadata/v1/', '', null],
+                [200, '', 'secret', null],
+            ]);
+            $answer = $kind === 'vimeo' ? $fetcher::fetch($start, ['vimeo.com', 'metadata']) : $fetcher::fetch_federated($start);
+            $this->assertSame('', $answer, $kind);
+            $this->assertSame([$start], $fetcher::$requested, "{$kind}: the dotless host is never requested");
+        }
+    }
+
+    /**
      * A federated fetch refuses a redirect to an IP literal, whatever the address, and requests nothing further; the
      * control is the same redirect to an ordinary https domain, which is followed.
      *

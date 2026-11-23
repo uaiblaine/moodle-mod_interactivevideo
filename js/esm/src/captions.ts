@@ -97,6 +97,9 @@ export const MAX_TRACKS = 16;
 /** The largest subtitle sample read, in bytes. */
 export const MAX_SAMPLE_BYTES = 65536;
 
+/** The latest time a WebVTT timestamp is written with, in seconds, as the server (embedded_captions::MAX_SECONDS). */
+export const MAX_SECONDS = 359999.999;
+
 /** A box inside a byte array: its type, and where its body starts and ends. */
 interface Box {
     type: string;
@@ -449,13 +452,14 @@ export const sampleCues = (codec: string, bytes: Uint8Array, start: number, end:
 };
 
 /**
- * A WebVTT timestamp, hh:mm:ss.ttt.
+ * A WebVTT timestamp, hh:mm:ss.ttt: a time that is not a number is 0, and one past {@link MAX_SECONDS} is written as it,
+ * so the hours keep two digits whatever a sample's times say.
  *
  * @param seconds The time.
  * @returns The timestamp.
  */
 export const vttTimestamp = (seconds: number): string => {
-    const ms = Math.round(Math.max(0, seconds) * 1000);
+    const ms = Math.round((Number.isNaN(seconds) ? 0 : Math.min(Math.max(0, seconds), MAX_SECONDS)) * 1000);
     const pad = (value: number, width = 2) => String(value).padStart(width, '0');
     return `${pad(Math.floor(ms / 3600000))}:${pad(Math.floor(ms / 60000) % 60)}:${pad(Math.floor(ms / 1000) % 60)}.`
         + pad(ms % 1000, 3);
