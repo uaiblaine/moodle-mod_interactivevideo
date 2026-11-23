@@ -21,7 +21,8 @@ All notable changes to this project will be documented in this file.
   extraction that runs out of time keeps the captions an earlier read wrote for the tracks it did not reach.
 - **The upload panel's check no longer runs ffprobe in the web request.** It reads the recorded ffprobe status, as the
   activity page does. Captions read in the browser write the same capped WebVTT timestamps as the server.
-### Security
+
+### Security (version `2026112030`)
 - **Embed code fetched from a provider keeps no `class`, `style`, `id` or `data-*` attribute, and no relative
   address.** The code the iframe content type fetches from a provider, and the answers a player reads, lose those
   attributes on every element, and a `src` or `data` address that does not name a host is removed. Some embeds may
