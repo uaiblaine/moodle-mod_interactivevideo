@@ -200,7 +200,14 @@ final class outcome_rating_test extends \advanced_testcase {
      * detail, which the rating reads; a score counts lower again only once the completion is withdrawn.
      */
     public function test_score_mode_rates_on_save(): void {
-        $item = $this->create_item([$this->outcome->id => self::SCORE]);
+        // The interaction offers the learner's own withdrawal in either state of the activity, which a browser
+        // un-mark of a completed interaction needs.
+        $item = $this->create_item([$this->outcome->id => self::SCORE], ['advanced' => json_encode([
+            'autolaunch' => 1,
+            'outcomes' => [$this->outcome->id => self::SCORE],
+            'deletebeforecomplete' => 1,
+            'deleteaftercomplete' => 1,
+        ])]);
 
         $this->complete($item, ['xp' => 6]);
         $this->assertSame(2, $this->rating());
