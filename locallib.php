@@ -855,10 +855,11 @@ class interactivevideo_util {
      * Require that a learner's un-mark of an interaction they have completed is one the activity offers.
      *
      * The browser's un-mark withdraws the completion, its XP and its share of the grade just as the learner's own
-     * clear does, so it follows the same deletion settings in the same activity state (own_withdrawal_offered()),
-     * with one addition: an interaction with manual completion tracking is marked and un-marked by hand, which is
-     * the feature, so its un-mark is always offered. A type that owns its log rows follows the settings like any
-     * other; its rows are not touched by an un-mark, so the clear's refusal of it does not apply here.
+     * clear does, but it deletes no log row or file (only the clear does). It follows the same deletion settings in
+     * the same activity state (own_withdrawal_offered()), with one addition: an interaction with manual completion
+     * tracking is marked and un-marked by hand, which is the feature, so its un-mark is always offered. A type that
+     * owns its log rows follows the settings like any other; an un-mark never touches log rows, so the clear's
+     * refusal of it does not apply here.
      *
      * Only for an interaction among the learner's completed ones: un-marking any other changes no completion.
      * Called by commit_item_completion() under the completion lock, for a save from the browser only; a grader's
@@ -2439,9 +2440,11 @@ class interactivevideo_util {
      * @param \stdClass $cm The activity's course module.
      * @param bool $replace Whether the new detail may lower the stored XP total by what the old one carried.
      * @param bool $writelog Whether the learner's log row for the interaction is written or deleted; false for
-     *      a browser save of a type that owns its log rows (see is_log_owned_type()).
+     *      a browser save of a type that owns its log rows (see is_log_owned_type()). A withdrawal deletes
+     *      the row only when it is not the learner's own un-mark.
      * @param bool $ownunmark Whether an un-mark of a completed interaction is the learner's own and must be one the
-     *      interaction offers (require_own_unmark_allowed()); true for save_progress() only.
+     *      interaction offers (require_own_unmark_allowed()); true for save_progress() only. Such an un-mark
+     *      deletes no log row or file.
      * @return \stdClass The updated progress record.
      * @throws \moodle_exception When the completion lock cannot be acquired; nopermission for an own un-mark the
      *      interaction does not offer.
@@ -2601,16 +2604,20 @@ class interactivevideo_util {
             // Add/delete details to interactivevideo_log table.
             if ($writelog && $completion->hasDetails) { // We don't want to query the database if there is no details.
                 if (!$markdone) {
-                    /* Un-marking an interaction drops the learner's log row for it, and the files that
-                       row owns go with it (see LOG_FILE_AREAS). */
-                    $params = [
-                        'annotationid' => $completion->id,
-                        'userid' => $userid,
-                    ];
-                    $select = "annotationid = :annotationid AND userid = :userid";
-                    $logids = $DB->get_fieldset_select('interactivevideo_log', 'id', $select, $params);
-                    self::delete_log_files($interactivevideo, $logids);
-                    $DB->delete_records_select('interactivevideo_log', $select, $params);
+                    /* A grader's withdrawal drops the learner's log row for the interaction, and the files that
+                       row owns go with it (see LOG_FILE_AREAS). The learner's own un-mark from the browser never
+                       does, whatever the posted detail says: their log rows leave through the own clear
+                       (require_own_clear_allowed()) or a teacher's clear. */
+                    if (!$ownunmark) {
+                        $params = [
+                            'annotationid' => $completion->id,
+                            'userid' => $userid,
+                        ];
+                        $select = "annotationid = :annotationid AND userid = :userid";
+                        $logids = $DB->get_fieldset_select('interactivevideo_log', 'id', $select, $params);
+                        self::delete_log_files($interactivevideo, $logids);
+                        $DB->delete_records_select('interactivevideo_log', $select, $params);
+                    }
                 } else {
                     // Check if the log already exists. Inside the transaction, so on the primary.
                     $existing = self::get_newest_log(
