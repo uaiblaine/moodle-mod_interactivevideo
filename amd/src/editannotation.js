@@ -2289,7 +2289,9 @@ export default {
 
         $(document).on('iv:playerRateChange', function(e) {
             $('.changerate').find('i').removeClass('bi-check');
-            $(`.changerate[data-rate="${e.originalEvent.detail.rate}"]`).find('i').addClass('bi-check');
+            // Compared, not put in a selector: the value comes from the player, a quote in it would throw.
+            const rate = String(e.originalEvent.detail.rate);
+            $('.changerate').filter((_, el) => el.getAttribute('data-rate') === rate).find('i').addClass('bi-check');
         });
 
         // Handle video control:: Quality change
@@ -2413,18 +2415,20 @@ export default {
                     success: function(data) {
                         let cms = JSON.parse(data);
                         cms.sort((a, b) => a.name.localeCompare(b.name));
-                        let cmSelect = `<select class="${isBS5 ? 'form' : 'custom'}-select w-100" id="importcm">
-                        <option value="">${M.util.get_string('select', 'mod_interactivevideo')}</option>`;
+                        const $cmSelect = $(`<select class="${isBS5 ? 'form' : 'custom'}-select w-100" id="importcm">`);
+                        $cmSelect.append(new Option(M.util.get_string('select', 'mod_interactivevideo'), ''));
                         cms.forEach(cm => {
-                            cmSelect += `<option value="${cm.id}"
-                                 ${cm.id == interaction ? 'disabled' : ''}>${cm.name}</option>`;
+                            // The name arrives through format_string(): it becomes option text.
+                            const name = new DOMParser().parseFromString(String(cm.name ?? ''), 'text/html').body.textContent;
+                            const option = new Option(name, cm.id);
+                            option.disabled = cm.id == interaction;
+                            $cmSelect.append(option);
                         });
-                        cmSelect += `</select>`;
-                        let selectfield = `<div class="iv-form-group selectcm">
+                        const $selectfield = $(`<div class="iv-form-group selectcm">
                         <label for="importcm" class="iv-font-weight-bold form-label">
-                        ${M.util.get_string('selectactivity', 'mod_interactivevideo')}</label>
-                        ${cmSelect}</div>`;
-                        root.find('.selectcourse').after(selectfield);
+                        ${M.util.get_string('selectactivity', 'mod_interactivevideo')}</label></div>`);
+                        $selectfield.append($cmSelect);
+                        root.find('.selectcourse').after($selectfield);
                     }
                 });
             });
