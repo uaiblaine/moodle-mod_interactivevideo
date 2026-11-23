@@ -493,6 +493,7 @@ $string['privacy:metadata:licenseserver:sitename'] = 'The address of the site.';
 $string['privacy:metadata:oembed'] = 'When an editor adds a video link, and when the player needs a video\'s title, poster or duration, the site asks the video\'s provider for them.';
 $string['privacy:metadata:oembed:url'] = 'The address of the video. Nothing about the user who asked is sent.';
 $string['privacy:metadata:reconcile:instanceid'] = 'The interactive video activity whose progress record the repair is to try again.';
+$string['privacy:metadata:reconcile:name'] = 'The key of the entry, which identifies the activity and the learner.';
 $string['privacy:metadata:reconcile:timemodified'] = 'When the entry was last changed.';
 $string['privacy:metadata:reconcile:value'] = 'How many attempts have failed so far, and whether only the grade and completion update is left to do.';
 $string['privacy:metadata:text1'] = 'Data stored as Text1.';

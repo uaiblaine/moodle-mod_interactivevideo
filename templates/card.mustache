@@ -96,10 +96,10 @@ Example context (json):
          data-id="{{displayoptions.sectionid}}"
          role="link"
          tabindex="0"
-         aria-label="{{#str}}cardsection, mod_interactivevideo, {{{displayoptions.sectionname}}}{{/str}}">#{{{displayoptions.sectionname}}}</div>
+         aria-label="{{#str}}cardsection, mod_interactivevideo, {{displayoptions.sectionname}}{{/str}}">#{{displayoptions.sectionname}}</div>
 {{/displayoptions.sectionname}}
 {{#displayoptions.subsection}}
-<div class="cursor-pointer small text-primary subsection-tag">{{{displayoptions.subsection}}}</div>
+<div class="cursor-pointer small text-primary subsection-tag">{{displayoptions.subsection}}</div>
 {{/displayoptions.subsection}}
 <div class="top-section small">
     <div class="w-100 d-flex align-items-start">

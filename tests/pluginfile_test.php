@@ -330,6 +330,9 @@ final class pluginfile_test extends \advanced_testcase {
      * @return bool True when the file was served; a refusal throws.
      */
     private function request_in(\context $context, \stdClass $course, ?\stdClass $cm, string $filearea, int $itemid): bool {
+        global $PAGE;
+        // Each request has its own page: a page whose theme an earlier call set up refuses the next require_login().
+        $PAGE = new \moodle_page();
         $file = get_file_storage()->get_file($context->id, 'mod_interactivevideo', $filearea, $itemid, '/', 'answer.pdf');
         $_SERVER['HTTP_IF_NONE_MATCH'] = $file ? '"' . $file->get_contenthash() . '"' : '';
         try {
@@ -394,7 +397,7 @@ final class pluginfile_test extends \advanced_testcase {
     /**
      * At course level only the course defaults are served; the activity's own areas are not found there.
      *
-     * The control is the course's default poster image, served without a session as at module level.
+     * The control is the course's default poster image, served to the editing teacher who may author it.
      *
      * @return void
      */
@@ -419,33 +422,108 @@ final class pluginfile_test extends \advanced_testcase {
     }
 
     /**
-     * The course's default end screen is served to a learner of the course and refused to anyone outside it.
+     * Assert that a course-level request is refused for want of an authoring capability, after the login passed.
+     *
+     * @param callable $request The request.
+     * @param string $message What was served when it was not refused.
+     * @return void
+     */
+    private function assert_not_an_author(callable $request, string $message): void {
+        try {
+            $request();
+            $this->fail($message);
+        } catch (\required_capability_exception $e) {
+            $this->assertSame('nopermissions', $e->errorcode, $message);
+        }
+    }
+
+    /**
+     * Assert that a request is refused by require_login(), before any capability or file is looked at.
+     *
+     * @param callable $request The request.
+     * @param string $message What was served when it was not refused.
+     * @return void
+     */
+    private function assert_login_refused(callable $request, string $message): void {
+        try {
+            $request();
+            $this->fail($message);
+        } catch (\moodle_exception $e) {
+            $this->assertNotSame('filenotfound', $e->errorcode, $message);
+            $this->assertNotSame('nopermissions', $e->errorcode, $message);
+        }
+    }
+
+    /**
+     * The course's default poster and end screen are served to whoever may author them in the course, and to no learner.
+     *
+     * A learner reads the copies an activity created from the defaults keeps in its own context. The controls are an
+     * editing teacher, who holds both capabilities, and a user who holds only mod/interactivevideo:addinstance.
      *
      * @return void
      */
-    public function test_the_course_default_end_screen_is_served_to_its_learners(): void {
+    public function test_the_course_defaults_are_served_only_to_their_authors(): void {
         global $DB;
         $this->resetAfterTest();
 
         $video = $this->create_video();
-        $student = $this->getDataGenerator()->create_user();
-        $outsider = $this->getDataGenerator()->create_user();
-        $this->getDataGenerator()->enrol_user($student->id, $video->courseid, 'student');
         $coursecontext = \context_course::instance($video->courseid);
         $course = $DB->get_record('course', ['id' => $video->courseid], '*', MUST_EXIST);
+        $student = $this->getDataGenerator()->create_and_enrol($course, 'student');
+        $teacher = $this->getDataGenerator()->create_and_enrol($course, 'editingteacher');
+        $adder = $this->getDataGenerator()->create_and_enrol($course, 'student');
+        $addrole = $this->getDataGenerator()->create_role(['shortname' => 'ivadder']);
+        assign_capability('mod/interactivevideo:addinstance', CAP_ALLOW, $addrole, \context_system::instance()->id);
+        role_assign($addrole, $adder->id, $coursecontext->id);
+        $this->store_in($coursecontext, 'posterimage', 0);
         $this->store_in($coursecontext, 'endscreentext', 0);
 
-        $this->setUser($student);
-        $this->assertTrue($this->request_in($coursecontext, $course, null, 'endscreentext', 0), 'refused to a learner');
+        foreach (['posterimage', 'endscreentext'] as $area) {
+            $this->setUser($student);
+            $this->assert_not_an_author(
+                fn() => $this->request_in($coursecontext, $course, null, $area, 0),
+                "The course default {$area} was served to a learner."
+            );
+
+            $this->setUser($teacher);
+            $this->assertTrue($this->request_in($coursecontext, $course, null, $area, 0), "control: {$area}, editing teacher");
+
+            $this->setUser($adder);
+            $this->assertFalse(has_capability('mod/interactivevideo:manage', $coursecontext), 'fixture: adds, never manages');
+            $this->assertTrue($this->request_in($coursecontext, $course, null, $area, 0), "control: {$area}, addinstance only");
+        }
+    }
+
+    /**
+     * Holding the capability elsewhere is not enough: the user must also be able to enter the course.
+     *
+     * A role given in the course's category grants the capability in the course without letting the user in. The
+     * control enrols the same user, who is then served.
+     *
+     * @return void
+     */
+    public function test_the_course_defaults_need_a_user_who_may_enter_the_course(): void {
+        global $DB;
+        $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $coursecontext = \context_course::instance($video->courseid);
+        $course = $DB->get_record('course', ['id' => $video->courseid], '*', MUST_EXIST);
+        $outsider = $this->getDataGenerator()->create_user();
+        $managerole = $this->getDataGenerator()->create_role(['shortname' => 'ivcategorymanager']);
+        assign_capability('mod/interactivevideo:manage', CAP_ALLOW, $managerole, \context_system::instance()->id);
+        role_assign($managerole, $outsider->id, \context_coursecat::instance($course->category)->id);
+        $this->store_in($coursecontext, 'endscreentext', 0);
 
         $this->setUser($outsider);
-        try {
-            $this->request_in($coursecontext, $course, null, 'endscreentext', 0);
-            $this->fail('The course end screen was served to a user outside the course.');
-        } catch (\moodle_exception $e) {
-            // Refused by require_login(), before the file is looked up.
-            $this->assertNotSame('filenotfound', $e->errorcode);
-        }
+        $this->assertTrue(has_capability('mod/interactivevideo:manage', $coursecontext), 'fixture: the capability holds');
+        $this->assert_login_refused(
+            fn() => $this->request_in($coursecontext, $course, null, 'endscreentext', 0),
+            'The course default end screen was served to a user outside the course.'
+        );
+
+        $this->getDataGenerator()->enrol_user($outsider->id, $course->id, 'student');
+        $this->assertTrue($this->request_in($coursecontext, $course, null, 'endscreentext', 0), 'control: enrolled');
     }
 
     /**

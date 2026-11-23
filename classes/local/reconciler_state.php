@@ -31,9 +31,10 @@ namespace mod_interactivevideo\local;
  *
  * An instance is a snapshot of the table read from the primary in one query ({@see self::load()}); its
  * writers write through to the table and keep the snapshot in step. A snapshot is meant for one run of
- * the scheduled task, whose task lock makes it the only writer of the cursor and the watermarks; the one
- * other writer is the privacy provider, which only deletes retry rows. An update addressed to a row it
- * deleted changes nothing, so a run never brings back a learner erased while it ran, unless that
+ * the scheduled task, whose task lock makes it the only writer of the cursor and the watermarks; the other
+ * writers only delete retry rows: the privacy provider, and the deletion of an activity, a course or a user
+ * account and the course reset, which take the learners' rows with them. An update addressed to a row one
+ * of them deleted changes nothing, so a run never brings back a learner erased while it ran, unless that
  * learner fails again in the same run, which needs rows the erasure would have removed.
  *
  * @package    mod_interactivevideo
@@ -239,7 +240,7 @@ final class reconciler_state {
     }
 
     /**
-     * Take learners off the retry list, for the privacy provider.
+     * Take learners off the retry list, for the privacy provider and when activities or their progress go.
      *
      * @param array $instanceids Interactive video instance ids whose entries go.
      * @param array|null $userids Only these learners' entries; null for every learner of those instances.
@@ -260,6 +261,21 @@ final class reconciler_state {
         }
         // The named rows carry instance 0 and learner 0: an instance id of 0 in the list must not reach them.
         $DB->delete_records_select(self::TABLE, $where . ' AND userid > 0', $params);
+    }
+
+    /**
+     * Take one learner off the retry list in every activity, for the deletion of the account.
+     *
+     * @param int $userid The learner; 0 or less removes nothing, since the named rows carry learner 0.
+     * @return void
+     */
+    public static function forget_user(int $userid): void {
+        global $DB;
+
+        if ($userid <= 0) {
+            return;
+        }
+        $DB->delete_records_select(self::TABLE, 'userid = :userid', ['userid' => $userid]);
     }
 
     /**

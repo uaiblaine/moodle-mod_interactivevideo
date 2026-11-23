@@ -667,4 +667,43 @@ final class client_sinks_test extends \advanced_testcase {
         $map = json_decode($this->source('plugins/iframe/amd/build/utils.min.js.map'), true);
         $this->assertStringContainsString('measure(data.height)', $map['sourcesContent'][0] ?? '', 'the bundle was not rebuilt');
     }
+
+    /**
+     * The speed and quality a player reports are compared with the menu entries, never put into a selector.
+     *
+     * The value comes from the player's own events; a quote in it made the interpolated selector throw.
+     *
+     * Change that must make it fail: build `.changerate[data-rate="${...}"]` or `.changequality[data-quality="${...}"]`
+     * again in the player or the editor.
+     *
+     * @return void
+     */
+    public function test_player_menu_values_never_reach_a_selector(): void {
+        $rate = "$('.changerate').filter((_, el) => el.getAttribute('data-rate') === rate)";
+        $quality = "$('.changequality').filter((_, el) => el.getAttribute('data-quality') === quality)";
+        foreach (['viewannotation' => [1, 1], 'editannotation' => [1, 0]] as $name => [$rates, $qualities]) {
+            $source = $this->source("amd/src/{$name}.js");
+            $this->assertDoesNotMatchRegularExpression('/\[data-(rate|quality)="\$\{/', $source, $name);
+            $this->assertSame($rates, substr_count($source, $rate), $name);
+            $this->assertSame($qualities, substr_count($source, $quality), $name);
+            $map = json_decode($this->source("amd/build/{$name}.min.js.map"), true);
+            $this->assertStringContainsString($rate, $map['sourcesContent'][0] ?? '', "{$name}: the bundle was not rebuilt");
+        }
+    }
+
+    /**
+     * The import dialogue lists the activities of a course as option text, never as markup.
+     *
+     * Change that must make it fail: concatenate `${cm.name}` into an `<option>` again.
+     *
+     * @return void
+     */
+    public function test_the_import_dialogue_lists_activity_names_as_text(): void {
+        $source = $this->source('amd/src/editannotation.js');
+        $this->assertDoesNotMatchRegularExpression('/\$\{cm\.name\}/', $source);
+        $this->assertDoesNotMatchRegularExpression('/<option value="\$\{cm\.id\}"/', $source);
+        $this->assertSame(1, substr_count($source, 'const option = new Option(name, cm.id);'));
+        $map = json_decode($this->source('amd/build/editannotation.min.js.map'), true);
+        $this->assertStringContainsString('new Option(name, cm.id)', $map['sourcesContent'][0] ?? '', 'the bundle was not rebuilt');
+    }
 }
