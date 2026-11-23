@@ -37,6 +37,7 @@ require_once(__DIR__ . '/fixtures/servergraded_contenttype.php');
 #[CoversMethod(\interactivevideo_util::class, 'delete_completion_data')]
 #[CoversMethod(\interactivevideo_util::class, 'get_owned_completion_record')]
 #[CoversMethod(\interactivevideo_util::class, 'require_own_clearable_item')]
+#[CoversMethod(\interactivevideo_util::class, 'require_own_clear_allowed')]
 final class delete_progress_test extends \advanced_testcase {
     /**
      * Build a course with an interactivevideo instance and one interaction.
@@ -121,6 +122,25 @@ final class delete_progress_test extends \advanced_testcase {
     }
 
     /**
+     * Make an interaction offer its learners the clear before the activity is complete.
+     *
+     * The player shows the control only for an interaction with automatic completion whose own settings
+     * allow it, and require_own_clear_allowed() refuses the request otherwise.
+     *
+     * @param \stdClass $item The interaction.
+     * @return void
+     */
+    private function offer_own_clear(\stdClass $item): void {
+        global $DB;
+        $DB->update_record('interactivevideo_items', (object) [
+            'id' => $item->id,
+            'completiontracking' => 'complete',
+            'advanced' => json_encode(['deletebeforecomplete' => '1', 'deleteaftercomplete' => '0']),
+        ]);
+        \cache::make('mod_interactivevideo', 'iv_items_by_cmid')->delete($item->annotationid);
+    }
+
+    /**
      * Run the sequence ajax.php's delete_own_completion_data case performs.
      *
      * @param int $recordid The completion record id.
@@ -132,7 +152,9 @@ final class delete_progress_test extends \advanced_testcase {
         global $USER;
 
         [$record] = \interactivevideo_util::get_owned_completion_record($recordid, $context, $USER->id);
-        \interactivevideo_util::require_own_clearable_item($itemid, (int) $record->cmid);
+        $item = \interactivevideo_util::require_own_clearable_item($itemid, (int) $record->cmid);
+        $cm = get_coursemodule_from_instance('interactivevideo', $record->cmid, 0, false, MUST_EXIST);
+        \interactivevideo_util::require_own_clear_allowed($item, $cm, (int) $record->userid);
 
         return \interactivevideo_util::delete_completion_data($recordid, $itemid, $USER->id, $context->id);
     }
@@ -387,6 +409,7 @@ final class delete_progress_test extends \advanced_testcase {
         [$course, $instance, , $context, $item] = $this->setup_activity();
         $student = $this->getDataGenerator()->create_and_enrol($course, 'student');
         [$completionid, $logid] = $this->seed_progress($instance, $context, $item, $student->id);
+        $this->offer_own_clear($item);
         $this->setUser($student);
 
         $this->delete_own_completion_data($completionid, $item->id, $context);
@@ -435,6 +458,7 @@ final class delete_progress_test extends \advanced_testcase {
         $this->assertTrue($DB->record_exists('interactivevideo_log', ['id' => $logid]), 'the log row was removed');
 
         // Control: the same learner clears a plain item of the same activity.
+        $this->offer_own_clear($plain);
         $DB->set_field(
             'interactivevideo_completion',
             'completeditems',
