@@ -167,7 +167,8 @@ export const setupEditForm = () => {
                             $('[name="char1"]').val(ratio);
                             // Remove any script tags from the html to avoid errors with requirejs from data.html using regex.
                             data.html = data.html.replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '');
-                            let embed = $(data.html);
+                            // Parsed as markup, scripts dropped: given to $() a string with no tag would be a selector.
+                            let embed = $.parseHTML(data.html);
                             $('[name="content"]').val(data.html);
                             preview(embed, ratio);
                         },

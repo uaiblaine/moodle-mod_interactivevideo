@@ -26,6 +26,9 @@ import $ from 'jquery';
 import allowAutoplay from 'mod_interactivevideo/player/checkautoplay';
 import {iframeFromHtml, buildIframe} from 'mod_interactivevideo/player/embediframe';
 
+/** The hosts SoundCloud serves its widget from (w.soundcloud.com). */
+const EMBED_HOSTS = ['soundcloud.com'];
+
 /** The widget iframe's attributes, set by the player rather than taken from the answer. */
 const IFRAME_ATTRIBUTES = {
     width: '100%',
@@ -72,7 +75,7 @@ class SoundCloud {
         self.posterImage = json.thumbnail_url;
         let ready = false;
 
-        const embed = iframeFromHtml(json.html);
+        const embed = iframeFromHtml(json.html, EMBED_HOSTS);
         if (!embed) {
             self.sendEvent('iv:playerError', {error: json}, self.node);
             return undefined;
@@ -177,7 +180,7 @@ class SoundCloud {
         self.aspectratio = 16 / 9;
         let ready = false;
 
-        const embed = iframeFromHtml(json.html);
+        const embed = iframeFromHtml(json.html, EMBED_HOSTS);
         if (!embed) {
             self.sendEvent('iv:playerError', {error: json}, self.node);
             return;

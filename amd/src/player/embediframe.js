@@ -29,14 +29,34 @@
 const SIZE = /^\d+(\.\d+)?%?$/;
 
 /**
+ * Whether a hostname is one of a provider's hosts or a subdomain of one.
+ *
+ * @param {string} hostname The address's hostname, lower-cased by the URL parser
+ * @param {string[]} hosts The provider's hosts
+ * @return {boolean}
+ */
+const servedBy = (hostname, hosts) => hosts.some((host) => {
+    const name = String(host).toLowerCase();
+    return name !== '' && (hostname === name || hostname.endsWith('.' + name));
+});
+
+/**
  * Read the first iframe of a provider's embed markup.
  *
+ * The answer reaches the player through this site, from a provider that may be compromised or answered over a path
+ * an attacker controls, so its address must be one of the hosts the caller's provider serves embeds from.
+ *
  * @param {*} html The provider's html
- * @return {{src: string, width: (string|null), height: (string|null)}|null} The iframe's address as written (an
- *     absolute or protocol-relative https address) and its size attributes when they are numbers; null when the markup
- *     holds no such iframe
+ * @param {string[]} allowedHosts The hosts the provider serves its embeds from; an address on one of them or on a
+ *     subdomain of one is accepted. Without them nothing is.
+ * @return {{src: string, width: (string|null), height: (string|null)}|null} The iframe's address as parsed (https, on
+ *     an allowed host, with no user name or password) and its size attributes when they are numbers; null when the
+ *     markup holds no such iframe
  */
-export const iframeFromHtml = (html) => {
+export const iframeFromHtml = (html, allowedHosts) => {
+    if (!Array.isArray(allowedHosts) || allowedHosts.length === 0) {
+        return null;
+    }
     if (typeof html !== 'string' || html.trim() === '') {
         return null;
     }
@@ -55,11 +75,38 @@ export const iframeFromHtml = (html) => {
     if (url.protocol !== 'https:') {
         return null;
     }
+    if (url.username !== '' || url.password !== '') {
+        return null;
+    }
+    if (!servedBy(url.hostname, allowedHosts)) {
+        return null;
+    }
     const size = (name) => {
         const value = (source.getAttribute(name) || '').trim();
         return SIZE.test(value) ? value : null;
     };
-    return {src, width: size('width'), height: size('height')};
+    return {src: url.href, width: size('width'), height: size('height')};
+};
+
+/**
+ * The width-to-height ratio of an embed's size attributes.
+ *
+ * @param {{width: (string|null), height: (string|null)}|null} embed What iframeFromHtml() returned
+ * @return {number|null} The ratio when both are plain positive numbers (a percentage is relative to a box this page
+ *     does not know); null otherwise, never NaN or Infinity
+ */
+export const aspectRatio = (embed) => {
+    if (!embed) {
+        return null;
+    }
+    const number = (value) => (typeof value === 'string' && /^\d+(\.\d+)?$/.test(value) ? Number(value) : 0);
+    const width = number(embed.width);
+    const height = number(embed.height);
+    if (width <= 0 || height <= 0) {
+        return null;
+    }
+    const ratio = width / height;
+    return Number.isFinite(ratio) && ratio > 0 ? ratio : null;
 };
 
 /**

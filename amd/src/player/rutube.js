@@ -25,7 +25,10 @@ import {dispatchEvent} from 'core/event_dispatcher';
 import $ from 'jquery';
 import allowAutoplay from 'mod_interactivevideo/player/checkautoplay';
 import {get_string as getString} from 'core/str';
-import {iframeFromHtml, buildIframe} from 'mod_interactivevideo/player/embediframe';
+import {iframeFromHtml, buildIframe, aspectRatio} from 'mod_interactivevideo/player/embediframe';
+
+/** The hosts Rutube serves its embeds from (rutube.ru/play/embed/). */
+const EMBED_HOSTS = ['rutube.ru'];
 
 let player = {};
 
@@ -200,9 +203,9 @@ class Rutube {
             self.duration = self.end - self.start;
             self.currentTime = self.start;
             // Only the size is read from the answer's markup, without building it.
-            const embed = iframeFromHtml(data.html);
-            if (embed) {
-                self.aspectratio = embed.width / embed.height;
+            const ratio = aspectRatio(iframeFromHtml(data.html, EMBED_HOSTS));
+            if (ratio !== null) {
+                self.aspectratio = ratio;
             }
             self.title = data.title;
             let iframeurl = `https://rutube.ru/play/embed/${videoId}${privateKey != '' ? `?p=${privateKey}` : ''}`;
