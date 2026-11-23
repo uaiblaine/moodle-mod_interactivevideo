@@ -55,7 +55,8 @@ All notable changes to this project will be documented in this file.
   activity names in the import dialogue.
 - **A package whose content bank interactions share a file name imports.** Importing an interactions package
   in which two content bank items had the same file name failed and imported nothing; both are now created.
-### Security
+
+### Security (version `2026112032`)
 - **A learner clears their own interaction only where the player offers it.** The server now applies the
   interaction's own _Delete completion_ settings (_Before completion_, _After completion_) against the learner's
   activity completion, and refuses an interaction without automatic completion, as the player already did before
