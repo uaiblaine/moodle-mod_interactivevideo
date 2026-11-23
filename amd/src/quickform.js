@@ -23,6 +23,7 @@
 
 import $ from 'jquery';
 import {dispatchEvent} from 'core/event_dispatcher';
+import {siteHref} from 'mod_interactivevideo/local/safe_href';
 
 const quickform = async() => {
     let ModalForm, str;
@@ -37,7 +38,10 @@ const quickform = async() => {
         e.preventDefault();
         // Hold control/cmd to go to data-href.
         if (!e.ctrlKey && !e.metaKey) {
-            window.location.href = $(this).data('href');
+            const href = siteHref($(this).attr('data-href'));
+            if (href) {
+                window.location.href = href;
+            }
             return;
         }
 

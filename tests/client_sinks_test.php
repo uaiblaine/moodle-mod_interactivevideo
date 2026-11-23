@@ -572,7 +572,7 @@ final class client_sinks_test extends \advanced_testcase {
             $this->assertDoesNotMatchRegularExpression('/replaceWith\(\s*(data|json)\.html/', $source, $path);
             // A template literal opening an iframe; \x60 is the backtick.
             $this->assertDoesNotMatchRegularExpression('/replaceWith\(\s*\x60[^\x60]*<iframe/', $source, $path);
-            $this->assertSame($reads, preg_match_all('/iframeFromHtml\((data|json)\.html\)/', $source), $path);
+            $this->assertSame($reads, preg_match_all('/iframeFromHtml\((data|json)\.html, EMBED_HOSTS\)/', $source), $path);
             $this->assertMatchesRegularExpression(
                 "/^import \\{[^}]*\\biframeFromHtml\\b[^}]*\\} from 'mod_interactivevideo\\/player\\/embediframe';$/m",
                 $source,

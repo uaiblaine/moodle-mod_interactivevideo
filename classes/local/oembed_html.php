@@ -36,11 +36,16 @@ namespace mod_interactivevideo\local;
  * - every attribute whose name begins with "on" (event handlers), and srcdoc (a document that runs with the page's
  *   origin);
  * - every attribute whose value, with whitespace and control characters removed, begins with javascript: or vbscript:;
- * - a src, href or data attribute whose value names a scheme other than http or https (data: among them); a
- *   protocol-relative or relative address stays.
+ * - a src, href or data attribute whose value names a scheme other than http or https (data: among them);
+ * - a src or data attribute that is not an absolute http or https address or a protocol-relative one: a relative
+ *   address would load from this site, which no provider means;
+ * - every class, style, id and data-* attribute. Markup is stored and shown inside the activity page, where the page's
+ *   own scripts act on what carries their class names and data-* attributes (a data-href is followed on a click), and
+ *   nothing of the plugin reads them from a provider: the size comes from the answer's width and height and the
+ *   iframe's own width and height attributes, and the content type sets its own wrapper and style.
  *
- * Everything else stays as the provider sent it: iframe, video, audio, object, embed, blockquote and their attributes,
- * form and inline style included.
+ * Everything else stays as the provider sent it: iframe, video, audio, object, embed, blockquote and their other
+ * attributes, form included.
  *
  * Outside the html, the answer's width and height are kept only as finite non-negative numbers (width may also be the
  * literal "100%"): the iframe content type writes them into a style attribute.
@@ -64,6 +69,12 @@ final class oembed_html {
 
     /** @var string[] The schemes an address attribute may name. */
     const URL_SCHEMES = ['http', 'https'];
+
+    /** @var string[] Address attributes that must name a host: an absolute http(s) or a protocol-relative address. */
+    const ABSOLUTE_URL_ATTRIBUTES = ['src', 'data'];
+
+    /** @var string[] Attributes removed from every element; data-* attributes go as well ({@see self::page_hook()}). */
+    const PAGE_HOOK_ATTRIBUTES = ['class', 'style', 'id'];
 
     /**
      * Clean an oEmbed answer: its html member, when it has one, and its width and height.
@@ -267,6 +278,8 @@ final class oembed_html {
                 if (
                     self::runs_script($attribute->nodeName, $attribute->nodeValue)
                     || self::foreign_scheme($attribute->nodeName, $attribute->nodeValue)
+                    || self::relative_address($attribute->nodeName, $attribute->nodeValue)
+                    || self::page_hook($attribute->nodeName)
                 ) {
                     $element->removeAttributeNode($attribute);
                 }
@@ -323,6 +336,39 @@ final class oembed_html {
             }
         }
         return false;
+    }
+
+    /**
+     * Whether a src or data attribute names no host: neither an absolute http(s) address nor a protocol-relative one.
+     *
+     * Only a value beginning "//", "http://" or "https://" qualifies: a browser reads "https:/path" or "https:path" on an
+     * https page as relative to it, and every other value (a path, a query, an empty value) resolves against this site.
+     *
+     * @param string $name The attribute's name.
+     * @param string|null $value Its value, entities decoded.
+     * @return bool False for any other attribute.
+     */
+    private static function relative_address(string $name, ?string $value): bool {
+        if (!in_array(\core_text::strtolower($name), self::ABSOLUTE_URL_ATTRIBUTES, true)) {
+            return false;
+        }
+        foreach (self::readings($value) as $reading) {
+            if (!preg_match('~^(https?:)?//~', $reading)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Whether an attribute is one the page's own scripts or styles may act on: class, style, id or data-*.
+     *
+     * @param string $name The attribute's name.
+     * @return bool
+     */
+    private static function page_hook(string $name): bool {
+        $name = \core_text::strtolower($name);
+        return str_starts_with($name, 'data-') || in_array($name, self::PAGE_HOOK_ATTRIBUTES, true);
     }
 
     /**
