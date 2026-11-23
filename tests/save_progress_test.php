@@ -2118,6 +2118,8 @@ final class save_progress_test extends \advanced_testcase {
                 'delete_completion_data',
                 'override_completion_xp',
                 'get_recording_log_id',
+                'read_own_withdrawal_settings',
+                'require_own_clear_allowed',
             ] as $function
         ) {
             $start = strpos($source, "function {$function}(");
