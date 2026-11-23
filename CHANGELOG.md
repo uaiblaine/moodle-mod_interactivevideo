@@ -3,6 +3,25 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Security
+- **A viewer of another module no longer gets video metadata lookups.** A learner (anyone not editing) could have the
+  server fetch provider metadata in the context of any module of a course, a forum for instance, because a module that
+  lists no videos fell back to free lookups under the usual bounds. Now a viewer is answered only in a module that lists
+  its videos, and only for the lookups its players build from them; authors are unchanged. A lookup that differs only by
+  its `#fragment` is the same lookup, cached and counted once.
+- **The metadata fetcher refuses a host name without a dot** (`localhost`, or a service name such as `metadata` or
+  `redis` that a cluster resolves internally), as the address asked for and on every redirect, PeerTube's included.
+- **The video upload no longer floods the site when a proxy refuses every chunk.** A chunk refused as too large is sent
+  again smaller after a wait, never below the server's smallest chunk (256 KiB): at that size the upload stops and says a
+  part of the file is larger than the server accepts. A range the server corrects is retried after a wait too, and the
+  upload stops after five corrections in a row without a chunk written.
+- **Captions extracted on one node are seen by another that waited for them.** The extraction reads the captions
+  manifest from the file pool once it holds the video's lock, and the `embeddedcaptions` cache no longer keeps a copy in
+  the process, so a cron run does not read a video again (or mark it failed) just after another node finished it. An
+  extraction that runs out of time keeps the captions an earlier read wrote for the tracks it did not reach.
+- **The upload panel's check no longer runs ffprobe in the web request.** It reads the recorded ffprobe status, as the
+  activity page does. Captions read in the browser write the same capped WebVTT timestamps as the server.
+
 ### Changed
 - **The report labels a cleared interaction "Completion cleared".** The icon read "Deleted by instructor", which was
   wrong when the learner cleared or un-marked the interaction themself; Flexbook's report shows the same label.

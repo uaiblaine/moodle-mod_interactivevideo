@@ -745,9 +745,10 @@ built:
   `error`, the tracks with stream, codec, language, file name and cue count), written last, so a manifest present means a
   finished extraction on any node. A manifest with no tracks is the "probed, none found" marker; an error manifest marks
   a file ffprobe could not read. The extraction runs under a core lock keyed by the content hash
-  (`mod_interactivevideo_captions`) and looks for the manifest again under it. The manifest is cached in the
-  `embeddedcaptions` application cache (set when written, deleted with the files), since reading it from the pool may
-  be a request to an objectfs bucket.
+  (`mod_interactivevideo_captions`) and looks for the manifest again under it, in its file rather than the cache, so a
+  manifest another node wrote while this one waited is seen. The manifest is cached in the `embeddedcaptions`
+  application cache (set when written, deleted with the files, no static acceleration), since reading it from the pool
+  may be a request to an objectfs bucket.
 - **When.** The finaliser queues the ad hoc `extract_captions` for a ready, measured upload, after marking it ready,
   deleting the part file and telling the uploader (step 9 of its docblock); the task finds the video in the uploader's
   draft area by its content hash, so it runs on any node. A view of a video with no manifest queues the same task
@@ -757,10 +758,10 @@ built:
   and replaces it when the read ends, so a process that dies reading a video leaves it standing for a day and the video
   is not queued again meanwhile. That marker replaces the manifest alone: a video read again after an error keeps the
   tracks the earlier read wrote, listed in the marker and served while ffprobe runs or after it dies; a stream that
-  fails this time keeps its earlier track; only once the new manifest is written are the files it does not name
-  deleted. A missing binary or a listing that timed out puts the earlier manifest back as it was (still due), or empties
-  the path when there was none. All of it under the content hash's lock, from the pool and the `embeddedcaptions`
-  cache alone, so a cold node reads the earlier manifest the same way.
+  fails this time, or is not read before the deadline, keeps its earlier track; only once the new manifest is written
+  are the files it does not name deleted. A missing binary or a listing that timed out puts the earlier manifest back as
+  it was (still due), or empties the path when there was none. All of it under the content hash's lock, from the pool
+  and the `embeddedcaptions` cache alone, so a cold node reads the earlier manifest the same way.
 - **Cleanup.** The daily `cleanup_videoprobe` calls `embedded_captions::cleanup()`: manifests older than a day whose
   content hash no file of the `mod_interactivevideo`/`video` area has lose their whole path, each under its lock (one
   held elsewhere is skipped). The day covers a ready upload whose video still waits in a draft area.
@@ -834,10 +835,12 @@ Two questions have two answers:
   duration, so it is refused meanwhile.
 - **The browser's check** (`check_video`) turns the rules that are on into informative ones and gives the reason
   `unchecked` (a size reject stays): the outcome is a warning when a rule that is on fails and a pass otherwise, neither
-  asking for an acknowledgement, and the panel says the server cannot check videos, only when `site_has_ffprobe()` is
-  false. Without ffprobe the panel therefore shows a failing file as "Outside the standard", with the failing chips as
-  information and the plain upload action, never as "In the standard" (version 2026112009). It is advisory either way: the finalisation decides again from the same record, so a teacher without
-  `mod/interactivevideo:bypassvideorules` gets no video past a required rule on a site that has ffprobe.
+  asking for an acknowledgement, and the panel says the server cannot check videos, only when
+  `site_has_ffprobe_recorded()` is false: the record and the durable stamp, so the request runs no `-version`. Without
+  ffprobe the panel therefore shows a failing file as "Outside the standard", with the failing chips as information and
+  the plain upload action, never as "In the standard" (version 2026112009). It is advisory either way: the finalisation
+  decides again from the same record, so a teacher without `mod/interactivevideo:bypassvideorules` gets no video past a
+  required rule on a site that has ffprobe.
 - **Recording.** The scheduled task `record_ffprobe_status` (hourly) calls `ffprobe_status::get()` and nothing else, so
   every node that runs cron keeps its own entry on the record: a cache read while it is fresh, one `-version` under the
   lock when not. The finaliser also reads this node's own answer first, and accepts unmeasured only when that entry
