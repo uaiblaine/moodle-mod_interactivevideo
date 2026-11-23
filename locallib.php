@@ -792,6 +792,14 @@ class interactivevideo_util {
      * incomplete, failed included. And a type that owns its log rows is never cleared this way, whatever its
      * settings: a vote or a submission withdrawn here could be cast again past the type's own rules.
      *
+     * deleteaftercomplete also offers the clear of an interaction that is not among the learner's completed
+     * ones, whatever the activity's state. The player's deleteProgress() (amd/src/type/base.js) un-marks the
+     * interaction through save_progress() before it asks for the clear, and that un-mark can take the
+     * activity back to incomplete; what is left to clear then is the log rows of an interaction that no
+     * longer counts. The same answer for an interaction the learner never completed is harmless: there is
+     * no completion of it to withdraw, so no XP, grade or activity state changes, and the log rows of a type
+     * that keeps records of its own were refused above.
+     *
      * Called after require_own_clearable_item(), which resolves the item against the completion row and
      * keeps its behaviour for the callers in other plugins. Reads this module's tables.
      *
@@ -837,12 +845,36 @@ class interactivevideo_util {
             $completed = (int) $completion->get_data($cm, false, $userid)->completionstate !== COMPLETION_INCOMPLETE;
         }
         $advanced = json_decode((string) $settings->advanced, true);
+        // The player tests a flag with ==, so 1, "1" and true all offer it.
+        $offers = function (string $setting) use ($advanced): bool {
+            $value = is_array($advanced) ? ($advanced[$setting] ?? 0) : 0;
+            return is_numeric($value) ? (float) $value == 1 : $value === true;
+        };
         $flag = $completed ? 'deleteaftercomplete' : 'deletebeforecomplete';
-        // The player tests the flag with ==, so 1, "1" and true all offer it.
-        $value = is_array($advanced) ? ($advanced[$flag] ?? 0) : 0;
-        if (!(is_numeric($value) ? (float) $value == 1 : $value === true)) {
-            throw new \moodle_exception('nopermission', 'error');
+        if ($offers($flag)) {
+            return;
         }
+        if (!$completed && $offers('deleteaftercomplete')) {
+            $rows = self::read_from_primary(
+                function () use ($DB, $cm, $userid) {
+                    return $DB->get_fieldset_select(
+                        'interactivevideo_completion',
+                        'completeditems',
+                        'cmid = :cmid AND userid = :userid',
+                        ['cmid' => $cm->instance, 'userid' => $userid]
+                    );
+                },
+                'interactivevideo_completion'
+            );
+            foreach ($rows as $completeditems) {
+                $ids = json_decode((string) $completeditems);
+                if (is_array($ids) && in_array((string) $item->id, array_map('strval', $ids), true)) {
+                    throw new \moodle_exception('nopermission', 'error');
+                }
+            }
+            return;
+        }
+        throw new \moodle_exception('nopermission', 'error');
     }
 
     /**

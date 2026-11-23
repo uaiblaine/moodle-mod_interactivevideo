@@ -2072,18 +2072,19 @@ final class save_progress_test extends \advanced_testcase {
      * so with replicas a request can hold the lock and still decide from a copy that predates the
      * previous holder's commit.
      *
-     * Eighteen reads in locallib.php qualify, on three grounds. Some choose between updating a row
+     * Nineteen reads in locallib.php qualify, on three grounds. Some choose between updating a row
      * and creating a second one. Some are published: get_cached_items and get_course_settings fill
      * shared caches that have no TTL at all, get_completion_inputs and the reachability read under
      * it supply the numbers a stored percentage is computed from, and the two teacher-side
      * read-modify-writes rewrite the row from the copy they read and then cache it. The rest gate
      * deletions: a stale-empty list of log ids silently skips removing rows and files that look
      * unconditionally removed, which on the erasure paths is personal data surviving an approved
-     * deletion, and an interaction's settings decide whether a learner may clear it.
+     * deletion, and an interaction's settings and the learner's completed list decide whether the
+     * learner may clear it.
      *
      * Counted rather than described, because the behaviour needs a replica to be visible and this
      * suite has one connection. An exact count is the point: it goes red when one is unwrapped, and
-     * equally when a nineteenth is added, which is the moment to decide whether it belongs here.
+     * equally when a twentieth is added, which is the moment to decide whether it belongs here.
      *
      * Routed reads outside this file are guarded separately: custom_completion::get_state() by
      * tests/completion/custom_completion_test.php; ajax.php, the privacy provider, the reconciler,
@@ -2096,7 +2097,7 @@ final class save_progress_test extends \advanced_testcase {
         $this->assertNotEmpty($source);
 
         $this->assertSame(
-            18,
+            19,
             substr_count($source, 'self::read_from_primary('),
             'a read that decides a write is no longer routed to the primary, or a new one was added'
         );

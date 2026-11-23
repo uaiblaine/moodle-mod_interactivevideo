@@ -59,8 +59,10 @@ All notable changes to this project will be documented in this file.
 - **A learner clears their own interaction only where the player offers it.** The server now applies the
   interaction's own _Delete completion_ settings (_Before completion_, _After completion_) against the learner's
   activity completion, and refuses an interaction without automatic completion, as the player already did before
-  showing the control. A poll, form, reaction or other content type that keeps its own records can never be
-  cleared by the learner, whatever its settings; a teacher clearing from the report is unaffected.
+  showing the control. An interaction allowing deletion after completion can still be cleared once it no longer
+  counts as completed, which is what the player's own clear does first. A poll, form, reaction or other content
+  type that keeps its own records can never be cleared by the learner, whatever its settings; a teacher clearing
+  from the report is unaffected.
 - **A learner's saved progress no longer records what only the server decides.** An interaction id that is not
   a whole number is refused, a completion time later than now is stored as now, and a posted clear marker is not
   stored.

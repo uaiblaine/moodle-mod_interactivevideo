@@ -268,4 +268,124 @@ final class own_clear_rules_test extends \advanced_testcase {
         $this->assertGreaterThan($resolve, $rule);
         $this->assertLessThan($delete, $rule, 'the rule runs after the clear');
     }
+
+    /**
+     * Save the learner's completion of an interaction as the player does, with a log row.
+     *
+     * @param \stdClass $instance The instance.
+     * @param \stdClass $item The interaction.
+     * @param int $userid The learner.
+     * @param bool $markdone Mark done, or un-mark as the player's deleteProgress() does first.
+     * @return \stdClass The progress record.
+     */
+    private function player_save(\stdClass $instance, \stdClass $item, int $userid, bool $markdone): \stdClass {
+        $detail = $markdone ? ['id' => (string) $item->id, 'xp' => 10, 'hasDetails' => true] : ['id' => (string) $item->id];
+        return \interactivevideo_util::save_progress(
+            $instance->id,
+            $userid,
+            '[]',
+            json_encode($detail),
+            $markdone,
+            'richtext',
+            '"an answer"',
+            0,
+            0,
+            0,
+            0,
+            0,
+            true,
+            0
+        );
+    }
+
+    /**
+     * The player's clear of an after-only interaction is accepted after its own un-mark made the activity incomplete.
+     *
+     * deleteProgress() posts the un-mark through save_progress() and then the clear. With a threshold of 100 the
+     * un-mark takes the activity back to incomplete, so by the time the clear arrives the before-completion
+     * setting would decide, which this interaction does not set. The interaction is no longer among the completed
+     * ones, so deleteaftercomplete still offers the clear, and the log row the un-mark left is removed.
+     */
+    public function test_the_players_clear_after_its_own_unmark_is_accepted(): void {
+        global $DB;
+        $this->resetAfterTest();
+        $course = $this->getDataGenerator()->create_course(['enablecompletion' => 1]);
+        $generator = $this->getDataGenerator()->get_plugin_generator('mod_interactivevideo');
+        $instance = $generator->create_instance([
+            'course' => $course->id,
+            'completion' => COMPLETION_TRACKING_AUTOMATIC,
+            'completionpercentage' => 100,
+        ]);
+        $cm = get_fast_modinfo($course->id)->get_cm(
+            get_coursemodule_from_instance('interactivevideo', $instance->id, 0, false, MUST_EXIST)->id
+        );
+        $context = \context_module::instance($cm->id);
+        $afteronly = $this->create_item($instance, ['deletebeforecomplete' => 0, 'deleteaftercomplete' => 1]);
+        $student = $this->getDataGenerator()->create_and_enrol($course, 'student');
+        $userid = (int) $student->id;
+        $this->setUser($student);
+        $completion = new \completion_info(get_course($course->id));
+
+        $record = $this->player_save($instance, $afteronly, $userid, true);
+        $this->assertSame(COMPLETION_COMPLETE, (int) $completion->get_data($cm, false, $userid)->completionstate);
+        $logs = ['userid' => $userid, 'cmid' => $instance->id, 'annotationid' => $afteronly->id];
+        $this->assertTrue($DB->record_exists('interactivevideo_log', $logs));
+
+        $this->player_save($instance, $afteronly, $userid, false);
+        $this->assertSame(
+            COMPLETION_INCOMPLETE,
+            (int) $completion->get_data($cm, false, $userid)->completionstate,
+            'the un-mark did not take the activity back to incomplete, so this test proves nothing'
+        );
+        $this->assertTrue($DB->record_exists('interactivevideo_log', $logs), 'the un-mark already removed the log row');
+
+        $this->clear_own((int) $record->id, $afteronly, $context);
+        $this->assertFalse($DB->record_exists('interactivevideo_log', $logs), 'the clear left the log row behind');
+    }
+
+    /**
+     * Of an incomplete activity, an after-only interaction is refused while it counts and accepted once it does not.
+     *
+     * Accepted also for an interaction the learner never completed: there is no completion of it to withdraw, so
+     * the clear changes no XP, grade or activity state.
+     */
+    public function test_an_after_only_interaction_of_an_incomplete_activity_is_cleared_only_when_it_no_longer_counts(): void {
+        $this->resetAfterTest();
+        [$instance, , $context, $student] = $this->setup_activity();
+        $after = ['deletebeforecomplete' => 0, 'deleteaftercomplete' => 1];
+        $counted = $this->create_item($instance, $after);
+        $nevercompleted = $this->create_item($instance, $after);
+        $neither = $this->create_item($instance, ['deletebeforecomplete' => 0, 'deleteaftercomplete' => 0]);
+        $completionid = $this->seed_completion($instance, $counted, (int) $student->id);
+        $this->setUser($student);
+
+        // Still among the completed ones of an activity that is not complete: refused.
+        $this->assert_clear_refused($completionid, $counted, $context, 'nopermission');
+
+        // Never completed by this learner: accepted, and nothing of a completion is there to change.
+        $rowbefore = $this->get_row($completionid);
+        $this->clear_own($completionid, $nevercompleted, $context);
+        $rowafter = $this->get_row($completionid);
+        $this->assertSame($rowbefore->completeditems, $rowafter->completeditems);
+        $this->assertEquals((float) $rowbefore->xp, (float) $rowafter->xp);
+
+        // An interaction that sets neither is refused in this state too.
+        try {
+            $this->clear_own($completionid, $neither, $context);
+            $this->fail('an interaction offering no clear was cleared');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('nopermission', $e->errorcode);
+        }
+    }
+
+    /**
+     * The learner's completion row.
+     *
+     * @param int $completionid The row id.
+     * @return \stdClass
+     */
+    private function get_row(int $completionid): \stdClass {
+        global $DB;
+        return $DB->get_record('interactivevideo_completion', ['id' => $completionid], '*', MUST_EXIST);
+    }
 }
