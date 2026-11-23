@@ -187,7 +187,8 @@ final class video_window_test extends \advanced_testcase {
     /**
      * A start beyond the real length stays stored, and still drops no interaction from the grade.
      *
-     * The player clamps such a start locally; the server reads an end below the start as no window.
+     * The player clamps such a start locally; a learner's end below it is not stored, and the server reads the
+     * unset end as no window.
      */
     public function test_a_start_beyond_the_video_drops_nothing_after_a_learner_write(): void {
         $this->resetAfterTest();
@@ -196,8 +197,54 @@ final class video_window_test extends \advanced_testcase {
 
         \interactivevideo_util::store_video_window($cm, $context, 0, 300);
 
-        $this->assertSame([500.0, 300.0], $this->window($instance));
+        $this->assertSame([500.0, 0.0], $this->window($instance));
         $reachable = \interactivevideo_util::get_reachable_gradable_items($instance->id, $context->id);
         $this->assertCount(2, $reachable);
+    }
+
+    /**
+     * A learner's end must lie beyond the end of every skip segment, which hides the interactions inside it.
+     *
+     * The skip segment starts at 55 and ends at 90 (its title column). An end at 70 is past every interaction's
+     * timestamp, the segment's start included, and is refused; an end at 90 is stored.
+     */
+    public function test_learner_end_inside_a_skip_segment_is_refused(): void {
+        $this->resetAfterTest();
+        [$instance, $cm, $context, $student] = $this->setup_activity(0, 0);
+        $this->getDataGenerator()->get_plugin_generator('mod_interactivevideo')->create_item($instance, [
+            'type' => 'skipsegment',
+            'timestamp' => 55,
+            'title' => '90',
+            'hascompletion' => 0,
+            'xp' => 0,
+        ]);
+        $this->setUser($student);
+
+        \interactivevideo_util::store_video_window($cm, $context, 0, 70);
+        $this->assertSame([0.0, 0.0], $this->window($instance), 'an end inside the skip segment was stored');
+
+        // Control: an end at the segment's end is stored.
+        \interactivevideo_util::store_video_window($cm, $context, 0, 90);
+        $this->assertSame([0.0, 90.0], $this->window($instance));
+    }
+
+    /**
+     * A learner's end at or below the stored start is refused, even past every interaction.
+     *
+     * Such a window reads as no window, so the interactions before the author's start would count again.
+     */
+    public function test_learner_end_at_or_below_the_start_is_refused(): void {
+        $this->resetAfterTest();
+        [$instance, $cm, $context, $student] = $this->setup_activity(60, 0);
+        $this->setUser($student);
+
+        \interactivevideo_util::store_video_window($cm, $context, 0, 55);
+        $this->assertSame([60.0, 0.0], $this->window($instance), 'an end below the start was stored');
+        \interactivevideo_util::store_video_window($cm, $context, 0, 60);
+        $this->assertSame([60.0, 0.0], $this->window($instance), 'an end at the start was stored');
+
+        // Control: an end above the start is stored.
+        \interactivevideo_util::store_video_window($cm, $context, 0, 120);
+        $this->assertSame([60.0, 120.0], $this->window($instance));
     }
 }

@@ -194,7 +194,10 @@ final class outcome_rating_test extends \advanced_testcase {
     }
 
     /**
-     * A score is mapped through the thresholds and rewritten on every attempt.
+     * A score is mapped through the thresholds on every attempt, and a lower attempt keeps the best one.
+     *
+     * The stored XP total and the grade keep the best attempt of a completed interaction, and so does its
+     * detail, which the rating reads; a score counts lower again only once the completion is withdrawn.
      */
     public function test_score_mode_rates_on_save(): void {
         $item = $this->create_item([$this->outcome->id => self::SCORE]);
@@ -205,6 +208,20 @@ final class outcome_rating_test extends \advanced_testcase {
         $this->complete($item, ['xp' => 9]);
         $this->assertSame(3, $this->rating());
 
+        $this->complete($item, ['xp' => 2]);
+        $this->assertSame(3, $this->rating(), 'a lower attempt replaced the best one');
+
+        // Withdrawn and completed again, the lower score is the one there is.
+        $this->setUser($this->student);
+        \interactivevideo_util::save_progress(
+            $this->instance->id,
+            $this->student->id,
+            '[]',
+            json_encode(['id' => $item->id, 'hasDetails' => false]),
+            false,
+            'contentbank'
+        );
+        $this->setAdminUser();
         $this->complete($item, ['xp' => 2]);
         $this->assertSame(1, $this->rating());
     }

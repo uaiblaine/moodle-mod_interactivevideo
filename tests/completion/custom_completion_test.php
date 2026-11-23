@@ -17,6 +17,7 @@
 namespace mod_interactivevideo\completion;
 
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 
 defined('MOODLE_INTERNAL') || die();
 
@@ -167,6 +168,64 @@ final class custom_completion_test extends \advanced_testcase {
             'completeditems' => json_encode([$itemone]),
         ]);
         $this->assertSame(COMPLETION_COMPLETE, $completion->get_state('completionpercentage'));
+    }
+
+    /**
+     * Thresholds around two of three interactions, whose percentage the completion row stores as 67.
+     *
+     * @return array
+     */
+    public static function two_of_three_thresholds(): array {
+        return [
+            'below' => [66, true],
+            'at the rounded value' => [67, true],
+            'above' => [68, false],
+        ];
+    }
+
+    /**
+     * The rule and the completion row agree on whether two of three interactions meet a threshold.
+     *
+     * The row stores the rounded percentage and stamps its completion instant from it; the rule used to compare
+     * the unrounded quotient, so at 67 the report said complete and the course said not.
+     *
+     * @param int $threshold The activity's completion percentage.
+     * @param bool $complete Whether two of three meets it.
+     * @return void
+     */
+    #[DataProvider('two_of_three_thresholds')]
+    public function test_completionpercentage_rounds_as_the_row_does(int $threshold, bool $complete): void {
+        global $CFG, $DB;
+        require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
+        $this->resetAfterTest();
+
+        $video = $this->create_video(['completionpercentage' => $threshold]);
+        $one = $this->create_item($video, 10);
+        $two = $this->create_item($video, 20);
+        $this->create_item($video, 30);
+        $user = $this->getDataGenerator()->create_user();
+        $completed = [(string) $one, (string) $two];
+        $DB->insert_record('interactivevideo_completion', (object) [
+            'timecreated' => time(),
+            'userid' => $user->id,
+            'cmid' => $video->id,
+            'completeditems' => json_encode($completed),
+        ]);
+
+        // What the completion row stores and stamps its completion instant from.
+        $inputs = \interactivevideo_util::get_completion_inputs($video->id);
+        $percentage = \interactivevideo_util::calculate_completion_percentage($completed, $inputs['items']);
+        $this->assertSame(67, $percentage);
+        $this->assertSame(
+            $complete,
+            \interactivevideo_util::is_progress_complete($completed, $inputs['items'], $threshold, $percentage)
+        );
+
+        $completion = new custom_completion($this->cm_info($video), (int) $user->id);
+        $this->assertSame(
+            $complete ? COMPLETION_COMPLETE : COMPLETION_INCOMPLETE,
+            $completion->get_state('completionpercentage')
+        );
     }
 
     /**
