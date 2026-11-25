@@ -328,7 +328,27 @@ class upload_finaliser {
         if (ffprobe_status::is_absence($status) && !ffprobe_status::site_has_ffprobe()) {
             return true;
         }
-        throw new \moodle_exception('ffprobemissing', 'mod_interactivevideo', '', $this->probe->get_binary());
+        throw new \moodle_exception(
+            'ffprobemissing',
+            'mod_interactivevideo',
+            '',
+            $this->probe->get_binary(),
+            ffprobe_status::describe(['status' => $status] + $this->recorded_reason($status))
+        );
+    }
+
+    /**
+     * The reason this node recorded for a failed version check of the configured binary, for the debug information.
+     *
+     * @param string $status This node's status, as {@see ffprobe::status_here()} answered it.
+     * @return array reason => the error code, or nothing when none was recorded or the probe is not the configured one.
+     */
+    private function recorded_reason(string $status): array {
+        if ($status !== ffprobe_status::FAILED || $this->probe->get_binary() !== upload_settings::ffprobe_path()) {
+            return [];
+        }
+        $reason = (string) (ffprobe_status::get()['reason'] ?? '');
+        return $reason !== '' ? ['reason' => $reason] : [];
     }
 
     /**

@@ -30,8 +30,9 @@ namespace mod_interactivevideo\local\video;
  *   the server measures nothing only when no node of the site can, so an upload is accepted unmeasured (a pass "not
  *   checked", {@see verdict::REASON_UNCHECKED}) and the measuring and caption tasks return at once only then. A node
  *   without the binary on a site that has it elsewhere fails its task with ffprobemissing ({@see self::can_run_here()}),
- *   and core retries it, possibly on another node. The finalisation also asks why this node cannot probe: only an
- *   absent binary ({@see self::is_absence()}) takes the unchecked pass, and a failed answer is retried.
+ *   and core retries it, possibly on another node. The finalisation and the tasks also ask why this node cannot probe:
+ *   only an absent binary ({@see self::is_absence()}) takes the unchecked pass or ends a task, and a failed answer is
+ *   retried.
  *
  * An entry of a binary found is kept {@see self::SITE_TTL} seconds as evidence for the site, but its own node detects
  * again once it is older than {@see self::REFRESH_AFTER}, so the evidence is renewed well before it lapses; any other
@@ -151,7 +152,8 @@ final class ffprobe_status {
      * once; one that cannot get the lock in time answers from its own detection without recording it.
      *
      * @param ffprobe|null $runner The runner to detect with; null for the configured binary.
-     * @return array status (one of the constants above), path, version (empty unless found), checked (a timestamp).
+     * @return array status (one of the constants above), path, version (empty unless found), checked (a timestamp), and
+     *     for a failed version run reason, the error code it failed with.
      */
     public static function get(?ffprobe $runner = null): array {
         $path = upload_settings::ffprobe_path();
@@ -248,17 +250,44 @@ final class ffprobe_status {
     /**
      * Whether a task that needs ffprobe may go on here.
      *
-     * @return bool True when this node has the binary; false when no node of the site has it, so the task ends at once.
-     * @throws \moodle_exception ffprobemissing when this node lacks a binary the site has elsewhere: core retries the task.
+     * Only the documented absence ends the task: nothing at the path, or a file that may not be executed
+     * ({@see self::is_absence()}), with no node of the site having ffprobe. A binary that is there and failed its version
+     * check is a fault to retry whatever the site's record says, as the finalisation reads it
+     * ({@see upload_finaliser::unmeasurable()}): a "-version" that ran out of time under load would otherwise end the
+     * task as if the site had no ffprobe.
+     *
+     * @return bool True when this node has the binary; false when it is absent here and no node of the site has it, so the
+     *     task ends at once.
+     * @throws \moodle_exception ffprobemissing when this node lacks a binary the site has elsewhere, or has one that failed
+     *     its version check: core retries the task. The debug information names this node's answer.
      */
     public static function can_run_here(): bool {
-        if (self::available_here()) {
+        $own = self::get();
+        if ($own['status'] === self::FOUND) {
             return true;
         }
-        if (self::site_has_ffprobe()) {
-            throw new \moodle_exception('ffprobemissing', 'mod_interactivevideo', '', upload_settings::ffprobe_path());
+        if (!self::is_absence($own['status']) || self::site_has_ffprobe()) {
+            throw new \moodle_exception(
+                'ffprobemissing',
+                'mod_interactivevideo',
+                '',
+                upload_settings::ffprobe_path(),
+                self::describe($own)
+            );
         }
         return false;
+    }
+
+    /**
+     * A node's answer as one line for an exception's debug information: the status, and for a failed version check the
+     * error it failed with when the detection recorded one ("failed: ffprobetimeout").
+     *
+     * @param array $entry An answer, as {@see self::get()} returns it.
+     * @return string
+     */
+    public static function describe(array $entry): string {
+        $reason = (string) ($entry['reason'] ?? '');
+        return 'ffprobe status here: ' . (string) ($entry['status'] ?? '') . ($reason !== '' ? ': ' . $reason : '');
     }
 
     /**
@@ -432,7 +461,8 @@ final class ffprobe_status {
      * Run the detection with a runner, uncached.
      *
      * @param ffprobe $runner The runner of the binary to check.
-     * @return array status, path, version and checked, as {@see self::get()}.
+     * @return array status, path, version and checked, as {@see self::get()}; a failed version run adds reason, the error
+     *     code it failed with.
      */
     public static function detect(ffprobe $runner): array {
         $path = $runner->get_binary();
@@ -446,7 +476,8 @@ final class ffprobe_status {
         try {
             $version = $runner->version();
         } catch (\moodle_exception $e) {
-            return $answer;
+            // Kept so a failed answer says whether the version run timed out, could not start or exited with an error.
+            return ['reason' => $e->errorcode] + $answer;
         }
         return $version === '' ? $answer : ['status' => self::FOUND, 'version' => $version] + $answer;
     }

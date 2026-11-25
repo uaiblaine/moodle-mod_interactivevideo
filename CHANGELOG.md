@@ -3,6 +3,19 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Security (version `2026112036`)
+- **A file address whose item id is not a number is not found.** The activity's files are addressed by a number after
+  the file area; a text there was read as item 0, which the course defaults, the poster image and the end screen use,
+  and digits followed by text as that number. Every address the activity and its content types build is unchanged.
+
+### Fixed (version `2026112036`)
+- **An ffprobe that did not answer its version check is retried by the measuring and caption tasks too.** On a site
+  with no other evidence of ffprobe, a version check that timed out on a busy cron node ended those tasks as if the site
+  had none, and the captions of that video were not extracted until it was viewed again. Now they fail and core runs
+  them again, as the upload's finalisation already did.
+- **The ffprobe error no longer says the binary was not found when it was there and did not answer.** It now says the
+  binary is missing, may not be executed or did not answer its version check, and the task log names which.
+
 ### Security (version `2026112035`)
 - **A learner's own un-mark no longer deletes their saved answers.** Taking back a completed interaction from the
   player withdraws the completion only; the answer the learner gave (a vote, a form submission, a recording) and its
