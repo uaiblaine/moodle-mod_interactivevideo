@@ -747,7 +747,15 @@ function interactivevideo_pluginfile($course, $cm, $context, $filearea, $args, $
         }
     }
 
-    $itemid = (int) array_shift($args);
+    /* Item ids are digits. A text that is not is not found rather than read as item 0, which the course defaults
+       and the activity's own poster and end screen use, and digits followed by text never read as that item; the
+       log query never receives it. Checked after the login and capability checks, so a visitor who may not read
+       the area learns nothing from the id. {@see flexbook_pluginfile_resolve()} carries the same check. */
+    $itemid = array_shift($args);
+    if (!is_string($itemid) && !is_int($itemid) || !ctype_digit((string) $itemid)) {
+        send_file_not_found();
+    }
+    $itemid = (int) $itemid;
     $filename = array_pop($args);
     if (!$args) {
         $filepath = '/';
