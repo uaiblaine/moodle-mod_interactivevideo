@@ -23,6 +23,7 @@ require_once(__DIR__ . '/../fixtures/fake_ffprobe.php');
 require_once(__DIR__ . '/../fixtures/finalise_upload_with_probe.php');
 
 use mod_interactivevideo\local\video\ffprobe;
+use mod_interactivevideo\local\video\ffprobe_status;
 use mod_interactivevideo\local\video\probe_store;
 use mod_interactivevideo\local\video\rule_set;
 use mod_interactivevideo\local\video\upload_finaliser;
@@ -476,6 +477,8 @@ final class finalise_upload_test extends \advanced_testcase {
             $this->markTestSkipped('ffprobe is not executable at ' . upload_settings::ffprobe_path()
                 . '; install it or set mod_interactivevideo/pathtoffprobe to run this test.');
         }
+        $detected = fake_ffprobe::detected_by_the_real_binary();
+        $this->assertSame(ffprobe_status::FOUND, $detected['status'], 'the real binary answers its version run');
         $bytes = file_get_contents($CFG->dirroot . '/mod/interactivevideo/sounds/sample.mp4');
         $row = $this->received_session($this->teacher, $this->course, $bytes);
         $task = new finalise_upload();

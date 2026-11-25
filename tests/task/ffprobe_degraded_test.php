@@ -199,6 +199,7 @@ final class ffprobe_degraded_test extends \advanced_testcase {
             $this->fail('a binary that failed its version check let the upload through');
         } catch (\moodle_exception $e) {
             $this->assertSame('ffprobemissing', $e->errorcode);
+            $this->assertStringContainsString(ffprobe_status::FAILED, (string) $e->debuginfo, 'it says it was the version check');
         }
         $stored = upload_session::get((int) $row->id);
         $this->assertSame(upload_session::STATE_PROCESSING, $stored->state);
@@ -472,6 +473,90 @@ final class ffprobe_degraded_test extends \advanced_testcase {
                 $this->fail(get_class($task) . ' ended quietly on a node without the binary');
             } catch (\moodle_exception $e) {
                 $this->assertSame('ffprobemissing', $e->errorcode, get_class($task));
+            }
+        }
+    }
+
+    /**
+     * A binary that exists but fails its version check (here a program that prints no version; a "-version" that ran out
+     * of time under load records the same answer) is a fault to retry in the tasks too, never the absence they end
+     * quietly for: with no other node and no stamp saying the site has ffprobe, each task still fails, and the exception
+     * says it was the version check. The control is the same site with nothing at the path: the measuring task ends
+     * quietly there.
+     *
+     * @return void
+     */
+    public function test_the_tasks_retry_a_binary_that_fails_its_version_check(): void {
+        set_config('pathtoffprobe', '/bin/true', 'mod_interactivevideo');
+        ffprobe_status::purge();
+        $this->assertSame(ffprobe_status::FAILED, ffprobe_status::get()['status'], 'recorded as failed');
+        $this->assertFalse(ffprobe_status::site_has_ffprobe(), 'no node and no stamp say the site has ffprobe');
+        $video = $this->activity_video('failing bytes');
+        $measure = new measure_videos();
+        $measure->set_custom_data(['retrybefore' => time()]);
+        $extract = new extract_captions();
+        $extract->set_custom_data(['contenthash' => $video->get_contenthash()]);
+
+        foreach ([$measure, $extract, new measure_unmeasured_videos()] as $task) {
+            try {
+                ob_start();
+                $task->execute();
+                $this->fail(get_class($task) . ' ended quietly on a binary that failed its version check');
+            } catch (\moodle_exception $e) {
+                $this->assertSame('ffprobemissing', $e->errorcode, get_class($task));
+                $this->assertStringContainsString(ffprobe_status::FAILED, (string) $e->debuginfo, get_class($task));
+            } finally {
+                ob_end_clean();
+            }
+        }
+
+        set_config('pathtoffprobe', '/nonexistent/ffprobe', 'mod_interactivevideo');
+        ffprobe_status::purge();
+        ob_start();
+        $measure->execute();
+        $output = ob_get_clean();
+        $this->assertStringContainsString('ffprobe is not available', $output, 'control: nothing at the path');
+    }
+
+    /**
+     * A version check that fails with an error (here a program that exits with an error at once, as a binary that
+     * cannot start does) is recorded with that error, and the exception of a task and of the finalisation names it. The
+     * control is a program that exits cleanly and prints no version: the answer is failed as well, with no reason to name.
+     *
+     * @return void
+     */
+    public function test_the_error_of_a_failed_version_check_is_named(): void {
+        $cases = [
+            '/bin/false' => 'ffprobe status here: failed: ffprobefailed',
+            '/bin/true' => 'ffprobe status here: failed',
+        ];
+        foreach ($cases as $path => $expected) {
+            set_config('pathtoffprobe', $path, 'mod_interactivevideo');
+            ffprobe_status::purge();
+            $own = ffprobe_status::get();
+            $this->assertSame(ffprobe_status::FAILED, $own['status'], $path);
+            $this->assertSame($path === '/bin/false' ? 'ffprobefailed' : '', (string) ($own['reason'] ?? ''), "$path: recorded");
+
+            $task = new measure_videos();
+            $task->set_custom_data(['retrybefore' => time()]);
+            try {
+                ob_start();
+                $task->execute();
+                $this->fail("$path: the task ended quietly");
+            } catch (\moodle_exception $e) {
+                $this->assertSame('ffprobemissing', $e->errorcode, $path);
+                $this->assertSame($expected, $e->debuginfo, "$path: the task names it");
+            } finally {
+                ob_end_clean();
+            }
+
+            $row = $this->received_session($this->teacher, $this->course, self::BYTES . $path);
+            try {
+                (new upload_finaliser(ffprobe::from_config()))->finalise((int) $row->id);
+                $this->fail("$path: the finalisation went on");
+            } catch (\moodle_exception $e) {
+                $this->assertSame('ffprobemissing', $e->errorcode, $path);
+                $this->assertSame($expected, $e->debuginfo, "$path: the finalisation names it");
             }
         }
     }

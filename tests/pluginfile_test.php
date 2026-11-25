@@ -544,6 +544,123 @@ final class pluginfile_test extends \advanced_testcase {
     }
 
     /**
+     * Ask for answer.pdf with the item id exactly as the URL carries it, the way core hands it over: a string.
+     *
+     * The ETag is the stored file's at $storeditemid, so a mutant that reads the text as that item serves it as a 304
+     * and returns, while the guard answers filenotfound.
+     *
+     * @param \context $context The context the URL names.
+     * @param \stdClass $course The course core resolved.
+     * @param \stdClass|null $cm The course module, null outside a module context.
+     * @param string $filearea The area.
+     * @param string $itemid The item id segment of the URL.
+     * @param int $storeditemid The item the file was stored under.
+     * @return bool True when the file was served; a refusal throws.
+     */
+    private function request_raw(
+        \context $context,
+        \stdClass $course,
+        ?\stdClass $cm,
+        string $filearea,
+        string $itemid,
+        int $storeditemid
+    ): bool {
+        global $PAGE;
+        // Each request has its own page, for the reason given in request_in().
+        $PAGE = new \moodle_page();
+        $file = get_file_storage()->get_file($context->id, 'mod_interactivevideo', $filearea, $storeditemid, '/', 'answer.pdf');
+        $_SERVER['HTTP_IF_NONE_MATCH'] = $file ? '"' . $file->get_contenthash() . '"' : '';
+        try {
+            // Suppressed for the reason given in request().
+            @interactivevideo_pluginfile($course, $cm, $context, $filearea, [$itemid, 'answer.pdf'], false, ['dontdie' => true]);
+        } finally {
+            unset($_SERVER['HTTP_IF_NONE_MATCH']);
+        }
+        return true;
+    }
+
+    /**
+     * An item id that is not all digits is not found in a log area, even when it starts with the learner's own log id.
+     *
+     * The control is the same learner reading the same file with the id as digits. A bare cast read "<id>abc" as the
+     * learner's log and served it, and "abc" as log 0.
+     *
+     * @return void
+     */
+    public function test_a_non_numeric_item_id_in_a_log_area_is_not_found(): void {
+        global $DB;
+        $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $student = $this->getDataGenerator()->create_user();
+        $this->getDataGenerator()->enrol_user($student->id, $video->courseid, 'student');
+        $logid = $this->create_log($video, (int) $student->id);
+        $this->store_upload($video, $logid);
+        $course = $DB->get_record('course', ['id' => $video->courseid], '*', MUST_EXIST);
+        $cm = get_coursemodule_from_id('interactivevideo', $video->cmid, 0, false, MUST_EXIST);
+        $context = \context_module::instance($video->cmid);
+
+        $this->setUser($student);
+        $this->assertTrue(
+            $this->request_raw($context, $course, $cm, 'attachments', (string) $logid, $logid),
+            'control: the owner reads the upload by its digits'
+        );
+        foreach (["{$logid}abc", "{$logid}.0", " {$logid}", 'abc', '', '-1', '1.5'] as $bad) {
+            $this->assert_not_found(
+                fn() => $this->request_raw($context, $course, $cm, 'attachments', $bad, $logid),
+                "The item id '{$bad}' was read as the learner's log."
+            );
+        }
+    }
+
+    /**
+     * A text item id is not read as item 0, which the course's default end screen and the activity's poster use.
+     *
+     * The controls read the same files with the id "0": the end screen by an editing teacher at course level, the
+     * poster at module level, an area open without a session, by a visitor who is not logged in.
+     *
+     * @return void
+     */
+    public function test_a_non_numeric_item_id_is_not_item_zero(): void {
+        global $DB;
+        $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $teacher = $this->getDataGenerator()->create_user();
+        $this->getDataGenerator()->enrol_user($teacher->id, $video->courseid, 'editingteacher');
+        $course = $DB->get_record('course', ['id' => $video->courseid], '*', MUST_EXIST);
+        $coursecontext = \context_course::instance($video->courseid);
+        $this->store_in($coursecontext, 'endscreentext', 0);
+        $cm = get_coursemodule_from_id('interactivevideo', $video->cmid, 0, false, MUST_EXIST);
+        $context = \context_module::instance($video->cmid);
+        $this->store_in($context, 'posterimage', 0);
+
+        $this->setUser($teacher);
+        $this->assertTrue(
+            $this->request_raw($coursecontext, $course, null, 'endscreentext', '0', 0),
+            'control: the course default end screen as item 0'
+        );
+        foreach (['abc', '0abc'] as $bad) {
+            $this->assert_not_found(
+                fn() => $this->request_raw($coursecontext, $course, null, 'endscreentext', $bad, 0),
+                "The item id '{$bad}' was read as the course default end screen."
+            );
+        }
+
+        $this->setUser(null);
+        $this->assertTrue(
+            $this->request_raw($context, $course, $cm, 'posterimage', '0', 0),
+            'control: the poster as item 0, without a session'
+        );
+        foreach (['abc', '0abc'] as $bad) {
+            $this->assert_not_found(
+                fn() => $this->request_raw($context, $course, $cm, 'posterimage', $bad, 0),
+                "The item id '{$bad}' was read as the activity's poster."
+            );
+        }
+    }
+
+    /**
      * A learner whose role prohibits viewing the activity reads none of its content.
      *
      * The control is the same learner reading the same file before the prohibition.
