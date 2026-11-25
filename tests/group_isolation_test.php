@@ -541,6 +541,71 @@ final class group_isolation_test extends \advanced_testcase {
     }
 
     /**
+     * An activity restricted to a grouping counts only the groups of that grouping, whatever else is shared.
+     *
+     * What the rule gets from core and companions must match: the tutor and learner A share group A, yet
+     * where the grouping holds only group B they are out of each other's reach.
+     *
+     * @return void
+     */
+    public function test_a_group_outside_the_activitys_grouping_makes_nobody_visible(): void {
+        $generator = $this->getDataGenerator();
+        $groupsa = groups_get_all_groups($this->course->id, (int) $this->tutor->id);
+        $groupsb = groups_get_all_groups($this->course->id, (int) $this->learnerb->id);
+        $groupa = reset($groupsa);
+        $groupb = reset($groupsb);
+        $activity = function (\stdClass $group) use ($generator): \context_module {
+            $grouping = $generator->create_grouping(['courseid' => $this->course->id]);
+            $generator->create_grouping_group(['groupingid' => $grouping->id, 'groupid' => $group->id]);
+            $instance = $generator->create_module('interactivevideo', [
+                'course' => $this->course->id,
+                'groupmode' => SEPARATEGROUPS,
+                'groupingid' => $grouping->id,
+            ]);
+            return \context_module::instance($instance->cmid);
+        };
+        $this->setUser($this->tutor);
+        $learnera = (int) $this->learnera->id;
+
+        $this->assertNull(
+            $this->refusal(fn() => \interactivevideo_util::require_user_access($learnera, $activity($groupa))),
+            'control: the shared group is in the grouping'
+        );
+        $this->assertSame(
+            'groupnotamember',
+            $this->refusal(fn() => \interactivevideo_util::require_user_access($learnera, $activity($groupb)))
+        );
+    }
+
+    /**
+     * A group that does not take part in the activity makes nobody visible, only a participating one does.
+     *
+     * Core's rule counts participation groups only; the tutor shares such a group with a learner who is in no
+     * other group, so the learner is out of reach until they also share a participating one.
+     *
+     * @return void
+     */
+    public function test_a_non_participation_group_makes_nobody_visible(): void {
+        $generator = $this->getDataGenerator();
+        [, , $context] = $this->activity();
+        $learnern = (int) $this->learnern->id;
+        $hidden = $generator->create_group(['courseid' => $this->course->id, 'participation' => 0]);
+        $generator->create_group_member(['groupid' => $hidden->id, 'userid' => $this->tutor->id]);
+        $generator->create_group_member(['groupid' => $hidden->id, 'userid' => $learnern]);
+        $this->setUser($this->tutor);
+
+        $this->assertSame(
+            'groupnotamember',
+            $this->refusal(fn() => \interactivevideo_util::require_user_access($learnern, $context))
+        );
+
+        $shown = $generator->create_group(['courseid' => $this->course->id]);
+        $generator->create_group_member(['groupid' => $shown->id, 'userid' => $this->tutor->id]);
+        $generator->create_group_member(['groupid' => $shown->id, 'userid' => $learnern]);
+        $this->assertNull($this->refusal(fn() => \interactivevideo_util::require_user_access($learnern, $context)), 'control');
+    }
+
+    /**
      * Preview acts as the guest account, which is nobody's learner and stays reachable.
      *
      * @return void
