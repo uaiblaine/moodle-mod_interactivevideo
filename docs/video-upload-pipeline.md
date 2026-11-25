@@ -846,8 +846,12 @@ Two questions have two answers:
   lock when not. The finaliser also reads this node's own answer first, and accepts unmeasured only when that entry
   says `missing` or `notexecutable` and no node has `found`.
 - **Tasks.** `measure_videos`, `measure_unmeasured_videos` and `extract_captions` call `ffprobe_status::can_run_here()`:
-  true on a node with the binary; false, with one `mtrace` line, no exception and no next run, when no node of the site
-  has it; and an `ffprobemissing` exception, which core retries, on a node without it while another node has it.
+  true on a node with the binary; false, with one `mtrace` line, no exception and no next run, when it is absent here
+  (`missing` or `notexecutable`) and no node of the site has it; and an `ffprobemissing` exception, which core retries,
+  on a node without it while another node has it, and on a node whose binary answered `failed`, whatever the site's
+  record says, as the finaliser reads it (version 2026112036: before, a `-version` that timed out under load on a site
+  with no other evidence ended the task as if the site had no ffprobe). The exception's debug information names this
+  node's answer and, for `failed`, the error the version run failed with.
   `reevaluate_videos` and the reevaluation read the database only and run no ffprobe. A view queues a caption extraction
   when `site_has_ffprobe_recorded()`: the record and the durable stamp, never this node's detection.
 - **Failed extractions are not permanent.** An `error` captions manifest (ffprobe could not read the file, or the file

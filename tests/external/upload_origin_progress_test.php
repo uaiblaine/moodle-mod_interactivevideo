@@ -24,6 +24,7 @@ require_once(__DIR__ . '/../fixtures/finalise_upload_with_probe.php');
 
 use core\output\stored_progress_bar;
 use core_external\external_api;
+use mod_interactivevideo\local\video\ffprobe_status;
 use mod_interactivevideo\local\video\upload_finaliser;
 use mod_interactivevideo\local\video\upload_session;
 use mod_interactivevideo\task\finalise_upload;
@@ -291,6 +292,11 @@ final class upload_origin_progress_test extends \advanced_testcase {
         $this->redirectMessages();
         $row = $this->received_session($this->teacher, $this->course, self::BYTES);
         $idnumber = finalise_upload::progress_idnumber((int) $row->id);
+        /* The site has ffprobe, so a node without it fails to be retried. Recorded here rather than left to the machine:
+           otherwise the site's answer is this machine's binary answering "-version" within ffprobe_status::TIMEOUT, and a
+           machine without one, or a loaded one, accepts the upload unmeasured and the run never fails. */
+        fake_ffprobe::detected();
+        $this->assertTrue(ffprobe_status::site_has_ffprobe(), 'the site has ffprobe, whatever this machine has');
         finalise_upload_with_probe::$probe = new fake_ffprobe(null, 'ffprobemissing');
         $task = new finalise_upload_with_probe();
         $task->set_custom_data(['uploadid' => (int) $row->id]);

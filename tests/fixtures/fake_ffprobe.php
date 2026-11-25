@@ -124,6 +124,22 @@ class fake_ffprobe extends ffprobe {
     }
 
     /**
+     * Run this node's detection on the configured binary and record its answer, for a test that runs the real binary.
+     *
+     * The version run gets the probe's deadline ({@see ffprobe::DEFAULT_TIMEOUT}), not the detection's
+     * ({@see ffprobe_status::TIMEOUT}, which bounds a settings page): such a test asserts what the binary measures, and
+     * the detection's deadline has tests of its own. On a loaded machine a cold "-version" can outlast the shorter one,
+     * and the task would then rightly fail to be retried, which the test would report as the binary missing.
+     *
+     * @return array The answer, as {@see ffprobe_status::detect()} gives it.
+     */
+    public static function detected_by_the_real_binary(): array {
+        $answer = ffprobe_status::detect(ffprobe::from_config());
+        ffprobe_status::record_for_tests(ffprobe_status::hostname(), $answer['status'], $answer['checked'], $answer['version']);
+        return $answer;
+    }
+
+    /**
      * A 10-minute 720p30 H.264 High + AAC-LC stereo MP4 with the index first, in the standard's first class.
      *
      * @param array $overrides Fields to change.
