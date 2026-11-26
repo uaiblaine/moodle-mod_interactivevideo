@@ -2602,7 +2602,8 @@ class interactivevideo_util {
             ]);
 
             // Add/delete details to interactivevideo_log table.
-            if ($writelog && $completion->hasDetails) { // We don't want to query the database if there is no details.
+            if ($writelog && $completion->hasDetails) {
+                // We don't want to query the database if there is no details.
                 if (!$markdone) {
                     /* A grader's withdrawal drops the learner's log row for the interaction, and the files that
                        row owns go with it (see LOG_FILE_AREAS). The learner's own un-mark from the browser never
@@ -3115,7 +3116,8 @@ class interactivevideo_util {
                     $properties['hideonchooser'] = true;
                 }
 
-                if ($fromview) { // Remove unneeded properties.
+                if ($fromview) {
+                    // Remove unneeded properties.
                     unset($properties['form']);
                     unset($properties['description']);
                     unset($properties['stringcomponent']);
@@ -3185,7 +3187,8 @@ class interactivevideo_util {
         // one is; the editor shows these rows read only.
         $type = $DB->get_field('interactivevideo_items', 'type', ['id' => $id], MUST_EXIST);
         self::require_usable_type($type);
-        if ($field == 'content') { // Inline annnotation contenttype.
+        if ($field == 'content') {
+            // Inline annnotation contenttype.
             require_once($CFG->libdir . '/filelib.php');
             // Delete the old files before saving the new files.
             $fs = get_file_storage();
