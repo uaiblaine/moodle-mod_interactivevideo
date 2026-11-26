@@ -3,6 +3,17 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Security (version `2026112037`)
+- **A teacher whose enrolment in a course is suspended or has ended no longer changes that course's interaction
+  defaults or lists its interactive videos.** Moodle keeps a teacher's role when their enrolment is suspended or
+  ends, and three background requests (saving a default, deleting one, and listing a course's interactive videos in
+  the import dialogue) checked only the role. They now ask first whether the person may enter the course, as the
+  "Manage interactive videos" page already did. Managers who reach a course without being enrolled are unaffected.
+- **The import dialogue's course list shows only courses the person can still enter and edit in.** It was built from
+  role assignments, so it named courses, hidden ones included, where the person's enrolment had lapsed. It now
+  lists the courses where their enrolment is active and lets them edit interactive videos, so a custom role with
+  that permission is listed too.
+
 ### Security (version `2026112036`)
 - **A file address whose item id is not a number is not found.** The activity's files are addressed by a number after
   the file area; a text there was read as item 0, which the course defaults, the poster image and the end screen use,
