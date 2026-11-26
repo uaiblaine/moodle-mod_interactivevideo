@@ -3643,8 +3643,16 @@ class interactivevideo_util {
     }
 
     /**
-     * Get taught courses
-     * @param int $userid
+     * The courses the import dialogue offers a user as sources: those they may edit interactive videos in.
+     *
+     * For anybody but a site administrator, the courses in which their enrolment is active and gives them
+     * mod/interactivevideo:edit, the rule the dialogue's next request (get_cm_by_courseid) asks of the
+     * chosen course ({@see \mod_interactivevideo\local\course_entry}). Role assignments are not read: a
+     * role outlives the suspension or the end of the enrolment that gave it, and a list built from them
+     * names courses its reader may no longer enter.
+     *
+     * @param int $userid The user, the current one when empty.
+     * @return array Objects with id, fullname (formatted) and shortname.
      */
     public static function get_taught_courses($userid) {
         global $DB, $PAGE, $USER;
@@ -3652,23 +3660,26 @@ class interactivevideo_util {
             $userid = $USER->id;
         }
         $PAGE->set_context(\context_system::instance());
-        // Get all courses where the user is a teacher.
-        $sql = "SELECT c.id, c.fullname, c.shortname FROM {course} c
-                JOIN {context} ctx ON c.id = ctx.instanceid AND ctx.contextlevel = 50
-                JOIN {role_assignments} ra ON ra.contextid = ctx.id
-                JOIN {role} r ON ra.roleid = r.id
-                WHERE ra.userid = :userid AND r.shortname = 'editingteacher'";
         if (is_siteadmin($userid)) {
-            $sql = "SELECT c.id, c.fullname, c.shortname FROM {course} c WHERE c.id > 1 ORDER BY c.fullname ASC";
+            $courses = $DB->get_records_sql(
+                "SELECT c.id, c.fullname, c.shortname FROM {course} c WHERE c.id > 1 ORDER BY c.fullname ASC"
+            );
+        } else {
+            $courses = \mod_interactivevideo\local\course_entry::active_courses_with(
+                (int) $userid,
+                'mod/interactivevideo:edit'
+            );
         }
-        $courses = $DB->get_records_sql($sql, ['userid' => $userid]);
         if (!$courses) {
             return [];
         }
-        // Format string on fullname.
+        // Only these three fields leave: an enrolment's course record carries more.
         $courses = array_map(function ($course) {
-            $course->fullname = format_string($course->fullname);
-            return $course;
+            return (object) [
+                'id' => $course->id,
+                'fullname' => format_string($course->fullname),
+                'shortname' => $course->shortname,
+            ];
         }, $courses);
 
         return array_values($courses);

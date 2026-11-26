@@ -448,13 +448,15 @@ switch ($action) {
         break;
     case 'get_taught_courses':
         // This action is about the caller and nobody else, so a userid on the wire proves nothing.
+        // It names no course: the list is the caller's own courses, by active enrolment.
         $courses = interactivevideo_util::get_taught_courses($USER->id);
         echo json_encode($courses);
         break;
     case 'get_cm_by_courseid':
+        // Names a course, not an activity: course entry is asked before the capability, since ajax.php
+        // logs in without a course and a role outlives the enrolment that gave it.
         $courseid = required_param('courseid', PARAM_INT);
-        $coursecontext = context_course::instance($courseid, MUST_EXIST);
-        require_capability('mod/interactivevideo:edit', $coursecontext);
+        \mod_interactivevideo\local\course_entry::require_capability($courseid, 'mod/interactivevideo:edit');
         $cms = interactivevideo_util::get_cm_by_courseid($courseid);
         echo json_encode($cms);
         break;
@@ -707,10 +709,10 @@ switch ($action) {
         break;
     case 'set_defaults':
         // Defaults are stored per course, and the capability that guards them is declared at course
-        // level, so the course is the right thing to key on.
+        // level, so the course is the right thing to key on. Course entry is asked before it, as
+        // manage.php asks it for the same rows.
         $courseid = required_param('courseid', PARAM_INT);
-        $coursecontext = context_course::instance($courseid, MUST_EXIST);
-        require_capability('mod/interactivevideo:manage', $coursecontext);
+        \mod_interactivevideo\local\course_entry::require_capability($courseid, 'mod/interactivevideo:manage');
         $defaults = required_param('defaults', PARAM_TEXT);
         $defaults = json_decode($defaults, true);
         $saved = interactivevideo_util::save_defaults_for_course($defaults, $courseid);
@@ -718,8 +720,7 @@ switch ($action) {
         break;
     case 'delete_default':
         $courseid = required_param('courseid', PARAM_INT);
-        $coursecontext = context_course::instance($courseid, MUST_EXIST);
-        require_capability('mod/interactivevideo:manage', $coursecontext);
+        \mod_interactivevideo\local\course_entry::require_capability($courseid, 'mod/interactivevideo:manage');
         $type = required_param('type', PARAM_TEXT);
         interactivevideo_util::delete_default($courseid, $type);
         echo json_encode(['status' => 'success', 'type' => $type]);
