@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Fixed (version `2026112038`)
+- **Deleting a course removes the activity's configuration of that course.** The course settings (the defaults new
+  interactive videos in the course start from), their cached copy and the course's interaction defaults stayed in
+  the database after the course was deleted, since they belong to the course rather than to any activity. They now
+  go with the course, as its files already did. The upgrade removes those left by courses deleted before.
+
 ### Security (version `2026112037`)
 - **A teacher whose enrolment in a course is suspended or has ended no longer changes that course's interaction
   defaults or lists its interactive videos.** Moodle keeps a teacher's role when their enrolment is suspended or

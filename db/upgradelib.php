@@ -80,3 +80,24 @@ function interactivevideo_reset_default_ack_message(): bool {
     set_config('videoackmessage', '', 'mod_interactivevideo');
     return true;
 }
+
+/**
+ * Delete the course settings and interaction defaults of courses that no longer exist.
+ *
+ * A course deleted before the course deletion removed them (local\course_configuration) left both behind. Nothing reads
+ * them: a course id is never given again, so no page, cache or backup reaches them. Their cache entries go with the
+ * purge that ends every upgrade.
+ *
+ * @return int The number of rows deleted.
+ */
+function interactivevideo_delete_orphaned_course_configuration(): int {
+    global $DB;
+
+    $deleted = 0;
+    foreach (['interactivevideo_settings', 'interactivevideo_defaults'] as $table) {
+        $orphaned = "NOT EXISTS (SELECT 1 FROM {course} c WHERE c.id = {" . $table . "}.courseid)";
+        $deleted += $DB->count_records_select($table, $orphaned);
+        $DB->delete_records_select($table, $orphaned);
+    }
+    return $deleted;
+}
