@@ -65,4 +65,9 @@ $callbacks = [
         'callback' => \mod_interactivevideo\hook_callbacks::class . '::delete_course_reconcile_retries',
         'priority' => 0,
     ],
+    [
+        'hook' => \core_course\hook\before_course_deleted::class,
+        'callback' => \mod_interactivevideo\hook_callbacks::class . '::delete_course_configuration',
+        'priority' => 0,
+    ],
 ];

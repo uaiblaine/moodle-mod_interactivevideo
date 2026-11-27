@@ -156,4 +156,18 @@ class hook_callbacks {
             $DB->get_fieldset('interactivevideo', 'id', ['course' => $hook->course->id])
         );
     }
+
+    /**
+     * Remove the activity's configuration of a course that is about to be deleted: its settings, their cached copy and
+     * its interaction defaults.
+     *
+     * They are keyed by the course alone, so the deletion of the course's activities never reaches them. The
+     * course-context files the settings page saves go with the course context, which core deletes.
+     *
+     * @param \core_course\hook\before_course_deleted $hook The hook carrying the course being deleted.
+     * @return void
+     */
+    public static function delete_course_configuration(\core_course\hook\before_course_deleted $hook): void {
+        local\course_configuration::delete((int) $hook->course->id);
+    }
 }
