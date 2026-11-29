@@ -72,6 +72,8 @@ class remote_fetcher {
             'api.dailymotion.com',
             'fast.wistia.com',
             'sproutvideo.com',
+            // Embed pages, read for the poster of a private video.
+            'videos.sproutvideo.com',
             'rumble.com',
             'kinescope.io',
             'rutube.ru',

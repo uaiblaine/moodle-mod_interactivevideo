@@ -1294,11 +1294,73 @@ The bundles were built the 2.3 way (`node:22-bookworm`, the 5.2 core read-only a
 every committed bundle, and `sound.min.js` came out byte-identical to upstream's. Tests and gates: see the pull
 request.
 
+## The 2.5 sync (2026-11-29)
+
+Upstream `a5f416f` (release 2.5, version 2026112701, tag `v2.5`) is five commits over `6f416e7`, 91 files. Nothing in
+`db/` changed but `caches.php`, so there is no upgrade step. What it brings:
+
+- **A site-wide video watermark** (`mod_interactivevideo/watermark`, an appearance setting validated by
+  `admin_setting_watermark`, parsed by `classes/local/watermark.php`): `text|color|opacity|size%|position`, with the
+  viewer's own `{fullname}`, `{email}`, `{idnumber}` and three more filled in server-side, drawn by
+  `player/annotationcanvas` over the video and fitted to it through `--iv-ratio`. The colour is matched against a hex,
+  name or `rgb()`/`hsl()` pattern before it reaches the `style` attribute, and the text is a double stash. It is a
+  deterrent, not protection, and it renders only in this activity's player: `mod_flexbook` has its own canvas.
+- **`getPoster(url)` on every provider player** and the shared `player/poster` module (`fetchThumbnail`, `fetchPage`,
+  `fetchPageImage`). Nothing in this plugin calls `getPoster()`; it serves upstream's `filter_iv`, which embeds a
+  player outside an activity.
+- Playback speed for Bunny Stream and Rutube, caption menus for Rutube, Vidyard and Wistia (labels from the provider,
+  which the menu already sets as text), PeerTube's aspect ratio from the API answer, Vimeo channel and showcase links,
+  wider Panopto and Bunny Stream link patterns (`lib.php` and the players), inline activities kept in the course
+  overview table (`interactivevideo_page_lists_activities()` reads `core_external::get_fragment()`'s arguments from
+  the backtrace), `format_mtubeli` beside `format_mtube` in `quicksettings_form`, DynTube no longer playing on load,
+  and upstream's own version of the fork's comment-placement clean-up (#113).
+
+Merge on `sync/upstream-2.5`, in the worktree `~/dev/wt-iv-sync-2.5`. Conflicts: `version.php` (ours: **2026112900 /
+`2.5+`**, one day above upstream's 2026112701; `requires` 2026100501, `supported` `[503, 503]`), the comment-placement
+hunks in `lib.php`, `locallib.php`, `view.php` and `interactions.php` (ours, the same change), one `save_progress`
+hunk in `locallib.php` (ours, the locked block), `classes/form/video_upload_form.php` (kept deleted), the template
+docblock (ours), `db/caches.php` and `lang/en` (ours, see below), seven players and every bundle (rebuilt).
+
+**Not taken: the widening of the provider lookups.** Upstream replaced the capability checks of `get_from_url` and
+`get_vdocipher` with `interactivevideo_util::require_player_access()`, which admits any context of a course the caller
+can access (`can_access_course()`, so guest access too), and put `get_from_url` behind
+`remote_fetcher::fetch_cached()` and a new `iv_provider_responses` cache of raw answers. Taking it would have undone
+two fork rules at once: a learner's lookup limited to the URLs the players build from the module's own videos
+(`metadata_lookup`, with its cleaned, bounded cache, failure memory and per-caller ceiling), and a VdoCipher OTP minted
+only for the activity's own video. All of it was left out: the method, `fetch_cached()`, the cache definition and its
+string, and the two upstream test files that prove only the widening (`player_access_test`,
+`provider_response_cache_test`). The consequence is that `getPoster()` answers with no poster outside an activity for
+anyone not authoring there; inside an activity the posters come from `load()` as before. `videos.sproutvideo.com`
+stays on the fetcher's host list, harmless here because a page answer from it is refused (`metadata_lookup::PAGE_TYPES`).
+
+Fork changes on top of upstream's code:
+
+- The seven conflicted players keep the fork's iframe construction (`embediframe`'s `iframeFromHtml()` and
+  `buildIframe()`, PeerTube's `embedUrl()`), never the answer's markup. Upstream's Bunny Stream fix, rewriting
+  `autoplay=true` in the answer's HTML, became the same rewrite on the embed address in `playerAddress()`; its
+  SoundCloud and Spotify "several players on one page" fix is already what building the iframe per node does.
+- Two of upstream's `getPoster()` went through the fork's own id handling, which `client_sinks_test` holds them to:
+  SproutVideo's embed page address is `embedUrl(videoId)` (each segment encoded) instead of a template with the raw
+  id, and Rutube's reads the id and key through `parseLink()` (the id checked against `VIDEO_ID`, the key encoded)
+  instead of its own looser pattern, so its lookup is the one `load()` asks for.
+- `viewannotation.js`: upstream's `--iv-ratio` block sat inside `onLoaded()` and raised it to complexity 22, a new
+  eslint warning over the cap; it is the module-level `setRatioProperty()`.
+- `tests/metadata_lookup_players_test.php`: `player/poster.js` is a shared helper beside `player/oembed.js`, with one
+  `get_from_url` and one `fetchOembed()`, and no module of the plugin calls `getPoster()`; Gumlet's pinned
+  `fetchMeta(parsed.assetId)` count is 3 (its `getPoster()` asks the same lookup as `load()`).
+- `styles.css`: the watermark box's two `min()` moved into custom properties read through `var()`, for the stylelint
+  length rule.
+- The three watermark strings in `lang/pt_br`.
+- `tests/watermark_test.php` carries its metadata in attributes (`#[CoversClass]`, `#[DataProvider]`): upstream
+  writes docblocks for its 4.0 floor, which PHPUnit 11 on 5.3 reports as two deprecations.
+
+Tests and gates: see the pull request.
+
 ## Upstream and disclosure
 
-`upstream` points at the original repository and still works for fetching. As of 2026-11-10 the fork is
-merged up to upstream `4e0d95b` (release 2.4, version 2026111000: generated sound effects and the
-start-screen-only page; see "The 2.4 sync" above, "The 2.3 sync" for the devtools deterrent and the Rich
+`upstream` points at the original repository and still works for fetching. As of 2026-11-29 the fork is
+merged up to upstream `a5f416f` (release 2.5, version 2026112701: the video watermark and the players'
+`getPoster()`; see "The 2.5 sync" above, "The 2.4 sync" for generated sound effects and the start-screen-only page, "The 2.3 sync" for the devtools deterrent and the Rich
 Text audio track, and "The 2.2 sync" for outcomes, VdoCipher OTPs, recordings and Moodle 5.3), and is ahead
 of it by
 the security, locking and replica work, the catalog backoff, the development-site bypass, the outcome
