@@ -60,7 +60,8 @@ final class metadata_lookup_players_test extends \advanced_testcase {
             'const watchUrl = (assetId) => {bt}https://gumlet.tv/watch/${assetId}{bt};' => 1,
             "const oembedUrl = 'https://api.gumlet.com/v1/oembed?url='\n        + encodeURIComponent(watchUrl(assetId));" => 1,
             'return await fetchOembed(oembedUrl);' => 1,
-            'await fetchMeta(parsed.assetId);' => 2,
+            // Two in load() and getInfo(), one in getPoster(), all the same lookup.
+            'await fetchMeta(parsed.assetId);' => 3,
         ]],
         'panopto' => [2, [
             'url: url,' => 2,
@@ -156,7 +157,8 @@ final class metadata_lookup_players_test extends \advanced_testcase {
         $found = [];
         foreach (glob(dirname(__DIR__) . '/amd/src/player/*.js') as $file) {
             $name = basename($file, '.js');
-            if ($name === 'oembed') {
+            // The two shared helpers, checked below.
+            if ($name === 'oembed' || $name === 'poster') {
                 continue;
             }
             $sites = $this->call_sites(file_get_contents($file));
@@ -173,6 +175,21 @@ final class metadata_lookup_players_test extends \advanced_testcase {
         $helper = $this->source('amd/src/player/oembed.js');
         $this->assertSame(1, substr_count($helper, "action: 'get_from_url'"));
         $this->assertStringContainsString("            url,\n", $helper, 'the helper sends the URL it is given');
+
+        // The poster helper looks up only what a player's getPoster() hands it, and nothing in the plugin calls
+        // getPoster(): it serves embeds outside an activity (upstream's filter_iv), where a caller who is not authoring
+        // gets no lookup, so those URLs need no copy on the PHP side.
+        $poster = $this->source('amd/src/player/poster.js');
+        $this->assertSame(1, substr_count($poster, "action: 'get_from_url'"));
+        $this->assertSame(1, preg_match_all('/\bfetchOembed\(/', $poster));
+        $callers = array_merge(
+            glob(dirname(__DIR__) . '/amd/src/*.js'),
+            glob(dirname(__DIR__) . '/amd/src/*/*.js'),
+            glob(dirname(__DIR__) . '/plugins/*/amd/src/*.js')
+        );
+        foreach ($callers as $file) {
+            $this->assertDoesNotMatchRegularExpression('/(?<!async )\bgetPoster\(/', file_get_contents($file), $file);
+        }
 
         // No other module of the plugin, its subplugins included, asks the action anything.
         $sources = array_merge(
