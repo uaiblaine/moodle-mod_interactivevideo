@@ -24,6 +24,7 @@
 import $ from 'jquery';
 import {dispatchEvent} from 'core/event_dispatcher';
 import allowAutoplay from 'mod_interactivevideo/player/checkautoplay';
+import {fetchThumbnail} from 'mod_interactivevideo/player/poster';
 import {iframeFromHtml} from 'mod_interactivevideo/player/embediframe';
 
 /** The hosts Rumble serves its embeds from (rumble.com/embed/{id}/). */
@@ -45,6 +46,16 @@ class Rumble {
             password: false,
         };
     }
+    /**
+     * Find the poster of a video without building a player.
+     *
+     * @param {string} url
+     * @return {Promise<string>} The poster URL, or '' when there is none.
+     */
+    async getPoster(url) {
+        return fetchThumbnail('https://rumble.com/api/Media/oembed.json?url=' + encodeURIComponent(url));
+    }
+
     async getInfo(url, node) {
         this.node = node;
 

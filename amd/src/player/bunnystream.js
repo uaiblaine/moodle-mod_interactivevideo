@@ -24,13 +24,14 @@
 import {dispatchEvent} from 'core/event_dispatcher';
 import $ from 'jquery';
 import allowAutoplay from 'mod_interactivevideo/player/checkautoplay';
+import {fetchThumbnail} from 'mod_interactivevideo/player/poster';
 import {iframeFromHtml, buildIframe} from 'mod_interactivevideo/player/embediframe';
 
 /** The hosts Bunny serves its embeds from: the player's link pattern and the answer name these two. */
 const EMBED_HOSTS = ['iframe.mediadelivery.net', 'player.mediadelivery.net'];
 
 /**
- * The embed address on Bunny's player host, changed in the hostname only.
+ * The embed address on Bunny's player host: the hostname changed, and autoplay turned off.
  *
  * @param {string} src An address iframeFromHtml() accepted
  * @return {string}
@@ -38,6 +39,11 @@ const EMBED_HOSTS = ['iframe.mediadelivery.net', 'player.mediadelivery.net'];
 const playerAddress = (src) => {
     const url = new URL(src);
     url.hostname = url.hostname.replace(/^iframe\./, 'player.');
+    // The oEmbed answer asks for autoplay. The video would then start before the player
+    // API attaches, its play event is missed and the player never reports ready.
+    if ((url.searchParams.get('autoplay') || '').toLowerCase() === 'true') {
+        url.searchParams.set('autoplay', 'false');
+    }
     return url.href;
 };
 
@@ -58,9 +64,19 @@ class BunnyStream {
         this.frequency = 0.25;
         this.support = {
             hideControls: false,
-            playbackrate: false,
+            playbackrate: true,
             quality: false,
         };
+    }
+
+    /**
+     * Find the poster of a video without building a player.
+     *
+     * @param {string} url
+     * @return {Promise<string>} The poster URL, or '' when there is none.
+     */
+    async getPoster(url) {
+        return fetchThumbnail(`https://video.bunnycdn.com/OEmbed?url=${encodeURIComponent(url)}`);
     }
 
     async getInfo(url, node) {
@@ -203,6 +219,7 @@ class BunnyStream {
         $parent.removeClass('d-none w-0');
         $('.video-block, #video-block').remove();
         player[node] = new window.playerjs.Player(document.getElementById(node));
+        self.rate = 1;
 
         player[node].on('ready', () => {
             self.start = start || 0;
@@ -251,7 +268,7 @@ class BunnyStream {
             });
 
             player[node].on('timeupdate', (data) => {
-                self.sendEvent('iv:playerPlaying', {time: data.seconds, rate: 1}, self.node);
+                self.sendEvent('iv:playerPlaying', {time: data.seconds, rate: self.rate}, self.node);
                 if (data.seconds >= self.end) {
                     self.ended = true;
                     player[node].pause();
@@ -267,6 +284,13 @@ class BunnyStream {
                     self.sendEvent('iv:playerSeek', {time: value}, self.node);
                 });
 
+            });
+
+            // Not in the player.js standard; Bunny's player sends it, with the new rate,
+            // also when the viewer picks a speed in the player's own menu.
+            player[node].on('playbackratechange', (rate) => {
+                self.rate = Number(rate) || 1;
+                self.sendEvent('iv:playerRateChange', {rate: self.rate}, self.node);
             });
         });
     }
@@ -426,11 +450,17 @@ class BunnyStream {
         if (!player[this.node]) {
             return rate;
         }
+        // The embed.ly client lists only the player.js standard methods, so send it directly.
+        player[this.node].send({method: 'setPlaybackRate', value: Number(rate)});
         return rate;
     }
 
+    /**
+     * Get playback rate of the video
+     * @return {Number}
+     */
     getRate() {
-        return 1;
+        return this.rate || 1;
     }
 
     /**
