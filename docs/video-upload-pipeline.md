@@ -257,7 +257,16 @@ the first and the last MB. A new table holds: the fingerprint, the file name and
 SHA-256 of every chunk, the state, the lease holder and its expiry, and times.
 
 States: `created` → `uploading` → `received` → `processing` → `ready` | `rejected`; and `discarded` or
-`expired` from any state before `ready`.
+`expired` from any state before `ready`. From version 2026113002 a `ready` session no saved activity has used
+(`usedtime` 0) may be `discarded` by its uploader too, which deletes its draft area: a video uploaded twice (each
+conversion in the browser gives new bytes, so a new content hash) leaves one copy the person drops from the ready
+banner instead of waiting for core's purge. The banner shows when it was uploaded, its size, duration
+and resolution (the server's measurement), when core purges the draft (`draftexpires`: the draft root's creation
+plus four days, `file_storage::cron()`) and a note when another ready upload has the same file name; "Watch video"
+opens the draft in a player inside the banner, loaded only then, one at a time; Discard asks for confirmation in
+place. A save that names a draft holding no file where one is needed (the activity form, add and update, the
+drag-and-drop row, a flexbook page whose content points at the draft) is refused with `videodraftempty`
+(`save_guard::EMPTY_DRAFT`), so a discarded or purged upload never empties an activity's video area.
 
 The session belongs to the user, not to the PHP session, so it survives a closed browser, a new login and
 the concurrent-login limit ending the older session.
@@ -677,8 +686,9 @@ course page. What was settled:
   the pool. The record is deleted when the finalisation ends and set back to pending when a run fails and waits for its
   retry. `upload_status` returns `progressstage` (queued, assembling, checking, storing, or empty) and
   `progresspercent` (0 to 100 while assembling, -1 otherwise) while the session is received or processing; the panel
-  maps each stage to a literal string (`processingView()` in `upload_logic.ts`) and draws a bar like the transfer's
-  while assembling, the waiting skeleton otherwise. The chunks are already one file when the task runs, so "assembling"
+  maps each stage to a literal string (`processingView()` in `upload_logic.ts`) beside core's spinner, with the
+  share read after it while assembling and, while queued, a hint that the next cron run starts it (Design System
+  D160: a bar is the transfer's alone, and a skeleton or a second bar read as a stalled upload). The chunks are already one file when the task runs, so "assembling"
   is the read of that file, the one step whose length is proportional to its bytes; the copy into the pool has no
   callback, so "storing" has no percentage.
 - **Watching or left.** `upload_status` writes `lastpolled`, at most every 10 s, and only that column, outside the

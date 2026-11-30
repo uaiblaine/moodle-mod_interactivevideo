@@ -136,9 +136,10 @@ final class flexbook_save_guard_test extends \advanced_testcase {
      *
      * @param \stdClass $item The item.
      * @param int $draftitemid The form's draftitemid field.
+     * @param string $content The form's content field.
      * @return void
      */
-    private function edit_item(\stdClass $item, int $draftitemid): void {
+    private function edit_item(\stdClass $item, int $draftitemid, string $content = ''): void {
         $form = new class (null, null, 'post', '', null, true, [
             'id' => (int) $item->id,
         ]) extends \mod_interactivevideo\fbform {
@@ -162,7 +163,7 @@ final class flexbook_save_guard_test extends \advanced_testcase {
             'annotationid' => (int) $this->book->id,
             'type' => 'interactivevideo',
             'title' => 'Video page',
-            'content' => '',
+            'content' => $content,
             'draftitemid' => $draftitemid,
             'completiontracking' => 'complete',
             'xp' => 0,
@@ -235,5 +236,35 @@ final class flexbook_save_guard_test extends \advanced_testcase {
         $replacement = $this->ready_upload('uploaded replacement bytes');
         $this->edit_item($item, (int) $replacement->draftitemid);
         $this->assertSame([sha1('uploaded replacement bytes')], $this->content_hashes((int) $item->id));
+    }
+
+    /**
+     * A file item whose content names an empty draft is refused and keeps its video; a URL item that carries the
+     * empty draft every open of the form allocates is saved.
+     *
+     * @return void
+     */
+    public function test_edit_with_an_empty_draft(): void {
+        global $DB;
+        $session = $this->ready_upload('page video bytes');
+        $item = $this->create_item((int) $session->draftitemid);
+
+        $empty = file_get_unused_draft_itemid();
+        $content = 'https://www.example.com/draftfile.php/5/user/draft/' . $empty . '/page.mp4';
+        try {
+            $this->edit_item($item, $empty, $content);
+            $this->fail('the item was saved with an empty draft its content points at');
+        } catch (\moodle_exception $e) {
+            $this->assertSame(save_guard::EMPTY_DRAFT, $e->errorcode);
+        }
+        $this->assertSame([sha1('page video bytes')], $this->content_hashes((int) $item->id), 'the video was deleted');
+
+        // The control: a URL item with an empty draft that its content does not name is saved.
+        $other = $this->create_item((int) $this->ready_upload('second page bytes')->draftitemid);
+        $this->edit_item($other, file_get_unused_draft_itemid(), 'https://www.youtube.com/watch?v=dQw4w9WgXcQ');
+        $this->assertSame(
+            'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+            $DB->get_field('flexbook_items', 'content', ['id' => $other->id])
+        );
     }
 }

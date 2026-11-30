@@ -78,6 +78,13 @@ export interface WriterSession extends Session {
 export interface DraftFields {
     draftitemid: number;
     draftfileurl: string;
+    /** When core purges the draft if no activity has used it, in seconds; 0 when not ready or gone. */
+    draftexpires?: number;
+    /** The ready video's duration in seconds, measured by the server; 0 when unknown. */
+    videoduration?: number;
+    /** The ready video's display size; 0 when unknown. */
+    videowidth?: number;
+    videoheight?: number;
 }
 
 /** Upload_status's answer. */

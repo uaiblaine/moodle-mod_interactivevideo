@@ -400,17 +400,12 @@
         </div>
 
         <div class="interactivevideo-upload-stage" data-stage="processing" hidden aria-busy="true">
-            <div class="interactivevideo-upload-sk" aria-hidden="true" data-region="procwait">
-                <span class="interactivevideo-upload-sk-block"></span>
+            <div class="interactivevideo-upload-wait">
+                <span class="spinner-border spinner-border-sm interactivevideo-upload-wait-spinner" aria-hidden="true"></span>
+                <p class="interactivevideo-upload-line" role="status" data-region="procline"></p>
+                <span class="interactivevideo-upload-wait-pct" aria-hidden="true" data-region="procpct" hidden></span>
             </div>
-            <div class="interactivevideo-upload-progress" data-region="procprogress" hidden>
-                <div class="interactivevideo-upload-progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100"
-                    aria-valuenow="0" aria-labelledby="{{uniqid}}-procline" data-region="procbar">
-                    <span class="interactivevideo-upload-progress-fill" data-region="procfill"></span>
-                </div>
-                <span class="interactivevideo-upload-progress-pct" aria-hidden="true" data-region="procpct">0%</span>
-            </div>
-            <p class="interactivevideo-upload-line" id="{{uniqid}}-procline" role="status" data-region="procline"></p>
+            <p class="interactivevideo-upload-hint" data-region="procqueued" hidden>{{#str}} uploadpanel_proc_queuedhint, mod_interactivevideo {{/str}}</p>
             <p class="interactivevideo-upload-hint">{{#str}} uploadpanel_processing, mod_interactivevideo {{/str}}</p>
         </div>
 
@@ -495,12 +490,28 @@
     <template data-template="banner">
         <div class="interactivevideo-upload-banner" role="status">
             <p class="interactivevideo-upload-banner-text" data-region="text"></p>
-            <div class="interactivevideo-upload-actions">
+            <p class="interactivevideo-upload-banner-meta" data-region="meta" hidden></p>
+            <p class="interactivevideo-upload-banner-note" data-region="samename" hidden>{{#pix}} i/warning, core {{/pix}}{{#str}} uploadpanel_readysamename, mod_interactivevideo {{/str}}</p>
+            <div class="interactivevideo-upload-banner-player" data-region="player" hidden>
+                <video controls playsinline preload="none" data-region="video"></video>
+            </div>
+            <div class="interactivevideo-upload-banner-confirm" data-region="confirm" hidden>
+                <p class="interactivevideo-upload-banner-text" data-region="confirmtext"></p>
+                <div class="interactivevideo-upload-actions">
+                    <button type="button" class="btn btn-sm btn-outline-secondary" data-action="canceldiscard">{{#str}} cancel, core {{/str}}</button>
+                    <button type="button" class="btn btn-sm btn-danger" data-action="confirmdiscard">{{#pix}} t/delete, core {{/pix}}{{#str}} uploadpanel_discard, mod_interactivevideo {{/str}}</button>
+                </div>
+            </div>
+            <div class="interactivevideo-upload-actions" data-region="actions">
                 <button type="button" class="btn btn-sm btn-primary" data-action="resumecopy" hidden>{{#str}} uploadpanel_resumecopy, mod_interactivevideo {{/str}}</button>
                 <button type="button" class="btn btn-sm btn-primary" data-action="resume">{{#str}} uploadpanel_selectsame, mod_interactivevideo {{/str}}</button>
                 <button type="button" class="btn btn-sm btn-primary" data-action="follow" hidden>{{#str}} uploadpanel_follow, mod_interactivevideo {{/str}}</button>
                 <button type="button" class="btn btn-sm btn-primary" data-action="use" hidden>{{#str}} uploadpanel_usevideo, mod_interactivevideo {{/str}}</button>
-                <button type="button" class="btn btn-sm btn-outline-secondary" data-action="discard">{{#str}} uploadpanel_discard, mod_interactivevideo {{/str}}</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" data-action="preview" aria-expanded="false" hidden>
+                    <span data-region="previewopen">{{#pix}} t/play, core {{/pix}}{{#str}} uploadpanel_preview, mod_interactivevideo {{/str}}</span>
+                    <span data-region="previewclose" hidden>{{#pix}} e/cancel, core {{/pix}}{{#str}} uploadpanel_previewclose, mod_interactivevideo {{/str}}</span>
+                </button>
+                <button type="button" class="btn btn-sm btn-outline-danger" data-action="discard">{{#pix}} t/delete, core {{/pix}}{{#str}} uploadpanel_discard, mod_interactivevideo {{/str}}</button>
             </div>
         </div>
     </template>
