@@ -365,6 +365,25 @@ const formatRelative = /* @__PURE__ */ __name((seconds, lang) => {
   const { value, unit } = roughDuration(Math.abs(seconds));
   return new Intl.RelativeTimeFormat(lang, { numeric: "auto" }).format(seconds < 0 ? -value : value, unit);
 }, "formatRelative");
+const uploadedAt = /* @__PURE__ */ __name((timestamp, lang) => new Intl.DateTimeFormat(lang, { dateStyle: "short", timeStyle: "short" }).format(new Date(timestamp * 1e3)), "uploadedAt");
+const clockDuration = /* @__PURE__ */ __name((seconds) => {
+  const total = Math.max(0, Math.floor(Number.isFinite(seconds) ? seconds : 0));
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor(total % 3600 / 60);
+  const secs = String(total % 60).padStart(2, "0");
+  return hours > 0 ? `${hours}:${String(minutes).padStart(2, "0")}:${secs}` : `${minutes}:${secs}`;
+}, "clockDuration");
+const readyUploadsSharingAName = /* @__PURE__ */ __name((uploads) => {
+  const byname = /* @__PURE__ */ new Map();
+  for (const upload of uploads) {
+    if (upload.state !== "ready") {
+      continue;
+    }
+    const key = upload.filename.toLocaleLowerCase();
+    byname.set(key, [...byname.get(key) ?? [], upload.uploadid]);
+  }
+  return new Set([...byname.values()].filter((ids) => ids.length > 1).flat());
+}, "readyUploadsSharingAName");
 const percent = /* @__PURE__ */ __name((done, total) => total > 0 ? Math.max(0, Math.min(100, Math.floor(done * 100 / total))) : 0, "percent");
 const isUploadId = /* @__PURE__ */ __name((value) => typeof value === "number" && Number.isInteger(value) && value > 0, "isUploadId");
 const sameOrigin = /* @__PURE__ */ __name((url, wwwroot, base) => {
@@ -615,6 +634,7 @@ export {
   chunkAction,
   chunkFailure,
   cleanFileName,
+  clockDuration,
   conversionOffered,
   conversionPlan,
   conversionPrimary,
@@ -652,6 +672,7 @@ export {
   presetLink,
   processingView,
   reachableRows,
+  readyUploadsSharingAName,
   remuxComplete,
   remuxName,
   remuxOffered,
@@ -671,6 +692,7 @@ export {
   stageForState,
   summaryParts,
   toHex,
+  uploadedAt,
   verdictBadge,
   verdictStep,
   videoCodecName,

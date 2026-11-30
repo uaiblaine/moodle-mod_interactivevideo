@@ -39,12 +39,12 @@ import {
     ackCovers,
     barRatio,
     checkCounts,
-    summaryParts,
     checkLayout,
     chipRules,
     chipState,
     chipTone,
     chunkFailure,
+    clockDuration,
     conversionOffered,
     conversionPlan,
     conversionPrimary,
@@ -54,6 +54,7 @@ import {
     fileMeta,
     FIRST_TRY_SHARE,
     firstBlocking,
+    firstSupported,
     formatBytes,
     formatDuration,
     formatRelative,
@@ -70,14 +71,16 @@ import {
     presetLink,
     processingView,
     reachableRows,
-    smallerRows,
-    firstSupported,
+    readyUploadsSharingAName,
     remuxName,
     remuxOffered,
     remuxStillFails,
     savedPercent,
     SECOND_TRY_SHARE,
+    smallerRows,
     stageForState,
+    summaryParts,
+    uploadedAt,
     VALUE_MARK,
     verdictBadge,
 } from './upload_logic';
@@ -2054,8 +2057,9 @@ export class Panel {
     }
 
     /**
-     * The processing stage's line and bar for where the finalisation stands: a bar while the file is read, a line
-     * with the waiting skeleton while it waits in the queue, is checked or is stored.
+     * The processing stage's line for where the finalisation stands, beside the spinner: the stage, the share read
+     * while the file is read, and the queue's hint while it waits for a cron run. The server's wait has no bar; the
+     * bar is the transfer's alone.
      *
      * @param status The session as upload_status returned it; null before the first answer.
      */
@@ -2075,15 +2079,10 @@ export class Panel {
             default:
                 line.textContent = str('uploadpanel_proc_queued');
         }
-        const determinate = view.percent !== null;
-        this.region('procprogress').hidden = !determinate;
-        this.region('procwait').hidden = determinate;
-        if (determinate) {
-            const value = String(view.percent);
-            this.region('procbar').setAttribute('aria-valuenow', value);
-            this.region('procfill').style.width = `${value}%`;
-            this.region('procpct').textContent = `${value}%`;
-        }
+        const pct = this.region('procpct');
+        pct.hidden = view.percent === null;
+        pct.textContent = view.percent === null ? '' : `${view.percent}%`;
+        this.region('procqueued').hidden = view.kind !== 'queued';
     }
 
     /**
@@ -2236,10 +2235,12 @@ export class Panel {
         const holder = this.region('banners');
         const template = this.root.querySelector('template[data-template="banner"]') as HTMLTemplateElement;
         const now = Math.floor(Date.now() / 1000);
-        holder.replaceChildren(...uploads.filter((upload) => upload.uploadid !== this.uploadid).map((upload) => {
+        const listed = uploads.filter((upload) => upload.uploadid !== this.uploadid);
+        const sharing = readyUploadsSharingAName(listed);
+        holder.replaceChildren(...listed.map((upload) => {
             const banner = template.content.firstElementChild!.cloneNode(true) as HTMLElement;
             banner.dataset.uploadid = String(upload.uploadid);
-            this.fillBanner(banner, upload, now, copies);
+            this.fillBanner(banner, upload, now, copies, sharing.has(upload.uploadid));
             return banner;
         }));
         for (const upload of uploads) {
@@ -2263,8 +2264,9 @@ export class Panel {
      * @param upload The session.
      * @param now The time, in seconds.
      * @param copies The converted copies this browser keeps; one of the session's name and size is offered.
+     * @param sharesName Whether another ready upload listed has the same file name.
      */
-    private fillBanner(banner: HTMLElement, upload: ListedSession, now: number, copies: File[]): void {
+    private fillBanner(banner: HTMLElement, upload: ListedSession, now: number, copies: File[], sharesName: boolean): void {
         const text = banner.querySelector('[data-region="text"]') as HTMLElement;
         const resume = this.action('resume', banner);
         const resumecopy = this.action('resumecopy', banner);
@@ -2274,9 +2276,25 @@ export class Panel {
         const discard = this.action('discard', banner);
         if (upload.state === 'ready') {
             text.textContent = str('uploadpanel_incompleteready', upload.filename);
+            const meta = banner.querySelector('[data-region="meta"]') as HTMLElement;
+            const size = formatBytes(upload.filesize, this.lang);
+            const expires = upload.draftexpires ?? 0;
+            const parts = [str('uploadpanel_readyuploaded', uploadedAt(upload.timecreated, this.lang)), size];
+            if ((upload.videoduration ?? 0) > 0) {
+                parts.push(clockDuration(upload.videoduration ?? 0));
+            }
+            if ((upload.videowidth ?? 0) > 0 && (upload.videoheight ?? 0) > 0) {
+                parts.push(`${upload.videowidth}×${upload.videoheight}`);
+            }
+            if (expires > now) {
+                parts.push(str('uploadpanel_readyexpires', formatRelative(expires - now, this.lang)));
+            }
+            meta.textContent = parts.join(' · ');
+            meta.hidden = false;
+            (banner.querySelector('[data-region="samename"]') as HTMLElement).hidden = !sharesName;
             resume.hidden = true;
             use.hidden = false;
-            discard.hidden = true;
+            this.wirePreview(banner, upload.draftfileurl);
         } else if (upload.state === 'received' || upload.state === 'processing') {
             text.textContent = str('uploadpanel_incompleteprocessing', upload.filename);
             resume.hidden = true;
@@ -2317,19 +2335,105 @@ export class Panel {
                 this.failed(error);
             }
         });
-        discard.addEventListener('click', async() => {
+        const actions = banner.querySelector('[data-region="actions"]') as HTMLElement;
+        const confirm = banner.querySelector('[data-region="confirm"]') as HTMLElement;
+        const confirmdiscard = this.action('confirmdiscard', banner);
+        const canceldiscard = this.action('canceldiscard', banner);
+        const discardNow = async(): Promise<void> => {
             discard.disabled = true;
+            confirmdiscard.disabled = true;
             try {
                 await discardUpload(upload.uploadid);
                 if (copy) {
                     await deleteCopy(copy.name);
                 }
                 banner.remove();
+                if (upload.state === 'ready') {
+                    // The note on another ready upload of the same name may no longer hold.
+                    this.loadBanners();
+                }
             } catch (error) {
                 discard.disabled = false;
+                confirmdiscard.disabled = false;
+                confirm.hidden = true;
+                actions.hidden = false;
                 text.textContent = errorText(error);
             }
+        };
+        discard.addEventListener('click', () => {
+            if (upload.state !== 'ready') {
+                discardNow();
+                return;
+            }
+            // A ready video took the whole upload to get here and cannot be sent back: ask in place first.
+            (banner.querySelector('[data-region="confirmtext"]') as HTMLElement).textContent =
+                str('uploadpanel_discardreadyconfirm', upload.filename);
+            actions.hidden = true;
+            confirm.hidden = false;
+            canceldiscard.focus();
         });
+        canceldiscard.addEventListener('click', () => {
+            confirm.hidden = true;
+            actions.hidden = false;
+            discard.focus();
+        });
+        confirmdiscard.addEventListener('click', () => {
+            discardNow();
+        });
+    }
+
+    /**
+     * The ready banner's "Watch video": a player inside the banner, one open at a time.
+     *
+     * Nothing loads until it is opened (preload none, no source); opening loads the metadata and the first frame, and
+     * closing unloads it, so a list of large uploads downloads nothing until the person asks to see one.
+     *
+     * @param banner The ready banner.
+     * @param url The draft file URL upload_status and list_incomplete_uploads return; empty when the draft is gone.
+     */
+    private wirePreview(banner: HTMLElement, url: string): void {
+        const button = this.action('preview', banner);
+        if (!url) {
+            return;
+        }
+        button.hidden = false;
+        button.addEventListener('click', () => {
+            const open = button.getAttribute('aria-expanded') !== 'true';
+            if (open) {
+                const selector = '[data-action="preview"][aria-expanded="true"]';
+                this.region('banners').querySelectorAll<HTMLElement>(selector).forEach((other) => {
+                    this.setPreview(other.closest('.interactivevideo-upload-banner') as HTMLElement, false, '');
+                });
+            }
+            this.setPreview(banner, open, url);
+        });
+    }
+
+    /**
+     * Open or close a ready banner's player.
+     *
+     * @param banner The banner.
+     * @param open Whether to open it.
+     * @param url The video's address, set on open.
+     */
+    private setPreview(banner: HTMLElement, open: boolean, url: string): void {
+        const button = this.action('preview', banner);
+        const player = banner.querySelector('[data-region="player"]') as HTMLElement;
+        const video = banner.querySelector('[data-region="video"]') as HTMLVideoElement;
+        button.setAttribute('aria-expanded', String(open));
+        (button.querySelector('[data-region="previewopen"]') as HTMLElement).hidden = open;
+        (button.querySelector('[data-region="previewclose"]') as HTMLElement).hidden = !open;
+        player.hidden = !open;
+        if (open) {
+            // Metadata and the frame at 0.1 s only, so the opened player shows a picture to recognise the video by.
+            video.preload = 'metadata';
+            video.src = `${url}#t=0.1`;
+            return;
+        }
+        video.preload = 'none';
+        video.pause();
+        video.removeAttribute('src');
+        video.load();
     }
 
     /**

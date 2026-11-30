@@ -58,6 +58,8 @@ define([
              * @returns
              */
             const convertSecondsToHMS = (s) => {
+                // A negative or unknown time is shown as zero, never as "0-1:59:59".
+                s = Number(s) > 0 ? Number(s) : 0;
                 let hours = Math.floor(s / 3600);
                 let minutes = Math.floor((s - (hours * 3600)) / 60);
                 let seconds = s - (hours * 3600) - (minutes * 60);
@@ -89,7 +91,7 @@ define([
                     $(`[name="name"]`).val(player.title);
                 }
 
-                const duration = player.totaltime || player.duration || 0;
+                const duration = Math.max(0, Number(player.totaltime || player.duration || 0));
 
                 totaltime = duration;
                 totaltimeinput.val(totaltime);

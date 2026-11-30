@@ -494,7 +494,13 @@ final class upload_session {
     }
 
     /**
-     * End one of the acting user's sessions before it is ready, and delete what was received.
+     * End one of the acting user's sessions before it is used, and delete what it holds.
+     *
+     * An active session loses its part file. A ready one loses its draft area too, while no saved activity has
+     * used it (usedtime, recorded by {@see self::mark_used()} when a form saved its file): the person who
+     * uploaded a video twice drops the copy they will not use instead of waiting four days for core to purge it.
+     * A used session is refused, so its row keeps recording the use. A rejected, discarded or expired session is
+     * refused as well. The decision reads the row again under the session's lock, before any write.
      *
      * The row is kept, discarded, so the cleanup task deletes it with the other finished sessions; a part
      * file left behind by a failed unlink is swept by the same task. The owner is checked here, as in
@@ -516,19 +522,49 @@ final class upload_session {
             if (!$row || (int) $row->userid !== $userid) {
                 throw new \moodle_exception('uploadnotfound', 'mod_interactivevideo');
             }
-            if (!in_array($row->state, self::ACTIVE_STATES, true)) {
+            if (!self::is_discardable($row)) {
                 throw new \moodle_exception('uploadnotdiscardable', 'mod_interactivevideo');
             }
-            $row->state = self::STATE_DISCARDED;
-            $row->leasetoken = '';
-            $row->leaseexpires = 0;
-            $row->timemodified = time();
-            $DB->update_record(self::TABLE, $row);
+            $draftitemid = (int) $row->draftitemid;
+            // Only the columns this decides: usedtime and lastpolled are written without the lock
+            // (mark_used(), mark_polled()), so writing the row read above back whole could undo them.
+            $changes = [
+                'state' => self::STATE_DISCARDED,
+                'leasetoken' => '',
+                'leaseexpires' => 0,
+                'draftitemid' => 0,
+                'timemodified' => time(),
+            ];
+            $DB->update_record(self::TABLE, (object) (['id' => (int) $row->id] + $changes));
+            foreach ($changes as $field => $value) {
+                $row->$field = $value;
+            }
             upload_store::delete_part((int) $row->id);
+            if ($draftitemid > 0) {
+                get_file_storage()->delete_area_files(
+                    \context_user::instance($userid)->id,
+                    'user',
+                    'draft',
+                    $draftitemid
+                );
+            }
             return $row;
         } finally {
             $lock->release();
         }
+    }
+
+    /**
+     * Whether a session may still be discarded: active, or ready and not used by a saved activity.
+     *
+     * @param \stdClass $row The session, read under its lock.
+     * @return bool
+     */
+    private static function is_discardable(\stdClass $row): bool {
+        if (in_array($row->state, self::ACTIVE_STATES, true)) {
+            return true;
+        }
+        return $row->state === self::STATE_READY && (int) $row->usedtime === 0;
     }
 
     /**

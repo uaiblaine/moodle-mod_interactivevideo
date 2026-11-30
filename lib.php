@@ -166,7 +166,8 @@ function interactivevideo_add_instance($moduleinstance, $mform = null, $batch = 
             (int) $USER->id,
             (int) $moduleinstance->course,
             (int) ($moduleinstance->video ?? 0),
-            []
+            [],
+            requirefile: true
         );
     }
 
@@ -231,7 +232,8 @@ function interactivevideo_add_instance($moduleinstance, $mform = null, $batch = 
                 $context,
                 'mod_interactivevideo',
                 'video',
-                0
+                0,
+                requirefile: true
             );
         } catch (moodle_exception $e) {
             $DB->delete_records('interactivevideo', ['id' => $moduleinstance->id]);
@@ -321,7 +323,8 @@ function interactivevideo_update_instance($moduleinstance, $mform = null) {
             (int) $moduleinstance->course,
             (int) $moduleinstance->video,
             $heldvideo,
-            (int) $moduleinstance->id
+            (int) $moduleinstance->id,
+            true
         );
     }
     // The previous grade maximum decides how existing grades are brought back into step, so it is
@@ -390,7 +393,8 @@ function interactivevideo_update_instance($moduleinstance, $mform = null) {
                 'mod_interactivevideo',
                 'video',
                 0,
-                instanceid: (int) $moduleinstance->id
+                instanceid: (int) $moduleinstance->id,
+                requirefile: true
             );
             // Delete the draft area files. This is normally done by the cron job, but we might as well do it now.
             $usercontext = context_user::instance($USER->id);
@@ -1806,7 +1810,8 @@ function interactivevideo_dndupload_check_videos(array $videoinfo, int $courseid
                 (int) $USER->id,
                 $courseid,
                 (int) ($video->video ?? 0),
-                []
+                [],
+                requirefile: true
             );
         }
     }

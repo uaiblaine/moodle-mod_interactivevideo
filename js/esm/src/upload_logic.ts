@@ -935,6 +935,53 @@ export const formatRelative = (seconds: number, lang: string): string => {
 };
 
 /**
+ * When an upload was made, as a short date and time in the page's language: "30/11/2026, 11:58".
+ *
+ * @param timestamp Seconds since the epoch.
+ * @param lang The BCP 47 language of the page.
+ * @returns The text.
+ */
+export const uploadedAt = (timestamp: number, lang: string): string =>
+    new Intl.DateTimeFormat(lang, {dateStyle: 'short', timeStyle: 'short'}).format(new Date(timestamp * 1000));
+
+/**
+ * A duration as a player shows it: "0:10", "12:05", "1:02:03".
+ *
+ * @param seconds The duration; rounded down to whole seconds.
+ * @returns The text.
+ */
+export const clockDuration = (seconds: number): string => {
+    const total = Math.max(0, Math.floor(Number.isFinite(seconds) ? seconds : 0));
+    const hours = Math.floor(total / 3600);
+    const minutes = Math.floor((total % 3600) / 60);
+    const secs = String(total % 60).padStart(2, '0');
+    return hours > 0 ? `${hours}:${String(minutes).padStart(2, '0')}:${secs}` : `${minutes}:${secs}`;
+};
+
+/**
+ * The ready uploads whose file name another ready upload shares, compared without case.
+ *
+ * A video converted in the browser twice gets a new content hash each time, so the server cannot tell the copies
+ * apart; the name the person gave both is the sign the panel has.
+ *
+ * @param uploads The listed sessions, any state.
+ * @returns The ids of the ready ones that share a name.
+ */
+export const readyUploadsSharingAName = (
+    uploads: Array<{uploadid: number; state: string; filename: string}>
+): Set<number> => {
+    const byname = new Map<string, number[]>();
+    for (const upload of uploads) {
+        if (upload.state !== 'ready') {
+            continue;
+        }
+        const key = upload.filename.toLocaleLowerCase();
+        byname.set(key, [...(byname.get(key) ?? []), upload.uploadid]);
+    }
+    return new Set([...byname.values()].filter((ids) => ids.length > 1).flat());
+};
+
+/**
  * The integer percentage of a proportion, clamped to 0..100.
  *
  * @param done The part done.
