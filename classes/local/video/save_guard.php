@@ -75,6 +75,9 @@ class save_guard {
     /** @var string Refusal: the replacement has no measured duration to compare. */
     const DURATION_UNKNOWN = 'videoreplaceunmeasured';
 
+    /** @var string Refusal: the draft the form names holds no file, where the save needs one. */
+    const EMPTY_DRAFT = 'videodraftempty';
+
     /** @var float How far a replacement's duration may be from the old one's, in seconds. */
     const DURATION_TOLERANCE = 1.0;
 
@@ -104,16 +107,28 @@ class save_guard {
      * @param array $held {@see self::held_hashes()} of the target area, before anything is written.
      * @param int $instanceid The activity whose video area is the target, for the duration rule; 0 for any other
      *     target (a new activity, a flexbook item).
+     * @param bool $requirefile True when the save needs a file in the draft: an empty draft is then refused, since
+     *     moving it would delete what the target area holds.
      * @return array The refusal (null when accepted), the accepted hashes (held ones included, hash => true), and
      *     the refusal's lang string parameters (null when it has none).
      */
-    public static function decide(int $userid, int $courseid, int $draftitemid, array $held, int $instanceid = 0): array {
+    public static function decide(
+        int $userid,
+        int $courseid,
+        int $draftitemid,
+        array $held,
+        int $instanceid = 0,
+        bool $requirefile = false
+    ): array {
         $accepted = $held;
         if ($draftitemid <= 0) {
             return [null, $accepted, null];
         }
         $usercontext = \context_user::instance($userid);
         $files = get_file_storage()->get_area_files($usercontext->id, 'user', 'draft', $draftitemid, 'id', false);
+        if ($requirefile && !$files) {
+            return [self::EMPTY_DRAFT, $accepted, null];
+        }
         foreach ($files as $file) {
             $hash = $file->get_contenthash();
             if (isset($accepted[$hash])) {
@@ -142,10 +157,18 @@ class save_guard {
      * @param int $draftitemid The draft item id the form carries.
      * @param array $held {@see self::held_hashes()} of the target area.
      * @param int $instanceid The activity whose video area is the target, for the duration rule; 0 otherwise.
+     * @param bool $requirefile True when an empty draft is a refusal ({@see self::decide()}).
      * @return string|null Null when accepted; otherwise the refusal, one of the class constants (a lang string id).
      */
-    public static function check(int $userid, int $courseid, int $draftitemid, array $held, int $instanceid = 0): ?string {
-        return self::decide($userid, $courseid, $draftitemid, $held, $instanceid)[0];
+    public static function check(
+        int $userid,
+        int $courseid,
+        int $draftitemid,
+        array $held,
+        int $instanceid = 0,
+        bool $requirefile = false
+    ): ?string {
+        return self::decide($userid, $courseid, $draftitemid, $held, $instanceid, $requirefile)[0];
     }
 
     /**
@@ -156,11 +179,20 @@ class save_guard {
      * @param int $draftitemid The draft item id.
      * @param array $held {@see self::held_hashes()} of the target area.
      * @param int $instanceid The activity whose video area is the target, for the duration rule; 0 otherwise.
+     * @param bool $requirefile True when an empty draft is a refusal ({@see self::decide()}).
      * @return void
-     * @throws \moodle_exception videonotuploaded, videonotacknowledged, videoblocked, or a duration refusal.
+     * @throws \moodle_exception videonotuploaded, videonotacknowledged, videoblocked, videodraftempty, or a duration
+     *     refusal.
      */
-    public static function require_accepted(int $userid, int $courseid, int $draftitemid, array $held, int $instanceid = 0): void {
-        [$refusal, , $detail] = self::decide($userid, $courseid, $draftitemid, $held, $instanceid);
+    public static function require_accepted(
+        int $userid,
+        int $courseid,
+        int $draftitemid,
+        array $held,
+        int $instanceid = 0,
+        bool $requirefile = false
+    ): void {
+        [$refusal, , $detail] = self::decide($userid, $courseid, $draftitemid, $held, $instanceid, $requirefile);
         if ($refusal !== null) {
             throw new \moodle_exception($refusal, 'mod_interactivevideo', '', $detail);
         }
@@ -180,9 +212,11 @@ class save_guard {
      * @param array $options file_save_draft_area_files() options.
      * @param string|null $text The text whose draft file links are rewritten, as file_save_draft_area_files() takes it.
      * @param int $instanceid The activity whose video area is the target, for the duration rule; 0 otherwise.
+     * @param bool $requirefile True when the save needs a file: an empty draft is refused before the move, and a move
+     *     that leaves the area without a file throws.
      * @return string|null What file_save_draft_area_files() returns: the rewritten text, or null without one.
-     * @throws \moodle_exception videonotuploaded, videonotacknowledged, videoblocked or a duration refusal; the area
-     *     is emptied when a file that was not accepted landed in it.
+     * @throws \moodle_exception videonotuploaded, videonotacknowledged, videoblocked, videodraftempty or a duration
+     *     refusal; the area is emptied when a file that was not accepted landed in it.
      */
     public static function save_draft(
         int $userid,
@@ -195,12 +229,13 @@ class save_guard {
         int $itemid,
         array $options = [],
         ?string $text = null,
-        int $instanceid = 0
+        int $instanceid = 0,
+        bool $requirefile = false
     ): ?string {
         if ($draftitemid <= 0) {
             return $text;
         }
-        [$refusal, $accepted, $detail] = self::decide($userid, $courseid, $draftitemid, $held, $instanceid);
+        [$refusal, $accepted, $detail] = self::decide($userid, $courseid, $draftitemid, $held, $instanceid, $requirefile);
         if ($refusal !== null) {
             throw new \moodle_exception($refusal, 'mod_interactivevideo', '', $detail);
         }
@@ -215,6 +250,10 @@ class save_guard {
                 throw new \moodle_exception(self::NOT_UPLOADED, 'mod_interactivevideo');
             }
             $landed[$file->get_contenthash()] = $file->get_contenthash();
+        }
+        if ($requirefile && !$landed) {
+            // The draft emptied between the decision and the move, and the move replaced the area with nothing.
+            throw new \moodle_exception(self::EMPTY_DRAFT, 'mod_interactivevideo');
         }
         // The upload sessions of these files are used now: no reminder about them is sent.
         upload_session::mark_used($userid, $courseid, $landed);
@@ -273,6 +312,7 @@ class save_guard {
             self::DURATION_CHANGED => get_string('videoreplaceduration', 'mod_interactivevideo', $detail),
             self::DURATION_SHORT => get_string('videoreplacewindow', 'mod_interactivevideo', $detail),
             self::DURATION_UNKNOWN => get_string('videoreplaceunmeasured', 'mod_interactivevideo'),
+            self::EMPTY_DRAFT => get_string('videodraftempty', 'mod_interactivevideo'),
             default => throw new \coding_exception('Unknown save guard refusal: ' . $refusal),
         };
     }

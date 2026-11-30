@@ -416,6 +416,15 @@ final class save_guard_test extends \advanced_testcase {
         $this->assertNull(
             save_guard::check((int) $this->teacher->id, (int) $this->course->id, file_get_unused_draft_itemid(), [])
         );
+        // Unless the save needs a file: then an empty draft is refused, with its own text.
+        $empty = file_get_unused_draft_itemid();
+        $this->assertSame(
+            save_guard::EMPTY_DRAFT,
+            save_guard::check((int) $this->teacher->id, (int) $this->course->id, $empty, [], 0, true)
+        );
+        $this->assertSame(get_string('videodraftempty', 'mod_interactivevideo'), save_guard::message(save_guard::EMPTY_DRAFT));
+        // The control: a non-positive id moves nothing, so it needs no file.
+        $this->assertNull(save_guard::check((int) $this->teacher->id, (int) $this->course->id, 0, [], 0, true));
         $this->assertSame(get_string('videoblocked', 'mod_interactivevideo'), save_guard::message(save_guard::BLOCKED));
     }
 
@@ -644,5 +653,182 @@ final class save_guard_test extends \advanced_testcase {
             (object) ['source' => 'url', 'video' => $draftitemid],
         ], (int) $this->course->id);
         $this->assertSame([], $DB->get_records('interactivevideo'));
+    }
+
+    /**
+     * An empty draft that the save needs a file from is refused by save_draft() before the move, and a move that
+     * leaves the area without a file throws, so neither deletes what the area holds.
+     *
+     * @return void
+     */
+    public function test_save_draft_refuses_an_empty_draft_when_a_file_is_required(): void {
+        $this->setUser($this->teacher);
+        $session = $this->ready_upload($this->teacher, $this->course, 'kept bytes');
+        $instance = $this->add_with_video($this->teacher, $this->course, (int) $session->draftitemid);
+        $context = \context_module::instance((int) $instance->cmid);
+        $held = save_guard::held_hashes($context, 'mod_interactivevideo', 'video', 0);
+        $empty = file_get_unused_draft_itemid();
+
+        $this->assert_refused(save_guard::EMPTY_DRAFT, fn() => save_guard::save_draft(
+            (int) $this->teacher->id,
+            (int) $this->course->id,
+            $empty,
+            $held,
+            $context,
+            'mod_interactivevideo',
+            'video',
+            0,
+            requirefile: true
+        ));
+        $this->assertSame([sha1('kept bytes')], $this->video_hashes($instance), 'the refusal deleted the video');
+
+        // The defence in depth: the draft empties between the decision and the move.
+        $guard = new class extends save_guard {
+            /**
+             * Empty the draft, then move.
+             *
+             * @param int $draftitemid The draft item id.
+             * @param \context $context The target's context.
+             * @param string $component The target's component.
+             * @param string $filearea The target area.
+             * @param int $itemid The target item id.
+             * @param array $options Options.
+             * @param string|null $text The text.
+             * @return string|null
+             */
+            protected static function move(
+                int $draftitemid,
+                \context $context,
+                string $component,
+                string $filearea,
+                int $itemid,
+                array $options,
+                ?string $text
+            ): ?string {
+                global $USER;
+                get_file_storage()->delete_area_files(\context_user::instance((int) $USER->id)->id, 'user', 'draft', $draftitemid);
+                return parent::move($draftitemid, $context, $component, $filearea, $itemid, $options, $text);
+            }
+        };
+        $other = $this->ready_upload($this->teacher, $this->course, 'emptied bytes');
+        $this->assert_refused(save_guard::EMPTY_DRAFT, fn() => $guard::save_draft(
+            (int) $this->teacher->id,
+            (int) $this->course->id,
+            (int) $other->draftitemid,
+            $held,
+            $context,
+            'mod_interactivevideo',
+            'video',
+            0,
+            requirefile: true
+        ));
+
+        // The control: without the requirement the same empty draft is accepted by the guard.
+        $this->assertNull(save_guard::check((int) $this->teacher->id, (int) $this->course->id, $empty, $held));
+    }
+
+    /**
+     * A new activity whose video field names an empty draft is refused and no row is written; an uploaded draft saves.
+     *
+     * @return void
+     */
+    public function test_add_refuses_an_empty_draft(): void {
+        global $DB;
+        // A draft item id is allocated for the user in session, as the form does for the teacher.
+        $this->setUser($this->teacher);
+        $empty = file_get_unused_draft_itemid();
+        $this->assert_refused(save_guard::EMPTY_DRAFT, fn() => $this->add_with_video($this->teacher, $this->course, $empty));
+        $this->assertSame(0, $DB->count_records('interactivevideo'), 'an activity without a video was created');
+
+        $session = $this->ready_upload($this->teacher, $this->course, 'added bytes');
+        $instance = $this->add_with_video($this->teacher, $this->course, (int) $session->draftitemid);
+        $this->assertSame([sha1('added bytes')], $this->video_hashes($instance));
+    }
+
+    /**
+     * Updating an activity with an empty draft is refused and its video survives; a draft holding a file replaces it.
+     *
+     * @return void
+     */
+    public function test_update_refuses_an_empty_draft_and_keeps_the_video(): void {
+        $session = $this->ready_upload($this->teacher, $this->course, 'old video bytes');
+        $instance = $this->add_with_video($this->teacher, $this->course, (int) $session->draftitemid);
+
+        $this->assert_refused(save_guard::EMPTY_DRAFT, fn() => $this->update_with(
+            $this->teacher,
+            $instance,
+            'file',
+            file_get_unused_draft_itemid()
+        ));
+        $this->assertSame([sha1('old video bytes')], $this->video_hashes($instance), 'the empty draft deleted the video');
+
+        // The control: a draft holding an uploaded file replaces it.
+        $replacement = $this->ready_upload($this->teacher, $this->course, 'new video bytes');
+        $this->update_with($this->teacher, $instance, 'file', (int) $replacement->draftitemid);
+        $this->assertSame([sha1('new video bytes')], $this->video_hashes($instance));
+    }
+
+    /**
+     * The activity form's validation reports the empty draft where the other upload refusals land, and accepts a
+     * draft holding an uploaded file.
+     *
+     * @return void
+     */
+    public function test_mod_form_validation_reports_an_empty_draft(): void {
+        global $CFG, $PAGE;
+        require_once($CFG->dirroot . '/course/modlib.php');
+        require_once($CFG->dirroot . '/mod/interactivevideo/mod_form.php');
+        $this->setUser($this->teacher);
+        [, , , , $data] = prepare_new_moduleinfo_data($this->course, 'interactivevideo', 1);
+        // A fresh page: the welcome message setUp()'s enrolments send can set the current page's theme up, after
+        // which set_course() throws.
+        $PAGE = new \moodle_page();
+        $PAGE->set_course($this->course);
+        $PAGE->set_url('/course/modedit.php', ['add' => 'interactivevideo', 'course' => $this->course->id, 'section' => 1]);
+        $form = new \mod_interactivevideo_mod_form($data, 1, null, $this->course);
+        $submitted = fn(int $draftitemid): array => [
+            'grade' => 0,
+            'gradepass' => 0,
+            'source' => 'file',
+            'video' => $draftitemid,
+            'videourl' => '',
+            'type' => 'html5video',
+            'starttime' => 0,
+            'endtime' => 0,
+            'startassist' => '00:00:00',
+            'endassist' => '00:00:00',
+            'usecustomposterimage' => 0,
+        ];
+
+        $errors = $form->validation($submitted(file_get_unused_draft_itemid()), []);
+        $this->assertSame(get_string('videodraftempty', 'mod_interactivevideo'), $errors['upload'] ?? null);
+
+        // The control: an uploaded draft passes the same validation.
+        $session = $this->ready_upload($this->teacher, $this->course, 'form bytes');
+        $this->setUser($this->teacher);
+        $errors = $form->validation($submitted((int) $session->draftitemid), []);
+        $this->assertArrayNotHasKey('upload', $errors);
+    }
+
+    /**
+     * A drag-and-dropped list naming an empty draft is refused before any activity is created.
+     *
+     * @return void
+     */
+    public function test_dndupload_refuses_an_empty_draft(): void {
+        global $DB;
+        $this->setUser($this->teacher);
+        $empty = file_get_unused_draft_itemid();
+        $before = $DB->count_records('course_modules', ['course' => $this->course->id]);
+        $csv = "videourl,type,endtime,name\n"
+            . "https://www.example.com/draftfile.php/5/user/draft/$empty/lesson.mp4,html5video,60,Lesson\n";
+        $uploadinfo = (object) ['course' => $this->course, 'coursemodule' => 0, 'draftitemid' => 0];
+
+        $this->assert_refused(save_guard::EMPTY_DRAFT, fn() => interactivevideo_dndupload_handle($uploadinfo, $csv));
+        $this->assertSame($before, $DB->count_records('course_modules', ['course' => $this->course->id]));
+        $this->assertSame(0, $DB->count_records('interactivevideo'));
+
+        // The control: a URL row beside it is not checked.
+        interactivevideo_dndupload_check_videos([(object) ['source' => 'url', 'video' => $empty]], (int) $this->course->id);
     }
 }

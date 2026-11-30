@@ -22,10 +22,12 @@ use core_external\external_value;
 use mod_interactivevideo\local\video\upload_session;
 
 /**
- * Discard one of the caller's video uploads before it is ready, and delete what was received.
+ * Discard one of the caller's video uploads before an activity uses it, and delete what it holds.
  *
  * Any active state may be discarded, whoever holds the lease: the "incomplete upload" banner offers it on a
- * page that has lost the file. A writer that still sends gets a 409 on its next chunk.
+ * page that has lost the file. A writer that still sends gets a 409 on its next chunk. A ready upload no saved
+ * activity has used may be discarded too, with its draft: the ready banner offers it for a copy the person will
+ * not use. The rule is {@see upload_session::discard()}.
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine

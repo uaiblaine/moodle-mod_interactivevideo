@@ -24,21 +24,21 @@ import {
     ackCovers,
     adaptChunkSize,
     audioCodecName,
-    backoffDelay,
     BACKOFF_CAP_MS,
+    backoffDelay,
     barRatio,
     checkCounts,
-    summaryParts,
     checkLayout,
     chipRules,
     chipState,
     chipTone,
     chunkAction,
     chunkFailure,
+    clockDuration,
     fileMeta,
-    firstBlocking,
     fingerprintMaterial,
     fingerprintRanges,
+    firstBlocking,
     formatBytes,
     initialChunkSize,
     isUploadId,
@@ -51,12 +51,14 @@ import {
     popoverLeft,
     presetLink,
     processingView,
+    readyUploadsSharingAName,
     roughDuration,
     sameOrigin,
     showCost,
     SHRINK_FLOOR,
     shrunkChunkSize,
     stageForState,
+    summaryParts,
     toHex,
     VALUE_MARK,
     verdictBadge,
@@ -503,5 +505,33 @@ describe('the processing stage', () => {
         expect(processingView('', -1)).toEqual({kind: 'queued', percent: null});
         expect(processingView(undefined, undefined)).toEqual({kind: 'queued', percent: null});
         expect(processingView('<b>', 50)).toEqual({kind: 'queued', percent: null});
+    });
+});
+
+describe('readyUploadsSharingAName', () => {
+    it('names the ready uploads whose file name another ready upload has, without case', () => {
+        const uploads = [
+            {uploadid: 1, state: 'ready', filename: 'lesson.mp4'},
+            {uploadid: 2, state: 'ready', filename: 'Lesson.MP4'},
+            {uploadid: 3, state: 'ready', filename: 'other.mp4'},
+            {uploadid: 4, state: 'uploading', filename: 'other.mp4'},
+            {uploadid: 5, state: 'processing', filename: 'lesson.mp4'},
+        ];
+        expect([...readyUploadsSharingAName(uploads)].sort()).toEqual([1, 2]);
+    });
+
+    it('names none when every ready name is its own', () => {
+        expect(readyUploadsSharingAName([{uploadid: 1, state: 'ready', filename: 'a.mp4'}]).size).toBe(0);
+        expect(readyUploadsSharingAName([]).size).toBe(0);
+    });
+});
+
+describe('clockDuration', () => {
+    it('writes a duration as a player does', () => {
+        expect(clockDuration(10)).toBe('0:10');
+        expect(clockDuration(725.9)).toBe('12:05');
+        expect(clockDuration(3723)).toBe('1:02:03');
+        expect(clockDuration(-4)).toBe('0:00');
+        expect(clockDuration(Number.NaN)).toBe('0:00');
     });
 });
