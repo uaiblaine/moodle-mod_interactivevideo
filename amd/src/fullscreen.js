@@ -155,8 +155,21 @@ export const create = (wrapper, onChange) => {
     // real fullscreen).
     const relative = wrapper.classList.contains('position-relative');
 
+    // The player gives the wrapper an inline width sized for the page (the video's ratio times the viewport
+    // height, in viewannotation.js), which beats the stylesheet's full width and, with max-width released, makes
+    // the pinned wrapper wider than a portrait phone or narrower than a landscape one. It steps aside while the
+    // wrapper is pinned and comes back on exit; the browser's own sheet overrides it in real fullscreen.
+    let pageWidth = null;
+
     const simulate = (on) => {
         simulated = on;
+        if (on) {
+            pageWidth = wrapper.style.width;
+            wrapper.style.removeProperty('width');
+        } else if (pageWidth !== null) {
+            wrapper.style.width = pageWidth;
+            pageWidth = null;
+        }
         wrapper.classList.toggle(SIMULATED, on);
         wrapper.classList.toggle('position-relative', relative && !on);
         document.body.classList.toggle(SCROLL_LOCK, on);
