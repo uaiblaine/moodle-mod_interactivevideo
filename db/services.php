@@ -95,7 +95,7 @@ $functions = [
     ],
     'mod_interactivevideo_discard_upload' => [
         'classname' => mod_interactivevideo\external\discard_upload::class,
-        'description' => 'Discard one of the caller\'s video uploads before it is ready',
+        'description' => 'Discard one of the caller\'s video uploads before an activity uses it',
         'type' => 'write',
         'ajax' => true,
         'capabilities' => 'mod/interactivevideo:addinstance',

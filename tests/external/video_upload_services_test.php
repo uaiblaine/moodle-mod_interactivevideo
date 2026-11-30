@@ -368,7 +368,7 @@ final class video_upload_services_test extends \advanced_testcase {
     }
 
     /**
-     * discard_upload ends an active session and deletes what was received; a ready one stays.
+     * discard_upload ends an active session and deletes what was received; a rejected one stays.
      *
      * @return void
      */
@@ -381,9 +381,100 @@ final class video_upload_services_test extends \advanced_testcase {
         $this->assertSame('', upload_session::get((int) $row->id)->leasetoken);
         $this->assertFileDoesNotExist(upload_store::part_path((int) $row->id));
 
-        $ready = $this->received_session($this->teacher, $this->course, 'ready', upload_session::STATE_READY);
-        $result = $this->call($this->teacher, 'discard_upload', ['uploadid' => (int) $ready->id]);
+        $rejected = $this->received_session($this->teacher, $this->course, 'rejected', upload_session::STATE_REJECTED);
+        $result = $this->call($this->teacher, 'discard_upload', ['uploadid' => (int) $rejected->id]);
         $this->assert_refused($result, 'uploadnotdiscardable');
+        $this->assertSame('rejected', upload_session::get((int) $rejected->id)->state);
+    }
+
+    /**
+     * A ready video no activity has used is discarded by its uploader alone, with its draft; a used one stays.
+     *
+     * Each refusal leaves the session ready and its draft whole; the control, the uploader's own call on an
+     * unused one, empties the draft, so the listing no longer offers it and core has nothing left to purge.
+     *
+     * @return void
+     */
+    public function test_discard_a_ready_upload(): void {
+        $ready = $this->ready_session($this->teacher, 'unused ready bytes');
+        $args = ['uploadid' => (int) $ready->id];
+
+        $this->assert_refused($this->call($this->colleague, 'discard_upload', $args), 'uploadnotfound');
+        $this->assert_ready_and_drafted($ready);
+
+        $used = $this->ready_session($this->teacher, 'used ready bytes');
+        upload_session::mark_used((int) $this->teacher->id, (int) $this->course->id, [sha1('used ready bytes')]);
+        $this->assertGreaterThan(0, (int) upload_session::get((int) $used->id)->usedtime);
+        $result = $this->call($this->teacher, 'discard_upload', ['uploadid' => (int) $used->id]);
+        $this->assert_refused($result, 'uploadnotdiscardable');
+        $this->assert_ready_and_drafted($used);
+
+        $sink = $this->redirectEvents();
+        $data = $this->data($this->call($this->teacher, 'discard_upload', $args));
+        $this->assertSame('discarded', $data['state']);
+        $this->assertSame(0, (int) upload_session::get((int) $ready->id)->draftitemid);
+        $this->assertSame([], $this->draft_files($ready));
+        $events = array_filter(
+            $sink->get_events(),
+            fn($event): bool => $event instanceof \mod_interactivevideo\event\video_upload_discarded
+        );
+        $this->assertCount(1, $events);
+
+        $list = $this->data($this->call($this->teacher, 'list_incomplete_uploads', [
+            'courseid' => (int) $this->course->id,
+            'includeready' => true,
+        ]));
+        $this->assertNotContains((int) $ready->id, array_column($list['uploads'], 'uploadid'));
+
+        $other = $this->ready_session($this->teacher, 'other ready bytes');
+        $this->prohibit_addinstance();
+        $this->assert_refused($this->call($this->teacher, 'discard_upload', ['uploadid' => (int) $other->id]), 'nopermissions');
+        $this->assert_ready_and_drafted($other);
+    }
+
+    /**
+     * A ready session of a user's, finalised as cron would, its file in the user's draft area.
+     *
+     * @param \stdClass $user The uploader.
+     * @param string $bytes The content.
+     * @return \stdClass
+     */
+    private function ready_session(\stdClass $user, string $bytes): \stdClass {
+        $row = $this->received_session($user, $this->course, $bytes);
+        (new upload_finaliser(new fake_ffprobe(fake_ffprobe::measurement())))->finalise((int) $row->id);
+        $row = upload_session::get((int) $row->id);
+        $this->assertSame(upload_session::STATE_READY, $row->state);
+        return $row;
+    }
+
+    /**
+     * The files of a session's draft area.
+     *
+     * @param \stdClass $row The session as it was when ready.
+     * @return array
+     */
+    private function draft_files(\stdClass $row): array {
+        return get_file_storage()->get_area_files(
+            \context_user::instance((int) $row->userid)->id,
+            'user',
+            'draft',
+            (int) $row->draftitemid,
+            'id',
+            false
+        );
+    }
+
+    /**
+     * Assert a session is still ready and its draft still holds its video.
+     *
+     * @param \stdClass $row The session as it was when ready.
+     * @return void
+     */
+    private function assert_ready_and_drafted(\stdClass $row): void {
+        $now = upload_session::get((int) $row->id);
+        $this->assertSame(upload_session::STATE_READY, $now->state);
+        $this->assertSame((int) $row->draftitemid, (int) $now->draftitemid);
+        $this->assertCount(1, $this->draft_files($row));
     }
 
     /**

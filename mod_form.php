@@ -572,7 +572,8 @@ class mod_interactivevideo_mod_form extends moodleform_mod {
                 (int) $this->get_course()->id,
                 (int) $data['video'],
                 $held,
-                $this->_cm ? (int) $this->_instance : 0
+                $this->_cm ? (int) $this->_instance : 0,
+                true
             );
             if ($refusal !== null) {
                 $errors['upload'] = save_guard::message($refusal, $detail);

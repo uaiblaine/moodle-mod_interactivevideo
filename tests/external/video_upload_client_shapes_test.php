@@ -112,16 +112,29 @@ final class video_upload_client_shapes_test extends \advanced_testcase {
      * @return void
      */
     public function test_upload_status_carries_the_draft(): void {
+        global $DB;
         $writing = $this->start_session($this->teacher, $this->course, 100);
         $data = $this->data($this->teacher, 'upload_status', ['uploadid' => (int) $writing->id]);
         $this->assertSame(0, $data['draftitemid']);
         $this->assertSame('', $data['draftfileurl']);
+        $this->assertSame(0, $data['draftexpires']);
+        $this->assertSame([0, 0], [$data['videowidth'], $data['videoheight']]);
 
         $ready = $this->ready('ready bytes');
         $data = $this->data($this->teacher, 'upload_status', ['uploadid' => (int) $ready->id]);
         $this->assertSame('ready', $data['state']);
         $this->assertSame((int) $ready->draftitemid, $data['draftitemid']);
         $this->assertStringContainsString('/user/draft/' . $ready->draftitemid . '/lesson.mp4', $data['draftfileurl']);
+
+        // Core purges a draft area four days after its root directory was created, whatever its files' times:
+        // the deadline is read from that record, so an older root moves it earlier.
+        $usercontextid = \context_user::instance((int) $this->teacher->id)->id;
+        $root = get_file_storage()->get_file($usercontextid, 'user', 'draft', (int) $ready->draftitemid, '/', '.');
+        $this->assertNotFalse($root);
+        $this->assertSame((int) $root->get_timecreated() + 4 * DAYSECS, $data['draftexpires']);
+        $DB->set_field('files', 'timecreated', time() - 3 * DAYSECS, ['id' => $root->get_id()]);
+        $data = $this->data($this->teacher, 'upload_status', ['uploadid' => (int) $ready->id]);
+        $this->assertEqualsWithDelta(time() + DAYSECS, $data['draftexpires'], 5);
 
         // Core purges an unused draft area after four days; the session then offers nothing to save.
         get_file_storage()->delete_area_files(
@@ -133,6 +146,7 @@ final class video_upload_client_shapes_test extends \advanced_testcase {
         $data = $this->data($this->teacher, 'upload_status', ['uploadid' => (int) $ready->id]);
         $this->assertSame(0, $data['draftitemid']);
         $this->assertSame('', $data['draftfileurl']);
+        $this->assertSame(0, $data['draftexpires']);
     }
 
     /**
@@ -157,6 +171,11 @@ final class video_upload_client_shapes_test extends \advanced_testcase {
         $this->assertSame([(int) $writing->id, (int) $ready->id], $ids);
         $entry = array_values(array_filter($data['uploads'], fn(array $u): bool => $u['uploadid'] === (int) $ready->id))[0];
         $this->assertSame((int) $ready->draftitemid, $entry['draftitemid']);
+        $this->assertGreaterThan(time(), $entry['draftexpires'], 'the listing carries the purge deadline too');
+        // What tells two uploads of one name apart: the server's measurement of the bytes (fake_ffprobe's defaults).
+        $this->assertEqualsWithDelta(600.0, $entry['videoduration'], 0.01);
+        $this->assertSame([1280, 720], [$entry['videowidth'], $entry['videoheight']]);
+        $this->assertSame((int) $ready->timecreated, $entry['timecreated']);
         $this->assertSame(sha1('listed bytes'), $entry['fingerprint'], 'the fixture fingerprints a file by its SHA-1');
 
         // A ready session whose draft is gone, used by a saved activity or purged, drops out.

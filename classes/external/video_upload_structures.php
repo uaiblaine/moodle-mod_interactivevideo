@@ -19,10 +19,12 @@ namespace mod_interactivevideo\external;
 use core_external\external_multiple_structure;
 use core_external\external_single_structure;
 use core_external\external_value;
+use mod_interactivevideo\local\video\probe_store;
 use mod_interactivevideo\local\video\rule_display;
 use mod_interactivevideo\local\video\rule_set;
 use mod_interactivevideo\local\video\upload_session;
 use mod_interactivevideo\local\video\verdict;
+use mod_interactivevideo\task\cleanup_uploads;
 
 /**
  * The return structures the video upload services share, each beside the builder that fills it.
@@ -173,6 +175,16 @@ final class video_upload_structures {
                 PARAM_URL,
                 'The draft file URL of the ready video, for the preview; empty when not ready or gone'
             ),
+            'draftexpires' => new external_value(
+                PARAM_INT,
+                'When core purges the draft if no activity has used it; 0 when not ready or gone'
+            ),
+            'videoduration' => new external_value(
+                PARAM_FLOAT,
+                'The ready video\'s duration in seconds, as the server measured it; 0 when unknown'
+            ),
+            'videowidth' => new external_value(PARAM_INT, 'The ready video\'s width as it plays; 0 when unknown'),
+            'videoheight' => new external_value(PARAM_INT, 'The ready video\'s height as it plays; 0 when unknown'),
         ];
     }
 
@@ -183,7 +195,14 @@ final class video_upload_structures {
      * @return array
      */
     public static function draft_values(\stdClass $row): array {
-        $none = ['draftitemid' => 0, 'draftfileurl' => ''];
+        $none = [
+            'draftitemid' => 0,
+            'draftfileurl' => '',
+            'draftexpires' => 0,
+            'videoduration' => 0.0,
+            'videowidth' => 0,
+            'videoheight' => 0,
+        ];
         if ($row->state !== upload_session::STATE_READY || (int) $row->draftitemid <= 0) {
             return $none;
         }
@@ -200,6 +219,9 @@ final class video_upload_structures {
         if (!$file) {
             return $none;
         }
+        // Core purges a draft area by its root directory's creation time ({@see \file_storage::cron()}).
+        $root = get_file_storage()->get_file($usercontext->id, 'user', 'draft', (int) $row->draftitemid, '/', '.');
+        $created = $root ? (int) $root->get_timecreated() : (int) $file->get_timecreated();
         return [
             'draftitemid' => (int) $row->draftitemid,
             'draftfileurl' => \moodle_url::make_draftfile_url(
@@ -207,6 +229,28 @@ final class video_upload_structures {
                 $file->get_filepath(),
                 $file->get_filename()
             )->out(false),
+            'draftexpires' => $created + cleanup_uploads::DRAFT_DAYS * DAYSECS,
+        ] + self::shape_values((string) $row->contenthash);
+    }
+
+    /**
+     * The duration and the display size of a ready video, from the server's measurement of its bytes.
+     *
+     * The banner shows them so two uploads of one name (a video converted twice has new bytes each time) can be told
+     * apart. The display size is already the upright one ({@see \mod_interactivevideo\local\video\measurement::$displaywidth}).
+     *
+     * @param string $contenthash The session's content hash.
+     * @return array videoduration, videowidth and videoheight; zeros when nothing was measured.
+     */
+    private static function shape_values(string $contenthash): array {
+        $measurement = $contenthash === '' ? null : probe_store::measurement($contenthash);
+        if (!$measurement) {
+            return ['videoduration' => 0.0, 'videowidth' => 0, 'videoheight' => 0];
+        }
+        return [
+            'videoduration' => round(max(0.0, $measurement->duration), 1),
+            'videowidth' => $measurement->displaywidth,
+            'videoheight' => $measurement->displayheight,
         ];
     }
 

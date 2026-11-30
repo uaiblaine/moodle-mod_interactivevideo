@@ -67,7 +67,11 @@ class fbform extends \mod_flexbook\form\base_form {
         $held = $fromform->id > 0
             ? local\video\save_guard::held_hashes($itemcontext, 'mod_flexbook', 'content', (int) $fromform->id)
             : [];
-        local\video\save_guard::require_accepted((int) $USER->id, $courseid, $draftitemid, $held);
+        // The form allocates a draft on every open and a URL item leaves it empty, so an empty draft is a refusal only
+        // when the submitted content points at that draft: then saving it would delete the item's video.
+        $requirefile = $draftitemid > 0
+            && str_contains((string) ($fromform->content ?? ''), '/user/draft/' . $draftitemid . '/');
+        local\video\save_guard::require_accepted((int) $USER->id, $courseid, $draftitemid, $held, 0, $requirefile);
 
         $fromform = $this->pre_processing_data($fromform);
         $fromform->advanced = $this->process_advanced_settings($fromform);
@@ -83,9 +87,8 @@ class fbform extends \mod_flexbook\form\base_form {
 
         // Replace the item's files with the draft's, decided again and verified after the move.
         if ($draftitemid > 0) {
-            $fs = get_file_storage();
-            $fs->delete_area_files($fromform->contextid, 'mod_flexbook', 'content', $fromform->id);
-
+            // No delete_area_files() first: the move removes the area's files that the draft lacks, and a refusal of
+            // the save must leave the item's files where they are.
             $fromform->content = local\video\save_guard::save_draft(
                 (int) $USER->id,
                 $courseid,
@@ -96,7 +99,9 @@ class fbform extends \mod_flexbook\form\base_form {
                 'content',
                 (int) $fromform->id,
                 ['subdirs' => true],
-                $fromform->content
+                $fromform->content,
+                0,
+                $requirefile
             );
 
             $DB->update_record('flexbook_items', $fromform);

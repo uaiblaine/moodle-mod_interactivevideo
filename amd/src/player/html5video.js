@@ -229,6 +229,10 @@ class Html5Video {
                 self.aspectratio = 16 / 9;
             }
             let totaltime = Number((player.duration).toFixed(2)) - self.frequency;
+            if (totaltime <= 0 && player.duration > 0) {
+                // A clip shorter than the polling step would end before it starts: keep its whole length.
+                totaltime = Number((player.duration).toFixed(2));
+            }
             if (player.duration === Infinity || isNaN(player.duration) ||
                 (self.hls && self.hls.latencyController.levelDetails.live)) {
                 totaltime = 0.1;

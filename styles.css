@@ -5878,8 +5878,35 @@ body:has(.interactivevideo-card) #format_tiles_overlay {
 }
 
 .interactivevideo-upload .interactivevideo-upload-progress-pct,
+.interactivevideo-upload .interactivevideo-upload-wait-pct,
 .interactivevideo-upload .interactivevideo-upload-line {
     font-variant-numeric: tabular-nums;
+}
+
+/* The server's wait, of a length the page cannot know (a cron run, then the file's read, check and copy): core's
+   spinner beside the stage's line, never a bar or a skeleton, which read as a stalled transfer (Design System D160). */
+.interactivevideo-upload .interactivevideo-upload-wait {
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+    margin: .5rem 0;
+}
+
+.interactivevideo-upload .interactivevideo-upload-wait .interactivevideo-upload-line {
+    margin: 0;
+}
+
+.interactivevideo-upload .interactivevideo-upload-wait-spinner {
+    flex: 0 0 auto;
+    color: var(--interactivevideo-upload-brand-fill);
+}
+
+.interactivevideo-upload .interactivevideo-upload-wait-pct {
+    color: var(--interactivevideo-upload-ink-muted);
+}
+
+.interactivevideo-upload .interactivevideo-upload-wait-pct[hidden] {
+    display: none;
 }
 
 .interactivevideo-upload .interactivevideo-upload-offline {
@@ -5895,7 +5922,7 @@ body:has(.interactivevideo-card) #format_tiles_overlay {
     display: none;
 }
 
-/* Skeleton while the browser reads the file and the server stores it. */
+/* Skeleton while the browser reads the file and the server judges it (the check stage). */
 .interactivevideo-upload .interactivevideo-upload-sk {
     display: flex;
     flex-direction: column;
@@ -6232,6 +6259,47 @@ body:has(.interactivevideo-card) #format_tiles_overlay {
 
 .interactivevideo-upload .interactivevideo-upload-banner-text {
     margin: 0 0 .5rem;
+}
+
+.interactivevideo-upload .interactivevideo-upload-banner-meta,
+.interactivevideo-upload .interactivevideo-upload-banner-note {
+    margin: -.25rem 0 .5rem;
+    font-size: .875rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.interactivevideo-upload .interactivevideo-upload-banner-note {
+    color: var(--interactivevideo-upload-warning-ink);
+}
+
+.interactivevideo-upload .interactivevideo-upload-banner-note .icon,
+.interactivevideo-upload .interactivevideo-upload-banner .btn .icon {
+    margin-right: .25rem;
+}
+
+/* A ready upload's player, opened from its banner on demand: a 16:9 frame, another shape letterboxed inside it. */
+.interactivevideo-upload .interactivevideo-upload-banner-player {
+    max-width: 28rem;
+    margin: 0 0 .75rem;
+}
+
+.interactivevideo-upload .interactivevideo-upload-banner-player video {
+    display: block;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    border-radius: var(--interactivevideo-upload-radius-sm);
+    background: var(--interactivevideo-upload-ink);
+}
+
+.interactivevideo-upload .interactivevideo-upload-banner-player[hidden] {
+    display: none;
+}
+
+.interactivevideo-upload .interactivevideo-upload-banner-meta[hidden],
+.interactivevideo-upload .interactivevideo-upload-banner-note[hidden],
+.interactivevideo-upload .interactivevideo-upload-banner-confirm[hidden],
+.interactivevideo-upload .interactivevideo-upload-actions[hidden] {
+    display: none;
 }
 
 /* Why the save buttons wait, above them (written by amd/src/mod_form.js), outside the panel's root. */

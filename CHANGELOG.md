@@ -3,6 +3,36 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Fixed (version `2026113002`)
+- **Saving a form whose uploaded video is gone no longer removes the activity's video.** A form that names an
+  uploaded video's draft after the draft was emptied (the upload discarded in another tab, or deleted by core four
+  days after it finished) was accepted: a new activity was created without a video, an edited one lost the video it
+  had, and a flexbook video page lost its video. The activity form, the add and update of an activity, the course
+  page's drag-and-drop and the flexbook page form now refuse the save with "The uploaded video is no longer here",
+  and nothing is deleted.
+
+- **The activity form's end time is never negative.** A video shorter than the player's 0.4 s polling step (a test
+  clip) gave a negative total time, which the form showed as "0-1:59:59.71" and then refused as an invalid time. The
+  HTML5 player keeps such a clip's whole length, and the form shows a negative or unknown time as zero.
+
+### Added (version `2026113002`)
+- **An uploaded video that no activity uses can be watched and discarded from its banner.** The banner of a ready
+  upload ("… is uploaded and ready to use") shows when it was uploaded, its size, duration and resolution, and when
+  it is deleted if no activity uses it (core purges an unused draft four days after the upload finished). "Watch
+  video" opens a player inside the banner, loading the video only then and one at a time, so two uploads of one name
+  can be told apart; a note says when another ready upload has the same name. Discard is red with the trash icon
+  and asks for confirmation in place; it deletes the draft at once. An upload already saved in an activity cannot
+  be discarded. `discard_upload` accepts such a ready session, and `upload_status` and `list_incomplete_uploads`
+  return `draftexpires`, `videoduration`, `videowidth` and `videoheight`.
+
+### Changed (version `2026113000`)
+- **The server's processing of an uploaded video shows a spinner.** Once the last chunk is sent, the panel showed a
+  grey block that pulsed faintly while the upload waited for a cron run and was checked and stored, and a second bar
+  while the file was read; both read as an upload that had stalled. It now shows core's spinner beside the stage
+  ("Waiting in the queue", "Reading the uploaded file" with the share read, "Checking the video", "Storing the
+  video"), and while queued it says the next scheduled run starts it, usually within a minute. The progress bar is
+  the transfer's alone.
+
 ### Fixed (version `2026112901`)
 - **Fullscreen on an iPhone and in the Moodle App fills the screen.** Where the browser refuses real fullscreen
   and the player pins itself over the viewport instead, it kept the width the page layout gives it (the video's
