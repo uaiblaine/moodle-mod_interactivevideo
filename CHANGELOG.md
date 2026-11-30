@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Fixed (version `2026112901`)
+- **Fullscreen on an iPhone and in the Moodle App fills the screen.** Where the browser refuses real fullscreen
+  and the player pins itself over the viewport instead, it kept the width the page layout gives it (the video's
+  ratio times the screen height): wider than the screen in portrait, with the video cut off, and less than half
+  the screen in landscape. It now spans the screen while pinned and gets the page width back on exit.
+
 ### Changed (version `2026112900`)
 - **Merged upstream 2.5.** The site-wide video watermark (a new appearance setting), `getPoster()` on the provider
   players and the shared `player/poster` module, playback speed for Bunny Stream and Rutube, caption menus for
