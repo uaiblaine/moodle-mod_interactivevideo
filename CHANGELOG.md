@@ -3,6 +3,11 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Changed (version `2026120101`)
+- **Synced with upstream `2026120100`.** The "purchase email" site setting now also accepts a filter plugin's
+  component name (`filter_...`), with its test. The fork keeps its own `requires` (5.3.1) and `supported` (5.3 only),
+  and its version stays one above upstream's.
+
 ### Fixed (version `2026113002`)
 - **Saving a form whose uploaded video is gone no longer removes the activity's video.** A form that names an
   uploaded video's draft after the draft was emptied (the upload discarded in another tab, or deleted by core four
