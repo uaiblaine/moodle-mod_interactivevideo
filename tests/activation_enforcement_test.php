@@ -193,6 +193,21 @@ final class activation_enforcement_test extends \advanced_testcase {
     }
 
     /**
+     * A filter plugin can declare a purchase email with the short constructor form.
+     */
+    public function test_filter_component_purchaseemail_short_form(): void {
+        global $CFG;
+        // The setting extends admin_setting_configtext, which only adminlib.php defines.
+        require_once($CFG->libdir . '/adminlib.php');
+        $this->resetAfterTest();
+
+        $setting = new \mod_interactivevideo\admin_setting_ivpurchaseemail('filter_iv/purchaseemail', 'filter_iv');
+
+        $this->assertSame(get_string('purchaseemail', 'mod_interactivevideo'), $setting->visiblename);
+        $this->assertTrue(contenttype_activation::is_paid('filter_iv'));
+    }
+
+    /**
      * An installed content type, chosen at runtime so the test does not depend on any one plugin.
      *
      * @return array [type name, component]
