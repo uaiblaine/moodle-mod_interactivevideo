@@ -60,7 +60,7 @@ if ($enablecontenttypes === false || $enablecontenttypes === '') {
 }
 
 $installedtypes = \mod_interactivevideo\local\installed_contenttypes::get_all();
-$enabledcomponents = array_filter(array_map('trim', explode(',', (string) $enablecontenttypes)));
+$enabledcomponents = \mod_interactivevideo\local\installed_contenttypes::get_enabled();
 $enabledcount = count($enabledcomponents);
 $totalcount = count($installedtypes);
 $summary = get_string('contenttypesenabledcount', 'mod_interactivevideo', (object) [

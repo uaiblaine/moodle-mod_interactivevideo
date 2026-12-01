@@ -68,15 +68,7 @@ function interactivevideo_supports($feature) {
  * @return array The subplugins.
  */
 function interactivevideo_get_subplugins($classname) {
-    $allsubplugins = explode(',', get_config('mod_interactivevideo', 'enablecontenttypes'));
-    $subpluginclass = [];
-    foreach ($allsubplugins as $subplugin) {
-        $class = $subplugin . '\\' . $classname;
-        if (class_exists($class)) {
-            $subpluginclass[] = $class;
-        }
-    }
-    return $subpluginclass;
+    return \mod_interactivevideo\local\installed_contenttypes::get_enabled_classes($classname);
 }
 
 /**
@@ -1268,8 +1260,8 @@ function interactivevideo_displayinline(cm_info $cm) {
     $datafortemplate['completion'] = $completion;
 
     // Get interactive_items. Must include skipsegments for filtering later.
-    $contenttypes = get_config('mod_interactivevideo', 'enablecontenttypes');
-    $enabledcontenttypes = explode(',', $contenttypes);
+    $enabledcontenttypes = \mod_interactivevideo\local\installed_contenttypes::get_enabled();
+    $contenttypes = implode(',', $enabledcontenttypes);
     $includeanalytics = in_array('local_ivanalytics', $enabledcontenttypes);
     $items = interactivevideo_util::get_cached_items($cm->instance);
 

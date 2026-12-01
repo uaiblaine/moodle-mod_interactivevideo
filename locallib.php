@@ -1420,17 +1420,17 @@ class interactivevideo_util {
     }
 
     /**
-     * The configured list of enabled content types, as stored.
+     * The enabled content types, as installed_contenttypes::get_enabled() resolves them.
      *
      * Overridable because mod_flexbook extends this class and keeps its own enabled list. Any
      * inherited method that memoises per configuration must go through this, and must key on
      * static::class as well: a static inside a method is shared by every class that inherits it,
      * so without both the subclass would read this class's answer.
      *
-     * @return string Raw comma separated component list.
+     * @return string Comma separated component list; every installed type when none was chosen.
      */
     protected static function enabled_types_config() {
-        return (string) get_config('mod_interactivevideo', 'enablecontenttypes');
+        return implode(',', \mod_interactivevideo\local\installed_contenttypes::get_enabled());
     }
 
     /**
@@ -3045,8 +3045,7 @@ class interactivevideo_util {
      * @return array
      */
     private static function build_activitytypes($fromview, $enforceactivation) {
-        $subplugins = get_config('mod_interactivevideo', 'enablecontenttypes');
-        $subplugins = explode(',', $subplugins);
+        $subplugins = \mod_interactivevideo\local\installed_contenttypes::get_enabled();
         // If fromview, make sure to include ivplugin_chapter.
         if ($fromview && !in_array('ivplugin_chapter', $subplugins)) {
             $subplugins[] = 'ivplugin_chapter';
