@@ -43,15 +43,7 @@ class mod_interactivevideo_mod_form extends moodleform_mod {
      * @param stdClass $course
      */
     public function __construct($current, $section, $cm, $course) {
-        $allsubplugins = explode(',', get_config('mod_interactivevideo', 'enablecontenttypes'));
-        $subpluginclass = [];
-        foreach ($allsubplugins as $subplugin) {
-            $class = $subplugin . '\\ivmform';
-            if (class_exists($class)) {
-                $subpluginclass[] = $class;
-            }
-        }
-        $this->subplugins = $subpluginclass;
+        $this->subplugins = \mod_interactivevideo\local\installed_contenttypes::get_enabled_classes('ivmform');
         parent::__construct($current, $section, $cm, $course);
     }
 

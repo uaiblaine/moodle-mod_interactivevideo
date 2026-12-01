@@ -3,6 +3,14 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Fixed (version `2026120102`)
+- **An unset or empty list of enabled content types now means every installed type everywhere, as the settings page
+  already said.** An administrator who unticked every type in "Enabled content types" and saved was told
+  "25 of 25 content types enabled", while the interaction editor, grading and completion, the activity form, the
+  course page and the player found no type at all. Every reader now goes through
+  `installed_contenttypes::get_enabled()`, so switching every type off is not expressible, the reading
+  `mod_flexbook` already has. A written list is unchanged.
+
 ### Changed (version `2026120101`)
 - **Synced with upstream `2026120100`.** The "purchase email" site setting now also accepts a filter plugin's
   component name (`filter_...`), with its test. The fork keeps its own `requires` (5.3.1) and `supported` (5.3 only),
