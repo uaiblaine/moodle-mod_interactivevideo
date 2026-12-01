@@ -41,15 +41,7 @@ class custom_completion extends activity_custom_completion {
      * @param array|null $completionstate The current state of the core completion criteria
      */
     public function __construct(\cm_info $cm, int $userid, ?array $completionstate = null) {
-        $allsubplugins = explode(',', get_config('mod_interactivevideo', 'enablecontenttypes'));
-        $subpluginclass = [];
-        foreach ($allsubplugins as $subplugin) {
-            $class = $subplugin . '\\ivcompletion';
-            if (class_exists($class)) {
-                $subpluginclass[] = $class;
-            }
-        }
-        $this->subplugins = $subpluginclass;
+        $this->subplugins = \mod_interactivevideo\local\installed_contenttypes::get_enabled_classes('ivcompletion');
         parent::__construct($cm, $userid, $completionstate);
     }
 
@@ -185,12 +177,8 @@ class custom_completion extends activity_custom_completion {
      */
     public static function get_defined_custom_rules(): array {
         $rules = ['completionpercentage', 'watchtillend'];
-        $allsubplugins = explode(',', get_config('mod_interactivevideo', 'enablecontenttypes'));
-        foreach ($allsubplugins as $subplugin) {
-            $class = $subplugin . '\\ivcompletion';
-            if (class_exists($class)) {
-                $rules = $class::get_defined_custom_rules($rules);
-            }
+        foreach (\mod_interactivevideo\local\installed_contenttypes::get_enabled_classes('ivcompletion') as $class) {
+            $rules = $class::get_defined_custom_rules($rules);
         }
         return $rules;
     }

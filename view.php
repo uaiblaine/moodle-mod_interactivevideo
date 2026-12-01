@@ -166,7 +166,7 @@ $preloadsubplugins = interactivevideo_util::get_activitytypes_by_property('prelo
 if (count($preloadsubplugins) > 0) {
     // Subplugins that have preloadstrings set to true.
     // Prepare strings for js files using string manager.
-    $subplugins = explode(',', get_config('mod_interactivevideo', 'enablecontenttypes'));
+    $subplugins = \mod_interactivevideo\local\installed_contenttypes::get_enabled();
     // Add chapter to the list of subplugins.
     if (!in_array('ivplugin_chapter', $subplugins)) {
         $subplugins[] = 'ivplugin_chapter';

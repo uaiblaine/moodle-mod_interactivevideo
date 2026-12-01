@@ -856,6 +856,11 @@ next sync should keep, is **upstream's inputs feeding the fork's write path**:
   a site whose list lacks them would drop every richtext, content bank and iframe interaction from the
   grade denominator on the learner's next save. Worth raising upstream as a default that fails open in
   the settings page and closed in the rule.
+  **Since 2026120102 the module reads the list in one place**, `installed_contenttypes::get_enabled()`:
+  unset or empty means every installed type (bundled and `local_iv*`) for the settings page, the editor,
+  grading, the form, completion and the player alike, as `mod_flexbook` already did; a new direct
+  `get_config()` of the setting fails `tests/local/installed_contenttypes_test.php`. A written list that
+  lacks the bundled types still drops them, which is what the paragraph above warns about.
 
 **Behaviour changes that ship with this sync**, all upstream's and deliberate: metadata is fetched only
 from the allow-listed provider hosts (a Panopto server outside `panopto.com` / `panopto.eu` needs an

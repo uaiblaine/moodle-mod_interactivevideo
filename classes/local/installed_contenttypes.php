@@ -30,21 +30,19 @@ class installed_contenttypes {
      * @return array<int, array<string, mixed>>
      */
     public static function get_all(): array {
-        $enabledraw = get_config('mod_interactivevideo', 'enablecontenttypes');
-        $enabledlist = $enabledraw !== false && $enabledraw !== '' ? explode(',', $enabledraw) : [];
-        $hasenabledconfig = $enabledraw !== false && $enabledraw !== '';
+        $enabledlist = self::get_enabled();
 
         $types = [];
 
         foreach (array_keys(\core_component::get_plugin_list('ivplugin')) as $subplugin) {
-            $types[] = self::build_row('ivplugin_' . $subplugin, false, $enabledlist, $hasenabledconfig);
+            $types[] = self::build_row('ivplugin_' . $subplugin, false, $enabledlist);
         }
 
         $customs = get_plugins_with_function('ivplugin');
         foreach ($customs as $custom) {
             foreach ($custom as $function) {
                 $component = str_replace('_ivplugin', '', $function);
-                $types[] = self::build_row($component, true, $enabledlist, $hasenabledconfig);
+                $types[] = self::build_row($component, true, $enabledlist);
             }
         }
 
@@ -61,8 +59,70 @@ class installed_contenttypes {
      * @return string
      */
     public static function get_default_enabled(): string {
-        $components = array_column(self::get_all(), 'component');
-        return implode(',', $components);
+        return implode(',', self::installed_components());
+    }
+
+    /**
+     * Every installed content type, as component names: the bundled subplugins, then the plugins
+     * declaring an `ivplugin` callback.
+     *
+     * The same set get_all() builds rows for, without building them: no content type is
+     * instantiated and no string is loaded, because get_enabled() falls back to this on paths a
+     * learner's save and the course page take.
+     *
+     * @return string[] Component names, e.g. ['ivplugin_richtext', 'local_ivquiz'].
+     */
+    public static function installed_components(): array {
+        $components = [];
+        foreach (array_keys(\core_component::get_plugin_list('ivplugin')) as $subplugin) {
+            $components[] = 'ivplugin_' . $subplugin;
+        }
+        foreach (get_plugins_with_function('ivplugin') as $plugins) {
+            foreach ($plugins as $function) {
+                $components[] = str_replace('_ivplugin', '', $function);
+            }
+        }
+        return $components;
+    }
+
+    /**
+     * The content types enabled on this site, as component names.
+     *
+     * The one place `mod_interactivevideo/enablecontenttypes` is read for a decision (settings.php
+     * also reads it, to show the stored value as the field's default). An unset or empty value means
+     * every installed type: the settings page has always said so ("25 of 25 enabled"), while the
+     * editor, grading, the module form, completion and the player read the raw value and found no
+     * type at all. So switching every content type off is not expressible, as in mod_flexbook's
+     * installed_contenttypes::get_enabled(), which settled the same split the same way.
+     *
+     * @return string[] Component names, as stored, without blank entries.
+     */
+    public static function get_enabled(): array {
+        $raw = get_config('mod_interactivevideo', 'enablecontenttypes');
+        if ($raw === false || $raw === '') {
+            return self::installed_components();
+        }
+        return array_values(array_filter(array_map('trim', explode(',', (string) $raw))));
+    }
+
+    /**
+     * The classes named `<component>\<classname>` that the enabled content types declare.
+     *
+     * How the module finds a content type's extensions: its form section (`ivmform`), its completion
+     * rules (`ivcompletion`) and the rest.
+     *
+     * @param string $classname The class name inside each component's namespace.
+     * @return string[] Fully qualified class names, in the order of the enabled list.
+     */
+    public static function get_enabled_classes(string $classname): array {
+        $classes = [];
+        foreach (self::get_enabled() as $component) {
+            $class = $component . '\\' . $classname;
+            if (class_exists($class)) {
+                $classes[] = $class;
+            }
+        }
+        return $classes;
     }
 
     /**
@@ -70,15 +130,13 @@ class installed_contenttypes {
      *
      * @param string $component
      * @param bool $external
-     * @param string[] $enabledlist
-     * @param bool $hasenabledconfig
+     * @param string[] $enabledlist The enabled components, from get_enabled().
      * @return array<string, mixed>
      */
     private static function build_row(
         string $component,
         bool $external,
-        array $enabledlist,
-        bool $hasenabledconfig
+        array $enabledlist
     ): array {
         $versionconfig = get_config($component);
         $version = !empty($versionconfig->version) ? (string) $versionconfig->version : '';
@@ -112,7 +170,7 @@ class installed_contenttypes {
             }
         }
 
-        $enabled = !$hasenabledconfig || in_array($component, $enabledlist, true);
+        $enabled = in_array($component, $enabledlist, true);
         $activation = self::resolve_activation_fields($component);
 
         return [
