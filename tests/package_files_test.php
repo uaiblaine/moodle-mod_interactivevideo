@@ -168,22 +168,21 @@ final class package_files_test extends \basic_testcase {
     }
 
     /**
-     * The bundled subplugins ship English strings only, like the main language pack.
+     * The bundled subplugins ship every language pack in git, like the main one: sites install from
+     * GitHub downloads and release zips.
      *
      * @return void
      */
-    public function test_subplugin_language_packs_ship_english_only(): void {
+    public function test_subplugin_language_packs_ship(): void {
         $others = 0;
         foreach (glob($this->root() . '/plugins/*/lang/*', GLOB_ONLYDIR) as $dir) {
             $path = substr($dir, strlen($this->root()) + 1);
-            if (basename($dir) === 'en') {
-                // Control: the English pack is the one that must ship.
-                $this->assertFalse($this->is_export_ignored($path), "$path would be left out of the package.");
-                continue;
+            $this->assertFalse($this->is_export_ignored($path), "$path would be left out of the package.");
+            if (basename($dir) !== 'en') {
+                $others++;
             }
-            $this->assertTrue($this->is_export_ignored($path), "$path would ship in the package.");
-            $others++;
         }
+        // Control: a pack other than English exists, so the loop checked one.
         $this->assertGreaterThan(0, $others, 'No subplugin carries a non-English pack to check.');
     }
 
