@@ -3,6 +3,13 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Security (version `2026120103`)
+- **A teacher whose own enrolment has lapsed no longer imports interactions or uploads videos in a course open to
+  guests.** The role a suspended or ended enrolment leaves behind still holds the capabilities, and in a course whose
+  guest access needs no password core lets that teacher in as a temporary guest, so the import source rule, the video
+  upload services, the video check, the chunk route and the upload panel all admitted them. Each now asks for an active way into the
+  course as staff (an active enrolment, or `moodle/course:view`), with the course's visibility, before the capability.
+
 ### Fixed (version `2026120102`)
 - **An unset or empty list of enabled content types now means every installed type everywhere, as the settings page
   already said.** An administrator who unticked every type in "Enabled content types" and saved was told

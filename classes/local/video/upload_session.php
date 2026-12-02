@@ -577,15 +577,13 @@ final class upload_session {
      * answered with the session as it is, and writes nothing.
      *
      * The caller is $USER. Another user's session answers exactly as a missing one, so ids cannot be probed.
-     * Course access is the fact require_login() decides for the upload services
-     * ({@see \core_external\external_api::validate_context()}), read without require_login()'s side effects:
-     * the route's own login requirement has already checked the account (maintenance, password change, site
-     * policy, profile set up), and can_access_course() with active enrolments only checks the course (hidden
-     * from the user, an enrolment suspended or ended, temporary guest access), with the real user's access
-     * too in a login-as session, as require_login() checks it. require_login() itself is not called here:
-     * it sets the course on the process's $PAGE, which throws once the page's theme is initialised, and logs
-     * a course access; a catch around it would turn any such error into a refusal. Then
-     * mod/interactivevideo:addinstance in the course.
+     * Course access is decided as the upload services decide it, without require_login()'s side effects: the
+     * route's own login requirement has already checked the account (maintenance, password change, site policy,
+     * profile set up), and {@see self::can_enter_course()} checks the course as staff (hidden from the user, an
+     * enrolment suspended or ended, no temporary guest access), with the real user's access too in a login-as
+     * session. require_login() itself is not called here: it sets the course on the process's $PAGE, which
+     * throws once the page's theme is initialised, and logs a course access; a catch around it would turn any
+     * such error into a refusal. Then mod/interactivevideo:addinstance in the course.
      *
      * @param int $uploadid The session id, from the path.
      * @param array $query The query parameters.
@@ -673,12 +671,15 @@ final class upload_session {
     }
 
     /**
-     * Whether $USER may enter a course, as require_login() decides it for the course, without its side effects.
+     * Whether $USER may enter a course as staff, without require_login()'s side effects.
      *
-     * Mirrors the course half of require_login(): a login-as session opened from a course enters only that course,
-     * and in a login-as session the real user must be enrolled, be viewing or be a site administrator; then the
-     * course must be visible to the user, and the user viewing it, actively enrolled in it or granted temporary
-     * guest access ({@see can_access_course()}).
+     * Mirrors the course half of require_login() but for guest access: a login-as session opened from a course
+     * enters only that course, and in a login-as session the real user must be enrolled, be viewing or be a site
+     * administrator; then the course must be visible to the user, and the user viewing it or actively enrolled in
+     * it ({@see \mod_interactivevideo\local\coursestaff::enters()}). Temporary guest access is not a way in:
+     * uploading is a staff write, and a password-less guest method would readmit a teacher whose own enrolment has
+     * lapsed, whose role still holds mod/interactivevideo:addinstance. The upload services ask the same predicate
+     * after validate_context().
      *
      * @param \stdClass $course The course record.
      * @return bool
@@ -708,7 +709,7 @@ final class upload_session {
                 return false;
             }
         }
-        return is_siteadmin() || can_access_course($course, null, '', true);
+        return \mod_interactivevideo\local\coursestaff::enters($course);
     }
 
     /**
