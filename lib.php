@@ -1762,8 +1762,9 @@ function interactivevideo_output_fragment_getcontent($arg) {
  * The video upload panel, for a page that opens it in a dialogue (the flexbook editor's video upload).
  *
  * Reached through core's get_fragment web service, which has validated the context the caller supplied
- * and nothing else. The course is that context's own course, and the panel is offered only to whoever may
- * add an interactive video there, which every upload service checks again on each call. No argument is read.
+ * and nothing else. The course is that context's own course, and the panel is offered only to whoever enters it
+ * as staff and may add an interactive video there, which every upload service checks again on each call. No
+ * argument is read.
  * When the context is a course module's (the flexbook editor's page), that module is the panel's origin, which
  * start_upload records for the notification's link to the editor.
  *
@@ -1771,6 +1772,7 @@ function interactivevideo_output_fragment_getcontent($arg) {
  * @return string The rendered panel.
  * @throws moodle_exception guestsarenotallowed for the guest user.
  * @throws coding_exception When the context is not in a course.
+ * @throws require_login_exception When the caller does not enter the course as staff.
  * @throws required_capability_exception Without mod/interactivevideo:addinstance in the course.
  */
 function interactivevideo_output_fragment_upload_panel($arg) {
@@ -1778,6 +1780,9 @@ function interactivevideo_output_fragment_upload_panel($arg) {
         throw new moodle_exception('guestsarenotallowed', 'error');
     }
     $coursecontext = $arg['context']->get_course_context();
+    if (!\mod_interactivevideo\local\coursestaff::enters(get_course((int) $coursecontext->instanceid))) {
+        throw new require_login_exception('Course is not available to this user');
+    }
     require_capability('mod/interactivevideo:addinstance', $coursecontext);
     $cmid = $arg['context']->contextlevel == CONTEXT_MODULE ? (int) $arg['context']->instanceid : 0;
     return \mod_interactivevideo\local\video\upload_page::render((int) $coursecontext->instanceid, false, $cmid);

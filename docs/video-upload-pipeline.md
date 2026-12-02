@@ -402,9 +402,11 @@ Written when P2a was built (version 2026111902), for P2b to build against.
   never holds the lock the user's other tabs wait behind.
 - **The chunk route decides course access on the same fact as the services**, without calling
   `require_login()` on the course: the route's own login requirement has checked the account, and
-  `can_access_course()` with active enrolments only (plus the real user in a login-as session) checks the
+  `\mod_interactivevideo\local\coursestaff::enters()` (plus the real user in a login-as session) checks the
   course, then the capability. A bare `has_capability()` let a suspended enrolment or a hidden course keep
-  writing. `require_login($course)` was tried and dropped: it sets the course on the process's `$PAGE`,
+  writing, and `can_access_course(..., true)` let the suspended enrolment back in through temporary guest access
+  wherever a guest method has no password; the services ask the same predicate after `validate_context()`, which
+  admits that guest too. `require_login($course)` was tried and dropped: it sets the course on the process's `$PAGE`,
   which throws once the page's theme is initialised, and a catch around it turned that into a 403.
 - **Another user's session answers as a missing one** (route: 404 `nosession`; services: `uploadnotfound`),
   checked before anything about its course, so ids cannot be probed.

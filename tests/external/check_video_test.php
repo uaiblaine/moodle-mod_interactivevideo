@@ -284,6 +284,35 @@ final class check_video_test extends \advanced_testcase {
     }
 
     /**
+     * A teacher whose own enrolment is suspended, in a course whose guest method has no password, is refused.
+     *
+     * The role survives the suspension, addinstance with it, and validate_context() lets the teacher in as a
+     * temporary guest: the convenient facts are asserted first. The control is the same teacher enrolled again.
+     *
+     * @return void
+     */
+    public function test_a_lapsed_teacher_let_in_as_a_guest_is_refused(): void {
+        global $DB;
+        $guest = $DB->get_record('enrol', ['courseid' => $this->course->id, 'enrol' => 'guest'], '*', MUST_EXIST);
+        $DB->set_field('enrol', 'password', '', ['id' => $guest->id]);
+        enrol_get_plugin('guest')->update_status($guest, ENROL_INSTANCE_ENABLED);
+        $manual = $DB->get_record('enrol', ['courseid' => $this->course->id, 'enrol' => 'manual'], '*', MUST_EXIST);
+        enrol_get_plugin('manual')->update_user_enrol($manual, (int) $this->teacher->id, ENROL_USER_SUSPENDED);
+        $this->setUser($this->teacher);
+        $coursecontext = \context_course::instance($this->course->id);
+        $this->assertTrue(has_capability('mod/interactivevideo:addinstance', $coursecontext));
+        $this->assertTrue(can_access_course($this->course, null, '', true));
+
+        $refused = $this->call($this->teacher, $this->args(2000));
+        $this->assertTrue($refused['error']);
+        $this->assertSame('requireloginerror', $refused['exception']->errorcode);
+
+        enrol_get_plugin('manual')->update_user_enrol($manual, (int) $this->teacher->id, ENROL_USER_ACTIVE);
+        $this->setUser(null);
+        $this->assertFalse($this->call($this->teacher, $this->args(2000))['error']);
+    }
+
+    /**
      * The guest account is refused first, by its own check.
      *
      * Core never lets the guest hold a write capability, so require_capability() would refuse it too; the

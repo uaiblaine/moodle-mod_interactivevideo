@@ -961,11 +961,13 @@ class interactivevideo_util {
      * Resolve the source activity of an import and require that the caller may edit it.
      *
      * Import copies whole rows, answer keys included, so reading the source is an editor's right, not a
-     * viewer's: an author of one activity who is only a learner in another must not copy its keys out.
+     * viewer's: an author of one activity who is only a learner in another must not copy its keys out, and nor
+     * may an editor whose own enrolment in the source course has lapsed
+     * ({@see \mod_interactivevideo\local\coursestaff::enters()}).
      *
      * @param int $sourceinstance The source interactive video instance id.
      * @return array [stdClass $cm, \context_module $context] of the source.
-     * @throws \require_login_exception When the caller cannot enter the source course.
+     * @throws \require_login_exception When the caller has no active way into the source course as staff.
      * @throws \moodle_exception activityiscurrentlyhidden when the source is hidden or restricted for the caller.
      * @throws \required_capability_exception When the caller may not edit the source activity.
      */
@@ -975,10 +977,12 @@ class interactivevideo_util {
         // uservisible, so hiding the source activity or gating it behind a restriction did not stop
         // its interactions, and their files, being copied out. require_login() would answer it, but it
         // calls $PAGE->set_course()/set_cm() a second time in a request that already ran it for the
-        // target, which throws once the theme is set up; the same two checks are made without $PAGE.
+        // target, which throws once the theme is set up; the same two checks are made without $PAGE. The
+        // course half is the staff one, not can_access_course(): a password-less guest method would let back
+        // in an editor whose own enrolment in the source has lapsed, and their role still answers :edit.
         global $USER;
         $sourcecourse = get_course($sourcecm->course);
-        if (!can_access_course($sourcecourse, null, '', true)) {
+        if (!\mod_interactivevideo\local\coursestaff::enters($sourcecourse)) {
             throw new \require_login_exception('Course is not available to this user');
         }
         $cminfo = get_fast_modinfo($sourcecourse, (int) $USER->id)->get_cm($sourcecm->id);
