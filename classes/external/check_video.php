@@ -117,7 +117,7 @@ class check_video extends external_api {
      * @return array The verdict, as {@see self::execute_returns()} describes it.
      * @throws \invalid_parameter_exception When a number is negative or out of range.
      * @throws \moodle_exception guestsarenotallowed for the guest user.
-     * @throws \require_login_exception When the caller may not enter the course.
+     * @throws \require_login_exception When the caller may not enter the course, or not as staff.
      * @throws \required_capability_exception Without mod/interactivevideo:addinstance in the course.
      */
     public static function execute(
@@ -167,9 +167,14 @@ class check_video extends external_api {
         if (isguestuser()) {
             throw new \moodle_exception('guestsarenotallowed', 'error');
         }
-        // The course decides the context; validate_context() runs require_login() on it without a redirect.
+        // The course decides the context; validate_context() runs require_login() on it without a redirect. That
+        // admits a teacher whose own enrolment lapsed as a temporary guest where the guest method has no password, so
+        // the course is entered as staff, as the other upload services ask it.
         $context = \context_course::instance($params['courseid']);
         self::validate_context($context);
+        if (!\mod_interactivevideo\local\coursestaff::enters(get_course((int) $params['courseid']))) {
+            throw new \require_login_exception('Course is not available to this user');
+        }
         require_capability('mod/interactivevideo:addinstance', $context);
 
         self::require_bounds($params);
