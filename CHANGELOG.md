@@ -22,6 +22,9 @@ All notable changes to this project will be documented in this file.
 - **Synced with upstream `2026120100`.** The "purchase email" site setting now also accepts a filter plugin's
   component name (`filter_...`), with its test. The fork keeps its own `requires` (5.3.1) and `supported` (5.3 only),
   and its version stays one above upstream's.
+- Release zips and GitHub downloads now carry `lang/pt_br`, with every other language in the
+  repository: many sites install straight from GitHub. The package for the Moodle plugins
+  directory stays English-only and is built apart.
 
 ### Fixed (version `2026113002`)
 - **Saving a form whose uploaded video is gone no longer removes the activity's video.** A form that names an
