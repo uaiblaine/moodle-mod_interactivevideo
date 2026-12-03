@@ -24,9 +24,3 @@
 .DS_Store            export-ignore
 /.moodle-plugin-ci.yml export-ignore
 /mutations            export-ignore
-# The plugins directory accepts only English strings in a package; translations
-# reach sites through AMOS (upstream's component), so the repository keeps these
-# language packs and the zip does not ship them.
-/lang/pt_br           export-ignore
-/lang/km              export-ignore
-/plugins/*/lang/km    export-ignore
