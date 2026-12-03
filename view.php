@@ -169,7 +169,8 @@ if ($startscreenonly) {
 }
 
 $preloadsubplugins = interactivevideo_util::get_activitytypes_by_property('preloadstrings', true);
-if (count($preloadsubplugins) > 0) { // Subplugins that have preloadstrings set to true.
+// Subplugins that have preloadstrings set to true.
+if (count($preloadsubplugins) > 0) {
     // Prepare strings for js files using string manager.
     $subplugins = explode(',', get_config('mod_interactivevideo', 'enablecontenttypes'));
     // Add chapter to the list of subplugins.
@@ -392,7 +393,8 @@ if ($rendernav) {
         $format->get_course_display() == COURSE_DISPLAY_MULTIPAGE &&
         !$format->show_editor()
     ) {
-        if ($CFG->branch >= 404) { // Section.php started to exist in Moodle 4.4.
+        // Section.php started to exist in Moodle 4.4.
+        if ($CFG->branch >= 404) {
             $returnurl = new moodle_url('/course/section.php', [
                 'id' => $cm->section,
             ]);
@@ -477,7 +479,8 @@ if (isset($moduleinstance->displayoptions['usecustomposterimage']) && $moduleins
 }
 
 // Fallback poster image.
-if (empty($moduleinstance->posterimage) && optional_param('mobileapp', 0, PARAM_INT) == 1) { // Mobile app has no poster image.
+// Mobile app has no poster image.
+if (empty($moduleinstance->posterimage) && optional_param('mobileapp', 0, PARAM_INT) == 1) {
     $moduleinstance->posterimage = $OUTPUT->get_generated_image_for_id($cm->id);
 }
 
@@ -567,6 +570,7 @@ $datafortemplate = [
         || get_config('mod_interactivevideo', 'enableembedly'),
     "courseindex" => $courseindex,
     "hascourseindex" => !empty($courseindex) && $rendernav,
+    "watermark" => \mod_interactivevideo\local\watermark::for_user($USER),
 ];
 
 // The activity's outcomes, and where the learner stands on each. Both screens are rendered

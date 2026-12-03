@@ -244,6 +244,22 @@ define([
     };
 
     /**
+     * Expose the video's aspect ratio as --iv-ratio, which lets the watermark fit itself to a letterboxed video.
+     *
+     * Outside onLoaded(), whose complexity the two branches would raise over the eslint limit.
+     *
+     * @param {HTMLElement} wrapper The #wrapper element
+     * @param {*} ratio The ratio the player reported; anything but a positive number leaves CSS on its 16:9 fallback
+     */
+    const setRatioProperty = (wrapper, ratio) => {
+        if (Number.isFinite(Number(ratio)) && Number(ratio) > 0) {
+            wrapper.style.setProperty('--iv-ratio', Number(ratio));
+        } else {
+            wrapper.style.removeProperty('--iv-ratio');
+        }
+    };
+
+    /**
      * The outcome rows a save_progress response carries, if any.
      *
      * The two modules answer differently: one returns the record as a JSON string, the
@@ -1240,6 +1256,7 @@ define([
                 }
 
                 $wrapper.attr('data-ratio', ratio);
+                setRatioProperty($wrapper[0], ratio);
                 $wrapper.attr('data-gap', gap);
 
                 $startscreen.find('#start').focus();
