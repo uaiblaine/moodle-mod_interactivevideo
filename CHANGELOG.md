@@ -1287,7 +1287,7 @@ All notable changes to this project will be documented in this file.
   and Boost Union paints a coloured navbar with exactly that utility - so the navbar of an
   Interactive Video page (and of a Flexbook page, which borrows the class) came out in the
   plugin's `#0f6cbf` instead of the site's primary colour, on Boost Union's own "colored"
-  navbar settings and on the institutional theme's navy alike. The repaint now excludes `.navbar`;
+  navbar settings and on an institutional theme's navy alike. The repaint now excludes `.navbar`;
   everything else it colours is unchanged.
 
 ## [2.5] - 2026-11-27
