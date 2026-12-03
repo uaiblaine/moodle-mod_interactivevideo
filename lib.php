@@ -804,7 +804,8 @@ function interactivevideo_afterlink(cm_info $cm) {
  * anything casts the URL to a string.
  *
  * Covers course/view.php and the site home, which is the same listing rendered at a different
- * page type.
+ * page type, plus the course editor's cm and section fragments. Excludes the course overview
+ * fragment (course/overview.php), whose table drops any activity without a view URL.
  *
  * @return bool
  */
@@ -818,7 +819,32 @@ function interactivevideo_page_lists_activities() {
     // service and does want the cards, so web services cannot be excluded as a class.
     $classes = (string) $PAGE->bodyclasses;
 
-    return strpos($classes, 'path-course-view') !== false || strpos($classes, 'path-site') !== false;
+    if (strpos($classes, 'path-course-view') !== false) {
+        return true;
+    }
+    if (strpos($classes, 'path-site') === false) {
+        return false;
+    }
+
+    // A real site home is not an AJAX request. Under AJAX, path-site comes from the
+    // $PAGE->set_url('/') hack in core_external::get_fragment(), which is shared by the course
+    // editor's cm and section fragments (they do draw the cards) and by the course overview
+    // fragment. The overview table only lists activities that have a view URL, so keep it there.
+    if (!defined('AJAX_SCRIPT') || !AJAX_SCRIPT) {
+        return true;
+    }
+
+    // Match on get_fragment()'s own arguments, not on the overview callback being in the stack:
+    // get_fragment() renders the page header before calling back, and a course index drawn in
+    // that header already builds this activity's dynamic data, which is then kept for the request.
+    foreach (debug_backtrace() as $frame) {
+        if (($frame['class'] ?? '') === 'core_external' && $frame['function'] === 'get_fragment') {
+            $args = $frame['args'] ?? [];
+            return ($args[0] ?? '') !== 'core_course' || ($args[1] ?? '') !== 'course_overview';
+        }
+    }
+
+    return true;
 }
 
 /**
@@ -954,7 +980,8 @@ function interactivevideo_displayinline(cm_info $cm) {
     // require_once()s it.
     require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
     $customdata = $cm->customdata;
-    if (!isset($customdata['type'])) { // Fall back in case the customdata is not fully built.
+    // Fall back in case the customdata is not fully built.
+    if (!isset($customdata['type'])) {
         $interactivevideo = $DB->get_record(
             'interactivevideo',
             ['id' => $cm->instance],
@@ -1085,7 +1112,8 @@ function interactivevideo_displayinline(cm_info $cm) {
         $getcompletion = true;
     }
 
-    if (isguestuser()) { // Guest user.
+    // Guest user.
+    if (isguestuser()) {
         $getcompletion = false;
     }
 
@@ -1475,7 +1503,8 @@ function interactivevideo_reset_userdata($data) {
     $resetcompletion = isset($data->reset_completion) && $data->reset_completion;
     $courseid = $data->courseid;
 
-    if ($resetcompletion) { // Reset completion and grade since they are related.
+    // Reset completion and grade since they are related.
+    if ($resetcompletion) {
         $completions = $DB->get_recordset_select(
             'interactivevideo_completion',
             'cmid IN (SELECT id FROM {interactivevideo} WHERE course = :courseid)',
@@ -1667,10 +1696,12 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
 
         $video->source = 'url';
 
-        if ($video->type == 'html5video' && !empty($video->endtime)) { // To be uploaded.
+        // To be uploaded.
+        if ($video->type == 'html5video' && !empty($video->endtime)) {
             // Regex to get the draft item id from URL: {randomhttpsaddress}/user/draft/{id}/{filename}.{ext}.
             $draftregex = '/\/user\/draft\/(\d+)\/(.*)\.(\w+)/i';
-            if (preg_match($draftregex, $video->videourl, $matches)) { // If the video is uploaded.
+            // If the video is uploaded.
+            if (preg_match($draftregex, $video->videourl, $matches)) {
                 $video->video = $matches[1];
                 $video->filename = $matches[2];
                 $video->videourl = '';
@@ -1869,7 +1900,8 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
 
         // Check if it is a panopto url.
         // Ex. https://upenn.hosted.panopto.com/Panopto/Pages/Viewer.aspx?id=f4f968b2-eb20-4972-9ec1-XXXXXXXX.
-        $panoptoregex = '/(?:https?:\/\/)?(?:www\.)?(?:[^\/]*panopto\.[^\/]+)\/Panopto\/.+\?id=([^\/]+)/i';
+        // The id may follow other parameters, e.g. ?start=5&id=..., and ends at the next & or #.
+        $panoptoregex = '/(?:https?:\/\/)?(?:www\.)?(?:[^\/]*panopto\.[^\/]+)\/Panopto\/[^?]+\?(?:[^#]*&)?id=([^&#]+)/i';
         if (preg_match($panoptoregex, $video->videourl, $matches) && in_array('panopto', $videotypes)) {
             $response = remote_fetcher::fetch_provider($video->videourl);
             $title = '';
@@ -1935,7 +1967,8 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
             // security helper is what stops this reaching an internal address.
             $response = remote_fetcher::fetch_federated('https://' . $matches[1] . '/api/v1/videos/' . $matches[2]);
             $response = json_decode($response);
-            if (!$response || !isset($response->thumbnailPath)) { // Make sure the video exists or accessible.
+            // Make sure the video exists or accessible.
+            if (!$response || !isset($response->thumbnailPath)) {
                 continue;
             }
             if (!isset($video->name) || empty($video->name)) {
@@ -2333,7 +2366,8 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
 
         $count++;
 
-        if (isset($defaultsettings->displayoptions)) { // Apply the course settings.
+        // Apply the course settings.
+        if (isset($defaultsettings->displayoptions)) {
             // Apply the course settings.
             $displayoptions = json_decode($defaultsettings->displayoptions, true);
             $keys = array_keys((array)$displayoptions);
@@ -2376,7 +2410,8 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
                 );
                 $data['posterimagefile'] = $draftitemid;
             }
-        } else { // Apply site settings.
+        } else {
+            // Apply site settings.
             // Default appearance settings.
             foreach ($appearancesettings as $key) {
                 if ($data[$key] == '' || !is_numeric($data[$key])) {
@@ -3201,7 +3236,7 @@ function interactivevideo_get_type_from_url($url) {
         'rumble' => '/(?:https?:\/\/)?(?:www\.)?(?:rumble\.com)\/([a-zA-Z0-9]+)/i',
         'kinescope' => '/(?:https?:\/\/)?(?:www\.)?(?:kinescope\.io)\/([a-zA-Z0-9]+)/i',
         'peertube' => '/(?:https?:\/\/)?(?:www\.)?(?:[^\/]+)\/w\/([^\/]+)/',
-        'panopto' => '/(?:https?:\/\/)?(?:www\.)?(?:[^\/]*panopto\.[^\/]+)\/Panopto\/.+\?id=([^\/]+)/i',
+        'panopto' => '/(?:https?:\/\/)?(?:www\.)?(?:[^\/]*panopto\.[^\/]+)\/Panopto\/[^?]+\?(?:[^#]*&)?id=([^&#]+)/i',
         'rutube' => '/(?:https?:\/\/)?(?:www\.)?(?:rutube\.ru)\/video\/([a-zA-Z0-9]+)/i',
         'spotify' => '/(?:https?:\/\/)?(?:open\.spotify\.com)\/(episode|track)\/([^\/\?]+)(?:\?.*)?/i',
         'soundcloud' => '/(?:https?:\/\/)?(?:www\.)?(?:soundcloud\.com)\/([^\/\?]+)/i',
@@ -3209,7 +3244,8 @@ function interactivevideo_get_type_from_url($url) {
         'dyntube' => '/(?:https?:\/\/)?(?:videos\.dyntube\.com|dyntube\.com)\/(?:videos|iframes)\/([^\/]+)/i',
         'vidyard' => '/(?:https?:\/\/)?(?:share\.vidyard\.com)\/watch\/([a-zA-Z0-9]+)/i',
         'viostream' => '/(?:https?:\/\/)?(?:share\.viostream\.com)\/([a-zA-Z0-9]+)/i',
-        'bunnystream' => '/(?:https?:\/\/)?(?:www\.)?(?:bunnystream\.com)\/embed\/([a-zA-Z0-9]+)/i',
+        'bunnystream' => '/(?:https?:\/\/)?(?:(?:iframe|player)\.mediadelivery\.net\/(?:embed|watch|play)\/\d+|' .
+            '(?:www\.)?bunnystream\.com\/embed)\/([a-zA-Z0-9-]+)/i',
         'spotlightr' => '/(?:https?:\/\/)?(?:[a-z0-9-]+\.)?cdn\.spotlightr\.com\/watch\/([A-Za-z0-9=]+)/i',
         // Mux watch URL only; a raw stream.mux.com/*.m3u8 falls through to html5video below.
         'mux' => '/(?:https?:\/\/)?player\.mux\.com\/([A-Za-z0-9]+)(?:[\/?#]|$)/i',

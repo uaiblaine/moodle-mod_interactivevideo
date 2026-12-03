@@ -21,6 +21,7 @@
  * @copyright  2024 Sokunthearith Makara <sokunthearithmakara@gmail.com>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
+
 defined('MOODLE_INTERNAL') || die;
 require_once($CFG->dirroot . '/user/profile/lib.php');
 
@@ -277,6 +278,14 @@ $asettings->add(new admin_setting_configselect(
         'small' => '33%',
         'tiny' => '25%',
     ],
+));
+
+$asettings->add(new \mod_interactivevideo\admin_setting_watermark(
+    'mod_interactivevideo/watermark',
+    get_string('watermark', 'mod_interactivevideo'),
+    get_string('watermark_desc', 'mod_interactivevideo'),
+    '',
+    PARAM_RAW_TRIMMED
 ));
 
 $ADMIN->add('modivfolder', $asettings);

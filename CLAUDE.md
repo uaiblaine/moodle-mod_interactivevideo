@@ -1270,6 +1270,26 @@ The bundles were built the 2.3 way (`node:22-bookworm`, the 5.2 core read-only a
 every committed bundle, and `sound.min.js` came out byte-identical to upstream's. Tests and gates: see the pull
 request.
 
+## The 2.5 sync on the frozen branch (2026-12-03)
+
+`frozen/moodle-405-502` (4.5 to 5.3, `requires` 2024100700) took upstream `b7fce00` (release 2.5 plus the
+`filter_` purchase-email change) on `sync/upstream-2.5-frozen`, after a `-s ours` re-anchor on `6f416e7`. Version
+**2026111101 / `2.5+`**: below upstream's 2026120100 and below `main`'s first upgrade step (2026111901), so a site
+can still move from this branch to `main`. `main` took the same release in its own 2.5 sync; what differs here:
+
+- **Not taken, as on `main`:** `require_player_access()`, `remote_fetcher::fetch_cached()`, the
+  `iv_provider_responses` cache and the two test files that prove only them. `get_from_url` keeps this branch's
+  ladder (module context with `require_login()` and `:view`, or `:addinstance` in a course or category) and its
+  `oembed_by_url` cache; `get_vdocipher` keeps the activity's-own-video check. Upstream's
+  `videos.sproutvideo.com` is not added to the fetcher's host list: this branch has no `metadata_lookup` to refuse a
+  page answer from it, and only SproutVideo's `getPoster()`, which nothing here calls, would need it.
+- The players here insert the oEmbed answer's markup, so upstream's Bunny Stream autoplay rewrite of that
+  markup is taken as upstream wrote it. Rutube's and SproutVideo's `getPoster()` encode the id and key segments
+  they put into the lookup URL; there is no `parseLink()` or `embedUrl()` on this branch.
+- As on `main`: `setRatioProperty()` outside `onLoaded()` (eslint complexity), the watermark box's `min()` in
+  custom properties (stylelint length rule), the three watermark strings in `lang/pt_br`.
+  `tests/watermark_test.php` keeps upstream's docblock metadata, which this branch needs for 4.5.
+
 ## Upstream and disclosure
 
 `upstream` points at the original repository and still works for fetching. As of 2026-11-10 the fork is
