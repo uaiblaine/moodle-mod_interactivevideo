@@ -29,7 +29,9 @@ namespace mod_interactivevideo\local;
  * apart: it refuses an enrolment that is suspended or out of its dates, a hidden course its reader may
  * not see, and a session logged in as somebody else for another course. It admits whoever core admits:
  * an active enrolment, a holder of moodle/course:view (a manager of the category, enrolled or not),
- * and, in a course whose guest access needs no password, any logged-in user as a temporary guest.
+ * and, in a course whose guest access needs no password, any logged-in user as a temporary guest, a
+ * lapsed teacher included. The capability is then asked through the staff rule
+ * ({@see coursestaff::require_staff()}), which refuses that temporary guest.
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine
@@ -46,7 +48,7 @@ final class course_entry {
      * @param string $capability The capability the action asks in that course.
      * @return \context_course The course's context.
      * @throws \dml_exception When no such course exists.
-     * @throws \require_login_exception When the current user may not enter the course.
+     * @throws \require_login_exception When the current user may not enter the course, or not as staff.
      * @throws \moodle_exception loginasonecourse when the session is logged in as somebody for another course.
      * @throws \required_capability_exception When they may enter it and lack the capability.
      */
@@ -56,7 +58,7 @@ final class course_entry {
         // No redirect and no wantsurl: the caller is a background request, and a redirecting
         // require_login() memoises in $SESSION, which ajax.php has already closed.
         require_login($course, false, null, false, true);
-        require_capability($capability, $context);
+        coursestaff::require_staff($context, $capability);
 
         return $context;
     }

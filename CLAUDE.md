@@ -1408,6 +1408,8 @@ The SQL injection, the destructive IDOR endpoints, the SSRF and the import exfil
 **pre-existing and inherited from upstream**, so they affect every installation of the plugin. So are
 the open findings listed above, and so is the hard-coded HMAC secret upstream shipped in `locallib.php`
 in 1.9.3 (`IV_REGISTRATION_PUBLICKEY`, used as the *secret* of the license-server HMAC while committed
-in a public GPL repo — it authenticates nothing). The maintainer intends to contact the original author
+in a public GPL repo — it authenticates nothing; the external audit of 2026-12-04 raised it again as
+SEC-02, and the owner decided to record it, not change it: the protocol is the license server's, so a fork
+cannot fix it alone). The maintainer intends to contact the original author
 once this fork stabilises. Keep that in mind before suggesting the repository be made public, or before
 writing an upstream pull request whose description enumerates the vulnerabilities.

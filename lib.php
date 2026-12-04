@@ -28,6 +28,8 @@ use mod_interactivevideo\local\remote_fetcher;
 
 define('INTERACTIVEVIDEO_DISPLAY_INLINE', 1);
 define('INTERACTIVEVIDEO_EVENT_TYPE_DUE', 'due');
+// The most rows one drag-and-dropped list of videos may hold.
+define('INTERACTIVEVIDEO_DNDUPLOAD_MAX_ROWS', 200);
 
 /**
  * Return if the plugin supports $feature.
@@ -175,6 +177,13 @@ function interactivevideo_add_instance($moduleinstance, $mform = null, $batch = 
     $moduleinstance->endscreentext = '';
 
     $moduleinstance->displayoptions = json_encode(interactivevideo_display_options($moduleinstance));
+
+    // Validation can be skipped by other routes, and both values reach href, src and style attributes.
+    foreach (['videourl', 'posterimage'] as $urlfield) {
+        if (isset($moduleinstance->$urlfield)) {
+            $moduleinstance->$urlfield = \mod_interactivevideo\local\external_url::clean((string) $moduleinstance->$urlfield);
+        }
+    }
 
     $moduleinstance->id = $DB->insert_record('interactivevideo', $moduleinstance);
 
@@ -395,6 +404,12 @@ function interactivevideo_update_instance($moduleinstance, $mform = null) {
 
         // Make sure the videourl field is empty.
         $moduleinstance->videourl = '';
+    }
+
+    foreach (['videourl', 'posterimage'] as $urlfield) {
+        if (isset($moduleinstance->$urlfield)) {
+            $moduleinstance->$urlfield = \mod_interactivevideo\local\external_url::clean((string) $moduleinstance->$urlfield);
+        }
     }
 
     // Finally update the record.
@@ -632,7 +647,7 @@ function interactivevideo_can_access_log_file($logid, $context, $instanceid = 0)
     }
 
     if (
-        has_capability('mod/interactivevideo:viewreport', $context)
+        \mod_interactivevideo\local\coursestaff::is_staff($context, 'mod/interactivevideo:viewreport')
         && \mod_interactivevideo\local\group_visibility::user_visible($context, (int) $log->userid)
     ) {
         return true;
@@ -707,9 +722,12 @@ function interactivevideo_pluginfile($course, $cm, $context, $filearea, $args, $
             send_file_not_found();
         }
         require_login($course, true);
-        if (!has_any_capability(['mod/interactivevideo:manage', 'mod/interactivevideo:addinstance'], $context)) {
-            throw new required_capability_exception($context, 'mod/interactivevideo:manage', 'nopermissions', '');
-        }
+        // As staff: require_login() admits a teacher whose own enrolment lapsed as a temporary guest wherever guest
+        // access needs no password.
+        \mod_interactivevideo\local\coursestaff::require_staff(
+            $context,
+            ['mod/interactivevideo:manage', 'mod/interactivevideo:addinstance']
+        );
     } else {
         if ($context->contextlevel != CONTEXT_MODULE || empty($cm)) {
             send_file_not_found();
@@ -793,7 +811,7 @@ function interactivevideo_extend_settings_navigation($settingsnav, $interactivev
     $page = $settingsnav->get_page();
 
     // Interaction tab.
-    if (has_capability('mod/interactivevideo:edit', $page->context)) {
+    if (\mod_interactivevideo\local\coursestaff::is_staff($page->context, 'mod/interactivevideo:edit')) {
         $interactivevideonode->add(
             get_string('interactions', 'mod_interactivevideo'),
             new moodle_url('/mod/interactivevideo/interactions.php', ['id' => $page->cm->id]),
@@ -805,7 +823,7 @@ function interactivevideo_extend_settings_navigation($settingsnav, $interactivev
     }
 
     // Report tab.
-    if (has_capability('mod/interactivevideo:viewreport', $page->context)) {
+    if (\mod_interactivevideo\local\coursestaff::is_staff($page->context, 'mod/interactivevideo:viewreport')) {
         $interactivevideonode->add(
             get_string('report', 'mod_interactivevideo'),
             new moodle_url('/mod/interactivevideo/report.php', ['id' => $page->cm->id, 'group' => 0]),
@@ -856,8 +874,10 @@ function interactivevideo_get_coursemodule_info($coursemodule) {
     // Pass startendtime to be used in the completion tracking.
     $result->customdata['startendtime'] = $interactive->starttime . "-" . $interactive->endtime;
     $result->customdata['type'] = $interactive->type;
-    $result->customdata['posterimage'] = $interactive->posterimage;
-    $result->customdata['videourl'] = $interactive->videourl;
+    // Both are printed into attributes on the course page and the manage page, so a stored value that is not an
+    // external http(s) address (a row written before the check, or restored from a backup) never leaves here.
+    $result->customdata['posterimage'] = \mod_interactivevideo\local\external_url::clean($interactive->posterimage);
+    $result->customdata['videourl'] = \mod_interactivevideo\local\external_url::clean($interactive->videourl);
     $context = context_module::instance($coursemodule->id);
     $endcontent = file_rewrite_pluginfile_urls(
         $interactive->endscreentext,
@@ -882,7 +902,7 @@ function interactivevideo_afterlink(cm_info $cm) {
     $afterlink = '';
 
     $context = context_module::instance($cm->id);
-    if (has_capability('mod/interactivevideo:edit', $context)) {
+    if (\mod_interactivevideo\local\coursestaff::is_staff($context, 'mod/interactivevideo:edit')) {
         $afterlink .= html_writer::link(
             'javascript:void(0)',
             '<i class="fa fa-edit" aria-hidden="true"></i>',
@@ -908,7 +928,7 @@ function interactivevideo_afterlink(cm_info $cm) {
             ]
         );
     }
-    if (has_capability('mod/interactivevideo:viewreport', $context)) {
+    if (\mod_interactivevideo\local\coursestaff::is_staff($context, 'mod/interactivevideo:viewreport')) {
         $afterlink .= html_writer::link(
             'javascript:void(0)',
             '<i class="fa fa-table" aria-hidden="true"></i>',
@@ -1393,8 +1413,9 @@ function interactivevideo_displayinline(cm_info $cm) {
             });
             $analyticsitem = reset($analyticsitem);
 
-            if ($analyticsitem) {
-                $datafortemplate['analytics'] = $analyticsitem->percentage;
+            // Printed into a style attribute: a stored value that is not a number is not shown.
+            if ($analyticsitem && is_numeric($analyticsitem->percentage ?? null)) {
+                $datafortemplate['analytics'] = min(max((float) $analyticsitem->percentage, 0.0), 100.0);
             }
 
             if (
@@ -1780,10 +1801,7 @@ function interactivevideo_output_fragment_upload_panel($arg) {
         throw new moodle_exception('guestsarenotallowed', 'error');
     }
     $coursecontext = $arg['context']->get_course_context();
-    if (!\mod_interactivevideo\local\coursestaff::enters(get_course((int) $coursecontext->instanceid))) {
-        throw new require_login_exception('Course is not available to this user');
-    }
-    require_capability('mod/interactivevideo:addinstance', $coursecontext);
+    \mod_interactivevideo\local\coursestaff::require_staff($coursecontext, 'mod/interactivevideo:addinstance');
     $cmid = $arg['context']->contextlevel == CONTEXT_MODULE ? (int) $arg['context']->instanceid : 0;
     return \mod_interactivevideo\local\video\upload_page::render((int) $coursecontext->instanceid, false, $cmid);
 }
@@ -1894,6 +1912,11 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
         $headers = array_map('trim', str_getcsv(array_shift($csv), ',', '"', '\\'));
     }
 
+    // One provider request per row follows, so the size of the list is bounded before the first of them.
+    if (count(array_filter($csv, fn($line) => trim((string) $line) !== '')) > INTERACTIVEVIDEO_DNDUPLOAD_MAX_ROWS) {
+        throw new moodle_exception('dnduploadtoomanyrows', 'mod_interactivevideo', null, INTERACTIVEVIDEO_DNDUPLOAD_MAX_ROWS);
+    }
+
     $videotypes = get_config('mod_interactivevideo', 'videosources');
     $videotypes = explode(',', $videotypes);
     $columns = interactivevideo_dndupload_csv_columns();
@@ -1916,13 +1939,15 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
             $video->endtime = 0;
         }
 
-        if (empty($video->videourl) || !filter_var($video->videourl, FILTER_VALIDATE_URL)) {
+        // Only an absolute http(s) address goes on: every provider branch below fetches it or stores it.
+        $video->videourl = \mod_interactivevideo\local\external_url::clean($video->videourl ?? '');
+        if ($video->videourl === '') {
             continue;
         }
 
         $video->source = 'url';
 
-        if ($video->type == 'html5video' && !empty($video->endtime)) {
+        if (($video->type ?? '') === 'html5video' && !empty($video->endtime)) {
             // To be uploaded.
             // Regex to get the draft item id from URL: {randomhttpsaddress}/user/draft/{id}/{filename}.{ext}.
             $draftregex = '/\/user\/draft\/(\d+)\/(.*)\.(\w+)/i';
@@ -1956,7 +1981,7 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
             if (!isset($video->name) || empty($video->name)) {
                 // Call oembed.
                 $response = remote_fetcher::fetch_provider(
-                    'https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=' . $videoid
+                    'https://www.youtube.com/oembed?url=' . urlencode('https://www.youtube.com/watch?v=' . $videoid)
                 );
                 $response = json_decode($response);
                 $video->name = $response->title ?? 'Untitled';
@@ -2017,7 +2042,7 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
         $wistiaregex = '/(?:https?:\/\/)?(?:www\.)?(?:wistia\.com)\/medias\/([a-zA-Z0-9]+)/i';
         if (preg_match($wistiaregex, $video->videourl, $matches) && in_array('wistia', $videotypes)) {
             $video->type = 'wistia';
-            $response = remote_fetcher::fetch_provider('https://fast.wistia.com/oembed?url=' . $video->videourl);
+            $response = remote_fetcher::fetch_provider('https://fast.wistia.com/oembed?url=' . rawurlencode($video->videourl));
             $response = json_decode($response);
             $video->posterimage = $response->thumbnail_url;
             if (!isset($video->name) || empty($video->name)) {
@@ -2043,7 +2068,7 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
                 $id = explode('/', $id)[0];
             }
             $response = remote_fetcher::fetch_provider(
-                'https://sproutvideo.com/oembed.json?url=https://sproutvideo.com/videos/' . $id
+                'https://sproutvideo.com/oembed.json?url=' . urlencode('https://sproutvideo.com/videos/' . $id)
             );
             $response = json_decode($response);
             $video->posterimage = $response->thumbnail_url;
@@ -2167,7 +2192,8 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
         $rutuberegex = '/(?:https?:\/\/)?(?:www\.)?(?:rutube\.ru\/video\/(?:private\/)?)(.+)/';
         if (preg_match($rutuberegex, $video->videourl, $matches) && in_array('rutube', $videotypes)) {
             $video->type = 'rutube';
-            $id = $matches[1];
+            // The pattern takes the rest of the address, query and fragment included; the id is its first segment.
+            $id = rawurlencode((string) strtok($matches[1], '/?#&'));
             $response = remote_fetcher::fetch_provider('https://rutube.ru/api/play/options/' . $id);
             $response = json_decode($response);
             $video->posterimage = $response->thumbnail_url;
@@ -2228,7 +2254,9 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
         $soundcloudregex = '/(?:https?:\/\/)?(?:www\.)?(?:soundcloud\.com)\/([^\/\?]+)/i';
         if (preg_match($soundcloudregex, $video->videourl, $matches) && in_array('soundcloud', $videotypes)) {
             $video->type = 'soundcloud';
-            $response = remote_fetcher::fetch_provider('https://soundcloud.com/oembed?url=' . $video->videourl . '&format=json');
+            $response = remote_fetcher::fetch_provider(
+                'https://soundcloud.com/oembed?url=' . rawurlencode($video->videourl) . '&format=json'
+            );
             if (!$response) {
                 continue;
             }
@@ -3427,7 +3455,7 @@ function interactivevideo_update_event($moduleinstance) {
  */
 function interactivevideo_extend_navigation_course(\navigation_node $navigation, \stdClass $course, \context $context) {
     // Get enrolment instance.
-    if (!has_capability('mod/interactivevideo:manage', $context)) {
+    if (!\mod_interactivevideo\local\coursestaff::is_staff($context, 'mod/interactivevideo:manage')) {
         return;
     }
     $url = new moodle_url('/mod/interactivevideo/manage.php', ['courseid' => $course->id]);

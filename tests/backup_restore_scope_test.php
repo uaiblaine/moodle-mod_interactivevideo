@@ -38,6 +38,7 @@ require_once($CFG->dirroot . '/contentbank/tests/fixtures/testable_content.php')
  */
 #[CoversClass(\backup_interactivevideo_activity_structure_step::class)]
 #[CoversClass(\restore_interactivevideo_course_settings::class)]
+#[CoversClass(\restore_interactivevideo_activity_structure_step::class)]
 final class backup_restore_scope_test extends \advanced_testcase {
     /**
      * Reset, act as admin, keep the extracted directories, and silence the backup logger.
@@ -225,5 +226,36 @@ final class backup_restore_scope_test extends \advanced_testcase {
             $DB->record_exists('interactivevideo_defaults', ['courseid' => $unmanaged->id]),
             'a user without the manage capability wrote the per-type defaults'
         );
+    }
+
+    /**
+     * A restore keeps the video address and the poster only when they are http(s) addresses.
+     *
+     * A backup is written by anybody who can edit the course, so the restored row is cleaned like a posted one.
+     *
+     * Change that must make it fail: drop the address check from process_interactivevideo().
+     *
+     * @return void
+     */
+    public function test_a_restore_cleans_the_video_and_poster_addresses(): void {
+        global $DB;
+
+        $generator = $this->getDataGenerator();
+        $source = $generator->create_course();
+        $good = $generator->create_module('interactivevideo', ['course' => $source->id, 'name' => 'Good']);
+        $bad = $generator->create_module('interactivevideo', ['course' => $source->id, 'name' => 'Bad']);
+        $DB->set_field('interactivevideo', 'posterimage', 'https://example.com/poster.jpg', ['id' => $good->id]);
+        $DB->set_field('interactivevideo', 'videourl', 'javascript:alert(1)', ['id' => $bad->id]);
+        $DB->set_field('interactivevideo', 'posterimage', 'data:text/html;base64,PHNjcmlwdD4=', ['id' => $bad->id]);
+        [$backupid] = $this->run_backup(\backup::TYPE_1COURSE, (int) $source->id);
+
+        $target = $generator->create_course();
+        $this->restore_as($backupid, (int) $target->id, (int) get_admin()->id);
+
+        $restored = $DB->get_records('interactivevideo', ['course' => $target->id], '', 'name, videourl, posterimage');
+        $this->assertSame('https://example.com/poster.jpg', $restored['Good']->posterimage, 'control: an http poster is restored');
+        $this->assertNotSame('', $restored['Good']->videourl, 'control: an http address is restored');
+        $this->assertSame('', $restored['Bad']->videourl, 'a javascript: address was restored');
+        $this->assertSame('', $restored['Bad']->posterimage, 'a data: poster was restored');
     }
 }

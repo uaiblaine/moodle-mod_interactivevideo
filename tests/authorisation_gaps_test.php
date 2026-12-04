@@ -158,7 +158,8 @@ final class authorisation_gaps_test extends \advanced_testcase {
         $this->assertSame(1, preg_match("/case 'get_vdocipher':(.*?)\n}/s", $ajax, $case));
         $this->assertStringContainsString(
             'if (!interactivevideo_util::is_activity_vdocipher_video($videoid, $videourl)) {' . "\n"
-                . '                require_capability(\'mod/interactivevideo:edit\', $context);',
+                . '                \\mod_interactivevideo\\local\\coursestaff::require_staff('
+                . '$context, \'mod/interactivevideo:edit\');',
             $case[1]
         );
     }

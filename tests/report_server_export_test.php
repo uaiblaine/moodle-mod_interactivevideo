@@ -303,7 +303,7 @@ final class report_server_export_test extends \advanced_testcase {
         $source = file_get_contents(__DIR__ . '/../report_export.php');
         $this->assertMatchesRegularExpression(
             '/require_login\(\$course, false, \$cm\);.*?'
-                . "require_capability\('mod\/interactivevideo:viewreport', \\\$context\);.*?"
+                . "coursestaff::require_staff\(\\\$context, 'mod\/interactivevideo:viewreport'\);.*?"
                 . 'require_sesskey\(\);.*?'
                 . 'report_export::require_format\(\$format\);.*?'
                 . 'interactivevideo_util::resolve_report_group\(\$cm, \$context, \$groupid\);.*?'

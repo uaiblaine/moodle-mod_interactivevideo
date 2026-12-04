@@ -61,16 +61,10 @@ final class ajax_require_login_test extends \basic_testcase {
      * @var array
      */
     private const EXEMPT = [
-        // The site's enabled content types, the same for every course: no course's data is read.
-        'get_all_contenttypes' => [
-            "require_capability('mod/interactivevideo:view', \$context);",
-        ],
-        // A new activity's form has no module yet, so its branch for a course or category context asks
-        // only who may add an activity there; the fetch is bound to the provider allow list. The module
-        // branch enters the activity.
-        'get_from_url' => [
-            "require_capability('mod/interactivevideo:addinstance', \$context);",
-        ],
+        // A new activity's form has no module yet: its branch for a course or category context enters
+        // through coursestaff::require_entry_as_staff(), which this scan does not read as an entry. The
+        // module branch enters the activity.
+        'get_from_url' => [],
         // About the caller alone and names no course: nothing to enter, no capability read. The list
         // is built from active enrolments (lapsed_teacher_course_actions_test).
         'get_taught_courses' => [],
@@ -78,7 +72,6 @@ final class ajax_require_login_test extends \basic_testcase {
         // course or category branch is the new activity's form again.
         'get_vdocipher' => [
             "require_capability('mod/interactivevideo:view', \$context);",
-            "require_capability('mod/interactivevideo:addinstance', \$context);",
         ],
     ];
 
