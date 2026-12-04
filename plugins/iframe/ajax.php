@@ -24,6 +24,10 @@
 
 define('AJAX_SCRIPT', true);
 require_once('../../../../config.php');
+// Every answer is JSON or a file of JSON; a browser must not sniff it into HTML.
+if (!headers_sent()) {
+    header('X-Content-Type-Options: nosniff');
+}
 $action = required_param('action', PARAM_TEXT);
 $contextid = required_param('contextid', PARAM_INT);
 $context = context::instance_by_id($contextid);

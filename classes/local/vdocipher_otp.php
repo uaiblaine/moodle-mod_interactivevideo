@@ -66,9 +66,11 @@ class vdocipher_otp {
     /**
      * Fills the viewer's details into a watermark statement.
      *
-     * Values are escaped so a quote or backslash in a user's name cannot end the string literal
-     * it is written into. Placeholders this class does not know are left in place, so a typo is
-     * visible on screen rather than silently dropped.
+     * The statement is an administrator's; the dates are resolved on it alone, then the viewer's values are
+     * written in a single pass, so a value that itself reads `{email}` or `{date.Y}` stays as typed. Each value
+     * goes in as the body of a JSON string with the apostrophe escaped too, because the statement writes its
+     * literals in either quote, and control characters are dropped. Placeholders this class does not know are left
+     * in place, so a typo is visible on screen rather than silently dropped.
      *
      * @param string $template The statement with placeholders.
      * @param \stdClass $user The viewer.
@@ -84,13 +86,19 @@ class vdocipher_otp {
             '{ip}' => $ip,
         ];
         $escaped = array_map(function (string $value): string {
-            return addcslashes($value, "\\'\"");
+            $value = preg_replace('/[\x00-\x1f\x7f]/', '', $value) ?? '';
+            $body = substr(
+                (string) json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE),
+                1,
+                -1
+            );
+            return str_replace("'", "\\'", $body);
         }, $values);
 
-        $rendered = str_replace(array_keys($escaped), array_values($escaped), $template);
-
-        return preg_replace_callback('/\{date\.([^}]+)\}/', function (array $matches): string {
+        $dated = preg_replace_callback('/\{date\.([^}]+)\}/', function (array $matches): string {
             return date($matches[1]);
-        }, $rendered);
+        }, $template);
+
+        return strtr((string) $dated, $escaped);
     }
 }

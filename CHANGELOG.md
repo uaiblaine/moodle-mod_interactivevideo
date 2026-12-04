@@ -3,6 +3,24 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Security (version `2026120401`)
+- **Video and poster addresses are kept only when they are absolute http(s) URLs.** The activity form, saving an
+  activity, restoring a backup, a drag-and-dropped list of videos (the address and every poster a provider answered
+  with) and the course and manage pages all go through `external_url::clean()`, so a `javascript:` or `data:` value
+  never reaches an `href`, `src` or `style`. The manage table links an address only when it parses as http(s), with
+  `rel="noopener noreferrer"`, and the interaction editor quotes its poster in `url("...")`.
+  A dropped list takes at most 200 rows, counted before any provider is asked; the Wistia, SoundCloud, YouTube,
+  SproutVideo and Rutube lookups encode what they put into a query or path.
+- **The analytics progress bar prints only a number from 0 to 100,** and a posted completion detail's `percentage`
+  is clamped the same way when it is stored.
+- **The VdoCipher API key is a masked setting.**
+- **`ajax.php` and the iframe plugin's `ajax.php` send `X-Content-Type-Options: nosniff`.**
+- **The VdoCipher watermark statement resolves its dates first, then writes the viewer's values in one pass,** each
+  as the body of a JSON string with control characters dropped, so a name that reads `{email}` stays as typed.
+- **An interactions package is refused above 500 entries or 500 MB unpacked, before anything is unpacked.** The
+  interaction editor and the report force only an installed theme, and the editor only after its capability check.
+  The VdoCipher player passes the OTP encoded and builds its iframe through the DOM.
+
 ### Security (version `2026120400`)
 - **Every staff door now asks one rule, so a teacher whose own enrolment has lapsed is refused everywhere, not only at
   the upload and import doors.** In a course whose guest access needs no password, core lets that teacher in as a

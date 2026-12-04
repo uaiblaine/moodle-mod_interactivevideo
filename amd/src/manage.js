@@ -29,7 +29,7 @@ define([
     'mod_interactivevideo/local/safe_href',
 ], function($, Templates, SpreadsheetExport, SinkText, SafeHref) {
     const {escapeHtml, plainText} = SinkText;
-    const {siteHref} = SafeHref;
+    const {siteHref, externalHref, imageSrc} = SafeHref;
     const bsAffix = $('body').hasClass('bs-5') ? '-bs' : '';
     window.M.version = $('#iv-m-version').data('value');
 
@@ -220,7 +220,7 @@ define([
                             return `<div class="wrapper d-flex flex-row align-items-start">
                                 <div class="cursor-pointer poster-wrapper"
                          data-id="${row.id}" data-instance="${row.instance}">
-                                    <img src="${escapeHtml(row.posterimage)}"
+                                    <img src="${escapeHtml(imageSrc(row.posterimage))}"
                                         alt="${escapeHtml(plainText(row.title))}"
                                         class="poster-image ${escapeHtml(row.squareposter)}"
                                         loading="lazy">
@@ -316,7 +316,10 @@ define([
                 data: 'url',
                 className: 'exportable',
                 render: function(data) {
-                    return `<a href="${escapeHtml(data)}" target="_blank">${escapeHtml(data)}</a>`;
+                    const href = externalHref(data);
+                    return href === null
+                        ? escapeHtml(data)
+                        : `<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${escapeHtml(data)}</a>`;
                 }
             });
 

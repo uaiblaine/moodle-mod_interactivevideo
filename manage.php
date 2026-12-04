@@ -192,7 +192,7 @@ if ($tab === 'settings' && get_config('mod_interactivevideo', 'enablecoursesetti
                 'title' => format_string($cm->name),
                 'type' => $cm->customdata['type'] == '' ? get_string('html5video', 'mod_interactivevideo')
                     : get_string($cm->customdata['type'], 'mod_interactivevideo'),
-                'url' => $cm->customdata['videourl'],
+                'url' => \mod_interactivevideo\local\external_url::clean($cm->customdata['videourl']),
                 'sectionnum' => $cm->sectionnum,
                 'sectionname' => $cm->sectionnum . '. ' . $format->get_section_name($cm->sectionnum),
                 'view' => $compl,

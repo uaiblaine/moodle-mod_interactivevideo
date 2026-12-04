@@ -581,6 +581,8 @@ class mod_interactivevideo_mod_form extends moodleform_mod {
             // If source is url, video url must be provided.
             if (empty($data['videourl'])) {
                 $errors['videourl'] = get_string('novideourl', 'mod_interactivevideo');
+            } else if (\mod_interactivevideo\local\external_url::is_refused($data['videourl'])) {
+                $errors['videourl'] = get_string('videourlnothttp', 'mod_interactivevideo');
             }
         }
 

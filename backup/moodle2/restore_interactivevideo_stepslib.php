@@ -58,6 +58,13 @@ class restore_interactivevideo_activity_structure_step extends restore_activity_
         $data->timecreated = time();
         $data->timemodified = time();
 
+        // A backup is written by anybody who can edit the course, and both values reach href, src and style attributes.
+        foreach (['videourl', 'posterimage'] as $urlfield) {
+            if (isset($data->$urlfield)) {
+                $data->$urlfield = \mod_interactivevideo\local\external_url::clean((string) $data->$urlfield);
+            }
+        }
+
         // Insert the interactivevideo record.
         $newitemid = $DB->insert_record('interactivevideo', $data);
         // Immediately after inserting "activity" record, call this.

@@ -113,4 +113,30 @@ final class vdocipher_otp_test extends \advanced_testcase {
 
         $this->assertSame('Ada Lovelace {course}', $rendered);
     }
+
+    /**
+     * A value that reads like a placeholder, a date or a quote is written once, as text, and breaks nothing.
+     *
+     * Change that must make it fail: substitute the values and then the dates over the result, or one placeholder
+     * at a time with str_replace().
+     */
+    public function test_a_value_is_not_read_as_a_placeholder(): void {
+        $user = $this->viewer([
+            'firstname' => '{email}',
+            'lastname' => "{date.Y} O'Q\"\n",
+            'email' => 'ada@example.com',
+        ]);
+
+        $rendered = vdocipher_otp::render_annotate("{'text':'{name} {email}'}", $user);
+
+        $this->assertSame("{'text':'{email} {date.Y} O\\'Q\\\" ada@example.com'}", $rendered);
+        $this->assertStringNotContainsString("\n", $rendered, 'a newline reached the statement');
+        $this->assertStringNotContainsString(date('Y'), $rendered, 'a date was resolved inside a value');
+        $other = $this->viewer(['username' => 'ada2', 'email' => 'ada2@example.com']);
+        $this->assertSame(
+            date('Y') . ' ada2@example.com',
+            vdocipher_otp::render_annotate('{date.Y} {email}', $other),
+            'control: the statement\'s own placeholders are resolved'
+        );
+    }
 }

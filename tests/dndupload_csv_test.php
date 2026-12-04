@@ -153,6 +153,111 @@ final class dndupload_csv_test extends \advanced_testcase {
     }
 
     /**
+     * A row whose address is not an absolute http(s) URL creates nothing; the row beside it does.
+     *
+     * Change that must make it fail: accept any scheme FILTER_VALIDATE_URL accepts again.
+     *
+     * @return void
+     */
+    public function test_a_row_with_another_scheme_is_refused(): void {
+        $good = "https://example.com/media/a.mp4,html5video,Good,60,0,0,0,0,0,0\n";
+        $urls = ['javascript:alert(1)', 'data:text/html;base64,PHNjcmlwdD4=', 'ftp://example.com/a.mp4', 'file:///a.mp4'];
+        foreach ($urls as $position => $url) {
+            $created = $this->drop(self::HEADER . "\n{$url},html5video,Bad,60,0,0,0,0,0,0\n" . $good);
+            // The course accumulates one activity per pass, the control's; none of them is the refused row.
+            $this->assertCount($position + 1, $created, "{$url}: a row was created");
+            $this->assertNotContains('Bad', array_column($created, 'name'));
+            $this->assertSame('Good', end($created)->name, 'control: the http row is created');
+            $this->assertStringStartsWith('https://', end($created)->videourl);
+        }
+    }
+
+    /**
+     * A list without a type column is read on the early html5video path without an undefined property.
+     *
+     * @return void
+     */
+    public function test_a_list_without_a_type_column_is_read(): void {
+        set_config('videosources', 'videolink', 'mod_interactivevideo');
+        $csv = "videourl,name,endtime,completion,completionpercentage,grade,gradepass,showdescription,displayasstartscreen\n"
+            . "https://example.com/media/a.mp4,Plain,60,0,0,0,0,0,0\n";
+
+        [$instance] = $this->drop($csv);
+
+        $this->assertSame('html5video', $instance->type);
+        $this->assertSame('Plain', $instance->name);
+    }
+
+    /**
+     * A poster a provider answers with is kept only as an http(s) address, whatever branch took it.
+     *
+     * Every row becomes an activity through interactivevideo_add_instance(), whose cleaning decides this.
+     *
+     * Change that must make it fail: drop the cleaning of the addresses in interactivevideo_add_instance().
+     *
+     * @return void
+     */
+    public function test_a_poster_from_a_provider_must_be_http(): void {
+        set_config('videosources', 'bunnystream', 'mod_interactivevideo');
+        $row = "https://iframe.mediadelivery.net/embed/123/abc-def,,,60,0,0,0,0,0,0\n";
+        \curl::mock_response(json_encode(['title' => 'Bad poster', 'thumbnail_url' => 'javascript:alert(1)']));
+        \curl::mock_response(json_encode(['title' => 'Good poster', 'thumbnail_url' => 'https://example.com/ok.jpg']));
+
+        [$first, $second] = $this->drop(self::HEADER . "\n" . $row . $row);
+
+        $this->assertSame('Good poster', $first->name);
+        $this->assertSame('https://example.com/ok.jpg', $first->posterimage, 'control: an http poster is kept');
+        $this->assertSame('Bad poster', $second->name);
+        $this->assertSame('', $second->posterimage, 'a javascript: poster was stored');
+    }
+
+    /**
+     * A list of more than 200 rows is refused before any row is read; 200 are not.
+     *
+     * The control rows are not addresses, so the list passes the cap and fails on holding nothing valid, which is a
+     * different refusal and creates nothing either.
+     *
+     * Change that must make it fail: remove the cap, or count after the provider lookups.
+     *
+     * @return void
+     */
+    public function test_a_list_is_capped_at_two_hundred_rows(): void {
+        global $DB;
+        $uploadinfo = (object) ['course' => $this->course, 'coursemodule' => 0, 'draftitemid' => 0];
+        $before = $DB->count_records('course_modules', ['course' => $this->course->id]);
+
+        $control = self::HEADER . "\n" . str_repeat("not an address,,x,60,0,0,0,0,0,0\n", 200);
+        try {
+            interactivevideo_dndupload_handle($uploadinfo, $control);
+            $this->fail('A list without an address was accepted.');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('novalidvideoinfo', $e->errorcode, 'control: 200 rows pass the cap');
+        }
+
+        $toomany = self::HEADER . "\n" . str_repeat("https://example.com/media/a.mp4,html5video,A,60,0,0,0,0,0,0\n", 201);
+        try {
+            interactivevideo_dndupload_handle($uploadinfo, $toomany);
+            $this->fail('A list of 201 rows was accepted.');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('dnduploadtoomanyrows', $e->errorcode);
+        }
+        $this->assertSame($before, $DB->count_records('course_modules', ['course' => $this->course->id]));
+        $this->assertSame(0, $DB->count_records('interactivevideo'));
+    }
+
+    /**
+     * The provider lookups encode the address they put into a query.
+     *
+     * @return void
+     */
+    public function test_lookups_encode_the_address_they_send(): void {
+        $body = $this->handler_source();
+        $this->assertStringContainsString("'https://fast.wistia.com/oembed?url=' . rawurlencode(\$video->videourl)", $body);
+        $this->assertStringContainsString("'https://soundcloud.com/oembed?url=' . rawurlencode(\$video->videourl)", $body);
+        $this->assertStringContainsString("'https://www.youtube.com/oembed?url=' . urlencode(", $body);
+    }
+
+    /**
      * The grade completion rule follows the course default's "use grade", not its "view".
      *
      * Defaults with view on and no "use grade" leave the rule off; with "use grade" on, the rule is set on

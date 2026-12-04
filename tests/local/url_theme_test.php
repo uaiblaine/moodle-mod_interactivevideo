@@ -118,4 +118,15 @@ final class url_theme_test extends \advanced_testcase {
         // Control: an installed name under the same setting is forced.
         $this->assertSame('boost', url_theme::page_theme('boost', ''));
     }
+
+    /**
+     * The activity's own stored theme is forced only while it is installed.
+     */
+    public function test_a_stored_theme_that_is_not_installed_is_not_forced(): void {
+        $this->resetAfterTest();
+        set_config('allowthemechangeonurl', 0);
+        $this->assertSame('', url_theme::page_theme('', 'nosuchtheme'));
+        $this->assertSame('', url_theme::page_theme('', ''));
+        $this->assertSame(self::OTHER, url_theme::page_theme('', self::OTHER), 'control: an installed one is');
+    }
 }

@@ -53,6 +53,7 @@ final class url_theme {
         ) {
             return $requested;
         }
-        return $activitytheme;
+        // The activity's theme is a stored name: it is forced only while it is an installed theme.
+        return array_key_exists($activitytheme, \core_component::get_plugin_list('theme')) ? $activitytheme : '';
     }
 }

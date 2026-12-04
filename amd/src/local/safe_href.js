@@ -27,6 +27,44 @@
  */
 
 /**
+ * An address outside this site that a link may point at: absolute, http or https, whatever its origin.
+ *
+ * The external video address of an activity is written by its author and shown to a manager of the course, so it is
+ * rendered as a link only when it is one of these, and as text otherwise.
+ *
+ * @param {*} value The address as stored
+ * @return {string|null} The address, or null when the value is anything else
+ */
+export const externalHref = (value) => {
+    if (typeof value !== 'string' || value.trim() === '') {
+        return null;
+    }
+    let url;
+    try {
+        url = new URL(value.trim());
+    } catch (e) {
+        return null;
+    }
+    return url.protocol === 'http:' || url.protocol === 'https:' ? url.href : null;
+};
+
+/**
+ * An address an img may load: an external http(s) one, or the inline image core generates when there is no poster.
+ *
+ * @param {*} value The address as stored
+ * @return {string} The address, or '' when the value is anything else
+ */
+export const imageSrc = (value) => {
+    const external = externalHref(value);
+    if (external !== null) {
+        return external;
+    }
+    return typeof value === 'string' && /^data:image\/(?:svg\+xml|png|jpeg|gif|webp);base64,[A-Za-z0-9+/=]+$/.test(value)
+        ? value
+        : '';
+};
+
+/**
  * An address this site may navigate to: absolute, http or https, and of the page's own origin.
  *
  * Every data-href the plugin writes is the full address of a page of this site (the activity's settings, its report).
