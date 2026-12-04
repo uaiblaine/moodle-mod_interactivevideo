@@ -47,9 +47,6 @@ if ($moduleinstance->displayoptions) {
 } else {
     $moduleinstance->displayoptions = [];
 }
-if (isset($moduleinstance->displayoptions['theme']) && $moduleinstance->displayoptions['theme'] != '') {
-    $PAGE->force_theme($moduleinstance->displayoptions['theme']);
-}
 $modulecontext = context_module::instance($cm->id);
 
 // Check if the user has capability to edit the interactions.
@@ -60,6 +57,11 @@ if (!has_capability('mod/interactivevideo:edit', $modulecontext)) {
         null,
         \core\output\notification::NOTIFY_ERROR
     );
+}
+// Only an installed theme is forced, and only once the visitor is known to be allowed here.
+$theme = \mod_interactivevideo\local\url_theme::page_theme('', (string) ($moduleinstance->displayoptions['theme'] ?? ''));
+if ($theme !== '') {
+    $PAGE->force_theme($theme);
 }
 // Prepare strings for js files using string manager.
 $stringman = get_string_manager();
@@ -276,7 +278,8 @@ $PAGE->requires->js_call_amd(
         $moduleinstance->type,
         null,
         $USER->id,
-        $moduleinstance->posterimage,
+        // As view.php prints it: a URL PARAM_URL keeps, with what ends a quoted CSS url() percent-encoded.
+        \mod_interactivevideo\local\sink_text::css_url(clean_param($moduleinstance->posterimage ?? '', PARAM_URL)),
         $moduleinstance->extendedcompletion, // Extended completion settings.
     ]
 );

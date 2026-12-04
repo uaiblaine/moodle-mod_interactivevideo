@@ -2227,6 +2227,14 @@ class interactivevideo_util {
            merge of duplicate rows against the clear's own tombstone (completion_reconciler::merge_rows()). A
            detail without a completion time reads as in progress, so none is added where the browser sent none. */
         unset($detail->deleted, $detail->timedeleted);
+        // A percentage is read back into a style attribute and a progress bar: a number from 0 to 100, or none.
+        if (property_exists($detail, 'percentage')) {
+            if (is_numeric($detail->percentage)) {
+                $detail->percentage = min(max((float) $detail->percentage, 0.0), 100.0);
+            } else {
+                unset($detail->percentage);
+            }
+        }
         if (property_exists($detail, 'timecompleted')) {
             $now = (int) floor(microtime(true) * 1000);
             if (!is_numeric($detail->timecompleted)) {

@@ -115,8 +115,9 @@ class bulk_upload_form extends \core_form\dynamic_form {
 
         $file = reset($files);
         if ($file) {
-            // Unpack the file.
+            // Unpack the file, once its own directory says it is a size worth unpacking.
             $packer = get_file_packer('application/zip');
+            $this->require_package_within_limits($file, $packer);
             $file->extract_to_storage(
                 $packer,
                 $contextid,
@@ -141,6 +142,43 @@ class bulk_upload_form extends \core_form\dynamic_form {
             return $this->import_unpacked($fromform, $annotationfile, $prevent);
         } finally {
             $fs->delete_area_files($contextid, 'mod_interactivevideo', 'unpacked', $cm->id);
+        }
+    }
+
+    /**
+     * The most a package may hold: entries, and bytes once unpacked.
+     *
+     * @return int[] The entry limit, then the byte limit.
+     */
+    protected function package_limits(): array {
+        return [500, 500 * 1024 * 1024];
+    }
+
+    /**
+     * Refuse a package whose directory lists more entries, or more uncompressed bytes, than an import needs.
+     *
+     * The directory is read without unpacking anything, so a package built to fill the file area is refused
+     * before the first byte is written.
+     *
+     * @param \stored_file $file The uploaded package.
+     * @param \file_packer $packer The packer that would unpack it.
+     * @return void
+     * @throws \moodle_exception importpackagetoolarge when the package is over either limit.
+     */
+    protected function require_package_within_limits(\stored_file $file, \file_packer $packer): void {
+        [$maxentries, $maxbytes] = $this->package_limits();
+        $entries = $file->list_files($packer);
+        $count = 0;
+        $bytes = 0;
+        foreach (is_array($entries) ? $entries : [] as $entry) {
+            $count++;
+            $bytes += (int) ($entry->size ?? 0);
+            if ($count > $maxentries || $bytes > $maxbytes) {
+                throw new \moodle_exception('importpackagetoolarge', 'mod_interactivevideo', '', (object) [
+                    'files' => $maxentries,
+                    'size' => display_size($maxbytes),
+                ]);
+            }
         }
     }
 

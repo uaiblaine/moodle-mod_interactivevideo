@@ -33,6 +33,11 @@ define('READ_ONLY_SESSION', true);
 require_once('../../config.php');
 require_once('locallib.php');
 
+// Every answer is JSON or text the caller asked for; a browser must not sniff it into HTML.
+if (!headers_sent()) {
+    header('X-Content-Type-Options: nosniff');
+}
+
 $action = required_param('action', PARAM_TEXT);
 $token = optional_param('token', '', PARAM_TEXT);
 $cmid = optional_param('cmid', 0, PARAM_INT);
@@ -91,8 +96,11 @@ switch ($action) {
         break;
     case 'format_text':
         // The caller sends no instance, so the context cannot be derived. Constrain what it may send
-        // instead: the content is rendered with noclean, so a caller who cannot edit in this activity
-        // must not reach it.
+        // instead. The text is rendered with noclean because learners reach this too: annotation, quiz and
+        // content-bank feedback written by authors (whose capability carries RISK_XSS) is formatted here on the
+        // playback path, and cleaning it would strip their embeds. What a caller posts comes back only to that
+        // caller, behind its sesskey, as an AJAX response the browser does not sniff into HTML (nosniff above),
+        // so a learner can only reflect markup into their own session.
         if ($context->contextlevel != CONTEXT_MODULE) {
             throw new moodle_exception('invalidcontext');
         }

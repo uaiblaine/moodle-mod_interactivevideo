@@ -57,8 +57,9 @@ class report_helper {
         global $CFG, $PAGE;
 
         $displayoptions = self::get_display_options($moduleinstance);
-        if (isset($displayoptions['theme']) && $displayoptions['theme'] != '') {
-            $PAGE->force_theme($displayoptions['theme']);
+        $theme = \mod_interactivevideo\local\url_theme::page_theme('', (string) ($displayoptions['theme'] ?? ''));
+        if ($theme !== '') {
+            $PAGE->force_theme($theme);
         }
 
         $embed = optional_param('embed', 0, PARAM_INT);

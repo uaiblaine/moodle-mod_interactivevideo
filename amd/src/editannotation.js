@@ -825,7 +825,10 @@ export default {
 
             // Handle timeline block.
             $videotimeline.css({
-                'background-image': 'url(' + posterimage + ')',
+                // Quoted, with what could end the string encoded: the address is the activity's stored value.
+                'background-image': posterimage
+                    ? 'url("' + String(posterimage).replace(/["\\\n\r]/g, encodeURIComponent) + '")'
+                    : 'none',
                 'background-size': 'contain',
                 'background-repeat': 'no-repeat',
             });
