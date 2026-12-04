@@ -620,7 +620,8 @@ class interactivevideo_util {
            for the draft file area instead of the permanent one while their edit form is open. It
            survives the rebuild, but only for someone who may actually edit here — a learner asserting
            it would otherwise decide a server-side file path for themselves. */
-        $arg['editmode'] = $wantseditmode && has_capability('mod/interactivevideo:edit', $context);
+        $arg['editmode'] = $wantseditmode
+            && \mod_interactivevideo\local\coursestaff::is_staff($context, 'mod/interactivevideo:edit');
 
         /* The handler comes from the row's own type, never from the client-side 'prop' blob,
            which is not a stored column and would let a crafted payload name any autoloadable class. */
@@ -981,15 +982,11 @@ class interactivevideo_util {
         // course half is the staff one, not can_access_course(): a password-less guest method would let back
         // in an editor whose own enrolment in the source has lapsed, and their role still answers :edit.
         global $USER;
-        $sourcecourse = get_course($sourcecm->course);
-        if (!\mod_interactivevideo\local\coursestaff::enters($sourcecourse)) {
-            throw new \require_login_exception('Course is not available to this user');
-        }
-        $cminfo = get_fast_modinfo($sourcecourse, (int) $USER->id)->get_cm($sourcecm->id);
+        \mod_interactivevideo\local\coursestaff::require_staff($sourcecontext, 'mod/interactivevideo:edit');
+        $cminfo = get_fast_modinfo($sourcecm->course, (int) $USER->id)->get_cm($sourcecm->id);
         if (!$cminfo->uservisible) {
             throw new \moodle_exception('activityiscurrentlyhidden');
         }
-        require_capability('mod/interactivevideo:edit', $sourcecontext);
         return [$sourcecm, $sourcecontext];
     }
 
@@ -1007,7 +1004,7 @@ class interactivevideo_util {
      * @throws \coding_exception When a server-graded content type declares no learner_item().
      */
     public static function project_items_for_viewer(array $items, \context $context): array {
-        if (has_capability(static::item_edit_capability(), $context)) {
+        if (\mod_interactivevideo\local\coursestaff::is_staff($context, static::item_edit_capability())) {
             return $items;
         }
         $projected = [];
@@ -1029,7 +1026,7 @@ class interactivevideo_util {
      * @throws \coding_exception When a server-graded content type declares no learner_item().
      */
     public static function project_item_for_viewer($item, \context $context) {
-        if (has_capability(static::item_edit_capability(), $context)) {
+        if (\mod_interactivevideo\local\coursestaff::is_staff($context, static::item_edit_capability())) {
             return $item;
         }
         return self::learner_projection($item, $context);
@@ -1116,7 +1113,7 @@ class interactivevideo_util {
         if ((int) $userid === (int) $USER->id) {
             return;
         }
-        require_capability($capability, $context);
+        \mod_interactivevideo\local\coursestaff::require_staff($context, $capability);
         if ($context instanceof \context_module) {
             self::require_user_in_visible_group($context, (int) $userid);
         }
@@ -1158,7 +1155,7 @@ class interactivevideo_util {
      */
     public static function resolve_log_userids(\context_module $context, array $userids): array {
         global $USER;
-        if (!has_capability('mod/interactivevideo:viewreport', $context)) {
+        if (!\mod_interactivevideo\local\coursestaff::is_staff($context, 'mod/interactivevideo:viewreport')) {
             return array_values(array_intersect($userids, [(int) $USER->id]));
         }
         foreach ($userids as $userid) {
@@ -1208,7 +1205,8 @@ class interactivevideo_util {
      * progress saved. A learner asking for it would opt out of all three, so the request counts only
      * from someone who may edit the activity, manage the course's interactive videos (the manage
      * page's poster modal loads the player this way) or read its reports (local_ivreaction's report
-     * iframe does). All three are staff capabilities that no learner role holds.
+     * iframe does). All three are staff capabilities that no learner role holds, and each counts only for who
+     * enters the course as staff ({@see \mod_interactivevideo\local\coursestaff::is_staff()}).
      *
      * @param bool $requested Whether the request asked for preview mode.
      * @param \context_module $context The activity's module context.
@@ -1218,9 +1216,9 @@ class interactivevideo_util {
         if (!$requested) {
             return false;
         }
-        return has_capability('mod/interactivevideo:edit', $context)
-            || has_capability('mod/interactivevideo:viewreport', $context)
-            || has_capability('mod/interactivevideo:manage', $context->get_course_context());
+        $editororreporter = ['mod/interactivevideo:edit', 'mod/interactivevideo:viewreport'];
+        return \mod_interactivevideo\local\coursestaff::is_staff($context, $editororreporter)
+            || \mod_interactivevideo\local\coursestaff::is_staff($context->get_course_context(), 'mod/interactivevideo:manage');
     }
 
     /**
@@ -1236,7 +1234,7 @@ class interactivevideo_util {
      * @return array The rows, or none.
      */
     public static function manage_list_items(\cm_info $cm, array $items): array {
-        return has_capability('mod/interactivevideo:edit', $cm->context) ? $items : [];
+        return \mod_interactivevideo\local\coursestaff::is_staff($cm->context, 'mod/interactivevideo:edit') ? $items : [];
     }
 
     /**
@@ -1761,7 +1759,7 @@ class interactivevideo_util {
             return (int) $USER->id;
         }
 
-        if (has_capability($capability, $context)) {
+        if (\mod_interactivevideo\local\coursestaff::is_staff($context, $capability)) {
             return (int) $requesteduserid;
         }
 
@@ -1783,7 +1781,7 @@ class interactivevideo_util {
         global $USER;
 
         if ($userids !== [(int) $USER->id]) {
-            require_capability('mod/interactivevideo:viewreport', $context);
+            \mod_interactivevideo\local\coursestaff::require_staff($context, 'mod/interactivevideo:viewreport');
         }
     }
 
@@ -1861,7 +1859,7 @@ class interactivevideo_util {
             $current = $DB->get_record('interactivevideo', ['id' => $id], 'id, starttime, endtime', MUST_EXIST);
             return ['id' => $id, 'start' => $current->starttime, 'end' => $current->endtime];
         }
-        if (has_capability('mod/interactivevideo:edit', $context)) {
+        if (\mod_interactivevideo\local\coursestaff::is_staff($context, 'mod/interactivevideo:edit')) {
             $DB->set_field('interactivevideo', 'starttime', $start, ['id' => $id]);
             $DB->set_field('interactivevideo', 'endtime', $end, ['id' => $id]);
             \course_modinfo::purge_course_module_cache($cm->course, $cm->id);
@@ -4740,7 +4738,7 @@ class interactivevideo_util {
         // record on the site.
         $ownercm = get_coursemodule_from_instance('interactivevideo', $cmid, 0, false, MUST_EXIST);
         $context = context_module::instance($ownercm->id);
-        require_capability('mod/interactivevideo:editreport', $context);
+        \mod_interactivevideo\local\coursestaff::require_staff($context, 'mod/interactivevideo:editreport');
         self::require_user_in_visible_group($context, (int) $userid);
         $contextid = $context->id;
         $courseid = $ownercm->course;

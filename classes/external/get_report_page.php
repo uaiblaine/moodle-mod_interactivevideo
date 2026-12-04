@@ -188,7 +188,7 @@ class get_report_page extends external_api {
         // The activity decides the context; the group is only a request until the helper resolves it.
         [$cm, $context] = \interactivevideo_util::resolve_instance_context($params['cmid']);
         self::validate_context($context);
-        require_capability('mod/interactivevideo:viewreport', $context);
+        \mod_interactivevideo\local\coursestaff::require_staff($context, 'mod/interactivevideo:viewreport');
         $groupid = \interactivevideo_util::resolve_report_group($cm, $context, $params['groupid']);
 
         return self::respond($cm, $context, $groupid, $params, report_module::interactivevideo());

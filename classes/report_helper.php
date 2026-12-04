@@ -32,14 +32,16 @@ class report_helper {
      * @param \stdClass $course The course object.
      * @param \stdClass|\cm_info $cm The course module object.
      * @return void
-     * @throws \require_login_exception When the viewer may not enter the activity.
+     * @throws \require_login_exception When the viewer may not enter the activity, or not as staff.
      * @throws \required_capability_exception Without the module's viewreport capability.
      */
     public static function validate_access($component, $context, $course, $cm) {
         $capabilityprefix = str_replace('_', '/', $component);
         // Login first, as core does: it sets the course and the activity up, and its refusal is the one to show.
         require_login($course, true, $cm);
-        require_capability("$capabilityprefix:viewreport", $context);
+        // As staff: require_login() admits a teacher whose own enrolment lapsed as a temporary guest wherever guest
+        // access needs no password, and their role still holds the report capability.
+        \mod_interactivevideo\local\coursestaff::require_staff($context, "$capabilityprefix:viewreport");
     }
 
     /**
@@ -224,9 +226,9 @@ class report_helper {
             "completion" => '<h4 class="mb-0 iv-border-left border-danger iv-pl-3 clamp-1 iv-ml-2">'
                 . format_string($moduleinstance->name) . '</h4>',
             "manualcompletion" => 1,
-            "settingurl" => has_capability("$capabilityprefix:edit", $context)
+            "settingurl" => \mod_interactivevideo\local\coursestaff::is_staff($context, "$capabilityprefix:edit")
                 ? new \moodle_url('/course/modedit.php', ['update' => $cm->id]) : '',
-            "interactionsurl" => has_capability("$capabilityprefix:edit", $context)
+            "interactionsurl" => \mod_interactivevideo\local\coursestaff::is_staff($context, "$capabilityprefix:edit")
                 ? new \moodle_url("/mod/" . str_replace('mod_', '', $component) . "/interactions.php", ['id' => $cm->id]) : '',
             "useravatar" => $primarymenu['user'],
             "viewurl" => new \moodle_url("/mod/" . str_replace('mod_', '', $component) . "/view.php", ['id' => $cm->id]),

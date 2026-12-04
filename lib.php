@@ -647,7 +647,7 @@ function interactivevideo_can_access_log_file($logid, $context, $instanceid = 0)
     }
 
     if (
-        has_capability('mod/interactivevideo:viewreport', $context)
+        \mod_interactivevideo\local\coursestaff::is_staff($context, 'mod/interactivevideo:viewreport')
         && \mod_interactivevideo\local\group_visibility::user_visible($context, (int) $log->userid)
     ) {
         return true;
@@ -722,9 +722,12 @@ function interactivevideo_pluginfile($course, $cm, $context, $filearea, $args, $
             send_file_not_found();
         }
         require_login($course, true);
-        if (!has_any_capability(['mod/interactivevideo:manage', 'mod/interactivevideo:addinstance'], $context)) {
-            throw new required_capability_exception($context, 'mod/interactivevideo:manage', 'nopermissions', '');
-        }
+        // As staff: require_login() admits a teacher whose own enrolment lapsed as a temporary guest wherever guest
+        // access needs no password.
+        \mod_interactivevideo\local\coursestaff::require_staff(
+            $context,
+            ['mod/interactivevideo:manage', 'mod/interactivevideo:addinstance']
+        );
     } else {
         if ($context->contextlevel != CONTEXT_MODULE || empty($cm)) {
             send_file_not_found();
@@ -808,7 +811,7 @@ function interactivevideo_extend_settings_navigation($settingsnav, $interactivev
     $page = $settingsnav->get_page();
 
     // Interaction tab.
-    if (has_capability('mod/interactivevideo:edit', $page->context)) {
+    if (\mod_interactivevideo\local\coursestaff::is_staff($page->context, 'mod/interactivevideo:edit')) {
         $interactivevideonode->add(
             get_string('interactions', 'mod_interactivevideo'),
             new moodle_url('/mod/interactivevideo/interactions.php', ['id' => $page->cm->id]),
@@ -820,7 +823,7 @@ function interactivevideo_extend_settings_navigation($settingsnav, $interactivev
     }
 
     // Report tab.
-    if (has_capability('mod/interactivevideo:viewreport', $page->context)) {
+    if (\mod_interactivevideo\local\coursestaff::is_staff($page->context, 'mod/interactivevideo:viewreport')) {
         $interactivevideonode->add(
             get_string('report', 'mod_interactivevideo'),
             new moodle_url('/mod/interactivevideo/report.php', ['id' => $page->cm->id, 'group' => 0]),
@@ -899,7 +902,7 @@ function interactivevideo_afterlink(cm_info $cm) {
     $afterlink = '';
 
     $context = context_module::instance($cm->id);
-    if (has_capability('mod/interactivevideo:edit', $context)) {
+    if (\mod_interactivevideo\local\coursestaff::is_staff($context, 'mod/interactivevideo:edit')) {
         $afterlink .= html_writer::link(
             'javascript:void(0)',
             '<i class="fa fa-edit" aria-hidden="true"></i>',
@@ -925,7 +928,7 @@ function interactivevideo_afterlink(cm_info $cm) {
             ]
         );
     }
-    if (has_capability('mod/interactivevideo:viewreport', $context)) {
+    if (\mod_interactivevideo\local\coursestaff::is_staff($context, 'mod/interactivevideo:viewreport')) {
         $afterlink .= html_writer::link(
             'javascript:void(0)',
             '<i class="fa fa-table" aria-hidden="true"></i>',
@@ -1798,10 +1801,7 @@ function interactivevideo_output_fragment_upload_panel($arg) {
         throw new moodle_exception('guestsarenotallowed', 'error');
     }
     $coursecontext = $arg['context']->get_course_context();
-    if (!\mod_interactivevideo\local\coursestaff::enters(get_course((int) $coursecontext->instanceid))) {
-        throw new require_login_exception('Course is not available to this user');
-    }
-    require_capability('mod/interactivevideo:addinstance', $coursecontext);
+    \mod_interactivevideo\local\coursestaff::require_staff($coursecontext, 'mod/interactivevideo:addinstance');
     $cmid = $arg['context']->contextlevel == CONTEXT_MODULE ? (int) $arg['context']->instanceid : 0;
     return \mod_interactivevideo\local\video\upload_page::render((int) $coursecontext->instanceid, false, $cmid);
 }
@@ -3455,7 +3455,7 @@ function interactivevideo_update_event($moduleinstance) {
  */
 function interactivevideo_extend_navigation_course(\navigation_node $navigation, \stdClass $course, \context $context) {
     // Get enrolment instance.
-    if (!has_capability('mod/interactivevideo:manage', $context)) {
+    if (!\mod_interactivevideo\local\coursestaff::is_staff($context, 'mod/interactivevideo:manage')) {
         return;
     }
     $url = new moodle_url('/mod/interactivevideo/manage.php', ['courseid' => $course->id]);
