@@ -324,6 +324,9 @@ class remote_fetcher {
         require_once($CFG->libdir . '/filelib.php');
 
         for ($hop = 0; $hop <= self::MAXREDIRS; $hop++) {
+            // An endpoint that is only offered over http (a fifth of the providers list) is asked over https, and a redirect
+            // to http is followed over https: there is no fallback, so a provider without TLS gives no answer.
+            $url = self::upgrade_to_https($url);
             if ($hop > 0) {
                 // The shape on every hop, federated or not; the allow list too where there is one.
                 $allowed = $allowedhosts === null ? self::url_is_fetchable($url) : self::url_is_allowed($url, $allowedhosts);
@@ -385,6 +388,22 @@ class remote_fetcher {
             }
         }
         return '';
+    }
+
+    /**
+     * The same address over https: an http scheme becomes https, and an explicit port 80 goes with it.
+     *
+     * Any other address, a malformed one included, is returned as it is for the callers' own checks to refuse.
+     *
+     * @param string $url The URL.
+     * @return string
+     */
+    public static function upgrade_to_https(string $url): string {
+        if (!preg_match('~^http://~i', $url)) {
+            return $url;
+        }
+        $url = 'https://' . substr($url, 7);
+        return (string) preg_replace('~^(https://[^/?#@]*?):80(?=[/?#]|$)~i', '$1', $url);
     }
 
     /**
