@@ -544,6 +544,7 @@ $string['privacy:videouploads'] = 'Video uploads';
 $string['progress'] = 'Progress';
 $string['progressbar'] = 'Progress bar';
 $string['providerapis'] = 'Provider APIs';
+$string['publiclinkbusy'] = 'The link for the online document viewer could not be prepared because another request is preparing it. Try again in a moment.';
 $string['purchaseemail'] = 'Purchase email';
 $string['purchaseemail_desc'] = 'Enter the email address you used to purchase this plugin. To de-activate the plugin, empty this field.';
 $string['quality'] = 'Quality';

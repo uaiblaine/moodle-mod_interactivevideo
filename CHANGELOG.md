@@ -3,6 +3,16 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Security (version `2026120403`)
+- **The poster image and the public copy of a document are no longer served to anyone without a session.** The
+  poster now follows the course page's rule: whoever sees the activity there (including an activity shown with its
+  access restrictions) gets it, a visitor without a login or a user kept out of the activity does not. The `public`
+  area, which local_ivofficeviewer fills for the Office 365 and Google Drive viewers, is served without a login only
+  through a signed link (`\mod_interactivevideo\local\public_link`): an HMAC of the file and an expiry at the end of
+  the next whole hour, under a per-site secret created at install or upgrade. A bad, expired or partial signature is
+  answered as a missing file; a request without one needs the login and the view capability like every other area.
+  `mod_flexbook` calls the same class for its own public area.
+
 ### Security (version `2026120103`)
 - **A teacher whose own enrolment has lapsed no longer imports interactions or uploads videos in a course open to
   guests.** The role a suspended or ended enrolment leaves behind still holds the capabilities, and in a course whose

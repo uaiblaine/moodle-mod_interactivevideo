@@ -494,8 +494,11 @@ an over-eager escape shows up as a visible entity rather than as an error.
 - **File serving.** `interactivevideo_pluginfile()` served every area on the same terms, but
   `attachments` and `text1..3` are keyed by log id and hold a learner's uploaded answer, so any
   classmate could read them. The areas are now split by what their item id means, and there is an
-  allowlist. **`public` and `posterimage` stay readable without a session on purpose** — external
-  document viewers fetch them directly. `mod_flexbook` has a verbatim copy that still needs it.
+  allowlist. **Neither `public` nor `posterimage` is readable without a session any more** (since
+  2026120403): the poster follows the course page's rule (`interactivevideo_require_poster_access()`, the card
+  draws it for an activity shown with its restrictions), and `public` opens without a login only through a link
+  signed by `\mod_interactivevideo\local\public_link`, which `local_ivofficeviewer` hands the external viewers and
+  `mod_flexbook` verifies with its own component.
 - **Four authorisation gaps of the same shape**, where the server established something and then acted
   on the caller's version of it. `save_defaults()` now takes the validated `courseid` and forces it
   onto every row, instead of keying on the one inside the JSON. `update_timeended` requires the

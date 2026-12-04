@@ -638,6 +638,13 @@ function xmldb_interactivevideo_upgrade($oldversion) {
         upgrade_mod_savepoint(true, 2026112038, 'interactivevideo');
     }
 
+    if ($oldversion < 2026120403) {
+        // The secret that signs the links the online document viewers fetch the public area through.
+        \mod_interactivevideo\local\public_link::ensure_secret();
+
+        upgrade_mod_savepoint(true, 2026120403, 'interactivevideo');
+    }
+
     // Enforcement is otherwise silent: an unactivated content type simply stops appearing. Say so
     // while the administrator is looking at the upgrade output.
     interactivevideo_report_unactivated_contenttypes($OUTPUT);
