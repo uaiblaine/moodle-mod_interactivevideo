@@ -296,4 +296,28 @@ final class completion_detail_input_test extends \advanced_testcase {
         $this->save($instance, $userid, ['id' => $id, 'xp' => 4]);
         $this->assertEquals(10, $this->stored_detail($instance, $userid, $item)->xp);
     }
+
+    /**
+     * A posted percentage is stored as a number from 0 to 100, or not at all.
+     *
+     * The analytics card prints it into a style attribute.
+     *
+     * Change that must make it fail: store the posted percentage as it arrived.
+     */
+    public function test_the_percentage_is_a_number_from_zero_to_a_hundred(): void {
+        $this->resetAfterTest();
+        [$instance, , $item] = $this->setup_activity();
+        $stored = function ($percentage) use ($instance, $item): ?\stdClass {
+            // A learner of their own for each, so no save meets a row an earlier one made.
+            $student = $this->getDataGenerator()->create_and_enrol(get_course($instance->course), 'student');
+            $this->setUser($student);
+            $this->save($instance, (int) $student->id, ['id' => (int) $item->id, 'xp' => 10, 'percentage' => $percentage]);
+            return $this->stored_detail($instance, (int) $student->id, $item);
+        };
+
+        $this->assertObjectNotHasProperty('percentage', $stored('50;background:red'));
+        $this->assertSame(100, (int) $stored(250)->percentage);
+        $this->assertSame(0, (int) $stored(-5)->percentage);
+        $this->assertEquals(42.5, $stored('42.5')->percentage, 'control: a number is kept');
+    }
 }

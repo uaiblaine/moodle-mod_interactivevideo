@@ -172,10 +172,7 @@ class check_video extends external_api {
         // the course is entered as staff, as the other upload services ask it.
         $context = \context_course::instance($params['courseid']);
         self::validate_context($context);
-        if (!\mod_interactivevideo\local\coursestaff::enters(get_course((int) $params['courseid']))) {
-            throw new \require_login_exception('Course is not available to this user');
-        }
-        require_capability('mod/interactivevideo:addinstance', $context);
+        \mod_interactivevideo\local\coursestaff::require_staff($context, 'mod/interactivevideo:addinstance');
 
         self::require_bounds($params);
         $params['indexfirst'] = $params['indexfirst'] < 0 ? null : (bool) $params['indexfirst'];

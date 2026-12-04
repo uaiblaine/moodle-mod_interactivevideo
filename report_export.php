@@ -39,7 +39,7 @@ $cm = get_coursemodule_from_id('interactivevideo', $id, 0, false, MUST_EXIST);
 $course = get_course($cm->course);
 require_login($course, false, $cm);
 $context = context_module::instance($cm->id);
-require_capability('mod/interactivevideo:viewreport', $context);
+\mod_interactivevideo\local\coursestaff::require_staff($context, 'mod/interactivevideo:viewreport');
 require_sesskey();
 
 $PAGE->set_url(new moodle_url('/mod/interactivevideo/report_export.php', ['id' => $cm->id]));

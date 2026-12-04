@@ -20,6 +20,7 @@ use core\output\action_link;
 use core\output\local\properties\text_align;
 use core_courseformat\local\overview\overviewitem;
 use core\url;
+use mod_interactivevideo\local\coursestaff;
 
 /**
  * Interactive Video overview integration (for Moodle 5.1+)
@@ -124,7 +125,7 @@ class overview extends \core_courseformat\activityoverviewbase {
 
     #[\Override]
     public function get_actions_overview(): ?overviewitem {
-        if (!has_capability('mod/interactivevideo:viewreport', $this->cm->context)) {
+        if (!coursestaff::is_staff($this->cm->context, 'mod/interactivevideo:viewreport')) {
             return null;
         }
 
@@ -163,7 +164,7 @@ class overview extends \core_courseformat\activityoverviewbase {
      * @return overviewitem|null An overview item or null if the user lacks the required capability.
      */
     private function get_extra_interactions(): ?overviewitem {
-        if (has_capability('mod/interactivevideo:viewreport', $this->cm->context)) {
+        if (coursestaff::is_staff($this->cm->context, 'mod/interactivevideo:viewreport')) {
             return null;
         }
 
@@ -180,7 +181,7 @@ class overview extends \core_courseformat\activityoverviewbase {
      * @return overviewitem|null An overview item or null if the user lacks the required capability.
      */
     private function get_extra_user_xp(): ?overviewitem {
-        if (has_capability('mod/interactivevideo:viewreport', $this->cm->context)) {
+        if (coursestaff::is_staff($this->cm->context, 'mod/interactivevideo:viewreport')) {
             return null;
         }
 
@@ -209,7 +210,7 @@ class overview extends \core_courseformat\activityoverviewbase {
      * @return overviewitem|null An overview item or null if the user lacks the required capability.
      */
     private function get_extra_user_completion(): ?overviewitem {
-        if (has_capability('mod/interactivevideo:viewreport', $this->cm->context)) {
+        if (coursestaff::is_staff($this->cm->context, 'mod/interactivevideo:viewreport')) {
             return null;
         }
 
@@ -238,7 +239,7 @@ class overview extends \core_courseformat\activityoverviewbase {
      * @return overviewitem|null An overview item or null if the user lacks the required capability.
      */
     private function get_extra_students_started(): ?overviewitem {
-        if (!has_capability('mod/interactivevideo:viewreport', $this->cm->context)) {
+        if (!coursestaff::is_staff($this->cm->context, 'mod/interactivevideo:viewreport')) {
             return null;
         }
 
@@ -257,7 +258,7 @@ class overview extends \core_courseformat\activityoverviewbase {
      * @return overviewitem|null An overview item or null if the user lacks the required capability.
      */
     private function get_extra_students_completed(): ?overviewitem {
-        if (!has_capability('mod/interactivevideo:viewreport', $this->cm->context)) {
+        if (!coursestaff::is_staff($this->cm->context, 'mod/interactivevideo:viewreport')) {
             return null;
         }
 
@@ -284,7 +285,7 @@ class overview extends \core_courseformat\activityoverviewbase {
      * @return overviewitem|null An overview item or null if the user lacks the required capability.
      */
     private function get_extra_students_ended(): ?overviewitem {
-        if (!has_capability('mod/interactivevideo:viewreport', $this->cm->context)) {
+        if (!coursestaff::is_staff($this->cm->context, 'mod/interactivevideo:viewreport')) {
             return null;
         }
 

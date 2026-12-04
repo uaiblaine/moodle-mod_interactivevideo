@@ -17,7 +17,11 @@
 namespace mod_interactivevideo\local;
 
 /**
- * Whether the current user enters a course as staff: the half of a staff decision that is not the capability.
+ * The plugin's one staff rule: a staff capability counts only for a reader who enters the course as staff.
+ *
+ * Every door that decides on a staff capability (:edit, :manage, :viewreport, :editreport, :addinstance) asks
+ * {@see self::require_staff()} or {@see self::is_staff()}, never has_capability() alone; tests/every_staff_door_test
+ * holds every call site of the plugin and its subplugins to that.
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine
@@ -43,5 +47,77 @@ final class coursestaff {
             return false;
         }
         return is_viewing($context) || is_enrolled($context, null, '', true);
+    }
+
+    /**
+     * Whether the current user acts as staff in a context: holds one of the capabilities there and, when the
+     * context is in a course, enters that course as staff ({@see self::enters()}).
+     *
+     * A context above every course (a category, the system) has no enrolment that could lapse, so there the
+     * capability alone decides. For the UI flags of a page whose door already let the reader in; a door asks
+     * {@see self::require_staff()}.
+     *
+     * @param \context $context The context the decision is about.
+     * @param string|array $capability A capability, or a list of which any one is enough.
+     * @return bool
+     */
+    public static function is_staff(\context $context, string|array $capability): bool {
+        if (!has_any_capability((array) $capability, $context)) {
+            return false;
+        }
+        $coursecontext = $context->get_course_context(false);
+        return !$coursecontext || self::enters(get_course((int) $coursecontext->instanceid));
+    }
+
+    /**
+     * Require that the current user acts as staff in a context: the capability, then the active way into the course.
+     *
+     * The capability is asked first, so a reader without it gets the refusal every door gave before; the course
+     * half then refuses the holder whose own enrolment lapsed, whom require_login() and validate_context() let in
+     * as a temporary guest where a guest method needs no password. The caller has entered the context already
+     * (require_login(), validate_context()); this decides only what is left.
+     *
+     * @param \context $context The context the decision is about.
+     * @param string|array $capability A capability, or a list of which any one is enough.
+     * @return void
+     * @throws \required_capability_exception Without the capability (the first one named, for a list).
+     * @throws \require_login_exception When the context is in a course the reader does not enter as staff.
+     */
+    public static function require_staff(\context $context, string|array $capability): void {
+        $capabilities = (array) $capability;
+        if (!has_any_capability($capabilities, $context)) {
+            throw new \required_capability_exception($context, reset($capabilities), 'nopermissions', '');
+        }
+        $coursecontext = $context->get_course_context(false);
+        if ($coursecontext && !self::enters(get_course((int) $coursecontext->instanceid))) {
+            throw new \require_login_exception('Course is not available to this user');
+        }
+    }
+
+    /**
+     * Enter a context that no stored object names, and require staff there: the door of an authoring request made
+     * before its activity exists, or that reads no row of it.
+     *
+     * A module context enters its activity (of any type: the editors are shared with mod_flexbook), a course
+     * context its course, both without a redirect; a category context is entered by the capability alone, as a
+     * category role cannot lapse. Every other level is refused.
+     *
+     * @param \context $context The context the request names.
+     * @param string $capability The staff capability the request asks there.
+     * @return void
+     * @throws \moodle_exception invalidcontext for a level no authoring request names.
+     * @throws \require_login_exception When the reader may not enter the course or activity, or not as staff.
+     * @throws \required_capability_exception Without the capability.
+     */
+    public static function require_entry_as_staff(\context $context, string $capability): void {
+        if ($context->contextlevel == CONTEXT_MODULE) {
+            $cm = get_coursemodule_from_id('', $context->instanceid, 0, false, MUST_EXIST);
+            require_login($cm->course, false, $cm, false, true);
+        } else if ($context->contextlevel == CONTEXT_COURSE) {
+            require_login(get_course((int) $context->instanceid), false, null, false, true);
+        } else if ($context->contextlevel != CONTEXT_COURSECAT) {
+            throw new \moodle_exception('invalidcontext');
+        }
+        self::require_staff($context, $capability);
     }
 }

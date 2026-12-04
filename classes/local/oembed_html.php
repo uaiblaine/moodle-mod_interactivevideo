@@ -33,19 +33,28 @@ namespace mod_interactivevideo\local;
  *   content: style, svg, math, noscript, template, xmp, plaintext, noembed, noframes, title and textarea. libxml reads
  *   "<svg><style><img onerror=...></style></svg>" as text inside style, which it would leave as it is, while a browser
  *   builds the img; and link, which loads stylesheets and imports;
+ * - with their content, every element that submits or embeds an active document: form, input, button, select, option,
+ *   textarea, object, embed, frame, frameset, applet and portal. A provider's answer is a player or a card, never a form
+ *   (a form posts what the viewer types to the provider's address, or to anyone's) and never a plug-in;
  * - every attribute whose name begins with "on" (event handlers), and srcdoc (a document that runs with the page's
  *   origin);
  * - every attribute whose value, with whitespace and control characters removed, begins with javascript: or vbscript:;
  * - a src, href or data attribute whose value names a scheme other than http or https (data: among them);
- * - a src or data attribute that is not an absolute http or https address or a protocol-relative one: a relative
- *   address would load from this site, which no provider means;
- * - every class, style, id and data-* attribute. Markup is stored and shown inside the activity page, where the page's
- *   own scripts act on what carries their class names and data-* attributes (a data-href is followed on a click), and
- *   nothing of the plugin reads them from a provider: the size comes from the answer's width and height and the
- *   iframe's own width and height attributes, and the content type sets its own wrapper and style.
+ * - a src, data, poster, ping, background, cite or longdesc attribute that is not an absolute http
+ *   or https address or a protocol-relative one: a relative address would load from this site, which no provider means;
+ *   the same for every address of a srcset (comma separated candidates) and of a ping (white space separated), where one
+ *   bad address removes the whole attribute;
+ * - every action and formaction attribute, since no element that submits a form survives;
+ * - every class, style, id, name and data-* attribute. Markup is stored and shown inside the activity page, where the
+ *   page's own scripts act on what carries their class names and data-* attributes (a data-href is followed on a
+ *   click), and nothing of the plugin reads them from a provider: the size comes from the answer's width and height and
+ *   the iframe's own width and height attributes, and the content type sets its own wrapper and style. A name makes the
+ *   element a property of document and window (DOM clobbering);
+ * - on an iframe, every allow directive whose feature is not in {@see self::ALLOWED_FEATURES}: a provider's player may
+ *   autoplay or go full screen, never ask for the camera, the microphone or the location; a referrerpolicy of
+ *   strict-origin-when-cross-origin is set when the provider gave none, and sandbox is kept as given.
  *
- * Everything else stays as the provider sent it: iframe, video, audio, object, embed, blockquote and their other
- * attributes, form included.
+ * Everything else stays as the provider sent it: iframe, video, audio, blockquote and their other attributes.
  *
  * Outside the html, the answer's width and height are kept only as finite non-negative numbers (width may also be the
  * literal "100%"): the iframe content type writes them into a style attribute.
@@ -59,22 +68,41 @@ final class oembed_html {
     const REMOVED_ELEMENTS = [
         'script', 'base', 'meta', 'link',
         'style', 'svg', 'math', 'noscript', 'template', 'xmp', 'plaintext', 'noembed', 'noframes', 'title', 'textarea',
+        'form', 'input', 'button', 'select', 'option', 'object', 'embed', 'frame', 'frameset', 'applet', 'portal',
     ];
 
     /** @var string[] URL schemes that run script, as an attribute value may begin with them. */
     const SCRIPT_SCHEMES = ['javascript:', 'vbscript:'];
 
     /** @var string[] Attributes holding an address, which may name only an http or https scheme. */
-    const URL_ATTRIBUTES = ['src', 'href', 'data'];
+    const URL_ATTRIBUTES = [
+        'src', 'href', 'data', 'poster', 'ping', 'background', 'cite', 'longdesc',
+    ];
 
     /** @var string[] The schemes an address attribute may name. */
     const URL_SCHEMES = ['http', 'https'];
 
     /** @var string[] Address attributes that must name a host: an absolute http(s) or a protocol-relative address. */
-    const ABSOLUTE_URL_ATTRIBUTES = ['src', 'data'];
+    const ABSOLUTE_URL_ATTRIBUTES = ['src', 'data', 'poster', 'ping', 'background', 'cite', 'longdesc'];
 
-    /** @var string[] Attributes removed from every element; data-* attributes go as well ({@see self::page_hook()}). */
-    const PAGE_HOOK_ATTRIBUTES = ['class', 'style', 'id'];
+    /** @var string[] Attributes holding several addresses, each of which must pass the checks of a src. */
+    const ADDRESS_LIST_ATTRIBUTES = ['srcset', 'ping'];
+
+    /** @var string[] The features an iframe's allow attribute may delegate to a provider's player. */
+    const ALLOWED_FEATURES = [
+        'autoplay', 'fullscreen', 'picture-in-picture', 'encrypted-media', 'accelerometer', 'gyroscope',
+        'clipboard-write', 'web-share',
+    ];
+
+    /** @var string The referrer policy given to an iframe whose provider named none. */
+    const DEFAULT_REFERRER_POLICY = 'strict-origin-when-cross-origin';
+
+    /**
+     * @var string[] Attributes removed from every element; data-* attributes go as well ({@see self::page_hook()}).
+     *
+     * action and formaction submit a form, and no element that submits one survives, so they are never needed.
+     */
+    const PAGE_HOOK_ATTRIBUTES = ['class', 'style', 'id', 'name', 'action', 'formaction'];
 
     /**
      * Clean an oEmbed answer: its html member, when it has one, and its width and height.
@@ -279,11 +307,16 @@ final class oembed_html {
                     self::runs_script($attribute->nodeName, $attribute->nodeValue)
                     || self::foreign_scheme($attribute->nodeName, $attribute->nodeValue)
                     || self::relative_address($attribute->nodeName, $attribute->nodeValue)
+                    || self::bad_address_list($attribute->nodeName, $attribute->nodeValue)
                     || self::page_hook($attribute->nodeName)
                 ) {
                     $element->removeAttributeNode($attribute);
                 }
             }
+        }
+
+        foreach (iterator_to_array($doc->getElementsByTagName('iframe')) as $iframe) {
+            self::restrict_iframe($iframe);
         }
 
         $out = '';
@@ -361,7 +394,66 @@ final class oembed_html {
     }
 
     /**
-     * Whether an attribute is one the page's own scripts or styles may act on: class, style, id or data-*.
+     * Whether an attribute that holds several addresses (srcset, ping) has one that a src would lose.
+     *
+     * @param string $name The attribute's name.
+     * @param string|null $value Its value, entities decoded.
+     * @return bool False for any other attribute.
+     */
+    private static function bad_address_list(string $name, ?string $value): bool {
+        $name = \core_text::strtolower($name);
+        if (!in_array($name, self::ADDRESS_LIST_ATTRIBUTES, true)) {
+            return false;
+        }
+        // A srcset candidate is "address [descriptor]" and a comma ends it; a ping is addresses split by white space.
+        // An address that itself holds a comma is cut in two and fails: the attribute goes, which is the safe side.
+        $candidates = $name === 'srcset' ? explode(',', (string) $value) : [(string) $value];
+        foreach ($candidates as $candidate) {
+            $parts = preg_split('/\s+/', trim($candidate), -1, PREG_SPLIT_NO_EMPTY);
+            $addresses = $name === 'srcset' ? array_slice($parts, 0, 1) : $parts;
+            foreach ($addresses as $address) {
+                if (
+                    self::runs_script('src', $address)
+                    || self::foreign_scheme('src', $address)
+                    || self::relative_address('src', $address)
+                ) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Narrow an iframe's permissions: only the allow directives of {@see self::ALLOWED_FEATURES}, and a referrer policy.
+     *
+     * @param \DOMElement $iframe The iframe.
+     * @return void
+     */
+    private static function restrict_iframe(\DOMElement $iframe): void {
+        if ($iframe->hasAttribute('allow')) {
+            $kept = [];
+            foreach (explode(';', $iframe->getAttribute('allow')) as $directive) {
+                $directive = trim($directive);
+                $feature = \core_text::strtolower((string) strtok($directive, " \t\r\n"));
+                if (in_array($feature, self::ALLOWED_FEATURES, true)) {
+                    $kept[] = $directive;
+                }
+            }
+            if ($kept) {
+                $iframe->setAttribute('allow', implode('; ', $kept));
+            } else {
+                $iframe->removeAttribute('allow');
+            }
+        }
+        if (!$iframe->hasAttribute('referrerpolicy')) {
+            $iframe->setAttribute('referrerpolicy', self::DEFAULT_REFERRER_POLICY);
+        }
+    }
+
+    /**
+     * Whether an attribute is one the page's own scripts or styles may act on (class, style, id, name or data-*),
+     * or a form submission target.
      *
      * @param string $name The attribute's name.
      * @return bool

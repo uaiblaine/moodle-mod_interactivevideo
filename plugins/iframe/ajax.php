@@ -24,6 +24,10 @@
 
 define('AJAX_SCRIPT', true);
 require_once('../../../../config.php');
+// Every answer is JSON or a file of JSON; a browser must not sniff it into HTML.
+if (!headers_sent()) {
+    header('X-Content-Type-Options: nosniff');
+}
 $action = required_param('action', PARAM_TEXT);
 $contextid = required_param('contextid', PARAM_INT);
 $context = context::instance_by_id($contextid);
@@ -31,14 +35,11 @@ $context = context::instance_by_id($contextid);
 require_sesskey();
 require_login();
 
-/* Neither action reads a plugin record, so there is no object to derive a context from. Constrain
-   the level of the supplied one instead and require a capability that fits it, the way the main
-   ajax.php does for get_from_url. Both actions are called only from the edit form
-   (utils.js setupEditForm()), so an authoring capability is right here. */
-if (!in_array($context->contextlevel, [CONTEXT_MODULE, CONTEXT_COURSE, CONTEXT_COURSECAT], true)) {
-    throw new moodle_exception('invalidcontext');
-}
-require_capability('mod/interactivevideo:edit', $context);
+/* Neither action reads a plugin record, so there is no object to derive a context from. The level of
+   the supplied one is constrained instead (a module, a course or a category), its activity or course is
+   entered, and the authoring capability is asked through the staff rule, the way the main ajax.php does
+   for get_from_url. Both actions are called only from the edit form (utils.js setupEditForm()). */
+\mod_interactivevideo\local\coursestaff::require_entry_as_staff($context, 'mod/interactivevideo:edit');
 
 switch ($action) {
     case 'getoembedinfo':

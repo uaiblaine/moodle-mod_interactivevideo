@@ -706,4 +706,74 @@ final class client_sinks_test extends \advanced_testcase {
         $map = json_decode($this->source('amd/build/editannotation.min.js.map'), true);
         $this->assertStringContainsString('new Option(name, cm.id)', $map['sourcesContent'][0] ?? '', 'the bundle was not rebuilt');
     }
+
+    /**
+     * The manage table links an external address only when it is http(s), and loads a poster only from one.
+     *
+     * Change that must make it fail: print `href="${escapeHtml(data)}"` or the poster's `src` as stored, or drop the
+     * rel attribute.
+     *
+     * @return void
+     */
+    public function test_manage_table_links_only_external_http_addresses(): void {
+        $source = $this->source('amd/src/manage.js');
+        $this->assertDoesNotMatchRegularExpression('/href="\$\{escapeHtml\(data\)\}"/', $source);
+        $this->assertDoesNotMatchRegularExpression('/<img src="\$\{escapeHtml\(row\.posterimage\)\}"/', $source);
+        $this->assertSame(1, substr_count($source, 'const href = externalHref(data);'));
+        $this->assertSame(1, substr_count($source, 'target="_blank" rel="noopener noreferrer"'));
+        $this->assertSame(1, substr_count($source, '<img src="${escapeHtml(imageSrc(row.posterimage))}"'));
+
+        $helper = $this->source('amd/src/local/safe_href.js');
+        $this->assertSame(1, preg_match(
+            "/export const externalHref = .*?return url\.protocol === 'http:' \|\| url\.protocol === 'https:'"
+                . " \? url\.href : null;/s",
+            $helper
+        ));
+        $this->assertStringContainsString('export const imageSrc', $helper);
+        foreach (['manage', 'local/safe_href'] as $name) {
+            $map = json_decode($this->source("amd/build/{$name}.min.js.map"), true);
+            $this->assertStringContainsString('externalHref', $map['sourcesContent'][0] ?? '', "{$name} was not rebuilt");
+        }
+    }
+
+    /**
+     * The editor's timeline poster is a quoted url(), and view.php's cleaning also applies to interactions.php.
+     *
+     * Change that must make it fail: build `'url(' + posterimage + ')'` again, or pass the raw column to the editor.
+     *
+     * @return void
+     */
+    public function test_the_editor_poster_is_quoted_and_cleaned(): void {
+        $source = $this->source('amd/src/editannotation.js');
+        $this->assertStringNotContainsString("'url(' + posterimage + ')'", $source);
+        $this->assertStringContainsString("'url(\"' + String(posterimage).replace(", $source);
+        $map = json_decode($this->source('amd/build/editannotation.min.js.map'), true);
+        $this->assertStringContainsString("String(posterimage).replace(", $map['sourcesContent'][0] ?? '', 'not rebuilt');
+
+        $page = $this->source('interactions.php');
+        $this->assertStringContainsString(
+            "\\mod_interactivevideo\\local\\sink_text::css_url(clean_param(\$moduleinstance->posterimage ?? '', PARAM_URL)),",
+            $page
+        );
+        $this->assertDoesNotMatchRegularExpression('/^\s*\$moduleinstance->posterimage,$/m', $page);
+    }
+
+    /**
+     * The VdoCipher player encodes the OTP it puts into an address and builds its iframe through the DOM.
+     *
+     * Change that must make it fail: interpolate `${this.otp}` or `${this.playbackInfo}` raw, or write the iframe as a
+     * template string again.
+     *
+     * @return void
+     */
+    public function test_the_vdocipher_iframe_is_built_through_the_dom(): void {
+        $source = $this->source('amd/src/player/vdocipher.js');
+        $this->assertStringContainsString('encodeURIComponent(this.otp)', $source);
+        $this->assertStringContainsString('encodeURIComponent(this.playbackInfo)', $source);
+        $this->assertDoesNotMatchRegularExpression('/\$\{this\.(otp|playbackInfo)\}/', $source);
+        $this->assertDoesNotMatchRegularExpression('/replaceWith\(\s*\x60[^\x60]*<iframe/', $source);
+        $this->assertSame(2, substr_count($source, 'buildIframe('));
+        $map = json_decode($this->source('amd/build/player/vdocipher.min.js.map'), true);
+        $this->assertStringContainsString('buildIframe', $map['sourcesContent'][0] ?? '', 'not rebuilt');
+    }
 }

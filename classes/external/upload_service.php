@@ -48,8 +48,7 @@ abstract class upload_service extends external_api {
         self::refuse_guests();
         $context = \context_course::instance($courseid);
         self::validate_context($context);
-        self::require_staff_way_in($context);
-        require_capability('mod/interactivevideo:addinstance', $context);
+        coursestaff::require_staff($context, 'mod/interactivevideo:addinstance');
         return $context;
     }
 
@@ -73,27 +72,8 @@ abstract class upload_service extends external_api {
         }
         $context = \context_course::instance((int) $row->courseid);
         self::validate_context($context);
-        self::require_staff_way_in($context);
-        require_capability('mod/interactivevideo:addinstance', $context);
+        coursestaff::require_staff($context, 'mod/interactivevideo:addinstance');
         return [$row, $context];
-    }
-
-    /**
-     * Refuse a caller validate_context() let in through temporary guest access rather than as staff.
-     *
-     * validate_context() is require_login() on the course, which admits a user without an active enrolment as a
-     * temporary guest wherever a guest method has no password; a teacher whose own enrolment has lapsed keeps the
-     * role, and so mod/interactivevideo:addinstance. Uploading is a staff write, so the course must be entered
-     * actively ({@see \mod_interactivevideo\local\coursestaff::enters()}), as the chunk route asks it.
-     *
-     * @param \context_course $context The course's context, already validated.
-     * @return void
-     * @throws \require_login_exception When the caller has no active way into the course.
-     */
-    private static function require_staff_way_in(\context_course $context): void {
-        if (!coursestaff::enters(get_course((int) $context->instanceid))) {
-            throw new \require_login_exception('Course is not available to this user');
-        }
     }
 
     /**

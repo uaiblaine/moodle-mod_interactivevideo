@@ -143,6 +143,41 @@ final class remote_fetcher_test extends \advanced_testcase {
     }
 
     /**
+     * An http address is requested over https, for the first URL and for a redirect; the control is an https address,
+     * which is requested as it is. A host that answers only over http gives no answer, since there is no fallback.
+     *
+     * @return void
+     */
+    public function test_an_http_endpoint_is_requested_over_https(): void {
+        $fetcher = $this->fetcher([[200, '', '{"title":"ok"}', null]]);
+        $this->assertSame('{"title":"ok"}', $fetcher::fetch('http://coub.com/api/oembed.json?url=x', ['coub.com']));
+        $this->assertSame(['https://coub.com/api/oembed.json?url=x'], $fetcher::$requested);
+
+        $fetcher = $this->fetcher([[200, '', 'ok', null]]);
+        $fetcher::fetch('HTTP://coub.com:80/api?url=x', ['coub.com']);
+        $this->assertSame(['https://coub.com/api?url=x'], $fetcher::$requested, 'an explicit port 80 goes with the scheme');
+
+        $fetcher = $this->fetcher([
+            [302, 'http://coub.com/moved', '', null],
+            [200, '', 'ok', null],
+        ]);
+        $this->assertSame('ok', $fetcher::fetch('https://coub.com/api', ['coub.com']));
+        $this->assertSame(
+            ['https://coub.com/api', 'https://coub.com/moved'],
+            $fetcher::$requested,
+            'a redirect to http is upgraded'
+        );
+
+        $fetcher = $this->fetcher([[200, '', 'ok', null]]);
+        $fetcher::fetch('https://coub.com/api', ['coub.com']);
+        $this->assertSame(['https://coub.com/api'], $fetcher::$requested, 'the control: https is left as it is');
+
+        $fetcher = $this->fetcher([[0, '', '', null]]);
+        $this->assertSame('', $fetcher::fetch('http://coub.com/api', ['coub.com']));
+        $this->assertSame(['https://coub.com/api'], $fetcher::$requested, 'no second request over http');
+    }
+
+    /**
      * A relative redirect is resolved against the URL that answered it, and a chain longer than the limit is given up.
      *
      * @return void

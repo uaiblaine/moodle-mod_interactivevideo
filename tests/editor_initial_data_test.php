@@ -111,7 +111,7 @@ final class editor_initial_data_test extends \advanced_testcase {
         $items = substr($ajax, strpos($ajax, "case 'get_items':"), 600);
         $this->assertStringContainsString("require_capability('mod/interactivevideo:view', \$modulecontext);", $items);
         $this->assertStringContainsString('json_encode(interactivevideo_util::get_items_for_viewer($id, $modulecontext))', $items);
-        $types = substr($ajax, strpos($ajax, "case 'get_all_contenttypes':"), 300);
+        $types = substr($ajax, strpos($ajax, "case 'get_all_contenttypes':"), 1200);
         $this->assertStringContainsString("require_capability('mod/interactivevideo:view', \$context);", $types);
         $this->assertStringContainsString("get_all_activitytypes(optional_param('fromview', 0, PARAM_INT))", $types);
 
@@ -182,7 +182,7 @@ final class editor_initial_data_test extends \advanced_testcase {
      */
     public function test_the_editor_page_prints_the_payloads_after_its_edit_check(): void {
         $page = $this->read('interactions.php');
-        $check = strpos($page, "if (!has_capability('mod/interactivevideo:edit', \$modulecontext)) {");
+        $check = strpos($page, "if (!coursestaff::is_staff(\$modulecontext, 'mod/interactivevideo:edit')) {");
         $print = strpos($page, 'editor_initial_data::build((int) $cm->instance, $modulecontext)');
         $footer = strrpos($page, '$OUTPUT->footer();');
         $this->assertNotFalse($check);
