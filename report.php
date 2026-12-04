@@ -127,8 +127,8 @@ $PAGE->requires->js_call_amd('mod_interactivevideo/report', "init", [
     $moduleinstance->posterimage,
     format_string($moduleinstance->name),
     [
-        'canedit' => has_capability('mod/interactivevideo:editreport', $context),
-        'canview' => has_capability('mod/interactivevideo:viewreport', $context),
+        'canedit' => \mod_interactivevideo\local\coursestaff::is_staff($context, 'mod/interactivevideo:editreport'),
+        'canview' => \mod_interactivevideo\local\coursestaff::is_staff($context, 'mod/interactivevideo:viewreport'),
         // The table pages on the server: ajax.php would refuse its rows, and the page says why.
         'servermode' => $servermode,
         // The largest population a content type's displayReportView() is handed whole.

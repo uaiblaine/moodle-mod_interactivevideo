@@ -606,7 +606,7 @@ final class upload_session {
             throw new chunk_refused(403, 'noaccess');
         }
         $context = \context_course::instance((int) $course->id);
-        if (!has_capability('mod/interactivevideo:addinstance', $context)) {
+        if (!\mod_interactivevideo\local\coursestaff::is_staff($context, 'mod/interactivevideo:addinstance')) {
             throw new chunk_refused(403, 'nopermission');
         }
         [$start, $end, $sha256, $lease] = self::chunk_query($query);

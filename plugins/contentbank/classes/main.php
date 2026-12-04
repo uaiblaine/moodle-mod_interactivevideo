@@ -171,14 +171,19 @@ class main extends \ivplugin_richtext\main {
      *
      * is_view_allowed() hides an unlisted item from everyone but its author and holders of
      * moodle/contentbank:viewunlistedcontent. Core's search_contents(), behind the getitems endpoint,
-     * applies it; get_content_from_id() does not.
+     * applies it; get_content_from_id() does not. The preview serves the authoring form only (learners render an
+     * item through the activity's getcontent fragment), so the capability is asked as staff:
+     * {@see \mod_interactivevideo\local\coursestaff::require_staff()}.
      *
      * @param \core_contentbank\content $content The item, as returned by get_item_context().
      * @return void
      * @throws \moodle_exception When the item exists but may not be viewed.
      */
     public static function require_view_access($content) {
-        require_capability('moodle/contentbank:access', \context::instance_by_id((int) $content->get_contextid()));
+        \mod_interactivevideo\local\coursestaff::require_staff(
+            \context::instance_by_id((int) $content->get_contextid()),
+            'moodle/contentbank:access'
+        );
         if (!$content->is_view_allowed()) {
             throw new \moodle_exception('notavailable', 'core_contentbank');
         }

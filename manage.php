@@ -31,7 +31,9 @@ $tab = optional_param('tab', 'list', PARAM_ALPHA);
 require_course_login($courseid);
 $course = get_course($courseid);
 $coursecontext = context_course::instance($courseid);
-require_capability('mod/interactivevideo:manage', $coursecontext);
+// As staff: require_course_login() admits a teacher whose own enrolment lapsed as a temporary guest wherever guest
+// access needs no password, and their role still holds :manage.
+\mod_interactivevideo\local\coursestaff::require_staff($coursecontext, 'mod/interactivevideo:manage');
 $pageheading = $course->fullname;
 $PAGE->set_url(new moodle_url('/mod/interactivevideo/manage.php', ['courseid' => $courseid, 'tab' => $tab]));
 $PAGE->set_context($coursecontext);
@@ -247,11 +249,11 @@ if ($tab === 'settings' && get_config('mod_interactivevideo', 'enablecoursesetti
             $item['duration'] = $endtime - $starttime;
             $afterlink = '';
             $context = \context_module::instance($cm->id);
-            if (has_capability('mod/interactivevideo:edit', $context)) {
+            if (\mod_interactivevideo\local\coursestaff::is_staff($context, 'mod/interactivevideo:edit')) {
                 $item['edit'] = true;
                 $item['editinteraction'] = true;
             }
-            if (has_capability('mod/interactivevideo:viewreport', $context)) {
+            if (\mod_interactivevideo\local\coursestaff::is_staff($context, 'mod/interactivevideo:viewreport')) {
                 $item['report'] = true;
             }
 

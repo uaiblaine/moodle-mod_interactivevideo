@@ -233,8 +233,13 @@ if ($cm->completion == COMPLETION_TRACKING_NONE) {
     $getcompletion = false;
 }
 
+/* Editor or learner, for every flag of the page below: as staff, since require_login() above admits a teacher whose own
+   enrolment lapsed as a temporary guest wherever guest access needs no password, and their role still holds :edit. */
+$isstaffeditor = \mod_interactivevideo\local\coursestaff::is_staff($modulecontext, 'mod/interactivevideo:edit');
+$isstaffreporter = \mod_interactivevideo\local\coursestaff::is_staff($modulecontext, 'mod/interactivevideo:viewreport');
+
 // Add body class to display editor view vs student view.
-if (has_capability('mod/interactivevideo:edit', $modulecontext)) {
+if ($isstaffeditor) {
     $PAGE->add_body_class('editorview');
 }
 
@@ -416,12 +421,12 @@ if ($rendernav) {
         "returnurl" => $returnurl,
         "completion" => $completion,
         "manualcompletion" => $cm->completion == 1,
-        "canedit" => has_capability('mod/interactivevideo:edit', $modulecontext),
-        "settingurl" => has_capability('mod/interactivevideo:edit', $modulecontext)
+        "canedit" => $isstaffeditor,
+        "settingurl" => $isstaffeditor
             ? new moodle_url('/course/modedit.php', ['update' => $cm->id]) : '',
-        "reporturl" => has_capability('mod/interactivevideo:viewreport', $modulecontext)
+        "reporturl" => $isstaffreporter
             ? new moodle_url('/mod/interactivevideo/report.php', ['id' => $cm->id]) : '',
-        "interactionsurl" => has_capability('mod/interactivevideo:edit', $modulecontext)
+        "interactionsurl" => $isstaffeditor
             ? new moodle_url('/mod/interactivevideo/interactions.php', ['id' => $cm->id]) : '',
         "useravatar" => $primarymenu['user'],
         "completed" => isset($completed) && $completed,
@@ -620,7 +625,7 @@ $PAGE->requires->js_call_amd('mod_interactivevideo/viewannotation', 'init', [
     $gradeitem ? $gradeitem->grademax : 0, // Grade item maximum grade, which is set in mod_form.
     $moduleinstance->type, // Interactive video type (e.g. vimeo, wistia, etc.).
     isset($moduleinstance->displayoptions['preventskipping']) && $moduleinstance->displayoptions['preventskipping']
-        && !has_capability('mod/interactivevideo:edit', $modulecontext)
+        && !$isstaffeditor
         ? true : false, // Prevent skipping, applicable to student only.
     $moment, // Current time in seconds.
     null, // Display options array set in mod_form.
@@ -628,7 +633,7 @@ $PAGE->requires->js_call_amd('mod_interactivevideo/viewannotation', 'init', [
     $moduleinstance->extendedcompletion, // Extended completion settings.
     $preview, // Preview mode.
     $datafortemplate['completed'] ?? false, // Completed status.
-    has_capability('mod/interactivevideo:edit', $modulecontext) ? true : false, // Is editor.
+    $isstaffeditor ? true : false, // Is editor.
 ]);
 /* The interactions, the viewer's progress and the content types are printed into the page so the
    player does not fetch them through ajax.php at start: each such call is a full Moodle bootstrap,

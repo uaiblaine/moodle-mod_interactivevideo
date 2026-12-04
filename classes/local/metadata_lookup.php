@@ -125,10 +125,10 @@ final class metadata_lookup {
      */
     public static function is_author(\context $context): bool {
         if ($context instanceof \context_module) {
-            return has_capability('mod/interactivevideo:edit', $context);
+            return coursestaff::is_staff($context, 'mod/interactivevideo:edit');
         }
         if ($context instanceof \context_course || $context instanceof \context_coursecat) {
-            return has_capability('mod/interactivevideo:addinstance', $context);
+            return coursestaff::is_staff($context, 'mod/interactivevideo:addinstance');
         }
         return false;
     }

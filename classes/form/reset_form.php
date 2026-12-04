@@ -50,7 +50,10 @@ class reset_form extends \core_form\dynamic_form {
      * Checks access for dynamic submission
      */
     protected function check_access_for_dynamic_submission(): void {
-        require_capability('mod/interactivevideo:edit', $this->get_context_for_dynamic_submission());
+        \mod_interactivevideo\local\coursestaff::require_staff(
+            $this->get_context_for_dynamic_submission(),
+            'mod/interactivevideo:edit'
+        );
     }
 
     /**
@@ -76,7 +79,7 @@ class reset_form extends \core_form\dynamic_form {
             if ($cm->modname !== 'interactivevideo') {
                 throw new \moodle_exception('invalidcoursemodule', 'error');
             }
-            require_capability('mod/interactivevideo:edit', $cm->context);
+            \mod_interactivevideo\local\coursestaff::require_staff($cm->context, 'mod/interactivevideo:edit');
             $targets[$cmid] = $cm;
         }
         return $targets;
