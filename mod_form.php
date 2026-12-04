@@ -120,7 +120,9 @@ class mod_interactivevideo_mod_form extends moodleform_mod {
         $mform->addElement('html', '<div class="mx-auto w-100" style="max-width: 800px;">' .
             (
                 array_intersect($videotypes, ['bunnystream', 'viostream']) ?
-                '<script src="https://cdn.embed.ly/player-0.1.0.min.js"></script>' : '') .
+                '<script src="https://cdn.embed.ly/player-0.1.0.min.js"'
+                . ' integrity="sha384-XrHkN6ZCRISKuHi/i0GQH2eCz73exJqEECthnQxoWgdEMB8g5pD/sZEPXZPYFCwj"'
+                . ' crossorigin="anonymous"></script>' : '') .
             '<div id="video-wrapper" class="mt-2 mb-3" style="display: none;">
             <div id="player" style="width:100%; max-width: 100%"></div>
             </div></div>' . $OUTPUT->render_from_template('mod_interactivevideo/backgroundloading', [

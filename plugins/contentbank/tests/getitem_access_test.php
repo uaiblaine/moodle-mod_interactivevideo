@@ -42,16 +42,24 @@ final class getitem_access_test extends \advanced_testcase {
      * @return array [contextid, contentid]
      */
     private function make_item(\stdClass $course): array {
+        global $CFG;
         $context = \context_course::instance($course->id);
         $generator = $this->getDataGenerator()->get_plugin_generator('core_contentbank');
+        // A real package: the H5P content type shows an item only once it is deployed, and the generator's default
+        // file is a few bytes of text that never unzips, so no teacher could ever be allowed to view it.
         $contents = $generator->generate_contentbank_data(
             'contenttype_h5p',
             1,
             (int) get_admin()->id,
             $context,
-            true
+            true,
+            $CFG->dirroot . '/h5p/tests/fixtures/filltheblanks.h5p'
         );
         $content = reset($contents);
+        // Deploy it, as core's content_h5p_test does, so its H5P entry exists; the player wants a logged-in user, and
+        // every caller sets its own one afterwards.
+        $this->setAdminUser();
+        new \core_h5p\player($content->get_file_url(), new \stdClass(), true);
 
         return [$context->id, $content->get_id()];
     }

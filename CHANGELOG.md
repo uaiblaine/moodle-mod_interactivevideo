@@ -3,6 +3,15 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Security (version `2026120402`)
+- **Third-party player scripts are pinned.** Mux Player and `@gumlet/player.js` load an exact version and file with a
+  Subresource Integrity hash, and the embed.ly bridge carries one too; the README lists every external script and which
+  vendor SDKs run unpinned as an accepted risk.
+- **The oEmbed cleaner drops more.** Forms, inputs, buttons, plug-ins and frames go with their content; `action`,
+  `formaction`, `poster`, `srcset`, `ping`, `background`, `cite` and `longdesc` must be absolute http(s) addresses;
+  `name` attributes go; an iframe keeps only the `allow` directives of an allowlist and gets a strict referrer policy.
+- **oEmbed endpoints offered over http are fetched over https**, with no fallback.
+
 ### Security (version `2026120103`)
 - **A teacher whose own enrolment has lapsed no longer imports interactions or uploads videos in a course open to
   guests.** The role a suspended or ended enrolment leaves behind still holds the capabilities, and in a course whose

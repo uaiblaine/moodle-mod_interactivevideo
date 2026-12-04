@@ -153,6 +153,31 @@ Moodle's default blocked-hosts list lets through still passes, and only the site
 (`curlsecurityblockedhosts`) setting stops it. Add `::`, `fe80::/10`, `fc00::/7`, `169.254.0.0/16` and
 `100.64.0.0/10` to it.
 
+## Third-party scripts ##
+
+Some video types run the vendor's own player library in the Moodle page. They are loaded only when the video's type is
+enabled in the plugin settings and a video of that type is shown or edited.
+
+Pinned to an exact version, with a Subresource Integrity hash (the browser refuses a file that differs):
+
+- Mux Player 3.14.1 from `cdn.jsdelivr.net` (Mux);
+- `@gumlet/player.js` 3.0.11 from `cdn.jsdelivr.net` (Gumlet);
+- the embed.ly `player.js` 0.1.0 bridge from `cdn.embed.ly` (Bunny Stream and Viostream).
+
+Served by the vendor under an address that does not change per version, so no hash can be pinned and the vendor decides
+what runs in the page (an accepted risk): YouTube (`www.youtube.com/iframe_api`), Vimeo (`player.vimeo.com/api/player.js`),
+Wistia (`fast.wistia.com`), Dailymotion (`geo.dailymotion.com`), Kinescope (`player.kinescope.io/latest`), SoundCloud
+(`w.soundcloud.com`), Spotify (`open.spotify.com`), DynTube (`embed.dyntube.com`), Panopto (`developers.panopto.com`),
+SproutVideo (`c.sproutvideo.com`), Vidyard (`play.vidyard.com`), VdoCipher (`player.vdocipher.com`), Rumble
+(`rumble.com`) and Spotlightr (the account's own `*.cdn.spotlightr.com` host, taken from the pasted address and
+accepted only on that domain).
+
+A site that cannot accept a vendor script running with its own origin disables that video type under _Video sources_
+in the plugin settings. The oEmbed answers of the "Embed (iframe)" content type are not scripts: the plugin removes
+forms, plug-ins, script addresses and risky permissions from their markup when it fetches the answer, and it asks every
+oEmbed endpoint over https. What a teacher then saves in the item is stored as posted, as the rest of the activity's
+content is: the capability to edit interactions carries the XSS risk.
+
 ## Development, staging and intranet sites ##
 
 Paid content types need no licence activation on a site that is not reachable from the internet,
