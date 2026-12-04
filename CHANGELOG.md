@@ -3,6 +3,20 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Security (version `2026120400`)
+- **Every staff door now asks one rule, so a teacher whose own enrolment has lapsed is refused everywhere, not only at
+  the upload and import doors.** In a course whose guest access needs no password, core lets that teacher in as a
+  temporary guest and the role left behind still holds `:edit`, `:manage`, `:viewreport`, `:editreport` and
+  `:addinstance`, so the interaction editor and its actions, the reports and their exports, progress deletion and XP
+  overrides, the course defaults, the manage page, the dynamic forms, the report services, the skip segment service,
+  the iframe editor's lookups and the provider lookups of a new activity (which asked the course capability with no
+  course entry at all) admitted them. Each now asks `coursestaff::require_staff()` (or its twin `is_staff()` for what
+  a page shows): the capability, then an active way into the course (an active enrolment or `moodle/course:view`); a
+  category context asks the capability alone. `get_all_contenttypes` now accepts only an activity's context and enters
+  it. The content bank picker's list and preview (`ivplugin_contentbank_getitems` and `_getitem`), which serve the
+  interaction form only, ask `moodle/contentbank:access` through the same rule. A test reads every call of those five
+  capabilities in the plugin and its subplugins from the tree and fails on a bare one.
+
 ### Security (version `2026120103`)
 - **A teacher whose own enrolment has lapsed no longer imports interactions or uploads videos in a course open to
   guests.** The role a suspended or ended enrolment leaves behind still holds the capabilities, and in a course whose

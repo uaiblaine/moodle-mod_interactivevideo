@@ -16,7 +16,13 @@
 
 namespace ivplugin_contentbank;
 
+use mod_interactivevideo\tests\fixtures\lapsed_staff_fixtures;
 use PHPUnit\Framework\Attributes\CoversClass;
+
+defined('MOODLE_INTERNAL') || die();
+
+global $CFG;
+require_once($CFG->dirroot . '/mod/interactivevideo/tests/fixtures/lapsed_staff_fixtures.php');
 
 /**
  * A content bank item must be authorised against the context it actually lives in.
@@ -34,7 +40,10 @@ use PHPUnit\Framework\Attributes\CoversClass;
  * @runTestsInSeparateProcesses
  */
 #[CoversClass(\ivplugin_contentbank\external\getitem::class)]
+#[CoversClass(\ivplugin_contentbank\external\getitems::class)]
 final class getitem_access_test extends \advanced_testcase {
+    use lapsed_staff_fixtures;
+
     /**
      * Create a content bank item in a course.
      *
@@ -42,16 +51,24 @@ final class getitem_access_test extends \advanced_testcase {
      * @return array [contextid, contentid]
      */
     private function make_item(\stdClass $course): array {
+        global $CFG;
         $context = \context_course::instance($course->id);
         $generator = $this->getDataGenerator()->get_plugin_generator('core_contentbank');
+        // A real package: the H5P content type shows an item only once it is deployed, and the generator's default
+        // file is a few bytes of text that never unzips, so no teacher could ever be allowed to view it.
         $contents = $generator->generate_contentbank_data(
             'contenttype_h5p',
             1,
             (int) get_admin()->id,
             $context,
-            true
+            true,
+            $CFG->dirroot . '/h5p/tests/fixtures/filltheblanks.h5p'
         );
         $content = reset($contents);
+        // Deploy it, as core's content_h5p_test does, so its H5P entry exists; the player wants a logged-in user, and
+        // every caller sets its own one afterwards.
+        $this->setAdminUser();
+        new \core_h5p\player($content->get_file_url(), new \stdClass(), true);
 
         return [$context->id, $content->get_id()];
     }
@@ -122,5 +139,36 @@ final class getitem_access_test extends \advanced_testcase {
 
         $this->expectException(\dml_missing_record_exception::class);
         \ivplugin_contentbank\external\getitem::execute(-1, $contextid);
+    }
+
+    /**
+     * The picker's list and preview refuse a teacher whose enrolment lapsed in a guest-open course.
+     *
+     * Both serve the authoring form only (learners render an item through the activity's getcontent fragment), so
+     * they are staff doors: the role the lapsed enrolment left still holds moodle/contentbank:access, and
+     * validate_context() lets the teacher in as a temporary guest. The control is the same calls accepted once the
+     * enrolment is active again.
+     *
+     * Changes that must make it fail: either endpoint deciding on the capability alone.
+     */
+    public function test_the_picker_refuses_a_lapsed_teacher_let_in_as_a_guest(): void {
+        $this->resetAfterTest();
+        $course = $this->getDataGenerator()->create_course();
+        [$contextid, $contentid] = $this->make_item($course);
+        $teacher = $this->lapsed_teacher($course, 'moodle/contentbank:access');
+
+        $this->assertSame(
+            'requireloginerror',
+            $this->answer(fn() => \ivplugin_contentbank\external\getitems::execute($contextid))
+        );
+        $this->assertSame(
+            'requireloginerror',
+            $this->answer(fn() => \ivplugin_contentbank\external\getitem::execute($contentid, $contextid))
+        );
+
+        $this->reactivate($teacher, $course);
+        $list = \ivplugin_contentbank\external\getitems::execute($contextid);
+        $this->assertSame([$contentid], array_map('intval', array_column(json_decode($list['contents'], true), 'id')));
+        $this->assertArrayHasKey('item', \ivplugin_contentbank\external\getitem::execute($contentid, $contextid));
     }
 }

@@ -117,7 +117,7 @@ class get_report_export_chunk extends external_api {
         // The activity decides the context; the group is only a request until the helper resolves it.
         [$cm, $context] = \interactivevideo_util::resolve_instance_context($params['instanceid']);
         self::validate_context($context);
-        require_capability('mod/interactivevideo:viewreport', $context);
+        \mod_interactivevideo\local\coursestaff::require_staff($context, 'mod/interactivevideo:viewreport');
         $groupid = \interactivevideo_util::resolve_report_group($cm, $context, $params['groupid']);
 
         /* Everything that reads the session is above. Releasing it here is what keeps the teacher's other

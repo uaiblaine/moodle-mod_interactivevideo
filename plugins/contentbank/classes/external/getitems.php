@@ -61,7 +61,8 @@ class getitems extends external_api {
         // Perform security checks.
         $context = \context::instance_by_id($contextid);
         self::validate_context($context);
-        require_capability('moodle/contentbank:access', $context);
+        // The authoring picker's list: a staff door, so a lapsed teacher let in as a guest is refused.
+        \mod_interactivevideo\local\coursestaff::require_staff($context, 'moodle/contentbank:access');
         $contents = \ivplugin_contentbank\main::get_contentbank_contents($contextid);
         // Formatted as helper::picker_name() formats the first render, unescaped: the picker escapes it as text.
         foreach ($contents as &$content) {
