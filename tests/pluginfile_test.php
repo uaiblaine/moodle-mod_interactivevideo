@@ -617,7 +617,7 @@ final class pluginfile_test extends \advanced_testcase {
      * A text item id is not read as item 0, which the course's default end screen and the activity's poster use.
      *
      * The controls read the same files with the id "0": the end screen by an editing teacher at course level, the
-     * poster at module level, an area open without a session, by a visitor who is not logged in.
+     * poster at module level by an enrolled learner.
      *
      * @return void
      */
@@ -647,10 +647,10 @@ final class pluginfile_test extends \advanced_testcase {
             );
         }
 
-        $this->setUser(null);
+        $this->setUser($this->getDataGenerator()->create_and_enrol($course, 'student'));
         $this->assertTrue(
             $this->request_raw($context, $course, $cm, 'posterimage', '0', 0),
-            'control: the poster as item 0, without a session'
+            'control: the poster as item 0, to a learner'
         );
         foreach (['abc', '0abc'] as $bad) {
             $this->assert_not_found(

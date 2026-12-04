@@ -686,6 +686,32 @@ function interactivevideo_embedded_captions_file($context, array $args): ?stored
 }
 
 /**
+ * Refuse the activity's poster image to whoever does not see the activity on the course page.
+ *
+ * The course page draws the poster on the activity's card, and draws that card for an activity the viewer cannot open
+ * yet (an access restriction shown with its conditions) as well as for one they can; core serves an activity's intro
+ * files on the same rule (file_pluginfile(), the intro area). A visitor without a login, a learner of another course,
+ * a learner kept out of a hidden activity and a role without mod/interactivevideo:view are refused: cm_info hides the
+ * activity from the course page for each of them.
+ *
+ * @param stdClass $course The course object.
+ * @param stdClass $cm The course module object.
+ * @param context $context The module context.
+ * @return void
+ * @throws moodle_exception When the course may not be entered, or the activity is not shown.
+ * @throws required_capability_exception Without mod/interactivevideo:view.
+ */
+function interactivevideo_require_poster_access($course, $cm, $context): void {
+    require_login($course, true);
+    $cminfo = cm_info::create($cm);
+    if (!$cminfo->uservisible && !$cminfo->is_visible_on_course_page()) {
+        // Never returns: the activity is neither available nor shown, so this is require_login()'s own refusal.
+        require_login($course, true, $cminfo);
+    }
+    require_capability('mod/interactivevideo:view', $context);
+}
+
+/**
  * Serves the files from the mod_interactivevideo file areas.
  *
  * Core calls this for a module context with its course module, and for a course or the system context with
@@ -710,9 +736,10 @@ function interactivevideo_pluginfile($course, $cm, $context, $filearea, $args, $
        hold one learner's work rather than the activity's content and are checked further below. */
     $itemareas = ['content', 'itext1', 'itext2', 'itext3', 'asset'];
     $instanceareas = ['video', 'endscreentext', \mod_interactivevideo\local\video\embedded_captions::FILEAREA];
-    // Deliberately readable without a session: the office and document viewers are external services
-    // that fetch these themselves, and the poster image is rendered on the course page.
-    $openareas = ['public', 'posterimage'];
+    /* The poster is drawn on the course page as well, so it follows that page's rule
+       ({@see interactivevideo_require_poster_access()}). The public copy is what the online document viewers fetch
+       without a session: such a request carries a signature, and only a valid one stands in for the login. */
+    $ownruleareas = [\mod_interactivevideo\local\public_link::FILEAREA, 'posterimage'];
 
     if ($context->contextlevel == CONTEXT_COURSE) {
         /* The course defaults, the poster image and the end screen. Only the pages that author them read them
@@ -735,12 +762,24 @@ function interactivevideo_pluginfile($course, $cm, $context, $filearea, $args, $
 
         if (
             !interactivevideo_is_user_owned_filearea($filearea)
-            && !in_array($filearea, array_merge($itemareas, $instanceareas, $openareas), true)
+            && !in_array($filearea, array_merge($itemareas, $instanceareas, $ownruleareas), true)
         ) {
             send_file_not_found();
         }
 
-        if (!in_array($filearea, $openareas, true)) {
+        /* Null without a signature. A signature that does not open this very file now is the not-found answer a
+           missing file gets, never a fall back to the login, so a viewer cannot tell a wrong MAC from an expired one. */
+        $signed = null;
+        if ($filearea === \mod_interactivevideo\local\public_link::FILEAREA) {
+            $signed = \mod_interactivevideo\local\public_link::verify_request($context, 'mod_interactivevideo', $args);
+            if ($signed === false) {
+                send_file_not_found();
+            }
+        }
+
+        if ($filearea === 'posterimage') {
+            interactivevideo_require_poster_access($course, $cm, $context);
+        } else if ($signed !== true) {
             require_login($course, true, $cm);
             /* require_login() with the course module already refuses a viewer without :view: cm_info marks the
                activity not uservisible when is_user_access_restricted_by_capability() finds no mod/<name>:view for
