@@ -2054,13 +2054,14 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
         // Check if it is a dailymotion video:
         // https://www.dailymotion.com/video/k3uOm6Zw7FskZ5C80Yu
         // https://dai.ly/k3uOm6Zw7FskZ5C80Yu.
-        $dailymotionregex = '/(?:https?:\/\/)?(?:www\.)?(?:dailymotion\.com|dai\.ly)\/(?:embed\/video\/|video\/|)([^_]+)/i';
+        $dailymotionregex = '/(?:https?:\/\/)?(?:www\.)?(?:dailymotion\.com|dai\.ly)\/(?:embed\/video\/|video\/|)([a-zA-Z0-9]+)/i';
         if (preg_match($dailymotionregex, $video->videourl, $matches) && in_array('dailymotion', $videotypes)) {
-            $videoid = explode(',', $matches[1])[0];
+            // The id is letters and digits only: anything after it (a path, query or fragment) is not part of the id.
+            $videoid = $matches[1];
             $video->videourl = 'https://www.dailymotion.com/video/' . $videoid;
             $video->type = 'dailymotion';
             $response = remote_fetcher::fetch_provider(
-                'https://api.dailymotion.com/video/' . $videoid . '?fields=thumbnail_720_url,title,duration'
+                'https://api.dailymotion.com/video/' . rawurlencode($videoid) . '?fields=thumbnail_720_url,title,duration'
             );
             $response = json_decode($response);
             $video->posterimage = $response->thumbnail_720_url;

@@ -28,7 +28,8 @@ namespace mod_interactivevideo\local;
  *   them at once and builds what follows, and a browser reads "<?...>" as a comment ending at the first ">";
  * - every child of an iframe: a browser reads an iframe's content as raw text up to "</iframe>", libxml as markup, so
  *   "<iframe><!--</iframe><img onerror=...>--></iframe>" is a comment to libxml and a live img to a browser;
- * - the elements script, base and meta, with their content;
+ * - the elements script, base and meta, with their content; dialog and fencedframe (a top-layer surface the provider's
+ *   markup could draw over the page); map and area (clickable regions that navigate);
  * - with their content too, every element whose content the two parsers may read differently, raw text or foreign
  *   content: style, svg, math, noscript, template, xmp, plaintext, noembed, noframes, title and textarea. libxml reads
  *   "<svg><style><img onerror=...></style></svg>" as text inside style, which it would leave as it is, while a browser
@@ -40,19 +41,22 @@ namespace mod_interactivevideo\local;
  *   origin);
  * - every attribute whose value, with whitespace and control characters removed, begins with javascript: or vbscript:;
  * - a src, href or data attribute whose value names a scheme other than http or https (data: among them);
- * - a src, data, poster, ping, background, cite or longdesc attribute that is not an absolute http
+ * - a src, href, data, poster, ping, background, cite or longdesc attribute that is not an absolute http
  *   or https address or a protocol-relative one: a relative address would load from this site, which no provider means;
  *   the same for every address of a srcset (comma separated candidates) and of a ping (white space separated), where one
  *   bad address removes the whole attribute;
  * - every action and formaction attribute, since no element that submits a form survives;
+ * - every popover, popovertarget, popovertargetaction, command, commandfor, contenteditable and autofocus attribute
+ *   (markup that opens or drives an element of the page, edits itself or takes its focus);
  * - every class, style, id, name and data-* attribute. Markup is stored and shown inside the activity page, where the
  *   page's own scripts act on what carries their class names and data-* attributes (a data-href is followed on a
  *   click), and nothing of the plugin reads them from a provider: the size comes from the answer's width and height and
  *   the iframe's own width and height attributes, and the content type sets its own wrapper and style. A name makes the
  *   element a property of document and window (DOM clobbering);
  * - on an iframe, every allow directive whose feature is not in {@see self::ALLOWED_FEATURES}: a provider's player may
- *   autoplay or go full screen, never ask for the camera, the microphone or the location; a referrerpolicy of
- *   strict-origin-when-cross-origin is set when the provider gave none, and sandbox is kept as given.
+ *   autoplay or go full screen, never ask for the camera, the microphone or the location; a referrerpolicy
+ *   is kept only when it is one of {@see self::ALLOWED_REFERRER_POLICIES}, else strict-origin-when-cross-origin is set,
+ *   and sandbox is kept as given; a referrerpolicy on any other element is held to the same list;
  *
  * Everything else stays as the provider sent it: iframe, video, audio, blockquote and their other attributes.
  *
@@ -69,6 +73,7 @@ final class oembed_html {
         'script', 'base', 'meta', 'link',
         'style', 'svg', 'math', 'noscript', 'template', 'xmp', 'plaintext', 'noembed', 'noframes', 'title', 'textarea',
         'form', 'input', 'button', 'select', 'option', 'object', 'embed', 'frame', 'frameset', 'applet', 'portal',
+        'dialog', 'fencedframe', 'map', 'area',
     ];
 
     /** @var string[] URL schemes that run script, as an attribute value may begin with them. */
@@ -83,7 +88,7 @@ final class oembed_html {
     const URL_SCHEMES = ['http', 'https'];
 
     /** @var string[] Address attributes that must name a host: an absolute http(s) or a protocol-relative address. */
-    const ABSOLUTE_URL_ATTRIBUTES = ['src', 'data', 'poster', 'ping', 'background', 'cite', 'longdesc'];
+    const ABSOLUTE_URL_ATTRIBUTES = ['src', 'href', 'data', 'poster', 'ping', 'background', 'cite', 'longdesc'];
 
     /** @var string[] Attributes holding several addresses, each of which must pass the checks of a src. */
     const ADDRESS_LIST_ATTRIBUTES = ['srcset', 'ping'];
@@ -94,15 +99,25 @@ final class oembed_html {
         'clipboard-write', 'web-share',
     ];
 
-    /** @var string The referrer policy given to an iframe whose provider named none. */
+    /** @var string The referrer policy given to an iframe whose provider named none or named a leaking one. */
     const DEFAULT_REFERRER_POLICY = 'strict-origin-when-cross-origin';
+
+    /** @var string[] The referrer policies of a provider's iframe that are kept: none sends the full address of this page. */
+    const ALLOWED_REFERRER_POLICIES = ['no-referrer', 'same-origin', 'strict-origin', 'strict-origin-when-cross-origin'];
 
     /**
      * @var string[] Attributes removed from every element; data-* attributes go as well ({@see self::page_hook()}).
      *
-     * action and formaction submit a form, and no element that submits one survives, so they are never needed.
+     * action and formaction submit a form, and no element that submits one survives, so they are never needed. The
+     * popover and command attributes let markup open or drive an element of this page, contenteditable makes the
+     * provider's markup editable and autofocus takes the focus from the page. for and form name an element of this page
+     * by its id: a surviving label would activate one of the page's controls, a fieldset or output would join its form.
      */
-    const PAGE_HOOK_ATTRIBUTES = ['class', 'style', 'id', 'name', 'action', 'formaction'];
+    const PAGE_HOOK_ATTRIBUTES = [
+        'class', 'style', 'id', 'name', 'action', 'formaction',
+        'popover', 'popovertarget', 'popovertargetaction', 'command', 'commandfor', 'contenteditable', 'autofocus',
+        'for', 'form',
+    ];
 
     /**
      * Clean an oEmbed answer: its html member, when it has one, and its width and height.
@@ -318,6 +333,10 @@ final class oembed_html {
         foreach (iterator_to_array($doc->getElementsByTagName('iframe')) as $iframe) {
             self::restrict_iframe($iframe);
         }
+        // An image or a link sends the referrer too: a policy written on one is held to the same list.
+        foreach (iterator_to_array($xpath->query('.//*[@referrerpolicy]', $wrapper)) as $element) {
+            self::restrict_referrer_policy($element);
+        }
 
         $out = '';
         foreach ($wrapper->childNodes as $child) {
@@ -372,7 +391,8 @@ final class oembed_html {
     }
 
     /**
-     * Whether a src or data attribute names no host: neither an absolute http(s) address nor a protocol-relative one.
+     * Whether an address attribute (src, href, data, ...) names no host: neither an absolute http(s) address nor a
+     * protocol-relative one.
      *
      * Only a value beginning "//", "http://" or "https://" qualifies: a browser reads "https:/path" or "https:path" on an
      * https page as relative to it, and every other value (a path, a query, an empty value) resolves against this site.
@@ -425,7 +445,8 @@ final class oembed_html {
     }
 
     /**
-     * Narrow an iframe's permissions: only the allow directives of {@see self::ALLOWED_FEATURES}, and a referrer policy.
+     * Narrow an iframe's permissions: only the allow directives of {@see self::ALLOWED_FEATURES}, and a referrer policy
+     * that is one of {@see self::ALLOWED_REFERRER_POLICIES} or else the default.
      *
      * @param \DOMElement $iframe The iframe.
      * @return void
@@ -446,14 +467,27 @@ final class oembed_html {
                 $iframe->removeAttribute('allow');
             }
         }
-        if (!$iframe->hasAttribute('referrerpolicy')) {
-            $iframe->setAttribute('referrerpolicy', self::DEFAULT_REFERRER_POLICY);
-        }
+        self::restrict_referrer_policy($iframe);
     }
 
     /**
-     * Whether an attribute is one the page's own scripts or styles may act on (class, style, id, name or data-*),
-     * or a form submission target.
+     * Hold an element's referrer policy to {@see self::ALLOWED_REFERRER_POLICIES}: any other value, or none, becomes the
+     * default, so no address of this page with its query reaches the provider.
+     *
+     * @param \DOMElement $element An iframe, or any element that carries a referrerpolicy attribute.
+     * @return void
+     */
+    private static function restrict_referrer_policy(\DOMElement $element): void {
+        $policy = \core_text::strtolower(trim($element->getAttribute('referrerpolicy')));
+        $element->setAttribute(
+            'referrerpolicy',
+            in_array($policy, self::ALLOWED_REFERRER_POLICIES, true) ? $policy : self::DEFAULT_REFERRER_POLICY
+        );
+    }
+
+    /**
+     * Whether an attribute is one the page's own scripts or styles may act on (class, style, id, name or data-*), a
+     * form submission target, or one that lets markup drive the page (popover, command, contenteditable, autofocus).
      *
      * @param string $name The attribute's name.
      * @return bool

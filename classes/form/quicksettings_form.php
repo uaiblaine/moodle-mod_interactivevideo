@@ -289,7 +289,8 @@ class quicksettings_form extends \core_form\dynamic_form {
         $data->displayoptions = $fromform->displayoptions;
         $data->id = (int) $cm->instance;
         $data->name = $fromform->name;
-        $data->posterimage = $fromform->posterimage;
+        // PARAM_URL lets a relative address and an ftp:// one through; the stored value is an absolute http(s) address.
+        $data->posterimage = \mod_interactivevideo\local\external_url::clean((string) $fromform->posterimage);
         $data->displayasstartscreen = $fromform->displayasstartscreen;
         $data->cmid = (int) $cm->id;
         // Intro text.

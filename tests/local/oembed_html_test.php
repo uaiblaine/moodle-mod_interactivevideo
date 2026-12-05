@@ -17,6 +17,7 @@
 namespace mod_interactivevideo\local;
 
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 
 /**
  * The cleaning of a provider's oEmbed html before the editor stores it.
@@ -280,6 +281,147 @@ final class oembed_html_test extends \advanced_testcase {
     }
 
     /**
+     * A provider's referrer policy survives only when it sends no more than the origin of this site.
+     *
+     * Change that must make it fail: keep any referrerpolicy the provider wrote.
+     *
+     * @param string $given The attribute the provider wrote, or an empty string for none.
+     * @param string $expected The policy the cleaned iframe carries.
+     */
+    #[DataProvider('referrer_policies')]
+    public function test_a_leaking_referrer_policy_is_replaced(string $given, string $expected): void {
+        $clean = oembed_html::clean('<iframe src="https://a.example/" ' . $given . '></iframe>');
+        $this->assertStringContainsString('referrerpolicy="' . $expected . '"', $clean);
+        $this->assertSame(1, substr_count($clean, 'referrerpolicy='));
+    }
+
+    /**
+     * Policies as providers write them.
+     *
+     * @return array[] Given attribute, expected policy.
+     */
+    public static function referrer_policies(): array {
+        return [
+            'unsafe-url' => ['referrerpolicy="unsafe-url"', 'strict-origin-when-cross-origin'],
+            'no-referrer-when-downgrade' => ['referrerpolicy="no-referrer-when-downgrade"', 'strict-origin-when-cross-origin'],
+            'origin-when-cross-origin' => ['referrerpolicy="origin-when-cross-origin"', 'strict-origin-when-cross-origin'],
+            'unknown' => ['referrerpolicy="bogus"', 'strict-origin-when-cross-origin'],
+            'empty' => ['referrerpolicy=""', 'strict-origin-when-cross-origin'],
+            'missing' => ['', 'strict-origin-when-cross-origin'],
+            'no-referrer' => ['referrerpolicy="no-referrer"', 'no-referrer'],
+            'same-origin' => ['referrerpolicy="same-origin"', 'same-origin'],
+            'strict-origin' => ['referrerpolicy="strict-origin"', 'strict-origin'],
+            'strict-origin-when-cross-origin' => [
+                'referrerpolicy="strict-origin-when-cross-origin"',
+                'strict-origin-when-cross-origin',
+            ],
+            'case and spaces' => ['referrerpolicy=" No-Referrer "', 'no-referrer'],
+            'case unsafe' => ['referrerpolicy="UNSAFE-URL"', 'strict-origin-when-cross-origin'],
+        ];
+    }
+
+    /**
+     * A referrer policy on an image or a link is held to the iframe's list; a safe one stays.
+     *
+     * Change that must make it fail: restrict the policy on iframes only.
+     */
+    public function test_a_leaking_referrer_policy_is_replaced_on_any_element(): void {
+        $clean = oembed_html::clean('<img src="https://a.example/i.png" referrerpolicy="unsafe-url" alt="i">'
+            . '<a href="https://a.example/" referrerpolicy="no-referrer-when-downgrade">l</a>');
+        $this->assertStringNotContainsString('unsafe-url', $clean);
+        $this->assertStringNotContainsString('no-referrer-when-downgrade', $clean);
+        $this->assertSame(2, substr_count($clean, 'referrerpolicy="strict-origin-when-cross-origin"'));
+        $this->assertStringContainsString(
+            'referrerpolicy="no-referrer"',
+            oembed_html::clean('<img src="https://a.example/i.png" referrerpolicy="no-referrer" alt="i">'),
+            'the control: a safe policy stays'
+        );
+        $this->assertStringNotContainsString(
+            'referrerpolicy',
+            oembed_html::clean('<img src="https://a.example/i.png" alt="i">'),
+            'an image without a policy gets none'
+        );
+    }
+
+    /**
+     * Elements that draw over the page or navigate by region are removed with their content; the control stays.
+     *
+     * Change that must make it fail: delete dialog, fencedframe, map or area from REMOVED_ELEMENTS.
+     *
+     * @param string $element The element name.
+     */
+    #[DataProvider('removed_elements')]
+    public function test_surface_elements_are_removed(string $element): void {
+        $clean = oembed_html::clean('<div title="keep"><' . $element . '>inner</' . $element . '></div>'
+            . '<blockquote title="control">text</blockquote>');
+        $this->assertStringNotContainsString('<' . $element, $clean);
+        if ($element !== 'area') {
+            // Area is a void element: its "content" is a sibling text node, not a child.
+            $this->assertStringNotContainsString('inner', $clean);
+        }
+        $this->assertStringContainsString('<blockquote title="control">text</blockquote>', $clean);
+    }
+
+    /**
+     * The elements added to the blocklist.
+     *
+     * @return array[] One element per row.
+     */
+    public static function removed_elements(): array {
+        return ['dialog' => ['dialog'], 'fencedframe' => ['fencedframe'], 'map' => ['map'], 'area' => ['area']];
+    }
+
+    /**
+     * Attributes that drive the page or edit the markup are removed from every element; the other attributes stay.
+     *
+     * Change that must make it fail: delete the attribute from PAGE_HOOK_ATTRIBUTES.
+     *
+     * @param string $attribute The attribute name.
+     */
+    #[DataProvider('page_driving_attributes')]
+    public function test_page_driving_attributes_are_removed(string $attribute): void {
+        $clean = oembed_html::clean(
+            '<blockquote ' . $attribute . '="x" title="keep">t</blockquote>'
+            . '<iframe src="https://a.example/" ' . strtoupper($attribute) . '="x" title="keep2"></iframe>'
+        );
+        $this->assertStringNotContainsStringIgnoringCase($attribute . '=', $clean);
+        $this->assertStringContainsString('title="keep"', $clean);
+        $this->assertStringContainsString('title="keep2"', $clean);
+    }
+
+    /**
+     * The attributes added to the page hooks.
+     *
+     * @return array[] One attribute per row.
+     */
+    public static function page_driving_attributes(): array {
+        $rows = [];
+        foreach (
+            [
+                'popover', 'popovertarget', 'popovertargetaction', 'command', 'commandfor', 'contenteditable', 'autofocus',
+                'for', 'form',
+            ] as $name
+        ) {
+            $rows[$name] = [$name];
+        }
+        return $rows;
+    }
+
+    /**
+     * A link keeps its href only when it names a host: a path of this site would act on the viewer's session.
+     *
+     * Change that must make it fail: delete href from ABSOLUTE_URL_ATTRIBUTES.
+     */
+    public function test_a_relative_href_is_removed(): void {
+        foreach (['/login/logout.php?sesskey=x', 'page.php', '?a=1', '#top', ''] as $href) {
+            $clean = oembed_html::clean('<a href="' . $href . '" title="t">x</a>');
+            $this->assertStringNotContainsString('href=', $clean, $href);
+            $this->assertStringContainsString('title="t"', $clean);
+        }
+        $this->assertStringContainsString('href="https://a.example/p"', oembed_html::clean('<a href="https://a.example/p">x</a>'));
+    }
+
+    /**
      * An answer that is not a JSON object is no answer, and one without html is passed on as it is.
      *
      * @return void
@@ -362,12 +504,12 @@ final class oembed_html_test extends \advanced_testcase {
             $this->assertStringContainsString('title="' . $title . '"', $clean, 'the element and its other attributes stay');
         }
 
-        $kept = '<iframe src="//player.vimeo.com/video/1"></iframe><a href="/relative/path">r</a>'
+        $kept = '<iframe src="//player.vimeo.com/video/1"></iframe><a href="//example.com/relative">r</a>'
             . '<a href="HTTPS://example.com/a">s</a><img src="http://example.com/a.png">'
             . '<video data="https://cdn.example/a.swf"></video>';
         $clean = oembed_html::clean($kept);
         $this->assertStringContainsString('src="//player.vimeo.com/video/1"', $clean);
-        $this->assertStringContainsString('href="/relative/path"', $clean);
+        $this->assertStringContainsString('href="//example.com/relative"', $clean);
         $this->assertStringContainsString('href="HTTPS://example.com/a"', $clean);
         $this->assertStringContainsString('src="http://example.com/a.png"', $clean);
         $this->assertStringContainsString('data="https://cdn.example/a.swf"', $clean);
@@ -437,7 +579,7 @@ final class oembed_html_test extends \advanced_testcase {
 
     /**
      * A src or data attribute must name a host: an absolute http(s) address or a protocol-relative one. A relative
-     * address goes, the element and its other attributes stay; href keeps its own rule.
+     * address goes, the element and its other attributes stay; so does a relative href.
      *
      * @return void
      */
@@ -464,7 +606,7 @@ final class oembed_html_test extends \advanced_testcase {
             '<iframe src="//player.vimeo.com/video/1"></iframe>' => 'src="//player.vimeo.com/video/1"',
             '<img src="HTTP://example.com/a.png">' => 'src="HTTP://example.com/a.png"',
             '<video data="https://cdn.example/a.pdf"></video>' => 'data="https://cdn.example/a.pdf"',
-            '<a href="/relative/path">r</a>' => 'href="/relative/path"',
+            '<a href="//example.com/relative">r</a>' => 'href="//example.com/relative"',
         ];
         foreach ($kept as $input => $attribute) {
             $this->assertStringContainsString($attribute, oembed_html::clean($input), $input);
@@ -474,7 +616,9 @@ final class oembed_html_test extends \advanced_testcase {
         $this->assertTrue($method->invoke(null, 'SRC', '/x'));
         $this->assertTrue($method->invoke(null, 'data', '&sol;/x'), 'the decoded reading is checked as well');
         $this->assertFalse($method->invoke(null, 'src', 'https://example.com/'));
-        $this->assertFalse($method->invoke(null, 'href', '/x'), 'href is not one of them');
+        $this->assertTrue($method->invoke(null, 'href', '/login/logout.php'), 'a relative href is one of them');
+        $this->assertFalse($method->invoke(null, 'href', 'https://example.com/'));
+        $this->assertFalse($method->invoke(null, 'poster_unlisted', '/x'), 'an attribute that is not listed');
     }
 
     /**

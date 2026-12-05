@@ -50,7 +50,8 @@ class DailyMotion {
             return '';
         }
         try {
-            const response = await fetch(`https://api.dailymotion.com/video/${match[1]}?fields=thumbnail_720_url`);
+            const id = encodeURIComponent(match[1]);
+            const response = await fetch(`https://api.dailymotion.com/video/${id}?fields=thumbnail_720_url`);
             const data = await response.json();
             return data.thumbnail_720_url || '';
         } catch (e) {
@@ -63,7 +64,7 @@ class DailyMotion {
 
         return new Promise((resolve) => {
             let dailymotion = window.dailymotion;
-            const reg = /(?:https?:\/\/)?(?:www\.)?(?:dai\.ly|dailymotion\.com)\/(?:embed\/video\/|video\/|)([^/]+)/g;
+            const reg = /(?:https?:\/\/)?(?:www\.)?(?:dai\.ly|dailymotion\.com)\/(?:embed\/video\/|video\/|)([a-zA-Z0-9]+)/g;
             const match = reg.exec(url);
             const videoId = match[1];
 
@@ -128,7 +129,7 @@ class DailyMotion {
         if (!this.allowAutoplay) {
             _this.sendEvent('iv:autoplayBlocked', null, _this.node);
         }
-        const reg = /(?:https?:\/\/)?(?:www\.)?(?:dai\.ly|dailymotion\.com)\/(?:embed\/video\/|video\/|)([^/]+)/g;
+        const reg = /(?:https?:\/\/)?(?:www\.)?(?:dai\.ly|dailymotion\.com)\/(?:embed\/video\/|video\/|)([a-zA-Z0-9]+)/g;
         const match = reg.exec(url);
         const videoId = match[1];
         this.videoId = videoId;
@@ -136,7 +137,8 @@ class DailyMotion {
         self.aspectratio = 16 / 9; //
         self.posterImage = '';
         if (opts.editform) {
-            fetch(`https://api.dailymotion.com/video/${videoId}?fields=thumbnail_720_url`)
+            // Encoded although the id is letters and digits: nothing in it may reach the API's path or query.
+            fetch(`https://api.dailymotion.com/video/${encodeURIComponent(videoId)}?fields=thumbnail_720_url`)
                 .then(response => response.json())
                 .then(data => {
                     self.posterImage = data.thumbnail_720_url;

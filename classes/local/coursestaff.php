@@ -99,14 +99,16 @@ final class coursestaff {
      * before its activity exists, or that reads no row of it.
      *
      * A module context enters its activity (of any type: the editors are shared with mod_flexbook), a course
-     * context its course, both without a redirect; a category context is entered by the capability alone, as a
-     * category role cannot lapse. Every other level is refused.
+     * context its course, both without a redirect; a category context is entered by the capability plus the category's
+     * visibility to the reader (a category role cannot lapse, but a category can be hidden). Every other level is
+     * refused.
      *
      * @param \context $context The context the request names.
      * @param string $capability The staff capability the request asks there.
      * @return void
      * @throws \moodle_exception invalidcontext for a level no authoring request names.
-     * @throws \require_login_exception When the reader may not enter the course or activity, or not as staff.
+     * @throws \require_login_exception When the reader may not enter the course or activity, or not as staff, or may not
+     *     see the category.
      * @throws \required_capability_exception Without the capability.
      */
     public static function require_entry_as_staff(\context $context, string $capability): void {
@@ -119,5 +121,13 @@ final class coursestaff {
             throw new \moodle_exception('invalidcontext');
         }
         self::require_staff($context, $capability);
+        // After the capability, so a reader without it gets one refusal for a hidden category and a visible one.
+        // Null when the category is hidden from this reader (moodle/category:viewhiddencategories) or gone.
+        if (
+            $context->contextlevel == CONTEXT_COURSECAT
+            && !\core_course_category::get((int) $context->instanceid, IGNORE_MISSING)
+        ) {
+            throw new \require_login_exception('Category is not available to this user');
+        }
     }
 }

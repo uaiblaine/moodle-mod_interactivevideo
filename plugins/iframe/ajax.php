@@ -24,7 +24,7 @@
 
 define('AJAX_SCRIPT', true);
 require_once('../../../../config.php');
-// Every answer is JSON or a file of JSON; a browser must not sniff it into HTML.
+// Core's setup sends a JSON content type for every AJAX_SCRIPT; nosniff keeps the browser to it.
 if (!headers_sent()) {
     header('X-Content-Type-Options: nosniff');
 }

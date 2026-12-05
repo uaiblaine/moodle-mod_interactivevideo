@@ -282,6 +282,55 @@ final class lapsed_staff_rule_test extends \advanced_testcase {
     }
 
     /**
+     * An authoring entry in a category asks the category's visibility as well as the capability.
+     *
+     * The holder's role is assigned at a hidden category and the role has no moodle/category:viewhiddencategories, so
+     * the capability answers true where core would not list the category to them. Change that must make it fail: drop
+     * the core_course_category::get() check from the category branch of require_entry_as_staff(). The control is the
+     * same call once the category is shown.
+     *
+     * @return void
+     */
+    public function test_an_authoring_entry_in_a_hidden_category_is_refused(): void {
+        $this->resetAfterTest();
+        $generator = $this->getDataGenerator();
+        $category = $generator->create_category(['visible' => 0]);
+        $context = \context_coursecat::instance($category->id);
+        $roleid = $generator->create_role();
+        assign_capability('mod/interactivevideo:addinstance', CAP_ALLOW, $roleid, \context_system::instance()->id, true);
+        $user = $generator->create_user();
+        role_assign($roleid, $user->id, $context->id);
+        $this->setUser($user);
+
+        $this->assertTrue(has_capability('mod/interactivevideo:addinstance', $context), 'the convenient fact answers yes');
+        $this->assertFalse(has_capability('moodle/category:viewhiddencategories', $context));
+        $this->assertSame(
+            'requireloginerror',
+            $this->answer(fn() => coursestaff::require_entry_as_staff($context, 'mod/interactivevideo:addinstance'))
+        );
+
+        // Without the capability the answer is the same for the hidden category as for a visible one.
+        $stranger = $generator->create_user();
+        $visible = \context_coursecat::instance($generator->create_category()->id);
+        $this->setUser($stranger);
+        $this->assertSame(
+            'nopermissions',
+            $this->answer(fn() => coursestaff::require_entry_as_staff($context, 'mod/interactivevideo:addinstance'))
+        );
+        $this->assertSame(
+            'nopermissions',
+            $this->answer(fn() => coursestaff::require_entry_as_staff($visible, 'mod/interactivevideo:addinstance'))
+        );
+        $this->setUser($user);
+
+        \core_course_category::get($category->id, MUST_EXIST, true)->show();
+        $this->assertSame(
+            'allowed',
+            $this->answer(fn() => coursestaff::require_entry_as_staff($context, 'mod/interactivevideo:addinstance'))
+        );
+    }
+
+    /**
      * An authoring entry names a module, a course or a category; any other level is refused, even to an administrator.
      *
      * @return void

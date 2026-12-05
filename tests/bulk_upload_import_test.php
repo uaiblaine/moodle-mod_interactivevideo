@@ -539,4 +539,37 @@ final class bulk_upload_import_test extends \advanced_testcase {
             $this->assertSame('importpackagetoolarge', $e->errorcode);
         }
     }
+
+    /**
+     * A package whose directory cannot be listed is refused, where it used to count as holding nothing.
+     *
+     * The size rule is asked directly: an import of the same file fails later anyway, so only the rule itself shows
+     * that nothing is unpacked on a directory nobody could read. The valid package is the control.
+     *
+     * Change that must make it fail: iterate `[]` for a listing that is not an array again.
+     *
+     * @return void
+     */
+    public function test_a_package_that_cannot_be_listed_is_refused_before_unpacking(): void {
+        require_once(__DIR__ . '/fixtures/byte_limited_upload_form.php');
+        $form = (new \ReflectionClass(\mod_interactivevideo\form\byte_limited_upload_form::class))
+            ->newInstanceWithoutConstructor();
+        $usercontextid = \context_user::instance($this->teacher->id)->id;
+        $draftitemid = file_get_unused_draft_itemid();
+        $corrupt = get_file_storage()->create_file_from_string([
+            'contextid' => $usercontextid,
+            'component' => 'user',
+            'filearea' => 'draft',
+            'itemid' => $draftitemid,
+            'filepath' => '/',
+            'filename' => 'package.ivz',
+        ], 'this is not a zip archive');
+        $this->assertFalse($corrupt->list_files(get_file_packer('application/zip')), 'precondition: the directory is unreadable');
+        try {
+            $form->check($corrupt);
+            $this->fail('A package that cannot be listed was accepted.');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('importnotapackage', $e->errorcode);
+        }
+    }
 }

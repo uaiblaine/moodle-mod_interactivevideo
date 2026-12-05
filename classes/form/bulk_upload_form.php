@@ -166,14 +166,19 @@ class bulk_upload_form extends \core_form\dynamic_form {
      * @param \stored_file $file The uploaded package.
      * @param \file_packer $packer The packer that would unpack it.
      * @return void
-     * @throws \moodle_exception importpackagetoolarge when the package is over either limit.
+     * @throws \moodle_exception importnotapackage when the directory cannot be read (a corrupt or unlistable file);
+     *     importpackagetoolarge when the package is over either limit.
      */
     protected function require_package_within_limits(\stored_file $file, \file_packer $packer): void {
         [$maxentries, $maxbytes] = $this->package_limits();
         $entries = $file->list_files($packer);
+        if (!is_array($entries)) {
+            // Nothing is known about what unpacking would write, so nothing is unpacked.
+            throw new \moodle_exception('importnotapackage', 'mod_interactivevideo');
+        }
         $count = 0;
         $bytes = 0;
-        foreach (is_array($entries) ? $entries : [] as $entry) {
+        foreach ($entries as $entry) {
             $count++;
             $bytes += (int) ($entry->size ?? 0);
             if ($count > $maxentries || $bytes > $maxbytes) {
