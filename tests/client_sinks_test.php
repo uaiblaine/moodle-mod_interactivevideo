@@ -776,4 +776,21 @@ final class client_sinks_test extends \advanced_testcase {
         $map = json_decode($this->source('amd/build/player/vdocipher.min.js.map'), true);
         $this->assertStringContainsString('buildIframe', $map['sourcesContent'][0] ?? '', 'not rebuilt');
     }
+
+    /**
+     * The Viostream player encodes the id it puts into an address and builds its iframe through the DOM.
+     *
+     * Change that must make it fail: interpolate `${videoId}` raw, or write the iframe as a template string again.
+     *
+     * @return void
+     */
+    public function test_the_viostream_iframe_is_built_through_the_dom(): void {
+        $source = $this->source('amd/src/player/viostream.js');
+        $this->assertSame(2, substr_count($source, 'encodeURIComponent(videoId)'));
+        $this->assertSame(2, substr_count($source, 'buildIframe('));
+        $this->assertDoesNotMatchRegularExpression('/<iframe/', $source);
+        $this->assertStringContainsString("referrerpolicy: 'strict-origin-when-cross-origin'", $source);
+        $map = json_decode($this->source('amd/build/player/viostream.min.js.map'), true);
+        $this->assertStringContainsString('buildIframe', $map['sourcesContent'][0] ?? '', 'not rebuilt');
+    }
 }

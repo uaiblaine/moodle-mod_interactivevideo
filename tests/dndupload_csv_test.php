@@ -258,6 +258,33 @@ final class dndupload_csv_test extends \advanced_testcase {
     }
 
     /**
+     * A Dailymotion address keeps only its id: a path, query or fragment after it never reaches the lookup or the stored link.
+     *
+     * Change that must make it fail: capture [^_]+ again in the Dailymotion expression of the handler.
+     *
+     * @return void
+     */
+    public function test_a_dailymotion_link_keeps_only_its_id(): void {
+        set_config('videosources', 'dailymotion', 'mod_interactivevideo');
+        $reply = json_encode(['title' => 'Daily', 'thumbnail_720_url' => 'https://example.com/d.jpg', 'duration' => 30]);
+        \curl::mock_response($reply);
+        \curl::mock_response($reply);
+        $csv = self::HEADER . "\n"
+            . "https://www.dailymotion.com/video/x8abc/../../user/x?y=1#z,,,0,0,0,0,0,0,0\n"
+            . "https://dai.ly/k3uOm6Zw7_slug,,,0,0,0,0,0,0,0\n";
+
+        [$first, $second] = $this->drop($csv);
+
+        $this->assertSame(
+            'https://www.dailymotion.com/video/k3uOm6Zw7',
+            $second->videourl,
+            'control: the id ends at the underscore'
+        );
+        $this->assertSame('https://www.dailymotion.com/video/x8abc', $first->videourl);
+        $this->assertSame('dailymotion', $first->type);
+    }
+
+    /**
      * The grade completion rule follows the course default's "use grade", not its "view".
      *
      * Defaults with view on and no "use grade" leave the rule off; with "use grade" on, the rule is set on

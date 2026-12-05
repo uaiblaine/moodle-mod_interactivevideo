@@ -33,7 +33,8 @@ define('READ_ONLY_SESSION', true);
 require_once('../../config.php');
 require_once('locallib.php');
 
-// Every answer is JSON or text the caller asked for; a browser must not sniff it into HTML.
+// Core's setup sends a JSON content type for every AJAX_SCRIPT (text/plain when files are posted); nosniff keeps the
+// browser to it, so an answer holding text a caller wrote is never read as HTML.
 if (!headers_sent()) {
     header('X-Content-Type-Options: nosniff');
 }
@@ -107,8 +108,8 @@ switch ($action) {
         // instead. The text is rendered with noclean because learners reach this too: annotation, quiz and
         // content-bank feedback written by authors (whose capability carries RISK_XSS) is formatted here on the
         // playback path, and cleaning it would strip their embeds. What a caller posts comes back only to that
-        // caller, behind its sesskey, as an AJAX response the browser does not sniff into HTML (nosniff above),
-        // so a learner can only reflect markup into their own session.
+        // caller, behind its sesskey, under the JSON content type core sends for an AJAX script, which nosniff above keeps
+        // the browser to, so a learner can only reflect markup into their own session.
         if ($context->contextlevel != CONTEXT_MODULE) {
             throw new moodle_exception('invalidcontext');
         }

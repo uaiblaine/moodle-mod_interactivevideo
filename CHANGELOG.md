@@ -3,6 +3,26 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Security (version `2026120404`)
+- **The oEmbed cleaner is stricter.** An iframe keeps its provider's `referrerpolicy` only when it is `no-referrer`,
+  `same-origin`, `strict-origin` or `strict-origin-when-cross-origin`; `unsafe-url` and the like are replaced by the
+  default, on an image or a link as well. `dialog`, `fencedframe`, `map` and `area` go with their content; `popover`,
+  `popovertarget`, `popovertargetaction`, `command`, `commandfor`, `contenteditable`, `autofocus`, `for` and `form` are
+  removed from every element; an
+  `href` must be an absolute or protocol-relative http(s) address, so a link to a path of this site loses it.
+- **A Dailymotion address keeps only its id** (letters and digits), dropped on the course page or typed in the
+  editor, and the id is encoded where it is put into the lookup address; a path, query or fragment after it no longer
+  reaches the lookup or the stored link.
+- **The quick settings form stores the poster address only when it is an absolute http(s) address,** as saving the
+  activity does.
+- **The Viostream player builds its iframe through the DOM** with an encoded id, like the other players.
+- **A package whose directory cannot be listed is refused** with the "not a package" message before anything is
+  unpacked.
+- **Entering a category to author is refused when the category is hidden from the reader,** even for a role that
+  holds the capability there; a reader without the capability gets the same refusal for a hidden category and a
+  visible one.
+- Comments on the AJAX scripts now state what holds the answer to its JSON type (core's content type plus `nosniff`).
+
 ### Security (version `2026120403`)
 - **The poster image and the public copy of a document are no longer served to anyone without a session.** The
   poster now follows the course page's rule: whoever sees the activity there (including an activity shown with its

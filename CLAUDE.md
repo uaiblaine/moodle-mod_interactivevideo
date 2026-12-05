@@ -162,6 +162,14 @@ nine providers resolve oEmbed metadata through it inside the player's `load()`. 
 content-bank pass/fail feedback on a path that only runs for non-editors. `update_videotime` backfills a
 duration on first view, often by a student. Raising these to an edit capability breaks learners.
 
+## Maintenance rules
+
+- `plugins/iframe/providers.json` is upstream's provider list and is also the allowlist of the iframe plugin's
+  outbound fetch: prune the providers whose domain has lapsed from time to time, since a re-registered domain would
+  become a fetch target and an embed source.
+- The vendored libraries declared in `thirdpartylibs.xml` need periodic updates; check each one against its upstream
+  release when touching the area that loads it.
+
 ## Environment
 
 **The plugin directory must be named `interactivevideo`.** Moodle requires
