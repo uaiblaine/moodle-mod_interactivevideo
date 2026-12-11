@@ -38,28 +38,59 @@ export const READY_TIMEOUT_MS = 20000;
 const PLAYERJS_SRC = 'https://cdn.embed.ly/player-0.1.0.min.js';
 const SDK_INTEGRITY = 'sha384-XrHkN6ZCRISKuHi/i0GQH2eCz73exJqEECthnQxoWgdEMB8g5pD/sZEPXZPYFCwj';
 
+/** The one load of player.js this page asks for, shared by every player on it. */
+let playerJsLoad = null;
+
 /**
  * Load player.js when the page did not: the form adds it only while Bunny Stream links are allowed, and an upload to
  * the library does not need them.
  *
+ * The file is UMD: on a page where RequireJS's define() exists it registers an anonymous AMD module and sets no
+ * window.playerjs, which is all the players read. So define.amd is set aside while it runs, and our own tag is
+ * always added, since a tag already on the page may have run as a module or finished loading before we listen.
+ *
  * @returns {Promise<Object>} window.playerjs.
  */
-export const loadPlayerJs = () => new Promise((resolve, reject) => {
+export const loadPlayerJs = () => {
     if (window.playerjs) {
-        resolve(window.playerjs);
-        return;
+        return Promise.resolve(window.playerjs);
     }
-    let tag = document.querySelector(`script[src="${PLAYERJS_SRC}"]`);
-    if (!tag) {
-        tag = document.createElement('script');
+    if (playerJsLoad) {
+        return playerJsLoad;
+    }
+    playerJsLoad = new Promise((resolve, reject) => {
+        const define = window.define;
+        const amd = define ? define.amd : undefined;
+        const restore = () => {
+            if (define) {
+                define.amd = amd;
+            }
+        };
+        const tag = document.createElement('script');
         tag.src = PLAYERJS_SRC;
         tag.integrity = SDK_INTEGRITY;
         tag.crossOrigin = 'anonymous';
+        tag.addEventListener('load', () => {
+            restore();
+            if (window.playerjs) {
+                resolve(window.playerjs);
+            } else {
+                playerJsLoad = null;
+                reject(new Error('player.js'));
+            }
+        });
+        tag.addEventListener('error', () => {
+            restore();
+            playerJsLoad = null;
+            reject(new Error('player.js'));
+        });
+        if (define) {
+            define.amd = undefined;
+        }
         document.head.appendChild(tag);
-    }
-    tag.addEventListener('load', () => (window.playerjs ? resolve(window.playerjs) : reject(new Error('player.js'))));
-    tag.addEventListener('error', () => reject(new Error('player.js')));
-});
+    });
+    return playerJsLoad;
+};
 
 /**
  * Ask the server for a grant.
