@@ -1,0 +1,6 @@
+# Read by mdl ci alone: local_bunnystream is a private plugin GitHub's CI cannot install, so the tests that
+# need it (tests/local/bunnystream_test.php) skip there and run in the local gate.
+extra-plugins:
+  - repo: moodle-local_bunnystream
+    path: local/bunnystream
+    branches: [MOODLE_503_STABLE]

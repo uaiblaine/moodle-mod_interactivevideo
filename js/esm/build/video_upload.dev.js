@@ -86,6 +86,7 @@ import {
 } from "./upload_transport";
 import { ConversionRun, deleteCopy, encodableCodec, probeConversion, probeRemux, pruneCopies, storedCopies } from "./video_convert";
 import { loadSubset, measure } from "./video_measure";
+import { BunnyPanel } from "./bunny_upload";
 const POLL_MS = 3e3;
 const ELSEWHERE_POLL_MS = 5e3;
 const SHEET_QUERY = "(max-width: 575.98px)";
@@ -2231,7 +2232,10 @@ class Panel {
     this.region("banners").querySelector(`[data-uploadid="${uploadid}"]`)?.remove();
   }
 }
-const init = /* @__PURE__ */ __name((options) => new Panel(options), "init");
+const init = /* @__PURE__ */ __name((options) => (
+  // The panel bunny_upload_page renders when the site uploads to Bunny Stream: the same five stages, Bunny's transport.
+  options.root.dataset.destination === "bunnystream" ? new BunnyPanel(options) : new Panel(options)
+), "init");
 var video_upload_default = { init };
 export {
   Panel,

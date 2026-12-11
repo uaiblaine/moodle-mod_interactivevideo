@@ -82,6 +82,44 @@ $string['browserconvert'] = 'Permitir conversão no navegador';
 $string['browserconvert_desc'] = 'Quando um vídeo está fora do padrão e cada regra que ele não atende é uma que a conversão corrige, o painel de envio oferece convertê-lo no próprio aparelho de quem envia, antes do envio, ao lado das predefinições do HandBrake, num navegador que consiga codificar H.264 e AAC. A cópia convertida fica no armazenamento privado do navegador até ser enviada, descartada ou ficar mais antiga que o prazo de envios incompletos, e passa pelas mesmas regras de qualquer envio.';
 $string['bulkedit'] = 'Edição em massa';
 $string['bunnystream'] = 'Bunny Stream';
+$string['bunnystream_processing'] = 'Este vídeo ainda está sendo convertido. Volte em alguns minutos.';
+$string['bunnystream_unavailable'] = 'Este vídeo não está disponível.';
+$string['bunnyupload_cansave'] = 'Você já pode salvar a atividade. Os estudantes verão o vídeo quando a conversão terminar.';
+$string['bunnyupload_checking'] = 'Lendo o vídeo.';
+$string['bunnyupload_checknoduration'] = 'O navegador não conseguiu ler a duração. O envio começa agora.';
+$string['bunnyupload_checkok'] = 'Dentro dos limites do site. O envio começa agora.';
+$string['bunnyupload_destination'] = 'Será armazenado em:';
+$string['bunnyupload_discard'] = 'Descartar este envio';
+$string['bunnyupload_error'] = 'O envio parou: {$a}';
+$string['bunnyupload_factduration'] = 'Vídeo mais longo:';
+$string['bunnyupload_factsize'] = 'Maior arquivo:';
+$string['bunnyupload_failed'] = 'A conversão deste vídeo falhou. Envie-o de novo ou escolha outro vídeo.';
+$string['bunnyupload_incomplete'] = 'Envio incompleto: {$a->name}, {$a->done} de {$a->total}. Escolha o mesmo arquivo para continuar.';
+$string['bunnyupload_intro'] = 'O vídeo vai para a biblioteca de vídeos do site, que o converte para reprodução.';
+$string['bunnyupload_keepopen'] = 'Você pode usar outras abas enquanto o arquivo é enviado. Mantenha esta aberta.';
+$string['bunnyupload_notarrived'] = 'O arquivo do vídeo ainda não terminou de ser enviado. Aguarde o fim do envio e salve.';
+$string['bunnyupload_notfound'] = 'Este envio não é um dos seus neste curso.';
+$string['bunnyupload_notsame'] = 'Este não é o arquivo do envio incompleto. Escolha {$a} ou descarte aquele envio.';
+$string['bunnyupload_notyours'] = 'Este vídeo está na biblioteca de vídeos do site, mas não foi enviado por você neste curso. Envie o vídeo aqui para usá-lo nesta atividade.';
+$string['bunnyupload_offline'] = 'Sem conexão. Nova tentativa em {$a} s.';
+$string['bunnyupload_pause'] = 'Pausar';
+$string['bunnyupload_processingwait'] = 'Convertendo o vídeo.';
+$string['bunnyupload_progress'] = '{$a->done} de {$a->total}';
+$string['bunnyupload_resume'] = 'Continuar';
+$string['bunnyupload_savewait'] = 'Será possível salvar quando o envio terminar.';
+$string['bunnyupload_status_checking'] = 'Verificando';
+$string['bunnyupload_status_failed'] = 'Falhou';
+$string['bunnyupload_status_paused'] = 'Pausado';
+$string['bunnyupload_status_processing'] = 'Convertendo';
+$string['bunnyupload_status_ready'] = 'Pronto';
+$string['bunnyupload_status_readywitherrors'] = 'Verifique o vídeo';
+$string['bunnyupload_status_refused'] = 'Não aceito';
+$string['bunnyupload_status_slow'] = 'Demorando mais';
+$string['bunnyupload_status_stopped'] = 'Parado';
+$string['bunnyupload_status_uploading'] = 'Enviando';
+$string['bunnyupload_toolarge'] = 'Este arquivo tem {$a->size}, mais que os {$a->max} que este site aceita.';
+$string['bunnyupload_toolong'] = 'Este vídeo dura {$a->duration}, mais que os {$a->max} que este site aceita.';
+$string['bunnyupload_unavailable'] = 'O envio para a biblioteca de vídeos não está disponível neste site agora.';
 $string['cachedef_embeddedcaptions'] = 'Legendas extraídas de vídeos enviados';
 $string['cachedef_ffprobestatus'] = 'Se o ffprobe pode ser usado';
 $string['cachedef_interactivevideo_settings'] = 'Definições de cache para o Vídeo Interativo';
@@ -458,6 +496,10 @@ $string['preview'] = 'Pré-visualização';
 $string['previous'] = 'Anterior';
 $string['privacy:metadata:annotationid'] = 'A interação à qual o registro pertence.';
 $string['privacy:metadata:attachments'] = 'O itemid do anexo.';
+$string['privacy:metadata:bunnystream'] = 'Com a biblioteca de vídeos do Bunny Stream, o navegador do professor envia os vídeos diretamente ao Bunny Stream (bunny.net), e o navegador de cada espectador carrega o player de lá.';
+$string['privacy:metadata:bunnystream:ipaddress'] = 'O endereço IP do navegador de quem envia ou assiste.';
+$string['privacy:metadata:bunnystream:useragent'] = 'O agente de usuário do navegador de quem envia ou assiste.';
+$string['privacy:metadata:bunnystream:video'] = 'O vídeo enviado e o seu título.';
 $string['privacy:metadata:char1'] = 'Dados armazenados como Char1.';
 $string['privacy:metadata:char2'] = 'Dados armazenados como Char2.';
 $string['privacy:metadata:char3'] = 'Dados armazenados como Char3.';
@@ -717,6 +759,22 @@ $string['uploadanimagebelow'] = 'Envie uma imagem de capa abaixo';
 $string['uploadannotations'] = 'Enviar interações';
 $string['uploadbusy'] = 'O envio está ocupado com outra requisição. Tente de novo em instantes.';
 $string['uploadcontent'] = 'Enviar conteúdo';
+$string['uploaddestination'] = 'Destino do envio';
+$string['uploaddestination_bunnystream'] = 'Biblioteca de vídeos do Bunny Stream';
+$string['uploaddestination_desc'] = 'Onde fica um vídeo enviado pelo formulário da atividade. Os professores veem um único botão "Enviar vídeo" em qualquer caso.
+
+* **Arquivos do Moodle**: o vídeo é verificado pelas regras de vídeo e armazenado na atividade, neste site.
+* **Biblioteca de vídeos do Bunny Stream**: o vídeo vai do navegador do professor diretamente para a biblioteca configurada no plugin Bunny Stream, que o converte e o entrega aos estudantes com um token de curta duração.
+
+Quando usar cada um:
+
+* Os vídeos precisam ficar neste site, ou o site não tem conta no Bunny Stream: **Arquivos do Moodle**.
+* Vídeos grandes, muitos espectadores ou vários dispositivos: **Biblioteca de vídeos do Bunny Stream**.
+
+**Exemplo**: um site com uma biblioteca do Bunny Stream para os seus cursos escolhe **Biblioteca de vídeos do Bunny Stream**; as atividades já salvas mantêm os vídeos onde estão.
+
+Esta configuração só aparece enquanto o plugin Bunny Stream estiver ativado e configurado.';
+$string['uploaddestination_moodle'] = 'Arquivos do Moodle';
 $string['uploadedvideosettings'] = 'Vídeo enviado';
 $string['uploadfile'] = 'Enviar arquivo';
 $string['uploadleaseheld'] = 'O envio está acontecendo em outra janela. Ele pode continuar aqui quando aquela janela ficar um minuto sem atividade.';

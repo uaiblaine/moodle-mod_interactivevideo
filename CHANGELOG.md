@@ -3,6 +3,19 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Added (version `2026121100`)
+- **Uploads to a Bunny Stream library.** With the optional `local_bunnystream` plugin enabled and configured, the new
+  "Upload destination" setting can send videos uploaded from the activity form straight from the teacher's browser to
+  the site's Bunny Stream library (resumable, in 5 MiB chunks). The panel keeps its five stages: the check reads the
+  file in the browser against the library's limits, the upload can be paused and resumed after a reload, and the
+  conversion's progress is shown; the activity can be saved while the video converts. The activity stores the
+  library's player address, and saving it records the upload as used. Without the plugin, or with it switched off,
+  nothing changes.
+- **Tokenised playback of the library's videos.** A video of the site's library is shown with a short-lived token
+  asked for every time the player is built, and only to a viewer of the activity whose video it is (or a teacher who
+  authors there); a video still converting or broken shows a message instead of the player.
+- The privacy metadata declares Bunny Stream as an external location.
+
 ### Security (version `2026120404`)
 - **The oEmbed cleaner is stricter.** An iframe keeps its provider's `referrerpolicy` only when it is `no-referrer`,
   `same-origin`, `strict-origin` or `strict-origin-when-cross-origin`; `unsafe-url` and the like are replaced by the

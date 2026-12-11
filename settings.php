@@ -144,6 +144,21 @@ $gsettings->add(new admin_setting_configselect(
     ],
 ));
 
+// Where the form's upload sends a video; offered only while local_bunnystream can take uploads.
+if (\mod_interactivevideo\local\bunnystream::available()) {
+    $bunny = \mod_interactivevideo\local\bunnystream::class;
+    $gsettings->add(new admin_setting_configselect(
+        'mod_interactivevideo/uploaddestination',
+        get_string('uploaddestination', 'mod_interactivevideo'),
+        get_string('uploaddestination_desc', 'mod_interactivevideo'),
+        $bunny::DESTINATION_MOODLE,
+        [
+            $bunny::DESTINATION_MOODLE => get_string('uploaddestination_moodle', 'mod_interactivevideo'),
+            $bunny::DESTINATION_BUNNY => get_string('uploaddestination_bunnystream', 'mod_interactivevideo'),
+        ],
+    ));
+}
+
 // Additional provider hosts the plugin may fetch video metadata from.
 $gsettings->add(new admin_setting_configtextarea(
     'mod_interactivevideo/allowedfetchhosts',
