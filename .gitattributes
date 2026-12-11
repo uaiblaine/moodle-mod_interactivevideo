@@ -24,3 +24,4 @@
 .DS_Store            export-ignore
 /.moodle-plugin-ci.yml export-ignore
 /mutations            export-ignore
+/.mdl-ci.yml          export-ignore

@@ -26,6 +26,7 @@ import $ from 'jquery';
 import allowAutoplay from 'mod_interactivevideo/player/checkautoplay';
 import {fetchThumbnail} from 'mod_interactivevideo/player/poster';
 import {iframeFromHtml, buildIframe} from 'mod_interactivevideo/player/embediframe';
+import {requestGrant, grantAddress, showState, loadPlayerJs, READY_TIMEOUT_MS} from 'mod_interactivevideo/player/bunnystream_grant';
 
 /** The hosts Bunny serves its embeds from: the player's link pattern and the answer name these two. */
 const EMBED_HOSTS = ['iframe.mediadelivery.net', 'player.mediadelivery.net'];
@@ -80,6 +81,20 @@ class BunnyStream {
     }
 
     async getInfo(url, node) {
+        this.node = node;
+        // A video of the site's own library (local_bunnystream) plays only with the server's grant.
+        const grant = await requestGrant(url);
+        return grant ? this.infoManaged(grant, node) : this.infoPublic(url, node);
+    }
+
+    /**
+     * Get the title, poster and duration of a public video through oEmbed.
+     *
+     * @param {string} url The video URL.
+     * @param {string} node The id of the element the player replaces.
+     * @returns {Promise<Object|undefined>} duration, title and posterImage, once the player is ready.
+     */
+    async infoPublic(url, node) {
         this.node = node;
         const _this = this;
         let self = this;
@@ -169,6 +184,13 @@ class BunnyStream {
 
         let self = this;
 
+        // A video of the site's own library (local_bunnystream) plays only with the server's grant.
+        const grant = await requestGrant(url);
+        if (grant) {
+            await this.loadManaged(grant, node, start, end);
+            return;
+        }
+
         // URL: https://iframe.mediadelivery.net/embed/501013/66a7eb77-5878-4fde-8dc0-926a3c7f51bf
         // URL: https://iframe.mediadelivery.net/watch/501013/66a7eb77-5878-4fde-8dc0-926a3c7f51bf
         // URL: https://player.mediadelivery.net/embed/397733/9ab497c4-557a-4ed1-b2b8-a0693fdff84f
@@ -218,6 +240,103 @@ class BunnyStream {
         $(`#${node}`).replaceWith(buildIframe(node, playerAddress(embed.src), IFRAME_ATTRIBUTES));
         $parent.removeClass('d-none w-0');
         $('.video-block, #video-block').remove();
+        this.wirePlayer(node, start, end);
+    }
+
+    /**
+     * Play a video of the site's library: build the iframe from the grant, or say why it does not play.
+     *
+     * The grant is asked for here, once per iframe; the player is guarded by a timeout, since Bunny's player never
+     * reports ready on a refused page (an expired or missing token, a missing referrer).
+     *
+     * @param {Object} grant The server's answer (bunnystream_grant.requestGrant()).
+     * @param {string} node The player element's id.
+     * @param {number} start Start time.
+     * @param {number} end End time.
+     */
+    async loadManaged(grant, node, start, end) {
+        const address = grant.playable ? grantAddress(grant) : null;
+        if (!address) {
+            await showState(node, grant.outcome);
+            return;
+        }
+        try {
+            await loadPlayerJs();
+        } catch (e) {
+            await showState(node, 'unknown');
+            this.sendEvent('iv:playerError', {error: 'playerjs'}, node);
+            return;
+        }
+        this.posterImage = '';
+        this.title = '';
+        this.aspectratio = 16 / 9;
+        let $parent = $(`#${node}`).parent();
+        $(`#${node}`).replaceWith(buildIframe(node, address, {...IFRAME_ATTRIBUTES, referrerpolicy: grant.referrerpolicy}));
+        $parent.removeClass('d-none w-0');
+        $('.video-block, #video-block').remove();
+        this.wirePlayer(node, start, end);
+        this.guardReady(node);
+    }
+
+    /**
+     * The duration of a video of the site's library, for the activity form.
+     *
+     * @param {Object} grant The server's answer.
+     * @param {string} node The player element's id.
+     * @return {Promise<Object|undefined>} duration, title and posterImage; undefined when it cannot play.
+     */
+    async infoManaged(grant, node) {
+        const address = grant.playable ? grantAddress(grant) : null;
+        if (!address) {
+            this.sendEvent('iv:playerError', {error: grant.outcome}, node);
+            return undefined;
+        }
+        try {
+            await loadPlayerJs();
+        } catch (e) {
+            this.sendEvent('iv:playerError', {error: 'playerjs'}, node);
+            return undefined;
+        }
+        $(`#${node}`).replaceWith(buildIframe(node, address, {...IFRAME_ATTRIBUTES, referrerpolicy: grant.referrerpolicy}));
+        player[node] = new window.playerjs.Player(document.getElementById(node));
+        this.guardReady(node);
+        return new Promise((resolve) => {
+            player[node].on('ready', () => {
+                player[node].getDuration(duration => {
+                    resolve({duration: duration, title: '', posterImage: ''});
+                });
+            });
+        });
+    }
+
+    /**
+     * Show the video as unavailable when its player does not report ready in time.
+     *
+     * @param {string} node The player element's id.
+     */
+    guardReady(node) {
+        let ready = false;
+        const timer = setTimeout(() => {
+            if (!ready) {
+                showState(node, 'unavailable');
+                this.sendEvent('iv:playerError', {error: 'timeout'}, node);
+            }
+        }, READY_TIMEOUT_MS);
+        player[node].on('ready', () => {
+            ready = true;
+            clearTimeout(timer);
+        });
+    }
+
+    /**
+     * Attach player.js to the iframe and relay its events.
+     *
+     * @param {string} node The player element's id.
+     * @param {number} start Start time.
+     * @param {number} end End time.
+     */
+    wirePlayer(node, start, end) {
+        let self = this;
         player[node] = new window.playerjs.Player(document.getElementById(node));
         self.rate = 1;
 

@@ -181,6 +181,14 @@ class provider implements
             'url' => 'privacy:metadata:oembed:url',
         ], 'privacy:metadata:oembed');
 
+        /* With local_bunnystream, the teacher's browser uploads the video straight to Bunny Stream and every
+           viewer's browser loads Bunny's player: each request carries what any browser request does. */
+        $collection->add_external_location_link('bunnystream', [
+            'ipaddress' => 'privacy:metadata:bunnystream:ipaddress',
+            'useragent' => 'privacy:metadata:bunnystream:useragent',
+            'video' => 'privacy:metadata:bunnystream:video',
+        ], 'privacy:metadata:bunnystream');
+
         return $collection;
     }
 

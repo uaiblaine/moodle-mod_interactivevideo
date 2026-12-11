@@ -164,6 +164,8 @@ function interactivevideo_add_instance($moduleinstance, $mform = null, $batch = 
             requirefile: true
         );
     }
+    // A video of the site's Bunny Stream library: decided and recorded in local_bunnystream before the write.
+    \mod_interactivevideo\local\bunnystream::require_video_allowed($moduleinstance, (int) $USER->id);
 
     $moduleinstance->timecreated = time();
     $moduleinstance->timemodified = time();
@@ -328,6 +330,7 @@ function interactivevideo_update_instance($moduleinstance, $mform = null) {
             true
         );
     }
+    \mod_interactivevideo\local\bunnystream::require_video_allowed($moduleinstance, (int) $USER->id);
     // The previous grade maximum decides how existing grades are brought back into step, so it is
     // read from the primary: a replica still holding the old maximum would rescale the wrong way.
     require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');

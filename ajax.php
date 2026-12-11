@@ -791,4 +791,9 @@ switch ($action) {
 
         echo $response;
         break;
+    case 'get_bunnystream':
+        // A playback grant for one iframe of a video of the site's Bunny Stream library: the rule, on the
+        // get_vdocipher model, is \mod_interactivevideo\local\bunnystream::playback().
+        echo json_encode(\mod_interactivevideo\local\bunnystream::playback($context, required_param('url', PARAM_URL)));
+        break;
 }

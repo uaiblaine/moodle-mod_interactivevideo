@@ -115,6 +115,8 @@ import type {ListedSession, Progress, Session, StatusSession, UploadOrigin, Writ
 import {ConversionRun, deleteCopy, encodableCodec, probeConversion, probeRemux, pruneCopies, storedCopies} from './video_convert';
 import type {Availability, ConversionJob, Unavailable} from './video_convert';
 import {loadSubset, measure} from './video_measure';
+import {BunnyPanel} from './bunny_upload';
+import type {BunnyPanelOptions} from './bunny_upload';
 import type {CaptionsOutcome} from './captions';
 
 declare const M: {
@@ -2475,6 +2477,10 @@ export class Panel {
  * @param options The caller's options.
  * @returns The panel.
  */
-export const init = (options: PanelOptions): Panel => new Panel(options);
+export const init = (options: PanelOptions): Panel | BunnyPanel =>
+    // The panel bunny_upload_page renders when the site uploads to Bunny Stream: the same five stages, Bunny's transport.
+    options.root.dataset.destination === 'bunnystream'
+        ? new BunnyPanel(options as unknown as BunnyPanelOptions)
+        : new Panel(options);
 
 export default {init};

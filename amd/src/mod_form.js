@@ -664,6 +664,34 @@ define([
                 savewait.hidden = !blocked;
             };
             let blockreason = null;
+            // A video the panel uploaded to Bunny Stream (js/esm/src/bunny_upload.ts) is saved as its link; the
+            // guid goes in bunnyupload, which the server checks against the upload session before saving.
+            const bunnyinput = $('input[name=bunnyupload]');
+            const useBunnyUpload = (video) => {
+                bunnyinput.val(video.guid);
+                videourlinput.val(video.embedurl);
+                videotype.val('bunnystream');
+                if (nameinput.val() == '') {
+                    nameinput.val(video.title);
+                }
+                if (video.duration > 0 && !(Number(endinput.val()) > 0)) {
+                    totaltime = Number(video.duration.toFixed(2));
+                    totaltimeinput.val(totaltime);
+                    endinput.val(totaltime);
+                    endassistinput.val(convertSecondsToHMS(totaltime));
+                }
+                videowrapper.show().html('<div id="player" class="w-100"></div>');
+                require(['mod_interactivevideo/player/bunnystream'], function(VP) {
+                    player = new VP();
+                    player.load(video.embedurl, 0, null, {
+                        'showControls': true,
+                        'preload': true,
+                        'editform': true,
+                    });
+                });
+                uploadfield.css('display', 'none');
+                deletefield.css('display', 'flex');
+            };
             if (uploadroot) {
                 uploadroot.hidden = $('[name="source"]').val() != 'file';
                 uploadpanel = VideoUpload.init({
@@ -673,6 +701,10 @@ define([
                         applySaveWait(reason);
                     },
                     onReady: (video) => {
+                        if (video.provider === 'bunnystream') {
+                            useBunnyUpload(video);
+                            return;
+                        }
                         videofile.val(video.url);
                         if (nameinput.val() == '') {
                             nameinput.val(video.filename.split('.').slice(0, -1).join('.') || video.filename);
@@ -689,6 +721,14 @@ define([
                         videotype.val('html5video');
                         uploadfield.css('display', 'none');
                         deletefield.css('display', 'flex');
+                    },
+                    onWithdrawn: () => {
+                        bunnyinput.val('');
+                        videourlinput.val('');
+                        videotype.val('');
+                        videowrapper.empty().hide();
+                        uploadfield.css('display', 'flex');
+                        deletefield.css('display', 'none');
                     },
                 });
             }
@@ -739,6 +779,7 @@ define([
                     ).then(() => {
                         videoinput.val('');
                         videofile.val('');
+                        bunnyinput.val('');
                         if (uploadpanel) {
                             uploadpanel.reset();
                         }
@@ -757,6 +798,7 @@ define([
                         function() {
                             videoinput.val('');
                             videofile.val('');
+                            bunnyinput.val('');
                             videowrapper.empty().hide();
                             uploadfield.show();
                             deletefield.hide();

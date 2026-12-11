@@ -1,0 +1,132 @@
+{{!
+    This file is part of Moodle - http://moodle.org/
+
+    Moodle is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    (at your option) any later version.
+
+    Moodle is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
+}}
+{{!
+    @template mod_interactivevideo/bunny_upload_panel
+
+    The activity form's upload panel when the site uploads to Bunny Stream, as a row of the form (the columns of
+    core_form/element-template). The stages are those of mod_interactivevideo/video_upload_panel, with its classes;
+    js/esm/src/bunny_upload.ts drives them and fills the values with textContent. No control has a name, so nothing in
+    the panel is submitted with the form.
+
+    Context variables required for this template:
+    * uniqid - A unique id for the labels.
+    * courseid - The course the video is uploaded for.
+    * contextid - That course's context id, for local_bunnystream_start_upload.
+    * coursename - The course's name, plain.
+    * maxbytes - The size limit in bytes, 0 for none.
+    * maxsize - The size limit for reading, empty for none.
+    * maxduration - The duration limit in seconds, 0 for none.
+    * maxdurationtext - The duration limit for reading, empty for none.
+
+    Example context (json):
+    {
+        "uniqid": "ivbunny1",
+        "courseid": 2,
+        "userid": 3,
+        "contextid": 20,
+        "coursename": "Physics & lab",
+        "maxbytes": 1073741824,
+        "maxsize": "1 GB",
+        "maxduration": 3600,
+        "maxdurationtext": "1 hour"
+    }
+}}
+<div class="row fitem femptylabel interactivevideo-upload-formrow">
+    <div class="col-md-3 col-form-label d-flex pb-0 pe-md-0"></div>
+    <div class="col-md-9 felement">
+        <div class="interactivevideo-upload" data-region="interactivevideo-upload" data-destination="bunnystream"
+            data-courseid="{{courseid}}" data-userid="{{userid}}" data-contextid="{{contextid}}" data-maxbytes="{{maxbytes}}"
+            data-maxduration="{{maxduration}}">
+            <div class="interactivevideo-upload-banners">
+                <div class="alert alert-warning" data-region="banner" hidden>
+                    <p data-region="bannertext"></p>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" data-action="bannerdiscard">{{#str}} bunnyupload_discard, mod_interactivevideo {{/str}}</button>
+                </div>
+            </div>
+            <section class="interactivevideo-upload-panel" data-region="panel" aria-labelledby="{{uniqid}}-title" hidden>
+                <div class="interactivevideo-upload-head">
+                    <h4 class="interactivevideo-upload-title" id="{{uniqid}}-title">{{#str}} uploadpanel_title, mod_interactivevideo {{/str}}</h4>
+                    <span class="interactivevideo-upload-status interactivevideo-upload-status--neutral" data-region="status" hidden></span>
+                </div>
+                <div class="interactivevideo-upload-about">
+                    <p class="interactivevideo-upload-intro">{{#str}} bunnyupload_intro, mod_interactivevideo {{/str}}</p>
+                    <ul class="interactivevideo-upload-facts">
+                        <li>{{#str}} bunnyupload_destination, mod_interactivevideo {{/str}} {{coursename}}</li>
+                        {{#maxsize}}<li>{{#str}} bunnyupload_factsize, mod_interactivevideo {{/str}} {{maxsize}}</li>{{/maxsize}}
+                        {{#maxdurationtext}}<li>{{#str}} bunnyupload_factduration, mod_interactivevideo {{/str}} {{maxdurationtext}}</li>{{/maxdurationtext}}
+                    </ul>
+                </div>
+
+                <div class="interactivevideo-upload-stage" data-stage="choose">
+                    <input type="file" accept="video/*" id="{{uniqid}}-file" class="interactivevideo-upload-file" data-region="file">
+                    <label for="{{uniqid}}-file" class="btn btn-primary interactivevideo-upload-choose">{{#str}} uploadpanel_choose, mod_interactivevideo {{/str}}</label>
+                </div>
+
+                <div class="interactivevideo-upload-stage" data-stage="check" hidden>
+                    <div class="interactivevideo-upload-filerow">
+                        <span class="interactivevideo-upload-fileicon">{{#pix}} e/insert_edit_video, core {{/pix}}</span>
+                        <span class="interactivevideo-upload-filetext">
+                            <span class="interactivevideo-upload-filename" data-region="filename"></span>
+                            <span class="interactivevideo-upload-filemeta" data-region="filemeta"></span>
+                        </span>
+                    </div>
+                    <p class="interactivevideo-upload-lead" data-region="checkline" aria-live="polite"></p>
+                </div>
+
+                <div class="interactivevideo-upload-stage" data-stage="transfer" hidden>
+                    <div class="interactivevideo-upload-progress">
+                        <div class="interactivevideo-upload-progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100"
+                            aria-valuenow="0" aria-labelledby="{{uniqid}}-title" data-region="bar">
+                            <span class="interactivevideo-upload-progress-fill" data-region="fill"></span>
+                        </div>
+                        <span class="interactivevideo-upload-progress-pct" aria-hidden="true" data-region="pct">0%</span>
+                    </div>
+                    <p class="interactivevideo-upload-line" data-region="transferline"></p>
+                    <p class="interactivevideo-upload-hint">{{#str}} bunnyupload_keepopen, mod_interactivevideo {{/str}}</p>
+                    <div class="interactivevideo-upload-offline" role="status" data-region="offline" hidden>
+                        <p data-region="retryline"></p>
+                    </div>
+                    <div class="interactivevideo-upload-actions">
+                        <button type="button" class="btn btn-outline-secondary" data-action="pause">{{#str}} bunnyupload_pause, mod_interactivevideo {{/str}}</button>
+                        <button type="button" class="btn btn-primary" data-action="resume" hidden>{{#str}} bunnyupload_resume, mod_interactivevideo {{/str}}</button>
+                        <button type="button" class="btn btn-outline-secondary" data-action="discard">{{#str}} uploadpanel_discardthis, mod_interactivevideo {{/str}}</button>
+                    </div>
+                </div>
+
+                <div class="interactivevideo-upload-stage" data-stage="processing" hidden aria-busy="true">
+                    <div class="interactivevideo-upload-wait">
+                        <span class="spinner-border spinner-border-sm interactivevideo-upload-wait-spinner" aria-hidden="true"></span>
+                        <p class="interactivevideo-upload-line" role="status" data-region="procline"></p>
+                        <span class="interactivevideo-upload-wait-pct" aria-hidden="true" data-region="procpct" hidden></span>
+                    </div>
+                    <p class="interactivevideo-upload-hint" data-region="procsave" hidden>{{#str}} bunnyupload_cansave, mod_interactivevideo {{/str}}</p>
+                </div>
+
+                <div class="interactivevideo-upload-stage" data-stage="ready" hidden>
+                    <p class="interactivevideo-upload-lead" data-region="readylead" role="status"></p>
+                </div>
+
+                <div class="interactivevideo-upload-stage" data-stage="message" hidden>
+                    <p class="interactivevideo-upload-lead" data-region="message" role="alert"></p>
+                    <div class="interactivevideo-upload-actions">
+                        <button type="button" class="btn btn-outline-secondary" data-action="restart">{{#str}} uploadpanel_chooseother, mod_interactivevideo {{/str}}</button>
+                    </div>
+                </div>
+            </section>
+        </div>
+    </div>
+</div>

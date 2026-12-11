@@ -81,6 +81,44 @@ $string['browserconvert'] = 'Allow conversion in the browser';
 $string['browserconvert_desc'] = 'When a video is outside the standard and every rule it fails is one a conversion fixes, the upload panel offers to convert it on the uploader\'s own device before the upload, beside the HandBrake presets, in a browser that can encode H.264 and AAC. The converted copy is kept in the browser\'s private storage until it is uploaded, discarded, or older than the retention of unfinished uploads, and it goes through the same rules as any upload.';
 $string['bulkedit'] = 'Bulk edit';
 $string['bunnystream'] = 'Bunny Stream';
+$string['bunnystream_processing'] = 'This video is still being converted. Come back in a few minutes.';
+$string['bunnystream_unavailable'] = 'This video is not available.';
+$string['bunnyupload_cansave'] = 'You can save the activity now. Learners see the video when the conversion ends.';
+$string['bunnyupload_checking'] = 'Reading the video.';
+$string['bunnyupload_checknoduration'] = 'The browser could not read the duration. The upload starts now.';
+$string['bunnyupload_checkok'] = 'Within the site\'s limits. The upload starts now.';
+$string['bunnyupload_destination'] = 'Will be stored in:';
+$string['bunnyupload_discard'] = 'Discard this upload';
+$string['bunnyupload_error'] = 'The upload stopped: {$a}';
+$string['bunnyupload_factduration'] = 'Longest video:';
+$string['bunnyupload_factsize'] = 'Largest file:';
+$string['bunnyupload_failed'] = 'The conversion of this video failed. Upload it again or choose another video.';
+$string['bunnyupload_incomplete'] = 'Incomplete upload: {$a->name}, {$a->done} of {$a->total}. Choose the same file to continue.';
+$string['bunnyupload_intro'] = 'The video goes to the site\'s video library, which converts it for playback.';
+$string['bunnyupload_keepopen'] = 'You can use other tabs while the file uploads. Keep this one open.';
+$string['bunnyupload_notarrived'] = 'The video file has not finished uploading. Wait for the upload to finish, then save.';
+$string['bunnyupload_notfound'] = 'This upload is not one of yours in this course.';
+$string['bunnyupload_notsame'] = 'This is not the file of the incomplete upload. Choose {$a}, or discard that upload.';
+$string['bunnyupload_notyours'] = 'This video is in the site\'s video library, but you did not upload it in this course. Upload the video here to use it in this activity.';
+$string['bunnyupload_offline'] = 'No connection. Trying again in {$a} s.';
+$string['bunnyupload_pause'] = 'Pause';
+$string['bunnyupload_processingwait'] = 'Converting the video.';
+$string['bunnyupload_progress'] = '{$a->done} of {$a->total}';
+$string['bunnyupload_resume'] = 'Resume';
+$string['bunnyupload_savewait'] = 'Saving is available when the upload finishes.';
+$string['bunnyupload_status_checking'] = 'Checking';
+$string['bunnyupload_status_failed'] = 'Failed';
+$string['bunnyupload_status_paused'] = 'Paused';
+$string['bunnyupload_status_processing'] = 'Converting';
+$string['bunnyupload_status_ready'] = 'Ready';
+$string['bunnyupload_status_readywitherrors'] = 'Check the video';
+$string['bunnyupload_status_refused'] = 'Not accepted';
+$string['bunnyupload_status_slow'] = 'Taking longer';
+$string['bunnyupload_status_stopped'] = 'Stopped';
+$string['bunnyupload_status_uploading'] = 'Uploading';
+$string['bunnyupload_toolarge'] = 'This file is {$a->size}, larger than the {$a->max} this site accepts.';
+$string['bunnyupload_toolong'] = 'This video lasts {$a->duration}, longer than the {$a->max} this site accepts.';
+$string['bunnyupload_unavailable'] = 'Uploads to the video library are not available on this site now.';
 $string['cachedef_embeddedcaptions'] = 'Captions extracted from uploaded videos';
 $string['cachedef_ffprobestatus'] = 'Whether ffprobe is usable';
 $string['cachedef_interactivevideo_settings'] = 'Cache definitions for Interactive Video';
@@ -457,6 +495,10 @@ $string['preview'] = 'Preview';
 $string['previous'] = 'Previous';
 $string['privacy:metadata:annotationid'] = 'The interaction the log row belongs to.';
 $string['privacy:metadata:attachments'] = 'The itemid of the attachment.';
+$string['privacy:metadata:bunnystream'] = 'With the Bunny Stream video library, the teacher\'s browser uploads videos straight to Bunny Stream (bunny.net), and every viewer\'s browser loads its player from there.';
+$string['privacy:metadata:bunnystream:ipaddress'] = 'The IP address of the uploader\'s or the viewer\'s browser.';
+$string['privacy:metadata:bunnystream:useragent'] = 'The user agent of the uploader\'s or the viewer\'s browser.';
+$string['privacy:metadata:bunnystream:video'] = 'The uploaded video and its title.';
 $string['privacy:metadata:char1'] = 'Data stored as Char1.';
 $string['privacy:metadata:char2'] = 'Data stored as Char2.';
 $string['privacy:metadata:char3'] = 'Data stored as Char3.';
@@ -716,6 +758,22 @@ $string['uploadanimagebelow'] = 'Upload a poster image below';
 $string['uploadannotations'] = 'Upload interactions';
 $string['uploadbusy'] = 'The upload is busy with another request. Try again in a moment.';
 $string['uploadcontent'] = 'Upload content';
+$string['uploaddestination'] = 'Upload destination';
+$string['uploaddestination_bunnystream'] = 'Bunny Stream video library';
+$string['uploaddestination_desc'] = 'Where a video uploaded from the activity form is stored. Teachers see one "Upload video" button either way.
+
+* **Moodle files**: the video is checked against the video rules and stored in the activity, on this site.
+* **Bunny Stream video library**: the video goes from the teacher\'s browser straight to the library set up in the Bunny Stream plugin, which converts it and serves it to learners with a short-lived token.
+
+When to use each one:
+
+* Videos must stay on this site, or the site has no Bunny Stream account: **Moodle files**.
+* Large videos, many viewers or several devices: **Bunny Stream video library**.
+
+**Example**: a site with a Bunny Stream library for its courses picks **Bunny Stream video library**; activities already saved keep their videos where they are.
+
+This setting is offered only while the Bunny Stream plugin is enabled and configured.';
+$string['uploaddestination_moodle'] = 'Moodle files';
 $string['uploadedvideosettings'] = 'Uploaded video';
 $string['uploadfile'] = 'Upload file';
 $string['uploadleaseheld'] = 'The upload is going on in another window. It can continue here once that window has been inactive for a minute.';
