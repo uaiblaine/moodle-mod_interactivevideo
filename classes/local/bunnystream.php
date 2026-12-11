@@ -239,6 +239,27 @@ final class bunnystream {
     }
 
     /**
+     * The address an upload is stored under, built by the companion from the guid alone.
+     *
+     * A posted upload never takes the address from the post: the browser's URL field can be hidden, disabled or
+     * cleared by the form's own scripts, and a second posted field naming the video is one more thing to check.
+     *
+     * @param string $guid The upload's guid.
+     * @return string The embed URL, or '' when the companion cannot name it (off, not configured, not a guid).
+     */
+    public static function upload_url(string $guid): string {
+        if (!self::available()) {
+            return '';
+        }
+        try {
+            $url = (string) \local_bunnystream\api::get_playback($guid)['embedurl'];
+        } catch (\moodle_exception $e) {
+            return '';
+        }
+        return self::own_guid($url) === strtolower(trim($guid)) ? $url : '';
+    }
+
+    /**
      * The guid of a Bunny upload the form is saving, or null when it saves something else.
      *
      * An upload counts only from the upload stage (source "file"): a link typed afterwards replaces it.
@@ -262,13 +283,15 @@ final class bunnystream {
      * @return void
      */
     public static function store_as_link(\stdClass $data): void {
-        if (self::posted_upload($data) === null) {
+        $guid = self::posted_upload($data);
+        if ($guid === null) {
             unset($data->bunnyupload);
             return;
         }
         $data->source = 'url';
         $data->type = 'bunnystream';
         $data->video = 0;
+        $data->videourl = self::upload_url($guid);
     }
 
     /**
@@ -287,6 +310,10 @@ final class bunnystream {
      */
     public static function require_video_allowed(\stdClass $moduleinstance, int $userid): void {
         $posted = strtolower(trim((string) ($moduleinstance->bunnyupload ?? '')));
+        if ($posted !== '') {
+            // An upload is stored under the address the companion gives, whatever the caller sent.
+            $moduleinstance->videourl = self::upload_url($posted);
+        }
         $videourl = (string) ($moduleinstance->videourl ?? '');
         $courseid = (int) $moduleinstance->course;
         $instanceid = (int) ($moduleinstance->instance ?? 0);

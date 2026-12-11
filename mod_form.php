@@ -585,7 +585,9 @@ class mod_interactivevideo_mod_form extends moodleform_mod {
         if ($bunnyupload !== null || $data['source'] != 'file') {
             $refusal = \mod_interactivevideo\local\bunnystream::video_refusal(
                 $bunnyupload,
-                (string) ($data['videourl'] ?? ''),
+                $bunnyupload !== null
+                    ? \mod_interactivevideo\local\bunnystream::upload_url($bunnyupload)
+                    : (string) ($data['videourl'] ?? ''),
                 (int) $this->get_course()->id,
                 (int) $USER->id,
                 (int) $this->_instance

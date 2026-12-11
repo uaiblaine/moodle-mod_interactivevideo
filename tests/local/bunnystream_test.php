@@ -546,6 +546,55 @@ final class bunnystream_test extends \advanced_testcase {
     }
 
     /**
+     * The form saves an upload from what the browser posts: the guid, with the URL field empty.
+     *
+     * The live form posted no address (the URL field sits under the source switch), so the address is built on the
+     * server from the guid. Entered through the activity form's validation() and through add_instance().
+     *
+     * @return void
+     */
+    public function test_an_upload_is_saved_without_the_url_field(): void {
+        global $CFG, $DB, $PAGE;
+        require_once($CFG->dirroot . '/course/modlib.php');
+        require_once($CFG->dirroot . '/mod/interactivevideo/mod_form.php');
+        $this->resetAfterTest();
+        $this->configure_bunny();
+        $this->require_ownership_reader();
+        $gen = $this->getDataGenerator();
+        $course = $gen->create_course();
+        // Before any enrolment: its welcome mail sets up the page's theme, after which the course cannot change.
+        $PAGE->set_course($course);
+        $PAGE->set_url('/course/modedit.php', ['add' => 'interactivevideo', 'course' => $course->id, 'section' => 1]);
+        $teacher = $gen->create_and_enrol($course, 'editingteacher');
+        $colleague = $gen->create_and_enrol($course, 'editingteacher');
+        $theirs = $this->start_upload($course, $colleague);
+        $this->arrive($theirs);
+        $guid = $this->start_upload($course, $teacher);
+        $this->arrive($guid);
+
+        [, , , , $data] = prepare_new_moduleinfo_data($course, 'interactivevideo', 1);
+        $form = new \mod_interactivevideo_mod_form($data, 1, null, $course);
+        $posted = [
+            'source' => 'file', 'bunnyupload' => $guid, 'videourl' => '', 'type' => 'bunnystream', 'video' => 0,
+            'grade' => 0, 'gradepass' => 0, 'starttime' => 0, 'endtime' => 10, 'startassist' => '00:00:00.00',
+            'endassist' => '00:00:10.00', 'usecustomposterimage' => 0,
+        ];
+        $this->assertArrayNotHasKey('upload', $form->validation($posted, []));
+        $refused = $form->validation(['bunnyupload' => $theirs] + $posted, []);
+        $this->assertSame(get_string('bunnyupload_notfound', 'mod_interactivevideo'), $refused['upload'] ?? null);
+
+        $stored = (object) $posted;
+        bunnystream::store_as_link($stored);
+        $this->assertSame(self::embed($guid), $stored->videourl);
+
+        $iv = $gen->create_module('interactivevideo', [
+            'course' => $course->id, 'videourl' => '', 'type' => 'bunnystream', 'bunnyupload' => $guid,
+        ]);
+        $this->assertSame(self::embed($guid), $DB->get_field('interactivevideo', 'videourl', ['id' => $iv->id]));
+        $this->assertSame('attached', $DB->get_field('local_bunnystream_upload', 'state', ['videoguid' => $guid]));
+    }
+
+    /**
      * The form's data: an upload counts only from the upload stage, and is stored as a link of type bunnystream.
      *
      * @return void

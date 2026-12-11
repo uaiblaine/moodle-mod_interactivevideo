@@ -26,7 +26,7 @@ import $ from 'jquery';
 import allowAutoplay from 'mod_interactivevideo/player/checkautoplay';
 import {fetchThumbnail} from 'mod_interactivevideo/player/poster';
 import {iframeFromHtml, buildIframe} from 'mod_interactivevideo/player/embediframe';
-import {requestGrant, grantAddress, showState, READY_TIMEOUT_MS} from 'mod_interactivevideo/player/bunnystream_grant';
+import {requestGrant, grantAddress, showState, loadPlayerJs, READY_TIMEOUT_MS} from 'mod_interactivevideo/player/bunnystream_grant';
 
 /** The hosts Bunny serves its embeds from: the player's link pattern and the answer name these two. */
 const EMBED_HOSTS = ['iframe.mediadelivery.net', 'player.mediadelivery.net'];
@@ -260,6 +260,13 @@ class BunnyStream {
             await showState(node, grant.outcome);
             return;
         }
+        try {
+            await loadPlayerJs();
+        } catch (e) {
+            await showState(node, 'unknown');
+            this.sendEvent('iv:playerError', {error: 'playerjs'}, node);
+            return;
+        }
         this.posterImage = '';
         this.title = '';
         this.aspectratio = 16 / 9;
@@ -282,6 +289,12 @@ class BunnyStream {
         const address = grant.playable ? grantAddress(grant) : null;
         if (!address) {
             this.sendEvent('iv:playerError', {error: grant.outcome}, node);
+            return undefined;
+        }
+        try {
+            await loadPlayerJs();
+        } catch (e) {
+            this.sendEvent('iv:playerError', {error: 'playerjs'}, node);
             return undefined;
         }
         $(`#${node}`).replaceWith(buildIframe(node, address, {...IFRAME_ATTRIBUTES, referrerpolicy: grant.referrerpolicy}));

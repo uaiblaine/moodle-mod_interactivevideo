@@ -34,6 +34,33 @@ const PLAYER_HOSTS = ['player.mediadelivery.net', 'iframe.mediadelivery.net'];
 /** How long the player may take to say it is ready before the video is shown as unavailable, in milliseconds. */
 export const READY_TIMEOUT_MS = 20000;
 
+/** The embed.ly player.js bridge, the same file and hash the form and the player template load. */
+const PLAYERJS_SRC = 'https://cdn.embed.ly/player-0.1.0.min.js';
+const SDK_INTEGRITY = 'sha384-XrHkN6ZCRISKuHi/i0GQH2eCz73exJqEECthnQxoWgdEMB8g5pD/sZEPXZPYFCwj';
+
+/**
+ * Load player.js when the page did not: the form adds it only while Bunny Stream links are allowed, and an upload to
+ * the library does not need them.
+ *
+ * @returns {Promise<Object>} window.playerjs.
+ */
+export const loadPlayerJs = () => new Promise((resolve, reject) => {
+    if (window.playerjs) {
+        resolve(window.playerjs);
+        return;
+    }
+    let tag = document.querySelector(`script[src="${PLAYERJS_SRC}"]`);
+    if (!tag) {
+        tag = document.createElement('script');
+        tag.src = PLAYERJS_SRC;
+        tag.integrity = SDK_INTEGRITY;
+        tag.crossOrigin = 'anonymous';
+        document.head.appendChild(tag);
+    }
+    tag.addEventListener('load', () => (window.playerjs ? resolve(window.playerjs) : reject(new Error('player.js'))));
+    tag.addEventListener('error', () => reject(new Error('player.js')));
+});
+
 /**
  * Ask the server for a grant.
  *
