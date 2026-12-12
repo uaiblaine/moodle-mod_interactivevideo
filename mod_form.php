@@ -60,7 +60,8 @@ class mod_interactivevideo_mod_form extends moodleform_mod {
         $mform->addElement('html', '<div id="iv-m-version" data-value="' . $CFG->branch . '"></div>');
 
         $videotypes = get_config('mod_interactivevideo', 'videosources');
-        $videotypes = explode(',', $videotypes);
+        // Bunny Stream is recognised while local_bunnystream is available, so a URL of its library reaches the server's rule.
+        $videotypes = \mod_interactivevideo\local\bunnystream::video_types(explode(',', (string) $videotypes));
         $allowupload = in_array('html5video', $videotypes);
         // Allow link if $videotypes length is greater than 0 after removing html5video.
         $allowlink = count(array_diff($videotypes, ['html5video'])) > 0;
@@ -137,6 +138,16 @@ class mod_interactivevideo_mod_form extends moodleform_mod {
             . get_string('completiondisablewarning', 'mod_interactivevideo')
             . '</p><input type="submit" class="btn btn-primary" name="unlockcompletion" id="id_unlockcompletion-1" value="'
             . get_string('unlockcompletion', 'completion') . '"></div>');
+
+        // A video of the site's library this course was not given (a restore or a copy brought it): say why it does not play.
+        $unavailable = !empty($current->instance) ? \mod_interactivevideo\local\bunnystream::unavailable_notice(
+            (string) ($current->videourl ?? ''),
+            (int) $this->get_course()->id
+        ) : null;
+        if ($unavailable !== null) {
+            $mform->addElement('html', '<div class="alert alert-warning" role="alert" data-region="bunnyunavailable">'
+                . s($unavailable) . '</div>');
+        }
 
         // Add source selection field.
         $source = [];

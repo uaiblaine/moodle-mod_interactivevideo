@@ -4,7 +4,7 @@
     "sources": {
         "src/box_reader.ts": "c1ffb697dac4c33f88e48ac8380f8d4d84f4ced0",
         "src/bunny_tus.ts": "cbe303adf62f08a8a25b8181c875dc3f75d5b829",
-        "src/bunny_upload.ts": "0c94ee6430a519e4cf3940d4124a8929e67b7d11",
+        "src/bunny_upload.ts": "e89ea0518fe2cade2cb5d732d45a069ffb5fc23c",
         "src/captions.ts": "cb67a1f5379bfd3891da0f85732d794d65907ae1",
         "src/mediabunny_subset.ts": "6bf91cfbfb4cad3dc7abe9fe37e5b9f86f801b6c",
         "src/upload_logic.ts": "6a32146fe407d58081758d903a8be3d5c844c578",

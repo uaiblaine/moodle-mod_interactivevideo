@@ -13,6 +13,10 @@ var __name = (target, value) => __defProp(target, "name", { value, configurable:
  * What a later visit needs to resume (the video, the upload URL, the file's name, size and date) is kept in this
  * browser's localStorage, per course; the signatures are not kept, and a resume asks the server for a new one.
  *
+ * A second tab, when the template renders it, lists the videos of the site's library this course may use (ajax.php
+ * list_bunnystream, searched and paged on the server). Choosing one hands the form its guid as an upload does; the
+ * server decides again on save, and the preview's token is the player's own request.
+ *
  * @module     mod_interactivevideo/bunny_upload
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
@@ -21,6 +25,8 @@ import { fetchOne } from "@moodle/lms/core/ajax";
 import { TusError, TusUpload, resolveLocation, xhrSend } from "./bunny_tus";
 import { PageGuard } from "./upload_transport";
 import { measure } from "./video_measure";
+const WHOLE = "all";
+const SEARCH_MS = 400;
 const POLL_MS = 4e3;
 const EMBED_BASE = "https://player.mediadelivery.net/embed/";
 const str = /* @__PURE__ */ __name((key, param) => M.util.get_string(key, "mod_interactivevideo", param), "str");
@@ -39,6 +45,38 @@ const errorText = /* @__PURE__ */ __name((error) => {
   }
   return String(error);
 }, "errorText");
+const fetchLibrary = /* @__PURE__ */ __name(async (search, collection, page) => {
+  const body = new URLSearchParams({
+    action: "list_bunnystream",
+    contextid: String(M.cfg.contextid),
+    sesskey: M.cfg.sesskey,
+    search,
+    collection,
+    page: String(page)
+  });
+  const response = await fetch(`${M.cfg.wwwroot}/mod/interactivevideo/ajax.php`, {
+    method: "POST",
+    body,
+    credentials: "same-origin"
+  });
+  const data = await response.json();
+  if (!data || typeof data !== "object" || data.error || data.errorcode || !Array.isArray(data.items)) {
+    throw new Error(String(data?.error ?? data?.errorcode ?? response.status));
+  }
+  return data;
+}, "fetchLibrary");
+const itemState = /* @__PURE__ */ __name((item) => {
+  if (item.outcome === "failed") {
+    return ["danger", str("bunnylibrary_status_failed")];
+  }
+  if (!item.pickable) {
+    return ["neutral", str("bunnylibrary_status_notuploaded")];
+  }
+  if (item.status === 4) {
+    return ["success", str("bunnylibrary_status_ready")];
+  }
+  return ["info", str("bunnylibrary_status_processing")];
+}, "itemState");
 const elementDuration = /* @__PURE__ */ __name((file) => new Promise((resolve) => {
   const video = document.createElement("video");
   const url = URL.createObjectURL(file);
@@ -68,6 +106,13 @@ class BunnyPanel {
   file = null;
   timer = 0;
   handed = false;
+  library;
+  librarySearch = "";
+  libraryCollection = "";
+  libraryPageNo = 1;
+  libraryLoaded = false;
+  libraryRequest = 0;
+  searchTimer = 0;
   /**
    * @param options The caller's options.
    */
@@ -79,7 +124,11 @@ class BunnyPanel {
     this.maxduration = Number(this.root.dataset.maxduration) || 0;
     const courseid = Number(this.root.dataset.courseid);
     this.storekey = `mod_interactivevideo-bunny-${courseid}-${Number(this.root.dataset.userid)}`;
+    this.library = this.root.querySelector('[data-tabpanel="library"]');
     this.wire();
+    if (this.library) {
+      this.wireLibrary();
+    }
     this.showBanner();
   }
   /** Show the panel. */
@@ -96,6 +145,9 @@ class BunnyPanel {
     this.current = null;
     this.file = null;
     this.handed = false;
+    this.root.querySelectorAll(".interactivevideo-library-pick").forEach((button) => {
+      button.setAttribute("aria-pressed", "false");
+    });
     this.show("choose", null);
     this.block(null);
   }
@@ -142,6 +194,199 @@ class BunnyPanel {
       }
     });
   }
+  /** Attach the listeners of the tabs and of the library. */
+  wireLibrary() {
+    this.root.querySelectorAll('[data-action="tab"]').forEach((tab) => {
+      tab.addEventListener("click", () => this.selectTab(tab.dataset.tab === "library" ? "library" : "upload"));
+    });
+    const search = this.region("librarysearch");
+    search.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        window.clearTimeout(this.searchTimer);
+        this.searchFor(search.value);
+      }
+    });
+    search.addEventListener("input", () => {
+      window.clearTimeout(this.searchTimer);
+      this.searchTimer = window.setTimeout(() => this.searchFor(search.value), SEARCH_MS);
+    });
+    const collection = this.region("librarycollection");
+    collection.addEventListener("change", () => {
+      this.libraryCollection = collection.value;
+      this.libraryPageNo = 1;
+      this.loadLibrary();
+    });
+    this.action("libraryprev").addEventListener("click", () => {
+      this.libraryPageNo = Math.max(1, this.libraryPageNo - 1);
+      this.loadLibrary();
+    });
+    this.action("librarynext").addEventListener("click", () => {
+      this.libraryPageNo += 1;
+      this.loadLibrary();
+    });
+  }
+  /**
+   * Show one tab.
+   *
+   * @param name upload or library.
+   */
+  selectTab(name) {
+    this.root.querySelectorAll('[data-action="tab"]').forEach((tab) => {
+      const on = tab.dataset.tab === name;
+      tab.classList.toggle("active", on);
+      tab.setAttribute("aria-selected", on ? "true" : "false");
+      tab.tabIndex = on ? 0 : -1;
+    });
+    this.root.querySelectorAll("[data-tabpanel]").forEach((panel) => {
+      panel.hidden = panel.dataset.tabpanel !== name;
+    });
+    this.region("status").hidden = name === "library" || this.region("status").textContent === "";
+    if (name === "library" && !this.libraryLoaded) {
+      this.loadLibrary();
+    }
+  }
+  /**
+   * Search the library from its first page.
+   *
+   * @param text The search text.
+   */
+  searchFor(text) {
+    if (text.trim() === this.librarySearch && this.libraryLoaded) {
+      return;
+    }
+    this.librarySearch = text.trim();
+    this.libraryPageNo = 1;
+    this.loadLibrary();
+  }
+  /** Load the current page of the library; an answer overtaken by a later request is dropped. */
+  async loadLibrary() {
+    const request = ++this.libraryRequest;
+    this.region("librarystate").textContent = str("bunnylibrary_loading");
+    this.region("librarygrid").setAttribute("aria-busy", "true");
+    let page;
+    try {
+      page = await fetchLibrary(this.librarySearch, this.libraryCollection, this.libraryPageNo);
+    } catch (error) {
+      if (request === this.libraryRequest) {
+        this.region("librarystate").textContent = str("bunnylibrary_error", errorText(error));
+        this.region("librarygrid").removeAttribute("aria-busy");
+      }
+      return;
+    }
+    if (request !== this.libraryRequest) {
+      return;
+    }
+    this.libraryLoaded = true;
+    this.libraryCollection = page.collection;
+    this.libraryPageNo = page.page;
+    this.renderLibrary(page);
+  }
+  /**
+   * Draw a page of the library.
+   *
+   * @param page The page.
+   */
+  renderLibrary(page) {
+    const select = this.region("librarycollection");
+    select.replaceChildren();
+    page.collections.forEach((one) => select.append(new Option(one.name, one.guid)));
+    if (page.whole) {
+      select.append(new Option(str("bunnylibrary_wholelibrary"), WHOLE));
+    }
+    select.value = page.collection;
+    select.hidden = select.options.length < 2;
+    const grid = this.region("librarygrid");
+    grid.removeAttribute("aria-busy");
+    grid.replaceChildren(...page.items.map((item) => this.libraryItem(page.libraryid, item)));
+    const state = this.region("librarystate");
+    if (page.items.length === 0) {
+      state.textContent = str(this.librarySearch === "" ? "bunnylibrary_empty" : "bunnylibrary_nomatch");
+    } else {
+      state.textContent = "";
+    }
+    const pages = Math.max(1, Math.ceil(page.totalitems / Math.max(1, page.perpage)));
+    this.region("librarypager").hidden = pages < 2;
+    this.region("librarypage").textContent = str("bunnylibrary_page", { page: page.page, pages });
+    this.action("libraryprev").disabled = page.page <= 1;
+    this.action("librarynext").disabled = page.page >= pages;
+  }
+  /**
+   * One video of the library, as a button that chooses it.
+   *
+   * @param libraryid The library.
+   * @param item The video.
+   * @returns The list item.
+   */
+  libraryItem(libraryid, item) {
+    const li = document.createElement("li");
+    li.className = "interactivevideo-library-item";
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "interactivevideo-library-pick";
+    button.disabled = !item.pickable;
+    button.dataset.guid = item.guid;
+    const title = item.title || str("bunnylibrary_untitled");
+    const thumb = document.createElement("span");
+    thumb.className = "interactivevideo-library-thumb";
+    if (/^https:\/\/[^/]+\//.test(item.thumbnail)) {
+      const img = document.createElement("img");
+      img.src = item.thumbnail;
+      img.alt = "";
+      img.loading = "lazy";
+      img.referrerPolicy = "strict-origin-when-cross-origin";
+      thumb.append(img);
+    }
+    const name = document.createElement("span");
+    name.className = "interactivevideo-library-name";
+    name.textContent = title;
+    const meta = document.createElement("span");
+    meta.className = "interactivevideo-library-meta";
+    const [tone, label] = itemState(item);
+    const status = document.createElement("span");
+    status.className = `interactivevideo-upload-status interactivevideo-upload-status--${tone}`;
+    status.textContent = label;
+    meta.append(status);
+    if (item.length > 0) {
+      const length = document.createElement("span");
+      length.textContent = clock(item.length);
+      meta.append(length);
+    }
+    button.append(thumb, name, meta);
+    button.addEventListener("click", () => this.pick(libraryid, item));
+    li.append(button);
+    return li;
+  }
+  /**
+   * Hand a video of the library to the form, as an upload is handed.
+   *
+   * @param libraryid The library.
+   * @param item The video.
+   */
+  pick(libraryid, item) {
+    if (this.run) {
+      this.region("librarystate").textContent = str("bunnylibrary_busy");
+      return;
+    }
+    window.clearTimeout(this.timer);
+    this.timer = 0;
+    this.handed = true;
+    this.block(null);
+    this.root.querySelectorAll(".interactivevideo-library-pick").forEach((button) => {
+      button.setAttribute("aria-pressed", button.dataset.guid === item.guid ? "true" : "false");
+    });
+    const title = item.title || str("bunnylibrary_untitled");
+    this.region("librarystate").textContent = str("bunnylibrary_chosen", title);
+    this.options.onReady({
+      provider: "bunnystream",
+      guid: item.guid,
+      embedurl: `${EMBED_BASE}${libraryid}/${item.guid}`,
+      title,
+      filename: title,
+      duration: item.length,
+      playable: item.status === 4
+    });
+  }
   /**
    * Show a stage and the status label.
    *
@@ -158,6 +403,9 @@ class BunnyPanel {
     status.hidden = tone === null;
     status.className = `interactivevideo-upload-status interactivevideo-upload-status--${tone ?? "neutral"}`;
     status.textContent = label;
+    if (this.library && !this.library.hidden) {
+      status.hidden = true;
+    }
     this.region("panel").hidden = false;
   }
   /**
@@ -494,6 +742,8 @@ class BunnyPanel {
 const init = /* @__PURE__ */ __name((options) => new BunnyPanel(options), "init");
 export {
   BunnyPanel,
-  init
+  fetchLibrary,
+  init,
+  itemState
 };
 //# sourceMappingURL=bunny_upload.dev.js.map

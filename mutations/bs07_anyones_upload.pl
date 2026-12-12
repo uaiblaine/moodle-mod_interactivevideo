@@ -1,7 +1,7 @@
-# bs07_anyones_upload: Save another teacher's upload.
+# bs07_anyones_upload: Count any user's upload of any course as the saving user's own.
 # Literal text on both sides: \Q quotes the pattern and the replacement is a variable.
 BEGIN {
-    $from = q~        if (!self::is_users_upload_in_course($guid, $courseid, $userid)) {~;
-    $to = q~        if (false) {~;
+    $from = q~        return \\local_bunnystream\\api::is_upload_of($guid, $coursecontext, $userid) === true;~;
+    $to = q~        return true;~;
 }
 s/\Q$from\E/$to/;

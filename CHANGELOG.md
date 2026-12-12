@@ -3,6 +3,24 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Added (version `2026121101`, needs `local_bunnystream` 2026100505)
+- **Choose a video from the site's library.** The upload panel gains a "Choose from the library" tab listing the
+  videos of the site's Bunny Stream library this course may use (the course's collection and those of its
+  categories; the whole library for holders of `local/bunnystream:viewwholelibrary`), searched and paged on the
+  server. A converting video can be chosen; the form posts only the video's id, and saving grants the video to the
+  course.
+- **Restored and duplicated activities keep their video only where it may play.** A restore or duplication grants
+  the video to the new course when the restoring user may use it there; otherwise the activity is restored with the
+  video unavailable (learners see a message, never a player) and the edit form says why.
+
+### Changed (version `2026121101`)
+- **A library video plays only where it is granted.** Playback asks `local_bunnystream` whether the activity's
+  course holds a grant for the stored video, so an activity copied by any route before this version stops playing
+  until its video is chosen again. A teacher may now use a colleague's upload in the same course, and a teacher's
+  preview of another video asks the same rule.
+- The Bunny Stream video type is offered whenever `local_bunnystream` is available, so a typed library address
+  reaches the server's rule.
+
 ### Added (version `2026121100`)
 - **Uploads to a Bunny Stream library.** With the optional `local_bunnystream` plugin enabled and configured, the new
   "Upload destination" setting can send videos uploaded from the activity form straight from the teacher's browser to

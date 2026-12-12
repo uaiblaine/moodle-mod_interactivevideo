@@ -23,8 +23,12 @@ namespace mod_interactivevideo\local;
  * API class does not exist or the companion is switched off, and the plugin then behaves exactly as without it.
  * Only URLs of the configured library take this path; a Bunny URL of another library keeps the public oEmbed one.
  *
- * Every decision about who may upload, play or attach is here, called by every door: ajax.php's
- * get_bunnystream, mod_form's validation() and lib.php's add and update.
+ * Every decision about who may upload, play, pick or attach is here, called by every door: ajax.php's get_bunnystream
+ * and list_bunnystream, mod_form's validation(), lib.php's add and update, and the restore step.
+ *
+ * The recorded fact is the companion's grant ("this course may use this video", local_bunnystream's grants): an
+ * activity plays a video of the library only while its course holds the grant, whatever its videourl says, so a
+ * restore, a duplication or a course copy that wrote the URL without the save rule plays nothing it was not given.
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine
@@ -43,6 +47,18 @@ final class bunnystream {
     /** @var string[] The outcomes the player may be told about; anything else reads as unknown. */
     private const OUTCOMES = ['processing', 'ready', 'readywitherrors', 'failed', 'unknown'];
 
+    /** @var string The outcome of a video the activity's course was not given: the player shows it as unavailable. */
+    public const OUTCOME_NOTGRANTED = 'notgranted';
+
+    /** @var int How many videos one restore may ask the companion to grant; each attempt is a call to Bunny. */
+    public const RESTORE_GRANT_ATTEMPTS = 50;
+
+    /** @var int[] Grant attempts per restore id, in this process: a restore runs in one. */
+    private static array $restoreattempts = [];
+
+    /** @var string[] The companion's methods this stage needs; without any of them, every grant decision refuses. */
+    private const GRANT_METHODS = ['is_granted', 'can_grant', 'grant', 'list_library'];
+
     /**
      * Whether the companion is installed, switched on and configured.
      *
@@ -59,6 +75,68 @@ final class bunnystream {
      */
     public static function uploads_to_bunny(): bool {
         return get_config('mod_interactivevideo', 'uploaddestination') === self::DESTINATION_BUNNY && self::available();
+    }
+
+    /**
+     * The video sources the activity form recognises: the site's videosources setting, plus Bunny Stream while the
+     * companion is available.
+     *
+     * A URL of the site's library typed into the form must reach the server's rule ({@see self::video_refusal()}),
+     * which alone decides; without this the form's script would not recognise it when the administrator left Bunny
+     * Stream out of videosources, and an activity holding one would show its URL field disabled, which a browser does
+     * not post.
+     *
+     * @param array $types The videosources setting, split.
+     * @return array
+     */
+    public static function video_types(array $types): array {
+        $types = array_values(array_filter($types, fn($type): bool => $type !== ''));
+        if (self::available() && !in_array('bunnystream', $types, true)) {
+            $types[] = 'bunnystream';
+        }
+        return $types;
+    }
+
+    /**
+     * Whether the companion can record and read grants and list its library; an older one is refused, never assumed.
+     *
+     * @return bool
+     */
+    public static function library_available(): bool {
+        if (!self::available()) {
+            return false;
+        }
+        foreach (self::GRANT_METHODS as $method) {
+            if (!method_exists(self::API, $method)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Whether the course holds the grant of a video of the library.
+     *
+     * @param string $guid Video guid.
+     * @param int $courseid The course.
+     * @return bool
+     */
+    public static function is_granted(string $guid, int $courseid): bool {
+        $context = \context_course::instance($courseid, IGNORE_MISSING);
+        return $context && self::library_available() && \local_bunnystream\api::is_granted($guid, $context) === true;
+    }
+
+    /**
+     * Whether the course holds the grant of a video, or the user may give it now; writes nothing.
+     *
+     * @param string $guid Video guid.
+     * @param int $courseid The course.
+     * @param int $userid The user.
+     * @return bool
+     */
+    private static function is_grantable(string $guid, int $courseid, int $userid): bool {
+        $context = \context_course::instance($courseid, IGNORE_MISSING);
+        return $context && self::library_available() && \local_bunnystream\api::can_grant($guid, $context, $userid) === true;
     }
 
     /**
@@ -81,10 +159,13 @@ final class bunnystream {
     /**
      * Authorise one iframe of a video of the site's library, after the caller's right to it.
      *
-     * A module context is a viewer of that activity: the guid must be the one in the activity's stored URL, or the
-     * caller must author there (the rule of get_vdocipher). A course or category context is a teacher creating an
-     * activity, entered as staff. A module of another type (mod_flexbook shares the players) and a URL of another
-     * library are not this path: the answer says so and the player takes the public one, as before.
+     * A module context is a viewer of that activity: the guid must be the one in the activity's stored URL, and the
+     * activity's course must hold its grant; another guid is an author's preview (the rule of get_vdocipher), which
+     * needs that guid granted to the course or grantable by the author there, so a teacher of this course cannot play
+     * another course's collection by its guid. A course context is a teacher creating an activity, entered as staff,
+     * under the same grant rule. A category context has no course to grant to: no library video plays there. A module
+     * of another type (mod_flexbook shares the players) and a URL of another library are not this path: the answer
+     * says so and the player takes the public one, as before.
      *
      * @param \context $context The context the player posted.
      * @param string $url The video URL the player is about to show.
@@ -93,7 +174,7 @@ final class bunnystream {
      * @throws \moodle_exception|\require_login_exception|\required_capability_exception When the caller may not.
      */
     public static function playback(\context $context, string $url): array {
-        global $DB;
+        global $DB, $USER;
         $unmanaged = ['managed' => false];
         if ($context->contextlevel == CONTEXT_MODULE) {
             $cm = get_coursemodule_from_id('', $context->instanceid, 0, false, MUST_EXIST);
@@ -109,6 +190,10 @@ final class bunnystream {
             $stored = (string) $DB->get_field('interactivevideo', 'videourl', ['id' => $cm->instance]);
             if (self::own_guid($stored) !== $guid) {
                 coursestaff::require_staff($context, 'mod/interactivevideo:edit');
+                self::require_previewable($guid, (int) $cm->course, (int) $USER->id);
+            } else if (!self::is_granted($guid, (int) $cm->course)) {
+                // Written by a restore, a duplication or a copy the course was not given: shown as unavailable.
+                return ['managed' => true, 'playable' => false, 'outcome' => self::OUTCOME_NOTGRANTED];
             }
         } else if (in_array($context->contextlevel, [CONTEXT_COURSE, CONTEXT_COURSECAT], true)) {
             coursestaff::require_entry_as_staff($context, 'mod/interactivevideo:addinstance');
@@ -116,6 +201,11 @@ final class bunnystream {
             if ($guid === null) {
                 return $unmanaged;
             }
+            $coursecontext = $context->get_course_context(false);
+            if (!$coursecontext) {
+                throw new \moodle_exception('bunnylibrary_notgranted', 'mod_interactivevideo');
+            }
+            self::require_previewable($guid, (int) $coursecontext->instanceid, (int) $USER->id);
         } else {
             throw new \moodle_exception('invalidcontext');
         }
@@ -146,15 +236,32 @@ final class bunnystream {
     }
 
     /**
+     * Refuse an author's preview of a video the course neither holds nor may be given by the author.
+     *
+     * @param string $guid Video guid.
+     * @param int $courseid The course.
+     * @param int $userid The author.
+     * @return void
+     * @throws \moodle_exception bunnylibrary_notgranted.
+     */
+    private static function require_previewable(string $guid, int $courseid, int $userid): void {
+        if (!self::is_grantable($guid, $courseid, $userid)) {
+            throw new \moodle_exception('bunnylibrary_notgranted', 'mod_interactivevideo');
+        }
+    }
+
+    /**
      * Why an activity may not store this video, or null when it may.
      *
-     * A URL of the site's library is stored only for an upload the companion records as the user's in this course
-     * (is_upload_of()), whose file has arrived and whose conversion has not failed, or when it is the video the activity
-     * already holds: is_upload_of() says who uploaded a video, not who may keep it, and a colleague editing the
-     * activity is not its uploader. Any other URL, including one of another Bunny library, is not this rule's.
+     * A URL of the site's library is stored when its course may use the video: the course holds the grant, or the user
+     * may give it the grant now (a video of the course's collection or of its categories', the companion's visibility
+     * rule), or it is the user's own upload in this course whose file has arrived and whose conversion has not failed
+     * (attaching it grants the course). The video the activity already stores stays acceptable, granted or not: keeping
+     * it gives nothing, since playing it still needs the grant. Any other URL, including one of another Bunny library,
+     * is not this rule's.
      *
-     * @param string|null $posted The guid the upload panel put in the form ({@see self::posted_upload()}), or null
-     *     for a URL typed or pasted.
+     * @param string|null $posted The guid the panel put in the form, uploaded or picked from the library
+     *     ({@see self::posted_upload()}), or null for a URL typed or pasted.
      * @param string $videourl The URL the activity stores.
      * @param int $courseid The activity's course.
      * @param int $userid The user saving.
@@ -176,23 +283,38 @@ final class bunnystream {
             if ($guid === null || $guid !== strtolower(trim($posted))) {
                 return 'bunnyupload_notfound';
             }
-            $notyours = 'bunnyupload_notfound';
+            $notallowed = 'bunnylibrary_notgranted';
         } else {
             if ($guid === null) {
                 return null;
             }
-            $notyours = 'bunnyupload_notyours';
+            $notallowed = 'bunnyupload_notyours';
         }
         if (self::is_kept($guid, $instanceid)) {
             return null;
         }
-        if (!self::is_users_upload_in_course($guid, $courseid, $userid)) {
-            return $notyours;
+        if (self::is_users_upload_in_course($guid, $courseid, $userid)) {
+            return self::upload_refusal($guid, $userid, $notallowed);
         }
+        if (self::is_grantable($guid, $courseid, $userid)) {
+            return null;
+        }
+        return $notallowed;
+    }
+
+    /**
+     * Why the user's own upload may not be stored yet, or null when it may.
+     *
+     * @param string $guid Video guid.
+     * @param int $userid The uploader.
+     * @param string $notallowed The refusal when the companion does not answer.
+     * @return string|null
+     */
+    private static function upload_refusal(string $guid, int $userid, string $notallowed): ?string {
         try {
             $status = \local_bunnystream\api::get_upload_status($guid, $userid);
         } catch (\moodle_exception $e) {
-            return $notyours;
+            return $notallowed;
         }
         if (!in_array($status['state'] ?? '', ['uploaded', 'attached'], true)) {
             return 'bunnyupload_notarrived';
@@ -260,9 +382,10 @@ final class bunnystream {
     }
 
     /**
-     * The guid of a Bunny upload the form is saving, or null when it saves something else.
+     * The guid of a video the panel put in the form, uploaded or picked from the library, or null when the form saves
+     * something else.
      *
-     * An upload counts only from the upload stage (source "file"): a link typed afterwards replaces it.
+     * It counts only from the upload stage (source "file"): a link typed afterwards replaces it.
      *
      * @param \stdClass|array $data The form's data.
      * @return string|null
@@ -295,15 +418,16 @@ final class bunnystream {
     }
 
     /**
-     * Refuse storing a video of the library the user may not store, then record that the activity uses it, before
-     * anything is written.
+     * Refuse storing a video of the library the user may not store, then record that the activity's course uses it,
+     * before anything is written.
      *
      * Validation can be skipped by other routes (the course page's drop and CSV, the generator), so add and update ask
-     * again. The attach runs before the activity's row is written, so its own refusals leave nothing behind; it is
-     * idempotent, and an attached session is never signed again, cleaned up or discarded.
+     * again. The user's own upload is attached (which grants the course); any other video is granted by the companion,
+     * which reads Bunny again and asks its visibility rule. Both run before the activity's row is written, so their
+     * refusals leave nothing behind; both are idempotent.
      *
      * @param \stdClass $moduleinstance The data being saved: videourl, course, instance on an update, and bunnyupload
-     *     for a video the upload panel sent.
+     *     for a video the panel sent.
      * @param int $userid The user saving.
      * @return void
      * @throws \moodle_exception
@@ -311,7 +435,7 @@ final class bunnystream {
     public static function require_video_allowed(\stdClass $moduleinstance, int $userid): void {
         $posted = strtolower(trim((string) ($moduleinstance->bunnyupload ?? '')));
         if ($posted !== '') {
-            // An upload is stored under the address the companion gives, whatever the caller sent.
+            // A panel's video is stored under the address the companion gives, whatever the caller sent.
             $moduleinstance->videourl = self::upload_url($posted);
         }
         $videourl = (string) ($moduleinstance->videourl ?? '');
@@ -323,10 +447,135 @@ final class bunnystream {
         }
         $guid = self::own_guid($videourl);
         if ($guid === null || self::is_kept($guid, $instanceid)) {
-            // Not the library's, or attached when it was first saved.
+            // Not the library's, or the video the activity already holds: nothing is given.
             return;
         }
-        \local_bunnystream\api::attach_upload($guid, \context_course::instance($courseid), $userid);
+        $coursecontext = \context_course::instance($courseid);
+        if (self::is_users_upload_in_course($guid, $courseid, $userid)) {
+            \local_bunnystream\api::attach_upload($guid, $coursecontext, $userid);
+            return;
+        }
+        \local_bunnystream\api::grant($guid, $coursecontext, $userid, 'picked');
+    }
+
+    /**
+     * Keep a restored activity's video of the library playable only where the target course may use it.
+     *
+     * The course already holding the grant (a duplication in the same course, a restore into a course that was given the
+     * video) changes nothing. Otherwise the restoring user gives the grant if the companion lets them (how restored);
+     * if not, the URL is kept as it was written and the activity shows the video as unavailable: playing needs the
+     * grant, and the edit form says why ({@see self::unavailable_notice()}). A URL of another library, or any URL while
+     * the companion is absent, is not this rule's: it keeps the public path, which a library with token
+     * authentication refuses. Never throws: a refusal here must not abandon the restore.
+     *
+     * Each attempt reads Bunny afresh, and a backup can name any number of guids: past {@see self::RESTORE_GRANT_ATTEMPTS}
+     * attempts in one restore the rest are restored unavailable without asking.
+     *
+     * @param string $videourl The restored videourl, already cleaned.
+     * @param int $courseid The target course.
+     * @param int $userid The user restoring.
+     * @param string $restoreid The restore, which the attempts are counted for.
+     * @return bool Whether the course may play it now (true for anything that is not the library's).
+     */
+    public static function grant_on_restore(string $videourl, int $courseid, int $userid, string $restoreid = ''): bool {
+        $guid = self::own_guid($videourl);
+        if ($guid === null) {
+            return true;
+        }
+        if (self::is_granted($guid, $courseid)) {
+            return true;
+        }
+        if (!self::library_available()) {
+            return false;
+        }
+        self::$restoreattempts[$restoreid] = (self::$restoreattempts[$restoreid] ?? 0) + 1;
+        if (self::$restoreattempts[$restoreid] > self::RESTORE_GRANT_ATTEMPTS) {
+            return false;
+        }
+        try {
+            \local_bunnystream\api::grant($guid, \context_course::instance($courseid), $userid, 'restored');
+        } catch (\moodle_exception $e) {
+            return false;
+        }
+        return self::is_granted($guid, $courseid);
+    }
+
+    /**
+     * The sentence the edit form shows when the activity's video of the library is not available to its course.
+     *
+     * @param string $videourl The stored videourl.
+     * @param int $courseid The activity's course.
+     * @return string|null Plain text, or null when the video is not the library's or its course holds the grant.
+     */
+    public static function unavailable_notice(string $videourl, int $courseid): ?string {
+        $guid = self::own_guid($videourl);
+        if ($guid === null || self::is_granted($guid, $courseid)) {
+            return null;
+        }
+        return get_string('bunnylibrary_unavailable', 'mod_interactivevideo');
+    }
+
+    /**
+     * One page of the library for the activity form's picker, after the caller's right to author there.
+     *
+     * The context is the one the form's page posts: the activity's module context when editing, its course context when
+     * adding. The companion asks its own capability and visibility rule; this decides who reaches it, as playback does.
+     *
+     * @param \context $context The context the picker posted.
+     * @param string $search Text searched in titles.
+     * @param string $collection A collection guid, '' for the default.
+     * @param int $page Page, from 1.
+     * @return array libraryid, collection, collections (guid and name), whole, page, perpage, totalitems and items (guid,
+     *     title, status, outcome, length, thumbnail, granted, pickable).
+     * @throws \moodle_exception|\require_login_exception|\required_capability_exception When the caller may not.
+     */
+    public static function library(\context $context, string $search, string $collection, int $page): array {
+        global $USER;
+        if ($context->contextlevel == CONTEXT_MODULE) {
+            $cm = get_coursemodule_from_id('interactivevideo', $context->instanceid, 0, false, MUST_EXIST);
+            require_login($cm->course, false, $cm);
+            coursestaff::require_staff($context, 'mod/interactivevideo:edit');
+        } else if ($context->contextlevel == CONTEXT_COURSE) {
+            coursestaff::require_entry_as_staff($context, 'mod/interactivevideo:addinstance');
+        } else {
+            throw new \moodle_exception('invalidcontext');
+        }
+        if (!self::library_available()) {
+            throw new \moodle_exception('bunnyupload_unavailable', 'mod_interactivevideo');
+        }
+        $answer = \local_bunnystream\api::list_library(
+            $context,
+            (int) $USER->id,
+            ['search' => $search, 'collection' => $collection],
+            $page
+        );
+        $collections = [];
+        foreach ($answer['collections'] as $one) {
+            $collections[] = ['guid' => (string) $one['guid'], 'name' => (string) $one['name']];
+        }
+        $items = [];
+        foreach ($answer['items'] as $video) {
+            $items[] = [
+                'guid' => (string) $video['guid'],
+                'title' => (string) $video['title'],
+                'status' => (int) $video['status'],
+                'outcome' => (string) $video['outcome'],
+                'length' => (int) $video['length'],
+                'thumbnail' => (string) $video['thumbnail'],
+                'granted' => (bool) $video['granted'],
+                'pickable' => (bool) $video['pickable'],
+            ];
+        }
+        return [
+            'libraryid' => (string) get_config('local_bunnystream', 'libraryid'),
+            'collection' => (string) $answer['collection'],
+            'collections' => $collections,
+            'whole' => (bool) $answer['whole'],
+            'page' => (int) $answer['page'],
+            'perpage' => (int) $answer['perpage'],
+            'totalitems' => (int) $answer['totalitems'],
+            'items' => $items,
+        ];
     }
 
     /**

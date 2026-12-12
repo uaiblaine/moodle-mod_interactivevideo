@@ -33,6 +33,9 @@ if (file_exists($CFG->dirroot . '/local/bunnystream/tests/fixtures/fake_bunny.ph
  * Every refusal sits beside the same call accepted. The companion is a private plugin, so the cases that need it
  * skip where it is not installed; the last case runs everywhere and pins that without it nothing changes.
  *
+ * The recorded fact is the companion's grant (local_bunnystream_grant): a stored video plays only where its course holds
+ * one, and an author may use a video the course holds or may be given (its own collection or a category's).
+ *
  * @package    mod_interactivevideo
  * @category   test
  * @copyright  2026 Anderson Blaine
@@ -65,6 +68,7 @@ final class bunnystream_test extends \advanced_testcase {
         $this->fake = new \local_bunnystream\fake_bunny(self::LIBRARY);
         \local_bunnystream\local\api\client::set_transport_for_testing($this->fake);
         $this->purge();
+        $this->require_grants();
         return $this->fake;
     }
 
@@ -113,15 +117,80 @@ final class bunnystream_test extends \advanced_testcase {
      *
      * @param \stdClass $course The course.
      * @param string $guid Video guid.
+     * @param bool $granted Whether the course holds the video's grant, as a save or a restore that gave it leaves it.
      * @return \context_module
      */
-    private function activity(\stdClass $course, string $guid): \context_module {
+    private function activity(\stdClass $course, string $guid, bool $granted = true): \context_module {
         global $DB;
         $iv = $this->getDataGenerator()->create_module('interactivevideo', ['course' => $course->id]);
         // Stored as a restore writes it, past the save rule this test is not about.
         $stored = (object) ['id' => $iv->id, 'videourl' => self::embed($guid), 'type' => 'bunnystream'];
         $DB->update_record('interactivevideo', $stored);
+        if ($granted && $DB->get_manager()->table_exists('local_bunnystream_grant')) {
+            $this->grant_row($guid, $course);
+        }
         return \context_module::instance($iv->cmid);
+    }
+
+    /**
+     * Record that a course holds a video's grant, as the companion writes it.
+     *
+     * @param string $guid Video guid.
+     * @param \stdClass $course The course.
+     * @return void
+     */
+    private function grant_row(string $guid, \stdClass $course): void {
+        global $DB;
+        $DB->insert_record('local_bunnystream_grant', (object) [
+            'videoguid' => $guid,
+            'contextid' => \context_course::instance($course->id)->id,
+            'userid' => get_admin()->id,
+            'how' => 'picked',
+            'timecreated' => time(),
+        ]);
+    }
+
+    /**
+     * The grants of a video, as how and course id, in order.
+     *
+     * @param string $guid Video guid.
+     * @return array
+     */
+    private function grants_of(string $guid): array {
+        global $DB;
+        $rows = $DB->get_records_sql(
+            'SELECT g.id, g.how, ctx.instanceid AS courseid, g.userid
+               FROM {local_bunnystream_grant} g
+               JOIN {context} ctx ON ctx.id = g.contextid
+              WHERE g.videoguid = :guid
+           ORDER BY g.id',
+            ['guid' => $guid]
+        );
+        return array_values(array_map(fn($row) => [$row->how, (int) $row->courseid, (int) $row->userid], $rows));
+    }
+
+    /**
+     * The course's collection in the library, made as the companion makes it on the first upload.
+     *
+     * @param \stdClass $course The course.
+     * @return string The collection guid.
+     */
+    private function course_collection(\stdClass $course): string {
+        return \local_bunnystream\local\collections::for_course(
+            \context_course::instance($course->id),
+            \local_bunnystream\local\api\client::from_config()
+        );
+    }
+
+    /**
+     * Skip where the companion cannot record grants yet; test_a_companion_without_grants_is_refused covers it.
+     *
+     * @return void
+     */
+    private function require_grants(): void {
+        if (!bunnystream::library_available()) {
+            $this->markTestSkipped('This local_bunnystream records no grants.');
+        }
     }
 
     /**
@@ -153,7 +222,8 @@ final class bunnystream_test extends \advanced_testcase {
     }
 
     /**
-     * Another video of the library plays in an activity only for a teacher who authors there now.
+     * Another video of the library plays in an activity only for a teacher who authors there now, and only when the
+     * course may use it (F1: a preview token is a token).
      *
      * The teacher is suspended in a course open to guests, so core still answers yes to both convenient questions.
      *
@@ -163,9 +233,10 @@ final class bunnystream_test extends \advanced_testcase {
         $this->resetAfterTest();
         $fake = $this->configure_bunny();
         $own = $fake->add_video(4);
-        $other = $fake->add_video(4);
         $course = $this->getDataGenerator()->create_course();
         $this->setAdminUser();
+        $other = $fake->add_video(4, $this->course_collection($course));
+        $outside = $fake->add_video(4, $this->course_collection($this->getDataGenerator()->create_course()));
         $context = $this->activity($course, $own);
 
         $teacher = $this->lapsed_teacher($course, 'mod/interactivevideo:edit', $context);
@@ -173,6 +244,8 @@ final class bunnystream_test extends \advanced_testcase {
 
         $this->reactivate($teacher, $course);
         $this->assertTrue(bunnystream::playback($context, self::embed($other))['playable']);
+        $this->assertSame('bunnylibrary_notgranted', $this->answer(fn() => bunnystream::playback($context, self::embed($outside))));
+        $this->assertSame([], $this->grants_of($other), 'a preview gives nothing');
     }
 
     /**
@@ -181,11 +254,13 @@ final class bunnystream_test extends \advanced_testcase {
      * @return void
      */
     public function test_a_new_activitys_form_plays_for_staff_only(): void {
+        global $DB;
         $this->resetAfterTest();
         $fake = $this->configure_bunny();
-        $guid = $fake->add_video(4);
         $course = $this->getDataGenerator()->create_course();
         $coursecontext = \context_course::instance($course->id);
+        $guid = $fake->add_video(4, $this->course_collection($course));
+        $outside = $fake->add_video(4);
         $student = $this->getDataGenerator()->create_and_enrol($course, 'student');
 
         $this->setUser($student);
@@ -196,6 +271,19 @@ final class bunnystream_test extends \advanced_testcase {
 
         $this->reactivate($teacher, $course);
         $this->assertTrue(bunnystream::playback($coursecontext, self::embed($guid))['playable']);
+        $this->assertSame('bunnylibrary_notgranted', $this->answer(
+            fn() => bunnystream::playback($coursecontext, self::embed($outside))
+        ));
+
+        // The companion would answer yes for this teacher: only the activity's own capability refuses.
+        $role = $DB->get_field('role', 'id', ['shortname' => 'editingteacher']);
+        assign_capability('mod/interactivevideo:addinstance', CAP_PROHIBIT, $role, $coursecontext->id);
+        $this->assertTrue(\local_bunnystream\api::can_grant($guid, $coursecontext, (int) $teacher->id));
+        $this->assertNotSame('allowed', $this->answer(fn() => bunnystream::playback($coursecontext, self::embed($guid))));
+
+        $category = \context_coursecat::instance($course->category);
+        $this->setAdminUser();
+        $this->assertSame('bunnylibrary_notgranted', $this->answer(fn() => bunnystream::playback($category, self::embed($guid))));
     }
 
     /**
@@ -297,21 +385,29 @@ final class bunnystream_test extends \advanced_testcase {
      *
      * @return void
      */
-    public function test_a_save_takes_only_the_users_own_upload(): void {
+    public function test_a_save_takes_an_upload_the_course_may_use(): void {
         $this->resetAfterTest();
         $this->configure_bunny();
         $this->require_ownership_reader();
         $gen = $this->getDataGenerator();
         $course = $gen->create_course();
+        $elsewhere = $gen->create_course();
         $uploader = $gen->create_and_enrol($course, 'editingteacher');
         $colleague = $gen->create_and_enrol($course, 'editingteacher');
+        $stranger = $gen->create_and_enrol($elsewhere, 'editingteacher');
+        $pending = $this->start_upload($course, $uploader);
         $guid = $this->start_upload($course, $uploader);
         $this->arrive($guid);
-        $this->assertSame('uploaded', \local_bunnystream\api::get_upload_status($guid, (int) $colleague->id)['state']);
+
+        $this->setUser($stranger);
+        $refusal = bunnystream::video_refusal($guid, self::embed($guid), $elsewhere->id, (int) $stranger->id);
+        $this->assertSame('bunnylibrary_notgranted', $refusal);
 
         $this->setUser($colleague);
-        $refusal = bunnystream::video_refusal($guid, self::embed($guid), $course->id, (int) $colleague->id);
-        $this->assertSame('bunnyupload_notfound', $refusal);
+        $this->assertNull(bunnystream::video_refusal($guid, self::embed($guid), $course->id, (int) $colleague->id));
+        // A file still on its way is nobody's to pick: it may never arrive.
+        $refusal = bunnystream::video_refusal($pending, self::embed($pending), $course->id, (int) $colleague->id);
+        $this->assertSame('bunnylibrary_notgranted', $refusal);
 
         $this->setUser($uploader);
         $this->assertNull(bunnystream::video_refusal($guid, self::embed($guid), $course->id, (int) $uploader->id));
@@ -363,15 +459,17 @@ final class bunnystream_test extends \advanced_testcase {
         $record = ['videourl' => self::embed($guid), 'type' => 'bunnystream', 'bunnyupload' => $guid];
 
         $before = $DB->count_records('interactivevideo');
-        $this->assertSame('bunnyupload_notfound', $this->answer(
+        $this->assertSame('bunnylibrary_notgranted', $this->answer(
             fn() => $gen->create_module('interactivevideo', ['course' => $elsewhere->id] + $record)
         ));
         $this->assertSame($before, $DB->count_records('interactivevideo'));
         $this->assertNotSame('attached', $DB->get_field('local_bunnystream_upload', 'state', ['videoguid' => $guid]));
+        $this->assertSame([], $this->grants_of($guid));
 
         $iv = $gen->create_module('interactivevideo', ['course' => $course->id] + $record);
         $this->assertSame(self::embed($guid), $DB->get_field('interactivevideo', 'videourl', ['id' => $iv->id]));
         $this->assertSame('attached', $DB->get_field('local_bunnystream_upload', 'state', ['videoguid' => $guid]));
+        $this->assertSame([['upload', (int) $course->id, (int) $teacher->id]], $this->grants_of($guid));
     }
 
     /**
@@ -455,7 +553,8 @@ final class bunnystream_test extends \advanced_testcase {
     }
 
     /**
-     * A colleague editing the activity keeps the video it holds, and cannot swap in somebody else's upload.
+     * A colleague editing the activity keeps the video it holds, may swap in an upload of the same course (which grants
+     * it), and cannot swap in an upload of another course.
      *
      * is_upload_of() says who uploaded a video, not who may keep it: the guid already stored is not asked again.
      *
@@ -469,8 +568,10 @@ final class bunnystream_test extends \advanced_testcase {
         $this->require_ownership_reader();
         $gen = $this->getDataGenerator();
         $course = $gen->create_course();
+        $elsewhere = $gen->create_course();
         $uploader = $gen->create_and_enrol($course, 'editingteacher');
         $colleague = $gen->create_and_enrol($course, 'editingteacher');
+        $gen->enrol_user($uploader->id, $elsewhere->id, 'editingteacher');
         $first = $this->start_upload($course, $uploader);
         $this->arrive($first);
         $iv = $gen->create_module('interactivevideo', [
@@ -478,29 +579,46 @@ final class bunnystream_test extends \advanced_testcase {
         ]);
         $second = $this->start_upload($course, $uploader);
         $this->arrive($second);
+        $foreign = $this->start_upload($elsewhere, $uploader);
+        $this->arrive($foreign);
 
         $this->setUser($colleague);
         $coursecontext = \context_course::instance($course->id);
         $this->assertFalse(\local_bunnystream\api::is_upload_of($first, $coursecontext, (int) $colleague->id));
+
+        // An activity restored with a video of another course's collection: kept as it is, never asked again.
+        $this->setAdminUser();
+        $alien = $this->fake->add_video(4, $this->course_collection($elsewhere));
+        $restored = $this->activity($course, $alien, false);
+        $restoredcm = get_coursemodule_from_id('interactivevideo', $restored->instanceid);
+        $this->setUser($colleague);
+        $this->assertFalse(\local_bunnystream\api::can_grant($alien, $coursecontext, (int) $colleague->id));
+        $keep = $this->update_data((object) ['id' => $restoredcm->instance, 'cmid' => $restoredcm->id], $alien);
+        unset($keep->bunnyupload);
+        interactivevideo_update_instance($keep);
+        $this->assertSame(self::embed($alien), $DB->get_field('interactivevideo', 'videourl', ['id' => $restoredcm->instance]));
+        $this->assertSame([], $this->grants_of($alien), 'keeping a video gives nothing');
         $this->assertNull(bunnystream::video_refusal($first, self::embed($first), $course->id, (int) $colleague->id, $iv->id));
         interactivevideo_update_instance($this->update_data($iv, $first));
         $this->assertSame(self::embed($first), $DB->get_field('interactivevideo', 'videourl', ['id' => $iv->id]));
 
-        $this->assertSame('bunnyupload_notfound', $this->answer(
-            fn() => interactivevideo_update_instance($this->update_data($iv, $second))
+        $this->assertSame('bunnylibrary_notgranted', $this->answer(
+            fn() => interactivevideo_update_instance($this->update_data($iv, $foreign))
         ));
         $this->assertSame(self::embed($first), $DB->get_field('interactivevideo', 'videourl', ['id' => $iv->id]));
-        $this->assertNotSame('attached', $DB->get_field('local_bunnystream_upload', 'state', ['videoguid' => $second]));
+        $this->assertSame([], $this->grants_of($foreign));
 
-        $this->setUser($uploader);
         interactivevideo_update_instance($this->update_data($iv, $second));
         $this->assertSame(self::embed($second), $DB->get_field('interactivevideo', 'videourl', ['id' => $iv->id]));
-        $this->assertSame('attached', $DB->get_field('local_bunnystream_upload', 'state', ['videoguid' => $second]));
+        // The colleague's save gives the grant; the upload stays its uploader's, not attached by somebody else.
+        $this->assertSame([['picked', (int) $course->id, (int) $colleague->id]], $this->grants_of($second));
+        $this->assertNotSame('attached', $DB->get_field('local_bunnystream_upload', 'state', ['videoguid' => $second]));
     }
 
     /**
-     * A URL of the library typed into the form is stored only for the user's own upload in this course or the video
-     * the activity already holds; a URL of another Bunny library keeps the public path.
+     * A URL of the library typed into the form is stored only when the course may use the video (the user's own upload
+     * in this course, a video of its collection) or it is the video the activity already holds; a URL of another Bunny
+     * library keeps the public path.
      *
      * Entered through add_instance() and update_instance(), as the form, the course page's drop and the CSV reach them.
      *
@@ -566,9 +684,11 @@ final class bunnystream_test extends \advanced_testcase {
         $PAGE->set_course($course);
         $PAGE->set_url('/course/modedit.php', ['add' => 'interactivevideo', 'course' => $course->id, 'section' => 1]);
         $teacher = $gen->create_and_enrol($course, 'editingteacher');
-        $colleague = $gen->create_and_enrol($course, 'editingteacher');
-        $theirs = $this->start_upload($course, $colleague);
+        $elsewhere = $gen->create_course();
+        $stranger = $gen->create_and_enrol($elsewhere, 'editingteacher');
+        $theirs = $this->start_upload($elsewhere, $stranger);
         $this->arrive($theirs);
+        $picked = $this->fake->add_video(4, $this->course_collection($course), 'Picked');
         $guid = $this->start_upload($course, $teacher);
         $this->arrive($guid);
 
@@ -580,8 +700,10 @@ final class bunnystream_test extends \advanced_testcase {
             'endassist' => '00:00:10.00', 'usecustomposterimage' => 0,
         ];
         $this->assertArrayNotHasKey('upload', $form->validation($posted, []));
+        // A video picked from the library tab is posted the same way, its guid alone.
+        $this->assertArrayNotHasKey('upload', $form->validation(['bunnyupload' => $picked] + $posted, []));
         $refused = $form->validation(['bunnyupload' => $theirs] + $posted, []);
-        $this->assertSame(get_string('bunnyupload_notfound', 'mod_interactivevideo'), $refused['upload'] ?? null);
+        $this->assertSame(get_string('bunnylibrary_notgranted', 'mod_interactivevideo'), $refused['upload'] ?? null);
 
         $stored = (object) $posted;
         bunnystream::store_as_link($stored);
@@ -665,6 +787,322 @@ final class bunnystream_test extends \advanced_testcase {
     }
 
     /**
+     * A stored video its course was not given plays for nobody there and is shown as unavailable; the grant is the
+     * control.
+     *
+     * @return void
+     */
+    public function test_a_stored_video_the_course_was_not_given_is_unavailable(): void {
+        $this->resetAfterTest();
+        $fake = $this->configure_bunny();
+        $guid = $fake->add_video(4);
+        $gen = $this->getDataGenerator();
+        $course = $gen->create_course();
+        $student = $gen->create_and_enrol($course, 'student');
+        $this->setAdminUser();
+        $context = $this->activity($course, $guid, false);
+
+        $this->setUser($student);
+        $notgranted = ['managed' => true, 'playable' => false, 'outcome' => bunnystream::OUTCOME_NOTGRANTED];
+        $this->assertSame($notgranted, bunnystream::playback($context, self::embed($guid)));
+        $this->setAdminUser();
+        $this->assertSame($notgranted, bunnystream::playback($context, self::embed($guid)), 'not even for the admin');
+        $this->assertSame(
+            get_string('bunnylibrary_unavailable', 'mod_interactivevideo'),
+            bunnystream::unavailable_notice(self::embed($guid), (int) $course->id)
+        );
+
+        $this->grant_row($guid, $course);
+        $this->setUser($student);
+        $this->assertTrue(bunnystream::playback($context, self::embed($guid))['playable']);
+        $this->assertNull(bunnystream::unavailable_notice(self::embed($guid), (int) $course->id));
+        $this->assertNull(bunnystream::unavailable_notice('https://www.youtube.com/watch?v=abc', (int) $course->id));
+    }
+
+    /**
+     * Saving a video picked from the library grants it to the course; a video of another course's collection is
+     * refused with nothing written, and the whole library is open to a holder of the companion's capability.
+     *
+     * Entered through add_instance(), as the form's save reaches it, as a teacher (not the administrator).
+     *
+     * @return void
+     */
+    public function test_a_picked_video_is_granted_when_saved(): void {
+        global $DB;
+        $this->resetAfterTest();
+        $fake = $this->configure_bunny();
+        $gen = $this->getDataGenerator();
+        $course = $gen->create_course();
+        $elsewhere = $gen->create_course();
+        $teacher = $gen->create_and_enrol($course, 'editingteacher');
+        $this->setAdminUser();
+        $own = $fake->add_video(3, $this->course_collection($course), 'Converting');
+        $foreign = $fake->add_video(4, $this->course_collection($elsewhere), 'Foreign');
+        $picked = fn(string $guid) => ['course' => $course->id, 'videourl' => '', 'type' => 'bunnystream', 'bunnyupload' => $guid];
+
+        $this->setUser($teacher);
+        $this->assertSame('bunnylibrary_notgranted', $this->answer(
+            fn() => $gen->create_module('interactivevideo', $picked($foreign))
+        ));
+        $this->assertSame(0, $DB->count_records('interactivevideo', ['course' => $course->id]));
+        $this->assertSame([], $this->grants_of($foreign));
+
+        $iv = $gen->create_module('interactivevideo', $picked($own));
+        $this->assertSame(self::embed($own), $DB->get_field('interactivevideo', 'videourl', ['id' => $iv->id]));
+        $this->assertSame([['picked', (int) $course->id, (int) $teacher->id]], $this->grants_of($own));
+
+        $role = $gen->create_role();
+        assign_capability('local/bunnystream:viewwholelibrary', CAP_ALLOW, $role, \context_system::instance()->id);
+        role_assign($role, $teacher->id, \context_system::instance()->id);
+        $gen->create_module('interactivevideo', $picked($foreign));
+        $this->assertSame([['picked', (int) $course->id, (int) $teacher->id]], $this->grants_of($foreign));
+    }
+
+    /**
+     * A duplicate in the same course plays its video: the course already holds the grant.
+     *
+     * @return void
+     */
+    public function test_a_duplicate_in_the_same_course_keeps_its_video(): void {
+        $this->resetAfterTest();
+        $fake = $this->configure_bunny();
+        $gen = $this->getDataGenerator();
+        $course = $gen->create_course();
+        $student = $gen->create_and_enrol($course, 'student');
+        $this->setAdminUser();
+        $guid = $fake->add_video(4, $this->course_collection($course));
+        $context = $this->activity($course, $guid);
+
+        $newcm = (new \core_courseformat\local\cmactions($course))->duplicate((int) $context->instanceid);
+        $this->setUser($student);
+        $this->assertTrue(bunnystream::playback(\context_module::instance($newcm->id), self::embed($guid))['playable']);
+        $this->assertCount(1, $this->grants_of($guid));
+        $this->assertDebuggingNotCalled();
+    }
+
+    /**
+     * Back an activity up as the administrator.
+     *
+     * @param int $cmid The course module.
+     * @return string The backup id.
+     */
+    private function backup_activity(int $cmid): string {
+        global $CFG;
+        require_once($CFG->dirroot . '/backup/util/includes/backup_includes.php');
+        require_once($CFG->dirroot . '/backup/util/includes/restore_includes.php');
+        $CFG->backup_file_logger_level = \backup::LOG_NONE;
+        $bc = new \backup_controller(
+            \backup::TYPE_1ACTIVITY,
+            $cmid,
+            \backup::FORMAT_MOODLE,
+            \backup::INTERACTIVE_NO,
+            \backup::MODE_IMPORT,
+            get_admin()->id
+        );
+        $backupid = $bc->get_backupid();
+        $bc->execute_plan();
+        $bc->destroy();
+        return $backupid;
+    }
+
+    /**
+     * Restore a backup into a course as a user, and return the restored activity's context.
+     *
+     * @param string $backupid The backup.
+     * @param \stdClass $course The target course.
+     * @param int $userid The restore's user.
+     * @return \context_module
+     */
+    private function restore_into(string $backupid, \stdClass $course, int $userid): \context_module {
+        global $DB;
+        $rc = new \restore_controller(
+            $backupid,
+            $course->id,
+            \backup::INTERACTIVE_NO,
+            \backup::MODE_IMPORT,
+            $userid,
+            \backup::TARGET_CURRENT_ADDING
+        );
+        $this->assertTrue($rc->execute_precheck());
+        $rc->execute_plan();
+        $rc->destroy();
+        $iv = $DB->get_records('interactivevideo', ['course' => $course->id], 'id DESC', 'id', 0, 1);
+        $cm = get_coursemodule_from_instance('interactivevideo', (int) reset($iv)->id, $course->id);
+        return \context_module::instance($cm->id);
+    }
+
+    /**
+     * A restore into another course keeps the video playable only when the restoring user may give the course the
+     * grant (how restored); otherwise the activity is restored with its address, the video unavailable, and the form
+     * says why. The four cases: the uploader, the uploader with the whole library, a user with no right, another site.
+     *
+     * @return void
+     */
+    public function test_a_restore_grants_only_what_the_restoring_user_may_use(): void {
+        global $DB, $PAGE;
+        $this->resetAfterTest();
+        $fake = $this->configure_bunny();
+        $gen = $this->getDataGenerator();
+        $source = $gen->create_course();
+        $target = $gen->create_course();
+        $uploader = $gen->create_and_enrol($source, 'editingteacher');
+        $gen->enrol_user($uploader->id, $target->id, 'editingteacher');
+        $stranger = $gen->create_and_enrol($target, 'editingteacher');
+        $student = $gen->create_and_enrol($target, 'student');
+        $guid = $this->start_upload($source, $uploader);
+        $this->arrive($guid, 4);
+        $iv = $gen->create_module('interactivevideo', [
+            'course' => $source->id, 'videourl' => self::embed($guid), 'type' => 'bunnystream', 'bunnyupload' => $guid,
+        ]);
+        $this->setAdminUser();
+
+        // A user with no right, and the uploader, whose video lives in another course's collection.
+        foreach ([$stranger, $uploader] as $user) {
+            $context = $this->restore_into($this->backup_activity((int) $iv->cmid), $target, (int) $user->id);
+            $instance = get_coursemodule_from_id('interactivevideo', $context->instanceid)->instance;
+            $this->assertSame(self::embed($guid), $DB->get_field('interactivevideo', 'videourl', ['id' => $instance]));
+            $this->setUser($student);
+            // Each activity is entered afresh, as in its own request.
+            $PAGE = new \moodle_page();
+            $this->assertSame(bunnystream::OUTCOME_NOTGRANTED, bunnystream::playback($context, self::embed($guid))['outcome']);
+            $this->assertNotNull(bunnystream::unavailable_notice(self::embed($guid), (int) $target->id));
+            $this->setAdminUser();
+        }
+        $this->assertSame([['upload', (int) $source->id, (int) $uploader->id]], $this->grants_of($guid));
+
+        // The control: the same uploader, now holding the whole library.
+        $role = $gen->create_role();
+        assign_capability('local/bunnystream:viewwholelibrary', CAP_ALLOW, $role, \context_system::instance()->id);
+        role_assign($role, $uploader->id, \context_system::instance()->id);
+        $context = $this->restore_into($this->backup_activity((int) $iv->cmid), $target, (int) $uploader->id);
+        $this->assertSame(['restored', (int) $target->id, (int) $uploader->id], $this->grants_of($guid)[1]);
+        $this->setUser($student);
+        // Each activity is entered afresh, as in its own request.
+        $PAGE = new \moodle_page();
+        $this->assertTrue(bunnystream::playback($context, self::embed($guid))['playable']);
+
+        // Another site: a video this library does not hold is never granted, even by the administrator.
+        $this->setAdminUser();
+        $missing = '0000abcd-0000-4000-8000-00000000beef';
+        $this->assertFalse(bunnystream::grant_on_restore(self::embed($missing), (int) $target->id, get_admin()->id));
+        $this->assertSame([], $this->grants_of($missing));
+        $this->assertTrue(bunnystream::grant_on_restore(self::embed($guid), (int) $target->id, (int) $stranger->id));
+        $this->assertTrue(bunnystream::grant_on_restore('https://www.youtube.com/watch?v=abc', (int) $target->id, 0));
+        $this->assertDebuggingNotCalled();
+    }
+
+    /**
+     * A restore asks Bunny about a bounded number of videos: a backup naming more is restored with the rest unavailable.
+     *
+     * @return void
+     */
+    public function test_a_restore_asks_about_a_bounded_number_of_videos(): void {
+        $this->resetAfterTest();
+        $fake = $this->configure_bunny();
+        $course = $this->getDataGenerator()->create_course();
+        $this->setAdminUser();
+        $guid = $fake->add_video(4, $this->course_collection($course));
+        for ($i = 0; $i < bunnystream::RESTORE_GRANT_ATTEMPTS; $i++) {
+            $missing = sprintf('0000abcd-0000-4000-8000-%012d', $i);
+            $this->assertFalse(bunnystream::grant_on_restore(self::embed($missing), (int) $course->id, get_admin()->id, 'big'));
+        }
+        $this->assertFalse(bunnystream::grant_on_restore(self::embed($guid), (int) $course->id, get_admin()->id, 'big'));
+        $this->assertSame([], $this->grants_of($guid));
+
+        $this->assertTrue(bunnystream::grant_on_restore(self::embed($guid), (int) $course->id, get_admin()->id, 'small'));
+        $this->assertCount(1, $this->grants_of($guid));
+    }
+
+    /**
+     * The picker's list answers an author of the course only, through the companion's visibility, with an allowlist.
+     *
+     * @return void
+     */
+    public function test_the_library_lists_for_active_authors_only(): void {
+        global $DB;
+        $this->resetAfterTest();
+        $fake = $this->configure_bunny();
+        $gen = $this->getDataGenerator();
+        $course = $gen->create_course();
+        $student = $gen->create_and_enrol($course, 'student');
+        $this->setAdminUser();
+        $own = $fake->add_video(4, $this->course_collection($course), 'Own');
+        $fake->add_video(4, $this->course_collection($gen->create_course()), 'Foreign');
+        $context = $this->activity($course, $own);
+        $coursecontext = \context_course::instance($course->id);
+
+        $this->setUser($student);
+        $this->assertNotSame('allowed', $this->answer(fn() => bunnystream::library($coursecontext, '', '', 1)));
+        $this->assertNotSame('allowed', $this->answer(fn() => bunnystream::library($context, '', '', 1)));
+
+        $teacher = $this->lapsed_teacher($course, 'mod/interactivevideo:addinstance');
+        $this->assertNotSame('allowed', $this->answer(fn() => bunnystream::library($coursecontext, '', '', 1)));
+        $this->reactivate($teacher, $course);
+        $page = bunnystream::library($coursecontext, '', '', 1);
+        $this->assertSame(
+            ['libraryid', 'collection', 'collections', 'whole', 'page', 'perpage', 'totalitems', 'items'],
+            array_keys($page)
+        );
+        $this->assertSame([$own], array_column($page['items'], 'guid'));
+        $this->assertSame(
+            ['guid', 'title', 'status', 'outcome', 'length', 'thumbnail', 'granted', 'pickable'],
+            array_keys($page['items'][0])
+        );
+        $this->assertFalse($page['whole']);
+        $this->assertSame([$own], array_column(bunnystream::library($context, '', '', 1)['items'], 'guid'));
+
+        $pagecm = $gen->create_module('page', ['course' => $course->id]);
+        $pagecontext = \context_module::instance($pagecm->cmid);
+        $this->assertNotSame('allowed', $this->answer(fn() => bunnystream::library($pagecontext, '', '', 1)));
+        $this->assertSame('invalidcontext', $this->answer(fn() => bunnystream::library(\context_system::instance(), '', '', 1)));
+
+        // The companion would list for this teacher: only the activity's own capabilities refuse.
+        $role = $DB->get_field('role', 'id', ['shortname' => 'editingteacher']);
+        assign_capability('mod/interactivevideo:addinstance', CAP_PROHIBIT, $role, $coursecontext->id);
+        assign_capability('mod/interactivevideo:edit', CAP_PROHIBIT, $role, $coursecontext->id);
+        $this->assertTrue(has_capability('local/bunnystream:viewcourselibrary', $coursecontext));
+        $this->assertNotSame('allowed', $this->answer(fn() => bunnystream::library($coursecontext, '', '', 1)));
+        $this->assertNotSame('allowed', $this->answer(fn() => bunnystream::library($context, '', '', 1)));
+    }
+
+    /**
+     * The Bunny type is offered while the companion is available, so a typed library address reaches the server rule.
+     *
+     * @return void
+     */
+    public function test_the_bunny_type_follows_the_companion(): void {
+        $this->resetAfterTest();
+        $this->assertSame(['yt'], bunnystream::video_types(['yt', '']));
+        $this->configure_bunny();
+        $this->assertSame(['yt', 'bunnystream'], bunnystream::video_types(['yt', '']));
+        $this->assertSame(['bunnystream', 'yt'], bunnystream::video_types(['bunnystream', 'yt']));
+    }
+
+    /**
+     * A companion without grants lets no library video be stored, previewed or restored as playable: fails closed.
+     *
+     * Runs only against such a companion; with the grant methods the cases above hold the accepted side.
+     *
+     * @return void
+     */
+    public function test_a_companion_without_grants_is_refused(): void {
+        if (!class_exists('\local_bunnystream\api') || !class_exists('\local_bunnystream\fake_bunny')) {
+            $this->markTestSkipped('local_bunnystream is not installed.');
+        }
+        if (method_exists('\local_bunnystream\api', 'is_granted')) {
+            $this->markTestSkipped('This local_bunnystream records grants.');
+        }
+        $this->resetAfterTest();
+        set_config('enabled', 1, 'local_bunnystream');
+        set_config('libraryid', self::LIBRARY, 'local_bunnystream');
+        $course = $this->getDataGenerator()->create_course();
+        $guid = '0000abcd-0000-4000-8000-000000000001';
+        $this->assertFalse(bunnystream::library_available());
+        $this->assertFalse(bunnystream::is_granted($guid, (int) $course->id));
+        $this->assertFalse(bunnystream::grant_on_restore(self::embed($guid), (int) $course->id, get_admin()->id));
+    }
+
+    /**
      * ajax.php's action hands the posted context and URL to the seam and decides nothing itself.
      *
      * @return void
@@ -678,6 +1116,15 @@ final class bunnystream_test extends \advanced_testcase {
             ['echo json_encode(\\mod_interactivevideo\\local\\bunnystream::playback($context, ' .
                 "required_param('url', PARAM_URL)));"],
             array_values(array_map('trim', $code))
+        );
+
+        $this->assertSame(1, preg_match("/case 'list_bunnystream':\\s*\n(.*?)\n\\s*break;/s", $source, $match));
+        $code = preg_grep('~^\s*//~', explode("\n", $match[1]), PREG_GREP_INVERT);
+        $this->assertSame(
+            "echo json_encode(\\mod_interactivevideo\\local\\bunnystream::library(\$context," .
+                "optional_param('search', '', PARAM_TEXT),optional_param('collection', '', PARAM_ALPHANUMEXT)," .
+                "optional_param('page', 1, PARAM_INT)));",
+            implode('', array_map('trim', $code))
         );
     }
 }
