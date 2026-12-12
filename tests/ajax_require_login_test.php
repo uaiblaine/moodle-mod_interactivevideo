@@ -73,6 +73,10 @@ final class ajax_require_login_test extends \basic_testcase {
         // The whole rule is bunnystream::playback(), which enters the activity or, for a new activity's form,
         // goes through coursestaff::require_entry_as_staff(); the case only hands it the context and the URL.
         'get_bunnystream' => [],
+        // The whole rule is bunnystream::library(), which enters the activity (require_login() on its course module)
+        // or, for a new activity's form, goes through coursestaff::require_entry_as_staff(); the case only hands it the
+        // context and the search.
+        'list_bunnystream' => [],
         'get_vdocipher' => [
             "require_capability('mod/interactivevideo:view', \$context);",
         ],

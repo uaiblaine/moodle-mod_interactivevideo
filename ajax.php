@@ -796,4 +796,14 @@ switch ($action) {
         // get_vdocipher model, is \mod_interactivevideo\local\bunnystream::playback().
         echo json_encode(\mod_interactivevideo\local\bunnystream::playback($context, required_param('url', PARAM_URL)));
         break;
+    case 'list_bunnystream':
+        // A page of the site's Bunny Stream library for the activity form's picker: the rule is
+        // \mod_interactivevideo\local\bunnystream::library(), the visibility local_bunnystream's.
+        echo json_encode(\mod_interactivevideo\local\bunnystream::library(
+            $context,
+            optional_param('search', '', PARAM_TEXT),
+            optional_param('collection', '', PARAM_ALPHANUMEXT),
+            optional_param('page', 1, PARAM_INT)
+        ));
+        break;
 }

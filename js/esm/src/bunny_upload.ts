@@ -26,6 +26,10 @@
  * What a later visit needs to resume (the video, the upload URL, the file's name, size and date) is kept in this
  * browser's localStorage, per course; the signatures are not kept, and a resume asks the server for a new one.
  *
+ * A second tab, when the template renders it, lists the videos of the site's library this course may use (ajax.php
+ * list_bunnystream, searched and paged on the server). Choosing one hands the form its guid as an upload does; the
+ * server decides again on save, and the preview's token is the player's own request.
+ *
  * @module     mod_interactivevideo/bunny_upload
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
@@ -40,6 +44,11 @@ import {measure} from './video_measure';
 declare const M: {
     util: {
         get_string: (key: string, component: string, param?: unknown) => string;
+    };
+    cfg: {
+        wwwroot: string;
+        sesskey: string;
+        contextid: number;
     };
 };
 
@@ -95,6 +104,36 @@ interface Pending {
     title: string;
     sent: number;
 }
+
+/** A video of the library page (bunnystream::library()). */
+export interface LibraryItem {
+    guid: string;
+    title: string;
+    status: number;
+    outcome: string;
+    length: number;
+    thumbnail: string;
+    granted: boolean;
+    pickable: boolean;
+}
+
+/** A page of the library (ajax.php list_bunnystream). */
+export interface LibraryPage {
+    libraryid: string;
+    collection: string;
+    collections: {guid: string; name: string}[];
+    whole: boolean;
+    page: number;
+    perpage: number;
+    totalitems: number;
+    items: LibraryItem[];
+}
+
+/** The collection value that asks for the whole library (local_bunnystream's library::WHOLE). */
+const WHOLE = 'all';
+
+/** How long the search waits for the typing to stop, in milliseconds. */
+const SEARCH_MS = 400;
 
 type Stage = 'choose' | 'check' | 'transfer' | 'processing' | 'ready' | 'message';
 type Tone = 'neutral' | 'info' | 'brand' | 'warning' | 'success' | 'danger';
@@ -161,6 +200,55 @@ const errorText = (error: unknown): string => {
 };
 
 /**
+ * Ask ajax.php for a page of the library, as the page's own context.
+ *
+ * @param search The search text.
+ * @param collection The collection, '' for the default.
+ * @param page The page.
+ * @returns The page.
+ */
+export const fetchLibrary = async(search: string, collection: string, page: number): Promise<LibraryPage> => {
+    const body = new URLSearchParams({
+        action: 'list_bunnystream',
+        contextid: String(M.cfg.contextid),
+        sesskey: M.cfg.sesskey,
+        search,
+        collection,
+        page: String(page),
+    });
+    const response = await fetch(`${M.cfg.wwwroot}/mod/interactivevideo/ajax.php`, {
+        method: 'POST',
+        body,
+        credentials: 'same-origin',
+    });
+    const data = await response.json();
+    // Moodle answers a refusal with an error object.
+    if (!data || typeof data !== 'object' || data.error || data.errorcode || !Array.isArray(data.items)) {
+        throw new Error(String(data?.error ?? data?.errorcode ?? response.status));
+    }
+    return data as LibraryPage;
+};
+
+/**
+ * The label of a library video's state.
+ *
+ * @param item The video.
+ * @returns The tone and the text.
+ */
+export const itemState = (item: LibraryItem): [Tone, string] => {
+    if (item.outcome === 'failed') {
+        return ['danger', str('bunnylibrary_status_failed')];
+    }
+    if (!item.pickable) {
+        return ['neutral', str('bunnylibrary_status_notuploaded')];
+    }
+    if (item.status === 4) {
+        return ['success', str('bunnylibrary_status_ready')];
+    }
+    return ['info', str('bunnylibrary_status_processing')];
+};
+
+/**
  * The duration of a file the Mediabunny subset cannot read, from the browser's own media element.
  *
  * @param file The file.
@@ -196,6 +284,13 @@ export class BunnyPanel {
     private file: File | null = null;
     private timer = 0;
     private handed = false;
+    private readonly library: HTMLElement | null;
+    private librarySearch = '';
+    private libraryCollection = '';
+    private libraryPageNo = 1;
+    private libraryLoaded = false;
+    private libraryRequest = 0;
+    private searchTimer = 0;
 
     /**
      * @param options The caller's options.
@@ -209,7 +304,11 @@ export class BunnyPanel {
         // One browser can be shared: each user's unfinished upload is remembered apart.
         const courseid = Number(this.root.dataset.courseid);
         this.storekey = `mod_interactivevideo-bunny-${courseid}-${Number(this.root.dataset.userid)}`;
+        this.library = this.root.querySelector('[data-tabpanel="library"]');
         this.wire();
+        if (this.library) {
+            this.wireLibrary();
+        }
         this.showBanner();
     }
 
@@ -228,6 +327,9 @@ export class BunnyPanel {
         this.current = null;
         this.file = null;
         this.handed = false;
+        this.root.querySelectorAll<HTMLButtonElement>('.interactivevideo-library-pick').forEach((button) => {
+            button.setAttribute('aria-pressed', 'false');
+        });
         this.show('choose', null);
         this.block(null);
     }
@@ -278,6 +380,211 @@ export class BunnyPanel {
         });
     }
 
+    /** Attach the listeners of the tabs and of the library. */
+    private wireLibrary(): void {
+        this.root.querySelectorAll<HTMLButtonElement>('[data-action="tab"]').forEach((tab) => {
+            tab.addEventListener('click', () => this.selectTab(tab.dataset.tab === 'library' ? 'library' : 'upload'));
+        });
+        const search = this.region<HTMLInputElement>('librarysearch');
+        search.addEventListener('keydown', (e) => {
+            // Enter in a field of the activity form would submit the form.
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                window.clearTimeout(this.searchTimer);
+                this.searchFor(search.value);
+            }
+        });
+        search.addEventListener('input', () => {
+            window.clearTimeout(this.searchTimer);
+            this.searchTimer = window.setTimeout(() => this.searchFor(search.value), SEARCH_MS);
+        });
+        const collection = this.region<HTMLSelectElement>('librarycollection');
+        collection.addEventListener('change', () => {
+            this.libraryCollection = collection.value;
+            this.libraryPageNo = 1;
+            this.loadLibrary();
+        });
+        this.action('libraryprev').addEventListener('click', () => {
+            this.libraryPageNo = Math.max(1, this.libraryPageNo - 1);
+            this.loadLibrary();
+        });
+        this.action('librarynext').addEventListener('click', () => {
+            this.libraryPageNo += 1;
+            this.loadLibrary();
+        });
+    }
+
+    /**
+     * Show one tab.
+     *
+     * @param name upload or library.
+     */
+    private selectTab(name: 'upload' | 'library'): void {
+        this.root.querySelectorAll<HTMLButtonElement>('[data-action="tab"]').forEach((tab) => {
+            const on = tab.dataset.tab === name;
+            tab.classList.toggle('active', on);
+            tab.setAttribute('aria-selected', on ? 'true' : 'false');
+            tab.tabIndex = on ? 0 : -1;
+        });
+        this.root.querySelectorAll<HTMLElement>('[data-tabpanel]').forEach((panel) => {
+            panel.hidden = panel.dataset.tabpanel !== name;
+        });
+        this.region('status').hidden = name === 'library' || this.region('status').textContent === '';
+        if (name === 'library' && !this.libraryLoaded) {
+            this.loadLibrary();
+        }
+    }
+
+    /**
+     * Search the library from its first page.
+     *
+     * @param text The search text.
+     */
+    private searchFor(text: string): void {
+        if (text.trim() === this.librarySearch && this.libraryLoaded) {
+            return;
+        }
+        this.librarySearch = text.trim();
+        this.libraryPageNo = 1;
+        this.loadLibrary();
+    }
+
+    /** Load the current page of the library; an answer overtaken by a later request is dropped. */
+    private async loadLibrary(): Promise<void> {
+        const request = ++this.libraryRequest;
+        this.region('librarystate').textContent = str('bunnylibrary_loading');
+        this.region('librarygrid').setAttribute('aria-busy', 'true');
+        let page: LibraryPage;
+        try {
+            page = await fetchLibrary(this.librarySearch, this.libraryCollection, this.libraryPageNo);
+        } catch (error) {
+            if (request === this.libraryRequest) {
+                this.region('librarystate').textContent = str('bunnylibrary_error', errorText(error));
+                this.region('librarygrid').removeAttribute('aria-busy');
+            }
+            return;
+        }
+        if (request !== this.libraryRequest) {
+            return;
+        }
+        this.libraryLoaded = true;
+        this.libraryCollection = page.collection;
+        this.libraryPageNo = page.page;
+        this.renderLibrary(page);
+    }
+
+    /**
+     * Draw a page of the library.
+     *
+     * @param page The page.
+     */
+    private renderLibrary(page: LibraryPage): void {
+        const select = this.region<HTMLSelectElement>('librarycollection');
+        select.replaceChildren();
+        page.collections.forEach((one) => select.append(new Option(one.name, one.guid)));
+        if (page.whole) {
+            select.append(new Option(str('bunnylibrary_wholelibrary'), WHOLE));
+        }
+        select.value = page.collection;
+        select.hidden = select.options.length < 2;
+
+        const grid = this.region('librarygrid');
+        grid.removeAttribute('aria-busy');
+        grid.replaceChildren(...page.items.map((item) => this.libraryItem(page.libraryid, item)));
+        const state = this.region('librarystate');
+        if (page.items.length === 0) {
+            state.textContent = str(this.librarySearch === '' ? 'bunnylibrary_empty' : 'bunnylibrary_nomatch');
+        } else {
+            state.textContent = '';
+        }
+        const pages = Math.max(1, Math.ceil(page.totalitems / Math.max(1, page.perpage)));
+        this.region('librarypager').hidden = pages < 2;
+        this.region('librarypage').textContent = str('bunnylibrary_page', {page: page.page, pages});
+        this.action('libraryprev').disabled = page.page <= 1;
+        this.action('librarynext').disabled = page.page >= pages;
+    }
+
+    /**
+     * One video of the library, as a button that chooses it.
+     *
+     * @param libraryid The library.
+     * @param item The video.
+     * @returns The list item.
+     */
+    private libraryItem(libraryid: string, item: LibraryItem): HTMLLIElement {
+        const li = document.createElement('li');
+        li.className = 'interactivevideo-library-item';
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'interactivevideo-library-pick';
+        button.disabled = !item.pickable;
+        button.dataset.guid = item.guid;
+        const title = item.title || str('bunnylibrary_untitled');
+
+        const thumb = document.createElement('span');
+        thumb.className = 'interactivevideo-library-thumb';
+        // Only a signed address on Bunny's CDN, over https; Bunny refuses an image request without a referrer.
+        if (/^https:\/\/[^/]+\//.test(item.thumbnail)) {
+            const img = document.createElement('img');
+            img.src = item.thumbnail;
+            img.alt = '';
+            img.loading = 'lazy';
+            img.referrerPolicy = 'strict-origin-when-cross-origin';
+            thumb.append(img);
+        }
+        const name = document.createElement('span');
+        name.className = 'interactivevideo-library-name';
+        name.textContent = title;
+        const meta = document.createElement('span');
+        meta.className = 'interactivevideo-library-meta';
+        const [tone, label] = itemState(item);
+        const status = document.createElement('span');
+        status.className = `interactivevideo-upload-status interactivevideo-upload-status--${tone}`;
+        status.textContent = label;
+        meta.append(status);
+        if (item.length > 0) {
+            const length = document.createElement('span');
+            length.textContent = clock(item.length);
+            meta.append(length);
+        }
+        button.append(thumb, name, meta);
+        button.addEventListener('click', () => this.pick(libraryid, item));
+        li.append(button);
+        return li;
+    }
+
+    /**
+     * Hand a video of the library to the form, as an upload is handed.
+     *
+     * @param libraryid The library.
+     * @param item The video.
+     */
+    private pick(libraryid: string, item: LibraryItem): void {
+        if (this.run) {
+            this.region('librarystate').textContent = str('bunnylibrary_busy');
+            return;
+        }
+        // An upload still being followed would hand its own video over this one.
+        window.clearTimeout(this.timer);
+        this.timer = 0;
+        this.handed = true;
+        this.block(null);
+        this.root.querySelectorAll<HTMLButtonElement>('.interactivevideo-library-pick').forEach((button) => {
+            button.setAttribute('aria-pressed', button.dataset.guid === item.guid ? 'true' : 'false');
+        });
+        const title = item.title || str('bunnylibrary_untitled');
+        this.region('librarystate').textContent = str('bunnylibrary_chosen', title);
+        this.options.onReady({
+            provider: 'bunnystream',
+            guid: item.guid,
+            embedurl: `${EMBED_BASE}${libraryid}/${item.guid}`,
+            title,
+            filename: title,
+            duration: item.length,
+            playable: item.status === 4,
+        });
+    }
+
     /**
      * Show a stage and the status label.
      *
@@ -294,6 +601,10 @@ export class BunnyPanel {
         status.hidden = tone === null;
         status.className = `interactivevideo-upload-status interactivevideo-upload-status--${tone ?? 'neutral'}`;
         status.textContent = label;
+        // The upload's label belongs to the upload tab; it comes back with that tab.
+        if (this.library && !this.library.hidden) {
+            status.hidden = true;
+        }
         this.region('panel').hidden = false;
     }
 

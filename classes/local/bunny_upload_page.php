@@ -35,6 +35,9 @@ final class bunny_upload_page {
         'bunnyupload_status_paused', 'bunnyupload_status_processing', 'bunnyupload_status_ready',
         'bunnyupload_status_readywitherrors', 'bunnyupload_status_refused', 'bunnyupload_status_slow',
         'bunnyupload_status_stopped', 'bunnyupload_status_uploading', 'bunnyupload_toolarge', 'bunnyupload_toolong',
+        'bunnylibrary_busy', 'bunnylibrary_chosen', 'bunnylibrary_empty', 'bunnylibrary_error', 'bunnylibrary_loading',
+        'bunnylibrary_nomatch', 'bunnylibrary_page', 'bunnylibrary_status_failed', 'bunnylibrary_status_notuploaded',
+        'bunnylibrary_status_processing', 'bunnylibrary_status_ready', 'bunnylibrary_untitled', 'bunnylibrary_wholelibrary',
     ];
 
     /**
@@ -57,6 +60,7 @@ final class bunny_upload_page {
             'maxsize' => $limits['maxbytes'] > 0 ? display_size($limits['maxbytes']) : '',
             'maxduration' => $limits['maxduration'],
             'maxdurationtext' => $limits['maxduration'] > 0 ? format_time($limits['maxduration']) : '',
+            'library' => bunnystream::library_available(),
         ];
     }
 

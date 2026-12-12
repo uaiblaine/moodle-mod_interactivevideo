@@ -19,8 +19,9 @@
 
     The activity form's upload panel when the site uploads to Bunny Stream, as a row of the form (the columns of
     core_form/element-template). The stages are those of mod_interactivevideo/video_upload_panel, with its classes;
-    js/esm/src/bunny_upload.ts drives them and fills the values with textContent. No control has a name, so nothing in
-    the panel is submitted with the form.
+    js/esm/src/bunny_upload.ts drives them and fills the values with textContent. With library, a second tab lists the
+    videos of the site's library this course may use (ajax.php list_bunnystream). No control has a name, so nothing in
+    the panel is submitted with the form: the chosen video reaches the form's bunnyupload field alone.
 
     Context variables required for this template:
     * uniqid - A unique id for the labels.
@@ -31,6 +32,7 @@
     * maxsize - The size limit for reading, empty for none.
     * maxduration - The duration limit in seconds, 0 for none.
     * maxdurationtext - The duration limit for reading, empty for none.
+    * library - Whether the library tab is offered.
 
     Example context (json):
     {
@@ -42,7 +44,8 @@
         "maxbytes": 1073741824,
         "maxsize": "1 GB",
         "maxduration": 3600,
-        "maxdurationtext": "1 hour"
+        "maxdurationtext": "1 hour",
+        "library": true
     }
 }}
 <div class="row fitem femptylabel interactivevideo-upload-formrow">
@@ -59,9 +62,20 @@
             </div>
             <section class="interactivevideo-upload-panel" data-region="panel" aria-labelledby="{{uniqid}}-title" hidden>
                 <div class="interactivevideo-upload-head">
-                    <h4 class="interactivevideo-upload-title" id="{{uniqid}}-title">{{#str}} uploadpanel_title, mod_interactivevideo {{/str}}</h4>
+                    <h4 class="interactivevideo-upload-title" id="{{uniqid}}-title">{{#library}}{{#str}} bunnylibrary_paneltitle, mod_interactivevideo {{/str}}{{/library}}{{^library}}{{#str}} uploadpanel_title, mod_interactivevideo {{/str}}{{/library}}</h4>
                     <span class="interactivevideo-upload-status interactivevideo-upload-status--neutral" data-region="status" hidden></span>
                 </div>
+                {{#library}}
+                <ul class="nav nav-tabs interactivevideo-library-tabs" role="tablist">
+                    <li class="nav-item" role="presentation">
+                        <button type="button" class="nav-link active" role="tab" id="{{uniqid}}-tab-upload" aria-controls="{{uniqid}}-upload" aria-selected="true" data-action="tab" data-tab="upload">{{#str}} bunnylibrary_tab_upload, mod_interactivevideo {{/str}}</button>
+                    </li>
+                    <li class="nav-item" role="presentation">
+                        <button type="button" class="nav-link" role="tab" id="{{uniqid}}-tab-library" aria-controls="{{uniqid}}-library" aria-selected="false" tabindex="-1" data-action="tab" data-tab="library">{{#str}} bunnylibrary_tab_library, mod_interactivevideo {{/str}}</button>
+                    </li>
+                </ul>
+                {{/library}}
+                <div id="{{uniqid}}-upload" data-tabpanel="upload" {{#library}}role="tabpanel" aria-labelledby="{{uniqid}}-tab-upload"{{/library}}>
                 <div class="interactivevideo-upload-about">
                     <p class="interactivevideo-upload-intro">{{#str}} bunnyupload_intro, mod_interactivevideo {{/str}}</p>
                     <ul class="interactivevideo-upload-facts">
@@ -126,6 +140,25 @@
                         <button type="button" class="btn btn-outline-secondary" data-action="restart">{{#str}} uploadpanel_chooseother, mod_interactivevideo {{/str}}</button>
                     </div>
                 </div>
+                </div>
+                {{#library}}
+                <div id="{{uniqid}}-library" class="interactivevideo-library" data-tabpanel="library" role="tabpanel" aria-labelledby="{{uniqid}}-tab-library" hidden>
+                    <p class="interactivevideo-upload-intro">{{#str}} bunnylibrary_intro, mod_interactivevideo {{/str}}</p>
+                    <div class="interactivevideo-library-filters">
+                        <label class="visually-hidden" for="{{uniqid}}-search">{{#str}} bunnylibrary_search, mod_interactivevideo {{/str}}</label>
+                        <input type="search" id="{{uniqid}}-search" class="form-control interactivevideo-library-search" data-region="librarysearch" maxlength="255" placeholder="{{#str}} bunnylibrary_search, mod_interactivevideo {{/str}}">
+                        <label class="visually-hidden" for="{{uniqid}}-collection">{{#str}} bunnylibrary_collection, mod_interactivevideo {{/str}}</label>
+                        <select id="{{uniqid}}-collection" class="form-select interactivevideo-library-collection" data-region="librarycollection" hidden></select>
+                    </div>
+                    <p class="interactivevideo-upload-line" data-region="librarystate" role="status" aria-live="polite"></p>
+                    <ul class="interactivevideo-library-grid" data-region="librarygrid"></ul>
+                    <div class="interactivevideo-library-pager" data-region="librarypager" hidden>
+                        <button type="button" class="btn btn-outline-secondary btn-sm" data-action="libraryprev">{{#str}} bunnylibrary_previous, mod_interactivevideo {{/str}}</button>
+                        <span class="interactivevideo-library-pageline" data-region="librarypage"></span>
+                        <button type="button" class="btn btn-outline-secondary btn-sm" data-action="librarynext">{{#str}} bunnylibrary_next, mod_interactivevideo {{/str}}</button>
+                    </div>
+                </div>
+                {{/library}}
             </section>
         </div>
     </div>

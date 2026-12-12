@@ -65,6 +65,15 @@ class restore_interactivevideo_activity_structure_step extends restore_activity_
             }
         }
 
+        // A video of the site's Bunny Stream library plays only where its course holds the grant: the restoring user
+        // gives it when the companion lets them, and otherwise the activity shows the video as unavailable.
+        \mod_interactivevideo\local\bunnystream::grant_on_restore(
+            (string) ($data->videourl ?? ''),
+            (int) $data->course,
+            (int) $this->task->get_userid(),
+            (string) $this->get_restoreid()
+        );
+
         // Insert the interactivevideo record.
         $newitemid = $DB->insert_record('interactivevideo', $data);
         // Immediately after inserting "activity" record, call this.
