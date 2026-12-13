@@ -65,11 +65,24 @@ final class bunnystream_test extends \advanced_testcase {
         set_config('apikey', \core\encryption::encrypt('library-api-key-secret'), 'local_bunnystream');
         set_config('tokenkey', \core\encryption::encrypt('token-auth-key-secret'), 'local_bunnystream');
         set_config('playbackauth', 'embedtoken', 'local_bunnystream');
+        // The administrator lists Bunny Stream among the video sources; test_a_hidden_source_* take it out.
+        $this->show_source(true);
         $this->fake = new \local_bunnystream\fake_bunny(self::LIBRARY);
         \local_bunnystream\local\api\client::set_transport_for_testing($this->fake);
         $this->purge();
         $this->require_grants();
         return $this->fake;
+    }
+
+    /**
+     * List Bunny Stream among the site's video sources, or take it out, keeping the other sources.
+     *
+     * @param bool $shown Whether Bunny Stream is listed.
+     * @return void
+     */
+    private function show_source(bool $shown): void {
+        $sources = $shown ? 'html5video,videolink,vimeo,yt,bunnystream' : 'html5video,videolink,vimeo,yt';
+        set_config('videosources', $sources, 'mod_interactivevideo');
     }
 
     /**
@@ -784,6 +797,9 @@ final class bunnystream_test extends \advanced_testcase {
         $this->assertFalse(bunnystream::uploads_to_bunny());
         set_config('uploaddestination', bunnystream::DESTINATION_BUNNY, 'mod_interactivevideo');
         $this->assertTrue(bunnystream::uploads_to_bunny());
+        // Out of the video sources, the destination stays chosen and nothing is sent to Bunny.
+        $this->show_source(false);
+        $this->assertFalse(bunnystream::uploads_to_bunny());
     }
 
     /**
@@ -1040,7 +1056,8 @@ final class bunnystream_test extends \advanced_testcase {
         $this->reactivate($teacher, $course);
         $page = bunnystream::library($coursecontext, '', '', 1);
         $this->assertSame(
-            ['libraryid', 'collection', 'collections', 'whole', 'page', 'perpage', 'totalitems', 'items'],
+            ['libraryid', 'collection', 'collections', 'canshowhidden', 'showhidden', 'whole', 'page', 'perpage',
+                'totalitems', 'items'],
             array_keys($page)
         );
         $this->assertSame([$own], array_column($page['items'], 'guid'));
@@ -1066,16 +1083,280 @@ final class bunnystream_test extends \advanced_testcase {
     }
 
     /**
-     * The Bunny type is offered while the companion is available, so a typed library address reaches the server rule.
+     * The Bunny type is recognised when the administrator lists it, and otherwise only for an activity whose stored row
+     * holds a video of the site's library, so that activity's form keeps its URL field.
      *
      * @return void
      */
-    public function test_the_bunny_type_follows_the_companion(): void {
+    public function test_the_bunny_type_follows_the_source_setting(): void {
+        global $DB;
         $this->resetAfterTest();
         $this->assertSame(['yt'], bunnystream::video_types(['yt', '']));
-        $this->configure_bunny();
-        $this->assertSame(['yt', 'bunnystream'], bunnystream::video_types(['yt', '']));
+        $fake = $this->configure_bunny();
+        $course = $this->getDataGenerator()->create_course();
+        $this->setAdminUser();
+        $held = (int) get_coursemodule_from_id('interactivevideo', $this->activity($course, $fake->add_video(4))->instanceid)
+            ->instance;
+        $youtube = $this->getDataGenerator()->create_module('interactivevideo', ['course' => $course->id]);
+        $DB->set_field('interactivevideo', 'videourl', 'https://www.youtube.com/watch?v=abc', ['id' => $youtube->id]);
+        $foreign = $this->getDataGenerator()->create_module('interactivevideo', ['course' => $course->id]);
+        $DB->set_field('interactivevideo', 'videourl', self::embed($fake->add_video(4), '999'), ['id' => $foreign->id]);
+
         $this->assertSame(['bunnystream', 'yt'], bunnystream::video_types(['bunnystream', 'yt']));
+        $this->assertSame(['yt'], bunnystream::video_types(['yt', '']), 'a new activity');
+        $this->assertSame(['yt'], bunnystream::video_types(['yt'], (int) $youtube->id));
+        $this->assertSame(['yt'], bunnystream::video_types(['yt'], (int) $foreign->id), 'another library is not this rule');
+        $this->assertSame(['yt', 'bunnystream'], bunnystream::video_types(['yt'], $held));
+
+        set_config('enabled', 0, 'local_bunnystream');
+        $this->assertSame(['yt'], bunnystream::video_types(['yt'], $held), 'without the companion, upstream\'s list');
+    }
+
+    /**
+     * With Bunny Stream out of the video sources, the form offers neither the Bunny panel nor its library tab; listing it
+     * is the control.
+     *
+     * @return void
+     */
+    public function test_a_hidden_source_offers_no_bunny_panel(): void {
+        global $CFG, $PAGE;
+        require_once($CFG->dirroot . '/course/modlib.php');
+        require_once($CFG->dirroot . '/mod/interactivevideo/mod_form.php');
+        $this->resetAfterTest();
+        $this->configure_bunny();
+        set_config('uploaddestination', bunnystream::DESTINATION_BUNNY, 'mod_interactivevideo');
+        $course = $this->getDataGenerator()->create_course();
+        $PAGE->set_course($course);
+        $PAGE->set_url('/course/modedit.php', ['add' => 'interactivevideo', 'course' => $course->id, 'section' => 1]);
+        $this->setAdminUser();
+        $render = function () use ($course): string {
+            [, , , , $data] = prepare_new_moduleinfo_data($course, 'interactivevideo', 1);
+            return (new \mod_interactivevideo_mod_form($data, 1, null, $course))->render();
+        };
+
+        $this->assertTrue(bunnystream::uploads_to_bunny());
+        $html = $render();
+        $this->assertStringContainsString('data-destination="bunnystream"', $html);
+        $this->assertStringContainsString('data-tabpanel="library"', $html);
+
+        $this->show_source(false);
+        $this->assertFalse(bunnystream::uploads_to_bunny());
+        $html = $render();
+        $this->assertStringNotContainsString('data-destination="bunnystream"', $html);
+        $this->assertStringNotContainsString('data-tabpanel="library"', $html);
+        $this->assertStringContainsString('data-region="interactivevideo-upload"', $html, 'the ordinary upload panel');
+    }
+
+    /**
+     * With Bunny Stream out of the video sources, a new video of the library is refused at every door that saves one:
+     * the rule, the form's validation, add_instance(); a posted panel guid and a typed address alike. Listing it again
+     * is the control, in the same method.
+     *
+     * @return void
+     */
+    public function test_a_hidden_source_refuses_a_new_library_video(): void {
+        global $CFG, $DB, $PAGE;
+        require_once($CFG->dirroot . '/course/modlib.php');
+        require_once($CFG->dirroot . '/mod/interactivevideo/mod_form.php');
+        $this->resetAfterTest();
+        $fake = $this->configure_bunny();
+        $gen = $this->getDataGenerator();
+        $course = $gen->create_course();
+        $PAGE->set_course($course);
+        $PAGE->set_url('/course/modedit.php', ['add' => 'interactivevideo', 'course' => $course->id, 'section' => 1]);
+        $teacher = $gen->create_and_enrol($course, 'editingteacher');
+        $this->setAdminUser();
+        $picked = $fake->add_video(4, $this->course_collection($course), 'Picked');
+        $typed = $fake->add_video(4, $this->course_collection($course), 'Typed');
+        $this->setUser($teacher);
+        $userid = (int) $teacher->id;
+        $refusal = get_string('bunnylibrary_sourceoff', 'mod_interactivevideo');
+        [, , , , $data] = prepare_new_moduleinfo_data($course, 'interactivevideo', 1);
+        $form = new \mod_interactivevideo_mod_form($data, 1, null, $course);
+        $posted = [
+            'source' => 'file', 'bunnyupload' => $picked, 'videourl' => '', 'type' => 'bunnystream', 'video' => 0,
+            'grade' => 0, 'gradepass' => 0, 'starttime' => 0, 'endtime' => 10, 'startassist' => '00:00:00.00',
+            'endassist' => '00:00:10.00', 'usecustomposterimage' => 0,
+        ];
+        $asurl = ['source' => 'url', 'bunnyupload' => '', 'videourl' => self::embed($typed)] + $posted;
+        $add = fn(array $record) => $gen->create_module('interactivevideo', ['course' => $course->id] + $record);
+
+        $this->show_source(false);
+        $this->assertSame(
+            'bunnylibrary_sourceoff',
+            bunnystream::video_refusal($picked, self::embed($picked), $course->id, $userid)
+        );
+        $this->assertSame('bunnylibrary_sourceoff', bunnystream::video_refusal(null, self::embed($typed), $course->id, $userid));
+        $this->assertSame($refusal, $form->validation($posted, [])['upload'] ?? null);
+        $this->assertSame($refusal, $form->validation($asurl, [])['videourl'] ?? null);
+        $this->assertSame('bunnylibrary_sourceoff', $this->answer(
+            fn() => $add(['videourl' => '', 'type' => 'bunnystream', 'bunnyupload' => $picked])
+        ));
+        $this->assertSame('bunnylibrary_sourceoff', $this->answer(
+            fn() => $add(['videourl' => self::embed($typed), 'type' => 'bunnystream'])
+        ));
+        $this->assertSame(0, $DB->count_records('interactivevideo', ['course' => $course->id]));
+        $this->assertSame([], $this->grants_of($picked));
+        $this->assertSame([], $this->grants_of($typed));
+        // Another source is not this rule's.
+        $this->assertNull(bunnystream::video_refusal(null, 'https://www.youtube.com/watch?v=abc', $course->id, $userid));
+
+        // The control: listed again, the same posts are taken and grant the course.
+        $this->show_source(true);
+        $this->assertNull(bunnystream::video_refusal($picked, self::embed($picked), $course->id, $userid));
+        $this->assertNull(bunnystream::video_refusal(null, self::embed($typed), $course->id, $userid));
+        $this->assertArrayNotHasKey('upload', $form->validation($posted, []));
+        $this->assertArrayNotHasKey('videourl', $form->validation($asurl, []));
+        $add(['videourl' => '', 'type' => 'bunnystream', 'bunnyupload' => $picked]);
+        $add(['videourl' => self::embed($typed), 'type' => 'bunnystream']);
+        $this->assertSame(2, $DB->count_records('interactivevideo', ['course' => $course->id]));
+        $this->assertSame([['picked', (int) $course->id, $userid]], $this->grants_of($picked));
+        $this->assertSame([['picked', (int) $course->id, $userid]], $this->grants_of($typed));
+    }
+
+    /**
+     * With Bunny Stream out of the video sources, an activity that holds a video of the library still plays it and can
+     * still be edited: its form keeps the URL field, the video it holds (read from its row) is kept, and another video
+     * of the library, typed or posted by a panel, is refused with nothing written.
+     *
+     * @return void
+     */
+    public function test_a_hidden_source_keeps_an_existing_activitys_video(): void {
+        global $CFG, $DB, $PAGE;
+        require_once($CFG->dirroot . '/course/modlib.php');
+        require_once($CFG->dirroot . '/mod/interactivevideo/lib.php');
+        require_once($CFG->dirroot . '/mod/interactivevideo/mod_form.php');
+        $this->resetAfterTest();
+        $fake = $this->configure_bunny();
+        $gen = $this->getDataGenerator();
+        $course = $gen->create_course();
+        // Before any enrolment: its welcome mail sets up the page's theme, after which the course cannot change.
+        $PAGE->set_course($course);
+        $teacher = $gen->create_and_enrol($course, 'editingteacher');
+        $student = $gen->create_and_enrol($course, 'student');
+        $this->setAdminUser();
+        $held = $fake->add_video(4, $this->course_collection($course), 'Held');
+        $other = $fake->add_video(4, $this->course_collection($course), 'Other');
+        $this->setUser($teacher);
+        $iv = $gen->create_module('interactivevideo', [
+            'course' => $course->id, 'videourl' => '', 'type' => 'bunnystream', 'bunnyupload' => $held,
+        ]);
+        $cm = get_coursemodule_from_id('interactivevideo', $iv->cmid);
+        $context = \context_module::instance($iv->cmid);
+        $this->show_source(false);
+
+        // Learners keep playing it.
+        $this->setUser($student);
+        $this->assertTrue(bunnystream::playback($context, self::embed($held))['playable']);
+
+        // The edit form recognises the type for this activity alone, so its URL field is posted.
+        $this->setUser($teacher);
+        $PAGE->set_url('/course/modedit.php', ['update' => $iv->cmid]);
+        [$cm, , , $data, $cw] = get_moduleinfo_data($cm, $course);
+        $form = new \mod_interactivevideo_mod_form($data, $cw->section, $cm, $course);
+        $mform = (new \ReflectionProperty($form, '_form'))->getValue($form);
+        $this->assertSame('bunnystream', $data->type);
+        $this->assertNull($mform->getElement('videourl')->getAttribute('disabled'));
+        $posted = [
+            'source' => 'url', 'bunnyupload' => '', 'videourl' => self::embed($held), 'type' => 'bunnystream', 'video' => 0,
+            'grade' => 0, 'gradepass' => 0, 'starttime' => 0, 'endtime' => 10, 'startassist' => '00:00:00.00',
+            'endassist' => '00:00:10.00', 'usecustomposterimage' => 0,
+        ];
+        $this->assertArrayNotHasKey('videourl', $form->validation($posted, []));
+        $refusal = get_string('bunnylibrary_sourceoff', 'mod_interactivevideo');
+        $this->assertSame($refusal, $form->validation(['videourl' => self::embed($other)] + $posted, [])['videourl'] ?? null);
+
+        // Its name and settings can change, the video stays; nothing is given.
+        $keep = $this->update_data($iv, $held);
+        unset($keep->bunnyupload);
+        $keep->name = 'Renamed';
+        interactivevideo_update_instance($keep);
+        $this->assertSame('Renamed', $DB->get_field('interactivevideo', 'name', ['id' => $iv->id]));
+        $this->assertSame(self::embed($held), $DB->get_field('interactivevideo', 'videourl', ['id' => $iv->id]));
+
+        // Another video of the library, typed or posted by a panel, is refused before the write; so is the held one
+        // posted by a panel the form no longer offers.
+        $typed = $this->update_data($iv, $other);
+        unset($typed->bunnyupload);
+        $typed->name = 'Swapped';
+        $this->assertSame('bunnylibrary_sourceoff', $this->answer(fn() => interactivevideo_update_instance($typed)));
+        $this->assertSame('bunnylibrary_sourceoff', $this->answer(
+            fn() => interactivevideo_update_instance($this->update_data($iv, $other))
+        ));
+        $this->assertSame('bunnylibrary_sourceoff', $this->answer(
+            fn() => interactivevideo_update_instance($this->update_data($iv, $held))
+        ));
+        $this->assertSame('Renamed', $DB->get_field('interactivevideo', 'name', ['id' => $iv->id]));
+        $this->assertSame(self::embed($held), $DB->get_field('interactivevideo', 'videourl', ['id' => $iv->id]));
+        $this->assertSame([], $this->grants_of($other));
+
+        // The control: listed again, the same swap is taken and grants the course.
+        $this->show_source(true);
+        interactivevideo_update_instance($typed);
+        $this->assertSame(self::embed($other), $DB->get_field('interactivevideo', 'videourl', ['id' => $iv->id]));
+        $this->assertSame([['picked', (int) $course->id, (int) $teacher->id]], $this->grants_of($other));
+    }
+
+    /**
+     * With Bunny Stream out of the video sources, the picker's list refuses, after the caller's own right was asked;
+     * listing it is the control.
+     *
+     * @return void
+     */
+    public function test_a_hidden_source_lists_no_library(): void {
+        $this->resetAfterTest();
+        $fake = $this->configure_bunny();
+        $gen = $this->getDataGenerator();
+        $course = $gen->create_course();
+        $student = $gen->create_and_enrol($course, 'student');
+        $teacher = $gen->create_and_enrol($course, 'editingteacher');
+        $this->setAdminUser();
+        $own = $fake->add_video(4, $this->course_collection($course), 'Own');
+        $coursecontext = \context_course::instance($course->id);
+        $this->show_source(false);
+
+        // A caller with no right learns nothing about the setting.
+        $this->setUser($student);
+        $this->assertNotSame('allowed', $this->answer(fn() => bunnystream::library($coursecontext, '', '', 1)));
+        $this->assertNotSame('bunnylibrary_sourceoff', $this->answer(fn() => bunnystream::library($coursecontext, '', '', 1)));
+
+        $this->setUser($teacher);
+        $this->assertSame('bunnylibrary_sourceoff', $this->answer(fn() => bunnystream::library($coursecontext, '', '', 1)));
+        $this->show_source(true);
+        $this->assertSame([$own], array_column(bunnystream::library($coursecontext, '', '', 1)['items'], 'guid'));
+    }
+
+    /**
+     * The picker's answer says whether to offer "Show hidden categories" and whether they are shown, false when the
+     * companion does not say; asking for them reaches the companion as a real true, and only then.
+     *
+     * @return void
+     */
+    public function test_the_library_passes_hidden_categories_through(): void {
+        $this->resetAfterTest();
+        $fake = $this->configure_bunny();
+        $course = $this->getDataGenerator()->create_course();
+        $this->setAdminUser();
+        $fake->add_video(4, $this->course_collection($course), 'Own');
+        $coursecontext = \context_course::instance($course->id);
+
+        $shown = bunnystream::library($coursecontext, '', '', 1, true);
+        $default = bunnystream::library($coursecontext, '', '', 1);
+        foreach ([$shown, $default] as $page) {
+            $this->assertIsBool($page['canshowhidden']);
+            $this->assertIsBool($page['showhidden']);
+        }
+        $this->assertFalse($default['showhidden']);
+        $raw = \local_bunnystream\api::list_library($coursecontext, (int) get_admin()->id, ['showhidden' => true], 1);
+        if (!array_key_exists('showhidden', $raw)) {
+            // A companion before hidden categories: neither key, so neither is offered.
+            $this->assertFalse($shown['canshowhidden']);
+            $this->assertFalse($shown['showhidden']);
+            return;
+        }
+        // The companion echoes what it was asked: a real true only from the toggle.
+        $this->assertTrue($shown['showhidden']);
+        $this->assertSame($raw['canshowhidden'], $shown['canshowhidden']);
     }
 
     /**
@@ -1123,7 +1404,7 @@ final class bunnystream_test extends \advanced_testcase {
         $this->assertSame(
             "echo json_encode(\\mod_interactivevideo\\local\\bunnystream::library(\$context," .
                 "optional_param('search', '', PARAM_TEXT),optional_param('collection', '', PARAM_ALPHANUMEXT)," .
-                "optional_param('page', 1, PARAM_INT)));",
+                "optional_param('page', 1, PARAM_INT),(bool) optional_param('showhidden', false, PARAM_BOOL)));",
             implode('', array_map('trim', $code))
         );
     }

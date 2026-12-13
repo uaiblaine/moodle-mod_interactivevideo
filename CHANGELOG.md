@@ -3,6 +3,21 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Changed (version `2026121200`)
+- **"Enabled video/audio sources" can hide Bunny Stream.** With Bunny Stream left out of that setting, the activity form
+  offers neither the Bunny Stream upload panel nor the library picker (the ordinary upload panel, or none, as when
+  Moodle files are the destination), and no new video of the site's library is saved: a picked or uploaded video and a
+  typed library address are refused on the server, by the form and by every other save. Activities
+  that already hold a library video keep playing it and stay editable: the video they hold is kept, and choosing
+  another one of the library is refused. Before this version Bunny Stream was offered whenever `local_bunnystream`
+  was available, ticked or not, so **a site uploading to Bunny Stream must tick it in "Enabled video/audio sources"
+  to keep the panel**.
+
+### Added (version `2026121200`)
+- **"Show hidden categories" in the library picker.** When `local_bunnystream` reports that a hidden category holds
+  a collection the teacher may show, the picker offers a switch that lists those collections too; the companion
+  decides per category. An older companion that does not report it shows no switch.
+
 ### Added (version `2026121101`, needs `local_bunnystream` 2026100505)
 - **Choose a video from the site's library.** The upload panel gains a "Choose from the library" tab listing the
   videos of the site's Bunny Stream library this course may use (the course's collection and those of its

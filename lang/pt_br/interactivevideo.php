@@ -95,6 +95,8 @@ $string['bunnylibrary_page'] = 'Página {$a->page} de {$a->pages}';
 $string['bunnylibrary_paneltitle'] = 'Biblioteca de vídeos';
 $string['bunnylibrary_previous'] = 'Anterior';
 $string['bunnylibrary_search'] = 'Buscar na biblioteca';
+$string['bunnylibrary_showhidden'] = 'Mostrar categorias ocultas';
+$string['bunnylibrary_sourceoff'] = 'O Bunny Stream não é uma das fontes de vídeo do site, então um vídeo da biblioteca dele não pode ser escolhido para uma atividade. Mantenha o vídeo que esta atividade já tem ou escolha um vídeo de outra fonte.';
 $string['bunnylibrary_status_failed'] = 'Falhou';
 $string['bunnylibrary_status_notuploaded'] = 'Não enviado';
 $string['bunnylibrary_status_processing'] = 'Convertendo';
@@ -796,7 +798,7 @@ Quando usar cada um:
 
 **Exemplo**: um site com uma biblioteca do Bunny Stream para os seus cursos escolhe **Biblioteca de vídeos do Bunny Stream**; as atividades já salvas mantêm os vídeos onde estão.
 
-Esta configuração só aparece enquanto o plugin Bunny Stream estiver ativado e configurado.';
+Esta configuração só aparece enquanto o plugin Bunny Stream estiver ativado e configurado. A **Biblioteca de vídeos do Bunny Stream** só é usada enquanto "Bunny Stream" estiver marcado em "Fontes de vídeo/áudio habilitadas"; caso contrário, o formulário oferece **Arquivos do Moodle**.';
 $string['uploaddestination_moodle'] = 'Arquivos do Moodle';
 $string['uploadedvideosettings'] = 'Vídeo enviado';
 $string['uploadfile'] = 'Enviar arquivo';

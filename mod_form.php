@@ -60,8 +60,12 @@ class mod_interactivevideo_mod_form extends moodleform_mod {
         $mform->addElement('html', '<div id="iv-m-version" data-value="' . $CFG->branch . '"></div>');
 
         $videotypes = get_config('mod_interactivevideo', 'videosources');
-        // Bunny Stream is recognised while local_bunnystream is available, so a URL of its library reaches the server's rule.
-        $videotypes = \mod_interactivevideo\local\bunnystream::video_types(explode(',', (string) $videotypes));
+        // Bunny Stream is also recognised for an activity whose stored row holds a video of the site's library, so that
+        // activity stays editable when the administrator takes Bunny Stream out of the sources.
+        $videotypes = \mod_interactivevideo\local\bunnystream::video_types(
+            explode(',', (string) $videotypes),
+            $this->_cm ? (int) $this->_cm->instance : 0
+        );
         $allowupload = in_array('html5video', $videotypes);
         // Allow link if $videotypes length is greater than 0 after removing html5video.
         $allowlink = count(array_diff($videotypes, ['html5video'])) > 0;

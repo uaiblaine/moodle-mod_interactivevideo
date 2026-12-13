@@ -20,7 +20,8 @@
     The activity form's upload panel when the site uploads to Bunny Stream, as a row of the form (the columns of
     core_form/element-template). The stages are those of mod_interactivevideo/video_upload_panel, with its classes;
     js/esm/src/bunny_upload.ts drives them and fills the values with textContent. With library, a second tab lists the
-    videos of the site's library this course may use (ajax.php list_bunnystream). No control has a name, so nothing in
+    videos of the site's library this course may use (ajax.php list_bunnystream), with a "Show hidden categories" switch
+    the script shows only when the answer offers it (core/toggle's markup). No control has a name, so nothing in
     the panel is submitted with the form: the chosen video reaches the form's bunnyupload field alone.
 
     Context variables required for this template:
@@ -149,6 +150,10 @@
                         <input type="search" id="{{uniqid}}-search" class="form-control interactivevideo-library-search" data-region="librarysearch" maxlength="255" placeholder="{{#str}} bunnylibrary_search, mod_interactivevideo {{/str}}">
                         <label class="visually-hidden" for="{{uniqid}}-collection">{{#str}} bunnylibrary_collection, mod_interactivevideo {{/str}}</label>
                         <select id="{{uniqid}}-collection" class="form-select interactivevideo-library-collection" data-region="librarycollection" hidden></select>
+                        <div class="form-check form-switch interactivevideo-library-showhidden" data-region="libraryshowhiddenrow" hidden>
+                            <input type="checkbox" class="form-check-input" id="{{uniqid}}-showhidden" data-region="libraryshowhidden">
+                            <label class="form-check-label" for="{{uniqid}}-showhidden">{{#str}} bunnylibrary_showhidden, mod_interactivevideo {{/str}}</label>
+                        </div>
                     </div>
                     <p class="interactivevideo-upload-line" data-region="librarystate" role="status" aria-live="polite"></p>
                     <ul class="interactivevideo-library-grid" data-region="librarygrid"></ul>
