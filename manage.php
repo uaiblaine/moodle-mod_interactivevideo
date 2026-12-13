@@ -226,6 +226,12 @@ if ($tab === 'settings' && get_config('mod_interactivevideo', 'enablecoursesetti
                     }
                 }
             }
+            if ($item['posterimage'] == '') {
+                // No stored or uploaded poster: the library's thumbnail address of a library video.
+                $item['posterimage'] = \mod_interactivevideo\local\external_url::clean(
+                    $cm->customdata['bunnyposter'] ?? ''
+                );
+            }
             $item['posterimage'] = $item['posterimage'] == '' ?
                 $OUTPUT->get_generated_image_for_id($cm->id) : $item['posterimage']; // Fallback to default image.
             $items = interactivevideo_util::get_cached_items($cm->instance);

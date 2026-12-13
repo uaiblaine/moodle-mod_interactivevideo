@@ -106,6 +106,7 @@ function interactivevideo_display_options($moduleinstance, array $current = []) 
         'showcompletionrequirements',
         'showposterimage',
         'squareposterimage',
+        'animatedposter',
         'showname',
         'autoplay',
         'allowdeleteprogress',
@@ -918,8 +919,21 @@ function interactivevideo_get_coursemodule_info($coursemodule) {
     $result->customdata['type'] = $interactive->type;
     // Both are printed into attributes on the course page and the manage page, so a stored value that is not an
     // external http(s) address (a row written before the check, or restored from a backup) never leaves here.
-    $result->customdata['posterimage'] = \mod_interactivevideo\local\external_url::clean($interactive->posterimage);
+    $bunny = \mod_interactivevideo\local\bunnystream::class;
+    // The stored poster only: the forms that read this key save it back to the column, so it never carries an address
+    // bound to this course module.
+    $result->customdata['posterimage'] = \mod_interactivevideo\local\external_url::clean((string) $interactive->posterimage);
     $result->customdata['videourl'] = \mod_interactivevideo\local\external_url::clean($interactive->videourl);
+    // Only for a library video: core_course_get_contents publishes customdata, which stays as it was without one.
+    // The thumbnail address is what a page draws while there is no stored poster; it is kept apart from posterimage.
+    $bunnyposter = $bunny::poster_address((int) $coursemodule->id, (string) $interactive->videourl, 'thumbnail');
+    if ($bunnyposter !== null) {
+        $result->customdata['bunnyposter'] = $bunnyposter;
+    }
+    $bunnypreview = $bunny::poster_address((int) $coursemodule->id, (string) $interactive->videourl, 'preview');
+    if ($bunnypreview !== null) {
+        $result->customdata['bunnypreview'] = $bunnypreview;
+    }
     $context = context_module::instance($coursemodule->id);
     $endcontent = file_rewrite_pluginfile_urls(
         $interactive->endscreentext,
@@ -1195,6 +1209,7 @@ function interactivevideo_displayinline(cm_info $cm) {
     $afterlink = interactivevideo_afterlink($cm);
 
     $displayoptions = json_decode($cm->customdata['displayoptions']);
+    $customposter = false;
     if (isset($displayoptions->usecustomposterimage) && $displayoptions->usecustomposterimage) {
         $fs = get_file_storage();
         $file = $fs->get_area_files(
@@ -1215,9 +1230,23 @@ function interactivevideo_displayinline(cm_info $cm) {
                 $file->get_filename()
             );
             $interactivevideo->posterimage = $posterimage->out();
+            $customposter = true;
         }
     }
 
+    // The animated preview of a video of the site's library, painted over the poster on hover by styles.css; an
+    // uploaded poster is the teacher's choice and keeps the card still.
+    $bunnypreview = '';
+    if (!empty($displayoptions->animatedposter) && !$customposter) {
+        $bunnypreview = \mod_interactivevideo\local\sink_text::css_url(
+            \mod_interactivevideo\local\external_url::clean($customdata['bunnypreview'] ?? '')
+        );
+    }
+
+    // No stored or uploaded poster: the library's thumbnail address of a library video, else the generated image.
+    if ($interactivevideo->posterimage == '') {
+        $interactivevideo->posterimage = \mod_interactivevideo\local\external_url::clean($customdata['bunnyposter'] ?? '');
+    }
     $interactivevideo->posterimage = $interactivevideo->posterimage == '' ?
         $OUTPUT->get_generated_image_for_id($cm->id) : $interactivevideo->posterimage; // Fallback to default image.
     $duration = (int)$interactivevideo->endtime - (int)$interactivevideo->starttime;
@@ -1252,6 +1281,7 @@ function interactivevideo_displayinline(cm_info $cm) {
         'afterlink' => $afterlink,
         'posterimagesquare' => isset($displayoptions->squareposterimage) && $displayoptions->squareposterimage,
         'aligncenter' => isset($displayoptions->aligncenter) && $displayoptions->aligncenter,
+        'bunnypreview' => $bunnypreview,
     ];
 
     if (isset($displayoptions->cardsize)) {
@@ -2983,6 +3013,15 @@ function interactivevideo_appearanceandbehavior_form($mform, $current, $sections
             ['showposterimageright', get_string('showposterimageright', 'mod_interactivevideo')],
             ['usecustomdescription', get_string('usecustomdescription', 'mod_interactivevideo')],
         ];
+        if (\mod_interactivevideo\local\bunnystream::available()) {
+            // Painted only for a video of the site's Bunny Stream library, so offered only while there is one.
+            array_splice(
+                $checkboxes,
+                8,
+                0,
+                [['animatedposter', get_string('animatedposter', 'mod_interactivevideo')]]
+            );
+        }
 
         $group = [];
         foreach ($checkboxes as $checkbox) {

@@ -248,6 +248,35 @@ $asettings->add(new admin_setting_configcheckbox(
     1,
 ));
 
+$appearancechoices = [
+    'courseindex' => get_string('courseindex', 'mod_interactivevideo'),
+    'displayinline' => get_string('displayinline', 'mod_interactivevideo'),
+    'launchinpopup' => get_string('launchinpopup', 'mod_interactivevideo'),
+    'aligncenter' => get_string('centeroncoursepage', 'mod_interactivevideo'),
+    'posterimagesize' => get_string('fullavailablewidth', 'mod_interactivevideo'),
+    'cardonly' => get_string('usecardonlydesign', 'mod_interactivevideo'),
+    'columnlayout' => get_string('usecolumnlayout', 'mod_interactivevideo'),
+    'showprogressbar' => get_string('showprogressbar', 'mod_interactivevideo'),
+    'showcompletionrequirements' => get_string('showcompletionrequirements', 'mod_interactivevideo'),
+    'showposterimage' => get_string('showposterimage', 'mod_interactivevideo'),
+    'squareposterimage' => get_string('squareposterimage', 'mod_interactivevideo'),
+    'showname' => get_string('showname', 'mod_interactivevideo'),
+    'showposterimageright' => get_string('showposterimageright', 'mod_interactivevideo'),
+    'distractionfreemode' => get_string('distractionfreemode', 'mod_interactivevideo'),
+    'startscreenonly' => get_string('startscreenonly', 'mod_interactivevideo'),
+    'darkmode' => get_string('darkmode', 'mod_interactivevideo'),
+    'usefixedratio' => get_string('usefixedratio', 'mod_interactivevideo'),
+    'autohidecontrols' => get_string('autohidecontrols', 'mod_interactivevideo'),
+    'alignindicator' => get_string('alignindicatorcenter', 'mod_interactivevideo'),
+    'disablechapternavigation' => get_string('disablechapternavigation', 'mod_interactivevideo'),
+    'useoriginalvideocontrols' => get_string('useoriginalvideocontrols', 'mod_interactivevideo'),
+    'hidemainvideocontrols' => get_string('hidemainvideocontrols', 'mod_interactivevideo'),
+    'hideinteractions' => get_string('hideinteractions', 'mod_interactivevideo'),
+];
+if (\mod_interactivevideo\local\bunnystream::available()) {
+    // Painted only for a video of the site's Bunny Stream library, as the activity form offers it.
+    $appearancechoices['animatedposter'] = get_string('animatedposter', 'mod_interactivevideo');
+}
 $asettings->add(new admin_setting_configmulticheckbox(
     'mod_interactivevideo/defaultappearance',
     get_string('defaultappearance', 'mod_interactivevideo'),
@@ -263,31 +292,7 @@ $asettings->add(new admin_setting_configmulticheckbox(
         'distractionfreemode' => get_string('distractionfreemode', 'mod_interactivevideo'),
         'darkmode' => get_string('darkmode', 'mod_interactivevideo'),
     ],
-    [
-        'courseindex' => get_string('courseindex', 'mod_interactivevideo'),
-        'displayinline' => get_string('displayinline', 'mod_interactivevideo'),
-        'launchinpopup' => get_string('launchinpopup', 'mod_interactivevideo'),
-        'aligncenter' => get_string('centeroncoursepage', 'mod_interactivevideo'),
-        'posterimagesize' => get_string('fullavailablewidth', 'mod_interactivevideo'),
-        'cardonly' => get_string('usecardonlydesign', 'mod_interactivevideo'),
-        'columnlayout' => get_string('usecolumnlayout', 'mod_interactivevideo'),
-        'showprogressbar' => get_string('showprogressbar', 'mod_interactivevideo'),
-        'showcompletionrequirements' => get_string('showcompletionrequirements', 'mod_interactivevideo'),
-        'showposterimage' => get_string('showposterimage', 'mod_interactivevideo'),
-        'squareposterimage' => get_string('squareposterimage', 'mod_interactivevideo'),
-        'showname' => get_string('showname', 'mod_interactivevideo'),
-        'showposterimageright' => get_string('showposterimageright', 'mod_interactivevideo'),
-        'distractionfreemode' => get_string('distractionfreemode', 'mod_interactivevideo'),
-        'startscreenonly' => get_string('startscreenonly', 'mod_interactivevideo'),
-        'darkmode' => get_string('darkmode', 'mod_interactivevideo'),
-        'usefixedratio' => get_string('usefixedratio', 'mod_interactivevideo'),
-        'autohidecontrols' => get_string('autohidecontrols', 'mod_interactivevideo'),
-        'alignindicator' => get_string('alignindicatorcenter', 'mod_interactivevideo'),
-        'disablechapternavigation' => get_string('disablechapternavigation', 'mod_interactivevideo'),
-        'useoriginalvideocontrols' => get_string('useoriginalvideocontrols', 'mod_interactivevideo'),
-        'hidemainvideocontrols' => get_string('hidemainvideocontrols', 'mod_interactivevideo'),
-        'hideinteractions' => get_string('hideinteractions', 'mod_interactivevideo'),
-    ],
+    $appearancechoices,
 ));
 
 $asettings->add(new admin_setting_configselect(
