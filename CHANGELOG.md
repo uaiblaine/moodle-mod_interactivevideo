@@ -3,6 +3,11 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Fixed (version `2026121302`)
+- **The animated preview fills the card for a video that is not 16:9.** Bunny draws every preview on a 16:9 canvas
+  and fills the rest with black, so the card of a square or portrait video showed black bars on hover. The preview
+  is now enlarged, from the shape of the poster, until the video covers the card as the poster does.
+
 ### Added (version `2026121301`)
 - **A video of the site's Bunny Stream library shows its own thumbnail as the poster** (with `local_bunnystream` on and
   its image API): an activity with no poster of its own draws the video's thumbnail on the course page card, the
