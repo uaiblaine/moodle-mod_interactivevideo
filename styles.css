@@ -3670,7 +3670,10 @@ body:has(.modtype_interactivevideo) .toast-wrapper {
 
 /* The animated preview of a video of the site's Bunny Stream library (the animatedposter option). The image is a
    background of this overlay only while the rule below applies, so a browser fetches it on the first hover and never
-   on a touch screen or with reduced motion. Painted above the poster and below the launch link and the badges. */
+   on a touch screen or with reduced motion. Painted above the poster and below the launch link and the badges.
+   Bunny draws every preview on a 16:9 canvas, with black bars beside or above a video of another shape: the scale,
+   set by mod_interactivevideo/launch from the shape of the poster, enlarges it until the video covers the card as
+   the poster does. */
 .interactivevideo-card .poster.iv-bunnypreview::after {
     content: "";
     position: absolute;
@@ -3678,6 +3681,7 @@ body:has(.modtype_interactivevideo) .toast-wrapper {
     background-position: center;
     background-size: cover;
     background-repeat: no-repeat;
+    transform: scale(var(--iv-bunny-preview-zoom, 1));
     opacity: 0;
     pointer-events: none;
     transition: opacity 150ms ease-in-out;
