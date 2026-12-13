@@ -32,6 +32,18 @@ import {requestGrant, grantAddress, showState, loadPlayerJs, READY_TIMEOUT_MS} f
 const EMBED_HOSTS = ['iframe.mediadelivery.net', 'player.mediadelivery.net'];
 
 /**
+ * Ask the player to load the video's metadata at once: it then knows the duration without playing.
+ *
+ * @param {string} src A player address
+ * @return {string}
+ */
+const withPreload = (src) => {
+    const url = new URL(src);
+    url.searchParams.set('preload', 'true');
+    return url.href;
+};
+
+/**
  * The embed address on Bunny's player host: the hostname changed, and autoplay turned off.
  *
  * @param {string} src An address iframeFromHtml() accepted
@@ -45,14 +57,26 @@ const playerAddress = (src) => {
     if ((url.searchParams.get('autoplay') || '').toLowerCase() === 'true') {
         url.searchParams.set('autoplay', 'false');
     }
-    return url.href;
+    return withPreload(url.href);
 };
+
+/** How often, and how many times, a player is asked for its duration before the video is played to learn it. */
+const DURATION_INTERVAL_MS = 250;
+const DURATION_TRIES = 24;
 
 /** The attributes of Bunny's own embed iframe, set by the player rather than taken from the answer. */
 const IFRAME_ATTRIBUTES = {
     allow: 'accelerometer; gyroscope; autoplay; encrypted-media; picture-in-picture;',
     allowfullscreen: 'true',
 };
+
+/**
+ * The iframe attributes of a video of the site's library.
+ *
+ * @param {Object} grant The server's answer
+ * @return {Object}
+ */
+const grantAttributes = (grant) => ({...IFRAME_ATTRIBUTES, referrerpolicy: grant.referrerpolicy});
 
 var player = {};
 class BunnyStream {
@@ -148,17 +172,12 @@ class BunnyStream {
 
         // eslint-disable-next-line consistent-return
         return new Promise((resolve) => {
-            player[node].on('ready', () => {
-                setTimeout(() => {
-                    player[node].getDuration(duration => {
-                        resolve({
-                            duration: duration,
-                            title: self.title,
-                            posterImage: self.posterImage,
-                        });
-                    });
-                }, 1000);
-
+            player[node].on('ready', async() => {
+                resolve({
+                    duration: await self.readDuration(node),
+                    title: self.title,
+                    posterImage: self.posterImage,
+                });
             });
         });
     }
@@ -271,7 +290,7 @@ class BunnyStream {
         this.title = '';
         this.aspectratio = 16 / 9;
         let $parent = $(`#${node}`).parent();
-        $(`#${node}`).replaceWith(buildIframe(node, address, {...IFRAME_ATTRIBUTES, referrerpolicy: grant.referrerpolicy}));
+        $(`#${node}`).replaceWith(buildIframe(node, withPreload(address), grantAttributes(grant)));
         $parent.removeClass('d-none w-0');
         $('.video-block, #video-block').remove();
         this.wirePlayer(node, start, end);
@@ -297,14 +316,12 @@ class BunnyStream {
             this.sendEvent('iv:playerError', {error: 'playerjs'}, node);
             return undefined;
         }
-        $(`#${node}`).replaceWith(buildIframe(node, address, {...IFRAME_ATTRIBUTES, referrerpolicy: grant.referrerpolicy}));
+        $(`#${node}`).replaceWith(buildIframe(node, withPreload(address), grantAttributes(grant)));
         player[node] = new window.playerjs.Player(document.getElementById(node));
         this.guardReady(node);
         return new Promise((resolve) => {
-            player[node].on('ready', () => {
-                player[node].getDuration(duration => {
-                    resolve({duration: duration, title: '', posterImage: ''});
-                });
+            player[node].on('ready', async() => {
+                resolve({duration: await this.readDuration(node), title: '', posterImage: ''});
             });
         });
     }
@@ -340,41 +357,34 @@ class BunnyStream {
         player[node] = new window.playerjs.Player(document.getElementById(node));
         self.rate = 1;
 
-        player[node].on('ready', () => {
+        player[node].on('ready', async() => {
             self.start = start || 0;
-            if (player[node].supports("method", "mute")) {
-                player[node].mute();
+
+            // The player is ready for the page once its duration is known and it rests on the start time.
+            const announce = (duration) => {
+                let totaltime = Number(duration.toFixed(2)) - self.frequency;
+                end = !end ? totaltime : Math.min(end, totaltime);
+                end = Number(end.toFixed(2));
+                self.end = end;
+                self.totaltime = Number(totaltime.toFixed(2));
+                self.duration = self.end - self.start;
+                self.sendEvent('iv:playerReady', null, self.node);
+                player[node].on('play', () => {
+                    self.paused = false;
+                    self.ended = false;
+                    self.sendEvent('iv:playerPlay', null, self.node);
+                });
+            };
+
+            const known = await self.readDuration(node);
+            if (known > 0) {
+                if (self.start > 0) {
+                    self.seek(self.start);
+                }
+                announce(known);
+            } else {
+                self.learnDurationByPlaying(node, announce);
             }
-
-            player[node].play(); // We need to play the video to get the duration.
-
-            player[node].on('play', () => {
-                setTimeout(() => {
-
-                    player[node].getDuration(duration => {
-                        self.seek(self.start);
-                        player[node].pause();
-                        let totaltime = Number(duration.toFixed(2)) - self.frequency;
-                        end = !end ? totaltime : Math.min(end, totaltime);
-                        end = Number(end.toFixed(2));
-                        self.end = end;
-                        self.totaltime = Number(totaltime.toFixed(2));
-                        self.duration = self.end - self.start;
-                        self.sendEvent('iv:playerReady', null, self.node);
-                        if (player[node].supports("method", "mute")) {
-                            player[node].unmute();
-                        }
-
-                        player[node].off('play');
-
-                        player[node].on('play', () => {
-                            self.paused = false;
-                            self.ended = false;
-                            self.sendEvent('iv:playerPlay', null, self.node);
-                        });
-                    });
-                }, 3000);
-            });
 
             player[node].on('pause', () => {
                 self.paused = true;
@@ -415,6 +425,56 @@ class BunnyStream {
     }
 
     /**
+     * Ask the player for the video's duration until it knows it.
+     *
+     * @param {string} node The player element's id.
+     * @return {Promise<number>} The duration in seconds, or 0 when the player never told it.
+     */
+    readDuration(node) {
+        return new Promise((resolve) => {
+            let tries = 0;
+            const ask = () => {
+                player[node].getDuration((duration) => {
+                    tries++;
+                    if (duration > 0 || tries >= DURATION_TRIES) {
+                        resolve(Number(duration) || 0);
+                        return;
+                    }
+                    setTimeout(ask, DURATION_INTERVAL_MS);
+                });
+            };
+            ask();
+        });
+    }
+
+    /**
+     * Learn the duration of a video whose player does not tell it at rest: play it muted, then go back to the start.
+     *
+     * @param {string} node The player element's id.
+     * @param {Function} announce Called with the duration once the player rests on the start time.
+     */
+    learnDurationByPlaying(node, announce) {
+        const self = this;
+        if (player[node].supports("method", "mute")) {
+            player[node].mute();
+        }
+        player[node].play();
+        player[node].on('play', () => {
+            setTimeout(() => {
+                player[node].getDuration(duration => {
+                    self.seek(self.start);
+                    player[node].pause();
+                    player[node].off('play');
+                    announce(duration);
+                    if (player[node].supports("method", "mute")) {
+                        player[node].unmute();
+                    }
+                });
+            }, 3000);
+        });
+    }
+
+    /**
      * Play the video
      * @return {Void}
      */
@@ -445,7 +505,7 @@ class BunnyStream {
         if (!player[this.node]) {
             return;
         }
-        player[this.node].setCurrentTime(starttime);
+        player[this.node].setCurrentTime(Number(starttime) || 0);
         player[this.node].pause();
     }
     /**
@@ -463,7 +523,8 @@ class BunnyStream {
                 let currentTime = value;
                 this.sendEvent('iv:playerSeekStart', {time: currentTime}, this.node);
                 this.ended = false;
-                player[this.node].setCurrentTime(time, true);
+                // Bunny's player goes to 0 for a time sent as text, and a stored resume point arrives as text.
+                player[this.node].setCurrentTime(Number(time) || 0, true);
                 resolve(true);
             });
         });
