@@ -760,6 +760,8 @@ final class bunnystream_test extends \advanced_testcase {
         $this->resetAfterTest();
         $this->setAdminUser();
         set_config('uploaddestination', bunnystream::DESTINATION_BUNNY, 'mod_interactivevideo');
+        // Listed as a source, so the companion being off is the only reason left.
+        $this->show_source(true);
         $guid = '0000abcd-0000-4000-8000-000000000001';
         if (class_exists('\local_bunnystream\api')) {
             set_config('libraryid', self::LIBRARY, 'local_bunnystream');
@@ -1340,8 +1342,16 @@ final class bunnystream_test extends \advanced_testcase {
         $fake->add_video(4, $this->course_collection($course), 'Own');
         $coursecontext = \context_course::instance($course->id);
 
-        $shown = bunnystream::library($coursecontext, '', '', 1, true);
-        $default = bunnystream::library($coursecontext, '', '', 1);
+        // A key an older companion does not return must not be read: a warning fails this test, not only the CI run.
+        set_error_handler(static function (int $errno, string $errstr): bool {
+            throw new \ErrorException($errstr, 0, $errno);
+        }, E_WARNING | E_NOTICE);
+        try {
+            $shown = bunnystream::library($coursecontext, '', '', 1, true);
+            $default = bunnystream::library($coursecontext, '', '', 1);
+        } finally {
+            restore_error_handler();
+        }
         foreach ([$shown, $default] as $page) {
             $this->assertIsBool($page['canshowhidden']);
             $this->assertIsBool($page['showhidden']);
