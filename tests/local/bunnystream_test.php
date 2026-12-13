@@ -950,9 +950,10 @@ final class bunnystream_test extends \advanced_testcase {
     }
 
     /**
-     * A restore into another course keeps the video playable only when the restoring user may give the course the
-     * grant (how restored); otherwise the activity is restored with its address, the video unavailable, and the form
-     * says why. The four cases: the uploader, the uploader with the whole library, a user with no right, another site.
+     * A restore into another course keeps the video playable as core keeps a content-bank alias: a video some course
+     * of this site holds follows the activity whoever restores (local_bunnystream 2026100506 on); a video no course
+     * here holds is granted only to a restorer who could pick it, else the activity is restored with its address, the
+     * video unavailable, and the form says why. Before that companion version every restore asked the restorer.
      *
      * @return void
      */
@@ -973,22 +974,37 @@ final class bunnystream_test extends \advanced_testcase {
             'course' => $source->id, 'videourl' => self::embed($guid), 'type' => 'bunnystream', 'bunnyupload' => $guid,
         ]);
         $this->setAdminUser();
+        $followsuse = (int) get_config('local_bunnystream', 'version') >= 2026100506;
 
-        // A user with no right, and the uploader, whose video lives in another course's collection.
-        foreach ([$stranger, $uploader] as $user) {
-            $context = $this->restore_into($this->backup_activity((int) $iv->cmid), $target, (int) $user->id);
-            $instance = get_coursemodule_from_id('interactivevideo', $context->instanceid)->instance;
-            $this->assertSame(self::embed($guid), $DB->get_field('interactivevideo', 'videourl', ['id' => $instance]));
-            $this->setUser($student);
-            // Each activity is entered afresh, as in its own request.
-            $PAGE = new \moodle_page();
-            $this->assertSame(bunnystream::OUTCOME_NOTGRANTED, bunnystream::playback($context, self::embed($guid))['outcome']);
-            $this->assertNotNull(bunnystream::unavailable_notice(self::embed($guid), (int) $target->id));
+        // A video of the library no course of this site holds: a backup's claim grants nothing, even to its uploader.
+        $unused = $fake->add_video(4, $this->course_collection($source), 'Used nowhere');
+        $this->assertFalse(bunnystream::grant_on_restore(self::embed($unused), (int) $target->id, (int) $stranger->id));
+        $this->assertSame([], $this->grants_of($unused));
+
+        // The video in use in the source course, restored by a teacher who could not pick it.
+        $context = $this->restore_into($this->backup_activity((int) $iv->cmid), $target, (int) $stranger->id);
+        $instance = get_coursemodule_from_id('interactivevideo', $context->instanceid)->instance;
+        $this->assertSame(self::embed($guid), $DB->get_field('interactivevideo', 'videourl', ['id' => $instance]));
+        $this->setUser($student);
+        // Each activity is entered afresh, as in its own request.
+        $PAGE = new \moodle_page();
+        if ($followsuse) {
+            $this->assertTrue(bunnystream::playback($context, self::embed($guid))['playable']);
+            $this->assertNull(bunnystream::unavailable_notice(self::embed($guid), (int) $target->id));
+            $this->assertSame(
+                [['upload', (int) $source->id, (int) $uploader->id], ['restored', (int) $target->id, (int) $stranger->id]],
+                $this->grants_of($guid)
+            );
             $this->setAdminUser();
+            $this->assertDebuggingNotCalled();
+            return;
         }
+        $this->assertSame(bunnystream::OUTCOME_NOTGRANTED, bunnystream::playback($context, self::embed($guid))['outcome']);
+        $this->assertNotNull(bunnystream::unavailable_notice(self::embed($guid), (int) $target->id));
+        $this->setAdminUser();
         $this->assertSame([['upload', (int) $source->id, (int) $uploader->id]], $this->grants_of($guid));
 
-        // The control: the same uploader, now holding the whole library.
+        // The control: the uploader holding the whole library.
         $role = $gen->create_role();
         assign_capability('local/bunnystream:viewwholelibrary', CAP_ALLOW, $role, \context_system::instance()->id);
         role_assign($role, $uploader->id, \context_system::instance()->id);

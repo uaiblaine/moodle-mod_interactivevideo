@@ -12,6 +12,12 @@ All notable changes to this project will be documented in this file.
   another one of the library is refused. Before this version Bunny Stream was offered whenever `local_bunnystream`
   was available, ticked or not, so **a site uploading to Bunny Stream must tick it in "Enabled video/audio sources"
   to keep the panel**.
+- **A restored, duplicated or copied activity keeps a video in use on this site, whoever restores it** (with
+  `local_bunnystream` 2026100506 on), as core keeps a content-bank alias on a restore within the site: the destination
+  course is granted the video when some course of this site already holds it and the library still has it. A video
+  no course here holds (a backup from another site) still needs a restorer who could choose it; otherwise the
+  activity is restored with the video unavailable, as before. This holds with Bunny Stream left out of "Enabled
+  video/audio sources" too: restoring is not choosing a new video.
 
 ### Added (version `2026121200`)
 - **"Show hidden categories" in the library picker.** When `local_bunnystream` reports that a hidden category holds
