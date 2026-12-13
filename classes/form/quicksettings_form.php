@@ -183,6 +183,7 @@ class quicksettings_form extends \core_form\dynamic_form {
             'preventdevtools',
             'columnlayout',
             'squareposterimage',
+            'animatedposter',
             'passwordprotected',
             'courseindex',
             'beforecompletion',

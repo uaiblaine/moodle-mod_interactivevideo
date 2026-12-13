@@ -814,6 +814,7 @@ class mod_interactivevideo_mod_form extends moodleform_mod {
                 'preventdevtools',
                 'columnlayout',
                 'squareposterimage',
+                'animatedposter',
                 'passwordprotected',
                 'courseindex',
                 'beforecompletion',

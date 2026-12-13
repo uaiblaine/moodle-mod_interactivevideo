@@ -476,6 +476,13 @@ if (isset($moduleinstance->displayoptions['usecustomposterimage']) && $moduleins
     }
 }
 
+// A video of the site's Bunny Stream library with no poster of its own: the stable address of its thumbnail.
+$moduleinstance->posterimage = \mod_interactivevideo\local\bunnystream::poster_or_library_thumbnail(
+    (string) $moduleinstance->posterimage,
+    (int) $cm->id,
+    (string) $moduleinstance->videourl
+);
+
 // Fallback poster image.
 if (empty($moduleinstance->posterimage) && optional_param('mobileapp', 0, PARAM_INT) == 1) {
     // Mobile app has no poster image.

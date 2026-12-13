@@ -333,7 +333,9 @@ Site administration > Plugins > Activity modules > Interactive video. Every sett
   repair: windows per run_, 500 by default, from 1 to 10000: how many windows of 1000 rows one nightly
   run of the progress repair reads before it stops and leaves the rest to the next night; it also stops
   after 15 minutes).
-- **Appearance:** `defaulttheme`, `allowcustomtheme`, `defaultappearance`, `cardsize`.
+- **Appearance:** `defaulttheme`, `allowcustomtheme`, `defaultappearance`, `cardsize`. While `local_bunnystream`
+  is available, `defaultappearance` also offers _Animated preview on hover_ (`animatedposter`), the card option that
+  plays the animated preview of a video of the site's Bunny Stream library on hover.
 - **Behaviour:** `defaultbehavior` (autoplay, pause on blur, letting learners delete their progress,
   preventing skipping and seeking, interaction clicks).
 - **Report:** `reportfields` (the user fields the report may show, see _Report fields_ above),

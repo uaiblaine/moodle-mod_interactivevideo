@@ -265,6 +265,13 @@ unset(
     $moduleinstance->displayoptions['aftercompletionbehavior']
 );
 
+// A video of the site's Bunny Stream library with no poster of its own: the stable address of its thumbnail.
+$moduleinstance->posterimage = \mod_interactivevideo\local\bunnystream::poster_or_library_thumbnail(
+    (string) ($moduleinstance->posterimage ?? ''),
+    (int) $cm->id,
+    (string) $moduleinstance->videourl
+);
+
 echo '<div id="iv-m-version" data-value="' . $CFG->branch . '"></div>';
 
 $PAGE->requires->js_call_amd(

@@ -62,6 +62,15 @@ final class bunnystream {
     /** @var string[] The companion's methods this stage needs; without any of them, every grant decision refuses. */
     private const GRANT_METHODS = ['is_granted', 'can_grant', 'grant', 'list_library'];
 
+    /** @var string[] The images of a video bunnyposter.php answers: the poster and the animated preview. */
+    public const POSTER_KINDS = ['thumbnail', 'preview'];
+
+    /** @var string[] The companion's image methods; an older companion without them has no image, never an error. */
+    private const IMAGE_METHODS = ['get_image_url', 'get_image_lifetime'];
+
+    /** @var int The longest a browser keeps bunnyposter.php's answer, in seconds. */
+    private const POSTER_MAXAGE = 60;
+
     /**
      * Whether the companion is installed, switched on and configured.
      *
@@ -267,6 +276,95 @@ final class bunnystream {
             'referrerpolicy' => (string) $grant['referrerpolicy'],
             'expires' => (int) $grant['expires'],
         ];
+    }
+
+    /**
+     * The stable address of an image of the activity's video, or null when the video is not one of the site's library.
+     *
+     * Nothing signed is stored or cached anywhere: this address names the course module and the kind, and
+     * bunnyposter.php decides on each request ({@see self::poster_target()}). Null while the companion is absent or off.
+     *
+     * @param int $cmid The activity's course module id.
+     * @param string $videourl The activity's stored video URL.
+     * @param string $kind One of {@see self::POSTER_KINDS}.
+     * @return string|null The absolute address, unescaped.
+     * @throws \coding_exception For a kind outside the two.
+     */
+    public static function poster_address(int $cmid, string $videourl, string $kind): ?string {
+        if (!in_array($kind, self::POSTER_KINDS, true)) {
+            throw new \coding_exception('Unknown poster kind: ' . $kind);
+        }
+        if (self::own_guid($videourl) === null) {
+            return null;
+        }
+        return (new \moodle_url('/mod/interactivevideo/bunnyposter.php', ['id' => $cmid, 'kind' => $kind]))->out(false);
+    }
+
+    /**
+     * The poster a page prints: the stored one when it is an address, else the library's thumbnail address of a video
+     * of the site's library, else the stored value as it was.
+     *
+     * The value handed back still goes through each page's own cleaning and escaping, as the stored one always did; an
+     * uploaded custom poster is decided by the caller before or after, and wins.
+     *
+     * @param string $poster The stored poster.
+     * @param int $cmid The activity's course module id.
+     * @param string $videourl The activity's stored video URL.
+     * @return string
+     */
+    public static function poster_or_library_thumbnail(string $poster, int $cmid, string $videourl): string {
+        if (external_url::clean($poster) !== '') {
+            return $poster;
+        }
+        return self::poster_address($cmid, $videourl, 'thumbnail') ?? $poster;
+    }
+
+    /**
+     * Where bunnyposter.php sends a request for an image of an activity's video, or null for the generated image.
+     *
+     * The access is the course page's poster rule ({@see interactivevideo_require_poster_access()}): whoever is shown the
+     * activity's card, and its refusal is core's exception, thrown before the video, the grant or the companion is read.
+     * The video is the one in the activity's stored URL, never one the request names; it answers only while the course
+     * holds its grant (the fact playback reads) and the companion has the image. Every "no" after the access check
+     * (not the library's video, not granted, the companion absent, off or older, Bunny silent) is null.
+     *
+     * @param int $cmid The course module id the request names.
+     * @param string $kind The kind the request names, one of {@see self::POSTER_KINDS}.
+     * @return array|null url (the companion's per-file signed address) and maxage (seconds a browser may keep the
+     *     answer: half the address's life, at most a minute), or null.
+     * @throws \invalid_parameter_exception For a kind outside the two.
+     * @throws \moodle_exception|\require_login_exception|\required_capability_exception When the caller is not shown the
+     *     card, or the course module is not an interactive video.
+     */
+    public static function poster_target(int $cmid, string $kind): ?array {
+        global $CFG, $DB;
+        require_once($CFG->dirroot . '/mod/interactivevideo/lib.php');
+        if (!in_array($kind, self::POSTER_KINDS, true)) {
+            throw new \invalid_parameter_exception('kind');
+        }
+        [$course, $cm] = get_course_and_cm_from_cmid($cmid, 'interactivevideo');
+        interactivevideo_require_poster_access($course, $cm, \context_module::instance($cm->id));
+
+        $guid = self::own_guid((string) $DB->get_field('interactivevideo', 'videourl', ['id' => $cm->instance], MUST_EXIST));
+        if ($guid === null || !self::is_granted($guid, (int) $course->id)) {
+            return null;
+        }
+        foreach (self::IMAGE_METHODS as $method) {
+            if (!method_exists(self::API, $method)) {
+                return null;
+            }
+        }
+        try {
+            $url = \local_bunnystream\api::get_image_url($guid, $kind);
+            $lifetime = (int) \local_bunnystream\api::get_image_lifetime();
+        } catch (\moodle_exception $e) {
+            return null;
+        }
+        // Only an absolute http(s) address reaches the Location header; anything else is no image.
+        if (!is_string($url) || external_url::clean($url) !== $url) {
+            return null;
+        }
+        return ['url' => $url, 'maxage' => min(self::POSTER_MAXAGE, intdiv(max(0, $lifetime), 2))];
     }
 
     /**

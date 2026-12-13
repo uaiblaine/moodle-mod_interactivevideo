@@ -3668,6 +3668,29 @@ body:has(.modtype_interactivevideo) .toast-wrapper {
     top: 10%;
 }
 
+/* The animated preview of a video of the site's Bunny Stream library (the animatedposter option). The image is a
+   background of this overlay only while the rule below applies, so a browser fetches it on the first hover and never
+   on a touch screen or with reduced motion. Painted above the poster and below the launch link and the badges. */
+.interactivevideo-card .poster.iv-bunnypreview::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background-position: center;
+    background-size: cover;
+    background-repeat: no-repeat;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 150ms ease-in-out;
+}
+
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+    .interactivevideo-card:hover .poster.iv-bunnypreview::after,
+    .interactivevideo-card:focus-within .poster.iv-bunnypreview::after {
+        background-image: var(--iv-bunny-preview);
+        opacity: 1;
+    }
+}
+
 .activity.modtype_interactivevideo .image-container:hover,
 .activity.modtype_interactivevideo .image-container.hovered {
     transform: translateY(-0.25rem);

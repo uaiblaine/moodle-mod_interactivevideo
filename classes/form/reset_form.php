@@ -124,6 +124,7 @@ class reset_form extends \core_form\dynamic_form {
             'showprogressbar',
             'showcompletionrequirements',
             'showposterimage',
+            'animatedposter',
             'showname',
             'showposterimageright',
             'usecustomdescription',

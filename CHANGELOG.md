@@ -3,6 +3,18 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Added (version `2026121301`)
+- **A video of the site's Bunny Stream library shows its own thumbnail as the poster** (with `local_bunnystream` on and
+  its image API): an activity with no poster of its own draws the video's thumbnail on the course page card, the
+  manage page, the player and the editor, through the stable address `mod/interactivevideo/bunnyposter.php`, which
+  answers whoever is shown the activity's card with a short-lived per-file address of the image, and core's generated
+  image when the course was not given the video, the companion is off or the image is not ready yet. Nothing signed
+  is stored. An uploaded custom poster and a poster address the teacher typed still win.
+- **"Animated preview on hover"**, a card option offered while `local_bunnystream` is available (off by default, and a
+  choice of the site's default appearance): on a device that hovers, with reduced motion not asked for, the card of
+  a library video plays the video's animated preview while the pointer is over it or it has the focus. The preview
+  is fetched on the first hover only. An uploaded custom poster turns it off.
+
 ### Fixed (version `2026121300`)
 - **A Bunny Stream video resumes where the learner stopped.** The stored resume point reached Bunny's player as text,
   which that player answers by going to the start; it is sent as a number now.
