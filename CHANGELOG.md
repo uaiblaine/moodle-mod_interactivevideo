@@ -3,6 +3,14 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Fixed (version `2026121300`)
+- **A Bunny Stream video resumes where the learner stopped.** The stored resume point reached Bunny's player as text,
+  which that player answers by going to the start; it is sent as a number now.
+- **A Bunny Stream video no longer plays by itself while the page loads.** The player was started muted for three
+  seconds to learn the duration, which looked like the video beginning. The player is asked to preload the video's
+  metadata instead and tells the duration at rest; the muted start remains only as the fallback for a player that
+  never tells it.
+
 ### Changed (version `2026121200`)
 - **"Enabled video/audio sources" can hide Bunny Stream.** With Bunny Stream left out of that setting, the activity form
   offers neither the Bunny Stream upload panel nor the library picker (the ordinary upload panel, or none, as when
