@@ -88,6 +88,7 @@ final class bunny_poster_test extends \advanced_testcase {
         set_config('libraryid', self::LIBRARY, 'local_bunnystream');
         set_config('apikey', \core\encryption::encrypt('library-api-key-secret'), 'local_bunnystream');
         set_config('tokenkey', \core\encryption::encrypt('token-auth-key-secret'), 'local_bunnystream');
+        set_config('cdnhostname', 'vz-test.b-cdn.net', 'local_bunnystream');
         set_config('playbackauth', 'embedtoken', 'local_bunnystream');
         set_config('videosources', 'html5video,videolink,vimeo,yt,bunnystream', 'mod_interactivevideo');
         $this->fake = new \local_bunnystream\fake_bunny(self::LIBRARY);
@@ -341,7 +342,7 @@ final class bunny_poster_test extends \advanced_testcase {
         $gen = $this->getDataGenerator();
         $course = $gen->create_course();
         $student = $gen->create_and_enrol($course, 'student');
-        $iv = $this->activity($course, self::embed($guid));
+        $iv = $this->activity($course, self::embed($guid), ['animatedposter' => 1]);
         $this->setUser($student);
 
         $this->assertNull($this->target((int) $iv->cmid), 'not granted: the generated image');
@@ -404,6 +405,174 @@ final class bunny_poster_test extends \advanced_testcase {
 
         set_config('enabled', 1, 'local_bunnystream');
         $this->assertSame($this->expected($guid, 'thumbnail'), self::shape($this->target((int) $iv->cmid)), 'control');
+    }
+
+    /**
+     * The preview answers only for an activity whose card asks for it: the option off, or a custom poster in use,
+     * answers the generated image; the option on with no custom poster is the control, in the same test.
+     *
+     * @return void
+     */
+    public function test_the_preview_answers_only_when_the_card_asks_for_it(): void {
+        global $DB;
+        $fake = $this->configure_bunny();
+        $this->require_images();
+        $guid = $fake->add_video(4);
+        $gen = $this->getDataGenerator();
+        $course = $gen->create_course();
+        $student = $gen->create_and_enrol($course, 'student');
+        $iv = $this->activity($course, self::embed($guid), ['animatedposter' => 0]);
+        $this->grant_row($guid, $course);
+        $this->setUser($student);
+        $cmid = (int) $iv->cmid;
+        $stored = json_decode($DB->get_field('interactivevideo', 'displayoptions', ['id' => $iv->id]), true);
+        $set = fn(array $options) => $DB->set_field(
+            'interactivevideo',
+            'displayoptions',
+            json_encode($options + $stored),
+            ['id' => $iv->id]
+        );
+
+        $this->assertNull($this->target($cmid, 'preview'), 'the option off');
+        $this->assertSame($this->expected($guid, 'thumbnail'), self::shape($this->target($cmid)), 'the thumbnail is not asked');
+
+        $set(['animatedposter' => 1, 'usecustomposterimage' => 1]);
+        $this->assertNull($this->target($cmid, 'preview'), 'a custom poster in use');
+
+        $DB->set_field('interactivevideo', 'displayoptions', 'not json', ['id' => $iv->id]);
+        $this->assertNull($this->target($cmid, 'preview'), 'a value that does not decode is off');
+        $DB->set_field('interactivevideo', 'displayoptions', '"animatedposter"', ['id' => $iv->id]);
+        $this->assertNull($this->target($cmid, 'preview'), 'a value that is not an array is off');
+
+        $set(['animatedposter' => 1, 'usecustomposterimage' => 0]);
+        $this->assertSame($this->expected($guid, 'preview'), self::shape($this->target($cmid, 'preview')), 'control');
+    }
+
+    /**
+     * The value the quick-settings form's hidden poster field holds when it opens for an activity: what the browser
+     * posts back on save.
+     *
+     * @param \stdClass $iv The activity.
+     * @return string
+     */
+    private function quicksettings_posterimage(\stdClass $iv): string {
+        $form = new class (null, null, 'post', '', null, true, [
+            'cmid' => $iv->cmid,
+            'courseid' => $iv->course,
+            'interaction' => $iv->id,
+        ], true) extends \mod_interactivevideo\form\quicksettings_form {
+            /**
+             * The hidden poster field's value once the form is filled for the activity.
+             *
+             * @return string
+             */
+            public function hidden_posterimage(): string {
+                $this->set_data_for_dynamic_submission();
+                return (string) $this->_form->exportValue('posterimage');
+            }
+        };
+        return $form->hidden_posterimage();
+    }
+
+    /**
+     * A quick-settings save, and a reset-form save, of a library video leave the posterimage column empty: the forms
+     * read the stored poster from customdata, never the address of the thumbnail, which would be wrong after a restore
+     * or a duplication. A video with a stored poster keeps it, beside it as the control.
+     *
+     * @return void
+     */
+    public function test_a_form_save_does_not_store_the_library_address(): void {
+        global $DB;
+        $fake = $this->configure_bunny();
+        $guid = $fake->add_video(4);
+        $gen = $this->getDataGenerator();
+        $course = $gen->create_course();
+        $teacher = $gen->create_and_enrol($course, 'editingteacher');
+        $iv = $this->activity($course, self::embed($guid));
+        $iv->cmid = (int) $iv->cmid;
+        $this->setUser($teacher);
+        $column = fn() => (string) $DB->get_field('interactivevideo', 'posterimage', ['id' => $iv->id]);
+        $this->assertStringContainsString(
+            'bunnyposter.php',
+            get_fast_modinfo($course)->get_cm($iv->cmid)->customdata['bunnyposter'],
+            'precondition: the library address is in modinfo'
+        );
+
+        $quicksave = function () use ($iv, $course): void {
+            $form = new class (null, null, 'post', '', null, true, [
+                'cmid' => $iv->cmid,
+                'courseid' => $course->id,
+                'interaction' => $iv->id,
+            ], true) extends \mod_interactivevideo\form\quicksettings_form {
+                /** @var \stdClass Stands in for the submitted values. */
+                public $stubbeddata;
+
+                /**
+                 * Return the stubbed submission instead of parsing a real one.
+                 *
+                 * @return \stdClass The stubbed submitted values.
+                 */
+                public function get_data() {
+                    return $this->stubbeddata;
+                }
+            };
+            $form->stubbeddata = (object) [
+                'interaction' => $iv->id,
+                'name' => 'Quick save',
+                'posterimagefile' => 0,
+                'posterimage' => $this->quicksettings_posterimage($iv),
+                'displayinline' => 0,
+                'displayasstartscreen' => 0,
+                'showdescription' => 0,
+                'introeditor' => ['text' => '', 'format' => FORMAT_HTML, 'itemid' => 0],
+                'endscreentext' => ['text' => '', 'format' => FORMAT_HTML, 'itemid' => 0],
+                'origin' => 'view',
+            ];
+            $form->process_dynamic_submission();
+        };
+        $resetsave = function () use ($iv, $course): void {
+            $form = new class (null, null, 'post', '', null, true, [
+                'courseid' => $course->id,
+                'cmids' => (string) $iv->cmid,
+                'action' => 'reset',
+            ], true) extends \mod_interactivevideo\form\reset_form {
+                /** @var \stdClass Stands in for the submitted values. */
+                public $stubbeddata;
+
+                /**
+                 * Return the stubbed submission instead of parsing a real one.
+                 *
+                 * @return \stdClass The stubbed submitted values.
+                 */
+                public function get_data() {
+                    return $this->stubbeddata;
+                }
+            };
+            $form->stubbeddata = (object) [
+                'action' => 'reset',
+                'cmids' => (string) $iv->cmid,
+                'resetintro' => 1,
+                'resetappearance' => 0,
+                'resetbehavior' => 0,
+                'resetpasswordprotected' => 0,
+                'showdescription' => 0,
+                'showdescriptiononheader' => 0,
+                'displayasstartscreen' => 0,
+            ];
+            $form->process_dynamic_submission();
+        };
+
+        $quicksave();
+        $this->assertSame('', $column(), 'a quick-settings save');
+        $resetsave();
+        $this->assertSame('', $column(), 'a reset-form save');
+
+        $DB->set_field('interactivevideo', 'posterimage', 'https://example.com/own.jpg', ['id' => $iv->id]);
+        rebuild_course_cache((int) $course->id, true);
+        $quicksave();
+        $this->assertSame('https://example.com/own.jpg', $column(), 'control: a stored poster survives a quick save');
+        $resetsave();
+        $this->assertSame('https://example.com/own.jpg', $column(), 'control: a stored poster survives a reset');
     }
 
     /**
@@ -480,13 +649,25 @@ final class bunny_poster_test extends \advanced_testcase {
         $customdata = fn() => get_fast_modinfo($course)->get_cm($cmid)->customdata;
 
         $this->assertSame('', (string) $DB->get_field('interactivevideo', 'posterimage', ['id' => $iv->id]));
-        $this->assertSame($thumbnail, $customdata()['posterimage']);
+        $this->assertSame('', $customdata()['posterimage'], 'the stored poster only: forms save this key back');
+        $this->assertSame($thumbnail, $customdata()['bunnyposter']);
+        $this->assertSame(
+            'https://example.com/own.jpg',
+            bunnystream::poster_or_library_thumbnail('https://example.com/own.jpg', $cmid, self::embed($guid)),
+            'a stored poster wins over the library address'
+        );
         $this->assertSame($preview, $customdata()['bunnypreview']);
         $this->assertSame($thumbnail, bunnystream::poster_address($cmid, self::embed($guid), 'thumbnail'));
+        $this->assertSame(
+            $thumbnail,
+            bunnystream::poster_or_library_thumbnail('', $cmid, self::embed($guid)),
+            'the page scripts print the address while there is no stored poster'
+        );
 
         $DB->set_field('interactivevideo', 'posterimage', 'https://example.com/own.jpg', ['id' => $iv->id]);
         rebuild_course_cache((int) $course->id, true);
         $this->assertSame('https://example.com/own.jpg', $customdata()['posterimage'], 'a stored poster wins');
+        $this->assertSame($thumbnail, $customdata()['bunnyposter']);
         $this->assertSame($preview, $customdata()['bunnypreview']);
 
         $DB->set_field('interactivevideo', 'posterimage', '', ['id' => $iv->id]);
@@ -494,6 +675,7 @@ final class bunny_poster_test extends \advanced_testcase {
         rebuild_course_cache((int) $course->id, true);
         $this->assertSame('', $customdata()['posterimage'], 'control: another source');
         $this->assertArrayNotHasKey('bunnypreview', $customdata());
+        $this->assertArrayNotHasKey('bunnyposter', $customdata());
     }
 
     /**
@@ -520,6 +702,7 @@ final class bunny_poster_test extends \advanced_testcase {
         $this->assertStringContainsString('iv-bunnypreview', $html);
         $this->assertStringContainsString($style, $html);
         $this->assertStringContainsString('&amp;kind=preview', $html, 'the address escaped for the attribute');
+        $this->assertStringContainsString('&amp;kind=thumbnail', $html, 'the poster is the library thumbnail address');
 
         $displayoptions = json_decode($DB->get_field('interactivevideo', 'displayoptions', ['id' => $iv->id]), true);
         $DB->set_field(
@@ -582,6 +765,7 @@ final class bunny_poster_test extends \advanced_testcase {
         $customdata = get_fast_modinfo($course)->get_cm((int) $on->cmid)->customdata;
         $this->assertSame('', $customdata['posterimage']);
         $this->assertArrayNotHasKey('bunnypreview', $customdata, 'core_course_get_contents publishes customdata');
+        $this->assertArrayNotHasKey('bunnyposter', $customdata);
         $card = $this->card($course, $on);
         $this->assertStringNotContainsString('iv-bunnypreview', $card);
         $this->assertStringNotContainsString('bunnyposter.php', $card);
@@ -600,7 +784,8 @@ final class bunny_poster_test extends \advanced_testcase {
             rebuild_course_cache((int) $course->id, true);
             $this->setUser($student);
             $customdata = get_fast_modinfo($course)->get_cm((int) $on->cmid)->customdata;
-            $this->assertStringContainsString('/mod/interactivevideo/bunnyposter.php', $customdata['posterimage'], 'control');
+            $this->assertSame('', $customdata['posterimage'], 'control: the stored poster is untouched');
+            $this->assertStringContainsString('/mod/interactivevideo/bunnyposter.php', $customdata['bunnyposter'], 'control');
             $this->assertStringContainsString('iv-bunnypreview', $this->card($course, $on), 'control');
         }
     }

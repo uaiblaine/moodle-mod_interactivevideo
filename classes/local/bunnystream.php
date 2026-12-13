@@ -326,7 +326,8 @@ final class bunnystream {
      * activity's card, and its refusal is core's exception, thrown before the video, the grant or the companion is read.
      * The video is the one in the activity's stored URL, never one the request names; it answers only while the course
      * holds its grant (the fact playback reads) and the companion has the image. Every "no" after the access check
-     * (not the library's video, not granted, the companion absent, off or older, Bunny silent) is null.
+     * (not the library's video, not granted, the companion absent, off or older, Bunny silent) is null. The preview
+     * answers only for an activity whose card asks for it ({@see self::animated_poster_wanted()}).
      *
      * @param int $cmid The course module id the request names.
      * @param string $kind The kind the request names, one of {@see self::POSTER_KINDS}.
@@ -349,6 +350,9 @@ final class bunnystream {
         if ($guid === null || !self::is_granted($guid, (int) $course->id)) {
             return null;
         }
+        if ($kind === 'preview' && !self::animated_poster_wanted((int) $cm->instance)) {
+            return null;
+        }
         foreach (self::IMAGE_METHODS as $method) {
             if (!method_exists(self::API, $method)) {
                 return null;
@@ -365,6 +369,21 @@ final class bunnystream {
             return null;
         }
         return ['url' => $url, 'maxage' => min(self::POSTER_MAXAGE, intdiv(max(0, $lifetime), 2))];
+    }
+
+    /**
+     * Whether the activity's card asks for the animated preview: the `animatedposter` option on and no custom poster.
+     *
+     * The same condition {@see interactivevideo_displayinline()} paints the card by, read from the stored row; a value
+     * that does not decode to an array, or a missing key, is off.
+     *
+     * @param int $instanceid The interactivevideo instance id.
+     * @return bool
+     */
+    private static function animated_poster_wanted(int $instanceid): bool {
+        global $DB;
+        $options = json_decode((string) $DB->get_field('interactivevideo', 'displayoptions', ['id' => $instanceid]), true);
+        return is_array($options) && !empty($options['animatedposter']) && empty($options['usecustomposterimage']);
     }
 
     /**

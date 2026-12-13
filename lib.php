@@ -919,17 +919,17 @@ function interactivevideo_get_coursemodule_info($coursemodule) {
     $result->customdata['type'] = $interactive->type;
     // Both are printed into attributes on the course page and the manage page, so a stored value that is not an
     // external http(s) address (a row written before the check, or restored from a backup) never leaves here.
-    // A video of the site's Bunny Stream library with no stored poster gets the stable address of its thumbnail.
     $bunny = \mod_interactivevideo\local\bunnystream::class;
-    $result->customdata['posterimage'] = \mod_interactivevideo\local\external_url::clean(
-        $bunny::poster_or_library_thumbnail(
-            (string) $interactive->posterimage,
-            (int) $coursemodule->id,
-            (string) $interactive->videourl
-        )
-    );
+    // The stored poster only: the forms that read this key save it back to the column, so it never carries an address
+    // bound to this course module.
+    $result->customdata['posterimage'] = \mod_interactivevideo\local\external_url::clean((string) $interactive->posterimage);
     $result->customdata['videourl'] = \mod_interactivevideo\local\external_url::clean($interactive->videourl);
     // Only for a library video: core_course_get_contents publishes customdata, which stays as it was without one.
+    // The thumbnail address is what a page draws while there is no stored poster; it is kept apart from posterimage.
+    $bunnyposter = $bunny::poster_address((int) $coursemodule->id, (string) $interactive->videourl, 'thumbnail');
+    if ($bunnyposter !== null) {
+        $result->customdata['bunnyposter'] = $bunnyposter;
+    }
     $bunnypreview = $bunny::poster_address((int) $coursemodule->id, (string) $interactive->videourl, 'preview');
     if ($bunnypreview !== null) {
         $result->customdata['bunnypreview'] = $bunnypreview;
@@ -1243,6 +1243,10 @@ function interactivevideo_displayinline(cm_info $cm) {
         );
     }
 
+    // No stored or uploaded poster: the library's thumbnail address of a library video, else the generated image.
+    if ($interactivevideo->posterimage == '') {
+        $interactivevideo->posterimage = \mod_interactivevideo\local\external_url::clean($customdata['bunnyposter'] ?? '');
+    }
     $interactivevideo->posterimage = $interactivevideo->posterimage == '' ?
         $OUTPUT->get_generated_image_for_id($cm->id) : $interactivevideo->posterimage; // Fallback to default image.
     $duration = (int)$interactivevideo->endtime - (int)$interactivevideo->starttime;
