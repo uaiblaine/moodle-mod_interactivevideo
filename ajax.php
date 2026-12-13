@@ -803,7 +803,8 @@ switch ($action) {
             $context,
             optional_param('search', '', PARAM_TEXT),
             optional_param('collection', '', PARAM_ALPHANUMEXT),
-            optional_param('page', 1, PARAM_INT)
+            optional_param('page', 1, PARAM_INT),
+            (bool) optional_param('showhidden', false, PARAM_BOOL)
         ));
         break;
 }

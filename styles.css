@@ -6365,6 +6365,11 @@ body:has(.interactivevideo-card) #format_tiles_overlay {
     min-width: 12rem;
 }
 
+.interactivevideo-upload .interactivevideo-library-showhidden {
+    align-self: center;
+    margin-bottom: 0;
+}
+
 .interactivevideo-upload .interactivevideo-library-grid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));

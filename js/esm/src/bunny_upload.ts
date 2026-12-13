@@ -122,6 +122,10 @@ export interface LibraryPage {
     libraryid: string;
     collection: string;
     collections: {guid: string; name: string}[];
+    /** Whether to offer the "Show hidden categories" switch; the companion decides per category. */
+    canshowhidden: boolean;
+    /** Whether hidden categories were listed. */
+    showhidden: boolean;
     whole: boolean;
     page: number;
     perpage: number;
@@ -205,9 +209,15 @@ const errorText = (error: unknown): string => {
  * @param search The search text.
  * @param collection The collection, '' for the default.
  * @param page The page.
+ * @param showhidden Whether to ask for hidden categories too.
  * @returns The page.
  */
-export const fetchLibrary = async(search: string, collection: string, page: number): Promise<LibraryPage> => {
+export const fetchLibrary = async(
+    search: string,
+    collection: string,
+    page: number,
+    showhidden = false,
+): Promise<LibraryPage> => {
     const body = new URLSearchParams({
         action: 'list_bunnystream',
         contextid: String(M.cfg.contextid),
@@ -215,6 +225,7 @@ export const fetchLibrary = async(search: string, collection: string, page: numb
         search,
         collection,
         page: String(page),
+        showhidden: showhidden ? '1' : '0',
     });
     const response = await fetch(`${M.cfg.wwwroot}/mod/interactivevideo/ajax.php`, {
         method: 'POST',
@@ -288,6 +299,7 @@ export class BunnyPanel {
     private librarySearch = '';
     private libraryCollection = '';
     private libraryPageNo = 1;
+    private libraryShowHidden = false;
     private libraryLoaded = false;
     private libraryRequest = 0;
     private searchTimer = 0;
@@ -404,6 +416,12 @@ export class BunnyPanel {
             this.libraryPageNo = 1;
             this.loadLibrary();
         });
+        const showhidden = this.region<HTMLInputElement>('libraryshowhidden');
+        showhidden.addEventListener('change', () => {
+            this.libraryShowHidden = showhidden.checked;
+            this.libraryPageNo = 1;
+            this.loadLibrary();
+        });
         this.action('libraryprev').addEventListener('click', () => {
             this.libraryPageNo = Math.max(1, this.libraryPageNo - 1);
             this.loadLibrary();
@@ -456,7 +474,7 @@ export class BunnyPanel {
         this.region('librarygrid').setAttribute('aria-busy', 'true');
         let page: LibraryPage;
         try {
-            page = await fetchLibrary(this.librarySearch, this.libraryCollection, this.libraryPageNo);
+            page = await fetchLibrary(this.librarySearch, this.libraryCollection, this.libraryPageNo, this.libraryShowHidden);
         } catch (error) {
             if (request === this.libraryRequest) {
                 this.region('librarystate').textContent = str('bunnylibrary_error', errorText(error));
@@ -470,6 +488,7 @@ export class BunnyPanel {
         this.libraryLoaded = true;
         this.libraryCollection = page.collection;
         this.libraryPageNo = page.page;
+        this.libraryShowHidden = page.canshowhidden && page.showhidden;
         this.renderLibrary(page);
     }
 
@@ -487,6 +506,9 @@ export class BunnyPanel {
         }
         select.value = page.collection;
         select.hidden = select.options.length < 2;
+        // Offered only when the companion says a hidden category holds a collection this user may show.
+        this.region('libraryshowhiddenrow').hidden = !page.canshowhidden;
+        this.region<HTMLInputElement>('libraryshowhidden').checked = this.libraryShowHidden;
 
         const grid = this.region('librarygrid');
         grid.removeAttribute('aria-busy');

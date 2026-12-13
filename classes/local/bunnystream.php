@@ -44,6 +44,9 @@ final class bunnystream {
     /** @var string The upload destination setting's value for the Bunny Stream library. */
     public const DESTINATION_BUNNY = 'bunnystream';
 
+    /** @var string The video type of Bunny Stream, as the videosources setting lists it. */
+    public const SOURCE = 'bunnystream';
+
     /** @var string[] The outcomes the player may be told about; anything else reads as unknown. */
     private const OUTCOMES = ['processing', 'ready', 'readywitherrors', 'failed', 'unknown'];
 
@@ -69,32 +72,63 @@ final class bunnystream {
     }
 
     /**
-     * Whether the activity form uploads to Bunny: the administrator chose it and the companion is available.
+     * Whether the administrator lists Bunny Stream among the video sources (the videosources setting).
+     *
+     * Out of the list, no new video of the site's library is stored, picked or listed; an activity that holds one keeps
+     * it and plays it ({@see self::video_refusal()}).
+     *
+     * @return bool
+     */
+    public static function listed_as_source(): bool {
+        $sources = array_map('trim', explode(',', (string) get_config('mod_interactivevideo', 'videosources')));
+        return in_array(self::SOURCE, $sources, true);
+    }
+
+    /**
+     * Whether the activity form uploads to Bunny: the administrator chose it, lists Bunny Stream among the video sources,
+     * and the companion is available.
      *
      * @return bool
      */
     public static function uploads_to_bunny(): bool {
-        return get_config('mod_interactivevideo', 'uploaddestination') === self::DESTINATION_BUNNY && self::available();
+        return get_config('mod_interactivevideo', 'uploaddestination') === self::DESTINATION_BUNNY
+            && self::listed_as_source()
+            && self::available();
     }
 
     /**
-     * The video sources the activity form recognises: the site's videosources setting, plus Bunny Stream while the
-     * companion is available.
+     * The video sources the activity form recognises: the site's videosources setting, plus Bunny Stream for an
+     * activity whose stored row holds a video of the site's library.
      *
-     * A URL of the site's library typed into the form must reach the server's rule ({@see self::video_refusal()}),
-     * which alone decides; without this the form's script would not recognise it when the administrator left Bunny
-     * Stream out of videosources, and an activity holding one would show its URL field disabled, which a browser does
-     * not post.
+     * Such an activity stays editable when the administrator left Bunny Stream out of videosources: without this the
+     * form's script would not recognise its type and would show its URL field disabled, which a browser does not post.
+     * Its video is kept and any other video of the library refused by {@see self::video_refusal()}, which alone decides.
      *
      * @param array $types The videosources setting, split.
+     * @param int $instanceid The activity being edited, 0 for a new one; from the server, never the post.
      * @return array
      */
-    public static function video_types(array $types): array {
+    public static function video_types(array $types, int $instanceid = 0): array {
         $types = array_values(array_filter($types, fn($type): bool => $type !== ''));
-        if (self::available() && !in_array('bunnystream', $types, true)) {
-            $types[] = 'bunnystream';
+        if (!in_array(self::SOURCE, $types, true) && self::holds_library_video($instanceid)) {
+            $types[] = self::SOURCE;
         }
         return $types;
+    }
+
+    /**
+     * Whether the activity's stored row holds a video of the site's library.
+     *
+     * @param int $instanceid The activity, 0 for a new one.
+     * @return bool
+     */
+    private static function holds_library_video(int $instanceid): bool {
+        global $DB;
+        if ($instanceid <= 0) {
+            return false;
+        }
+        $stored = $DB->get_field('interactivevideo', 'videourl', ['id' => $instanceid]);
+        return $stored !== false && self::own_guid((string) $stored) !== null;
     }
 
     /**
@@ -260,6 +294,10 @@ final class bunnystream {
      * it gives nothing, since playing it still needs the grant. Any other URL, including one of another Bunny library,
      * is not this rule's.
      *
+     * While the administrator leaves Bunny Stream out of the video sources ({@see self::listed_as_source()}), only the
+     * video the activity already stores, typed back as its address, is accepted: a guid the panel posted and any other
+     * video of the library are refused.
+     *
      * @param string|null $posted The guid the panel put in the form, uploaded or picked from the library
      *     ({@see self::posted_upload()}), or null for a URL typed or pasted.
      * @param string $videourl The URL the activity stores.
@@ -280,6 +318,10 @@ final class bunnystream {
             if (!self::available()) {
                 return 'bunnyupload_unavailable';
             }
+            if (!self::listed_as_source()) {
+                // The panel is not offered: whatever it posted, even the video the activity holds, is not taken.
+                return 'bunnylibrary_sourceoff';
+            }
             if ($guid === null || $guid !== strtolower(trim($posted))) {
                 return 'bunnyupload_notfound';
             }
@@ -292,6 +334,9 @@ final class bunnystream {
         }
         if (self::is_kept($guid, $instanceid)) {
             return null;
+        }
+        if (!self::listed_as_source()) {
+            return 'bunnylibrary_sourceoff';
         }
         if (self::is_users_upload_in_course($guid, $courseid, $userid)) {
             return self::upload_refusal($guid, $userid, $notallowed);
@@ -520,16 +565,28 @@ final class bunnystream {
      *
      * The context is the one the form's page posts: the activity's module context when editing, its course context when
      * adding. The companion asks its own capability and visibility rule; this decides who reaches it, as playback does.
+     * Nothing is listed while the administrator leaves Bunny Stream out of the video sources.
+     *
+     * Hidden categories are the companion's to decide per category; this passes the request on and reports what the
+     * companion answers, false where an older companion does not say.
      *
      * @param \context $context The context the picker posted.
      * @param string $search Text searched in titles.
      * @param string $collection A collection guid, '' for the default.
      * @param int $page Page, from 1.
-     * @return array libraryid, collection, collections (guid and name), whole, page, perpage, totalitems and items (guid,
-     *     title, status, outcome, length, thumbnail, granted, pickable).
+     * @param bool $showhidden Whether the picker's "Show hidden categories" switch is on.
+     * @return array libraryid, collection, collections (guid and name), canshowhidden (offer the switch), showhidden (as
+     *     the companion listed), whole, page, perpage, totalitems and items (guid, title, status, outcome, length,
+     *     thumbnail, granted, pickable).
      * @throws \moodle_exception|\require_login_exception|\required_capability_exception When the caller may not.
      */
-    public static function library(\context $context, string $search, string $collection, int $page): array {
+    public static function library(
+        \context $context,
+        string $search,
+        string $collection,
+        int $page,
+        bool $showhidden = false
+    ): array {
         global $USER;
         if ($context->contextlevel == CONTEXT_MODULE) {
             $cm = get_coursemodule_from_id('interactivevideo', $context->instanceid, 0, false, MUST_EXIST);
@@ -543,10 +600,13 @@ final class bunnystream {
         if (!self::library_available()) {
             throw new \moodle_exception('bunnyupload_unavailable', 'mod_interactivevideo');
         }
+        if (!self::listed_as_source()) {
+            throw new \moodle_exception('bunnylibrary_sourceoff', 'mod_interactivevideo');
+        }
         $answer = \local_bunnystream\api::list_library(
             $context,
             (int) $USER->id,
-            ['search' => $search, 'collection' => $collection],
+            ['search' => $search, 'collection' => $collection, 'showhidden' => $showhidden],
             $page
         );
         $collections = [];
@@ -570,6 +630,8 @@ final class bunnystream {
             'libraryid' => (string) get_config('local_bunnystream', 'libraryid'),
             'collection' => (string) $answer['collection'],
             'collections' => $collections,
+            'canshowhidden' => !empty($answer['canshowhidden']),
+            'showhidden' => !empty($answer['showhidden']),
             'whole' => (bool) $answer['whole'],
             'page' => (int) $answer['page'],
             'perpage' => (int) $answer['perpage'],

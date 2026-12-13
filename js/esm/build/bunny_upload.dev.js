@@ -45,14 +45,15 @@ const errorText = /* @__PURE__ */ __name((error) => {
   }
   return String(error);
 }, "errorText");
-const fetchLibrary = /* @__PURE__ */ __name(async (search, collection, page) => {
+const fetchLibrary = /* @__PURE__ */ __name(async (search, collection, page, showhidden = false) => {
   const body = new URLSearchParams({
     action: "list_bunnystream",
     contextid: String(M.cfg.contextid),
     sesskey: M.cfg.sesskey,
     search,
     collection,
-    page: String(page)
+    page: String(page),
+    showhidden: showhidden ? "1" : "0"
   });
   const response = await fetch(`${M.cfg.wwwroot}/mod/interactivevideo/ajax.php`, {
     method: "POST",
@@ -110,6 +111,7 @@ class BunnyPanel {
   librarySearch = "";
   libraryCollection = "";
   libraryPageNo = 1;
+  libraryShowHidden = false;
   libraryLoaded = false;
   libraryRequest = 0;
   searchTimer = 0;
@@ -217,6 +219,12 @@ class BunnyPanel {
       this.libraryPageNo = 1;
       this.loadLibrary();
     });
+    const showhidden = this.region("libraryshowhidden");
+    showhidden.addEventListener("change", () => {
+      this.libraryShowHidden = showhidden.checked;
+      this.libraryPageNo = 1;
+      this.loadLibrary();
+    });
     this.action("libraryprev").addEventListener("click", () => {
       this.libraryPageNo = Math.max(1, this.libraryPageNo - 1);
       this.loadLibrary();
@@ -266,7 +274,7 @@ class BunnyPanel {
     this.region("librarygrid").setAttribute("aria-busy", "true");
     let page;
     try {
-      page = await fetchLibrary(this.librarySearch, this.libraryCollection, this.libraryPageNo);
+      page = await fetchLibrary(this.librarySearch, this.libraryCollection, this.libraryPageNo, this.libraryShowHidden);
     } catch (error) {
       if (request === this.libraryRequest) {
         this.region("librarystate").textContent = str("bunnylibrary_error", errorText(error));
@@ -280,6 +288,7 @@ class BunnyPanel {
     this.libraryLoaded = true;
     this.libraryCollection = page.collection;
     this.libraryPageNo = page.page;
+    this.libraryShowHidden = page.canshowhidden && page.showhidden;
     this.renderLibrary(page);
   }
   /**
@@ -296,6 +305,8 @@ class BunnyPanel {
     }
     select.value = page.collection;
     select.hidden = select.options.length < 2;
+    this.region("libraryshowhiddenrow").hidden = !page.canshowhidden;
+    this.region("libraryshowhidden").checked = this.libraryShowHidden;
     const grid = this.region("librarygrid");
     grid.removeAttribute("aria-busy");
     grid.replaceChildren(...page.items.map((item) => this.libraryItem(page.libraryid, item)));
