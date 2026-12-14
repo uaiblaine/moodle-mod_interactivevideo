@@ -143,6 +143,9 @@ final class recorder_test extends \advanced_testcase {
      * @return string|null The session key in the answer.
      */
     private function open(\context_module $context, string $guid): ?string {
+        global $PAGE;
+        // Each playback is its own request on a site; require_login() refuses to move one page to another module.
+        $PAGE = new \moodle_page();
         $answer = bunnystream::playback($context, self::embed($guid));
         return $answer['watch']['session'] ?? null;
     }
@@ -613,7 +616,7 @@ final class recorder_test extends \advanced_testcase {
         $count = fn($cmid) => $DB->count_records(recorder::SESSIONS, ['cmid' => $cmid])
             + $DB->count_records(recorder::SUMMARIES, ['cmid' => $cmid]);
 
-        course_delete_module($a->instanceid);
+        \core_courseformat\formatactions::cm($course->id)->delete($a->instanceid);
         $this->assertSame(0, $count($a->instanceid));
         $this->assertSame(4, $count($b->instanceid));
 
