@@ -84,6 +84,7 @@ class add_skip extends external_api {
      * @param string $skipdata The data of the skip segment
      * @param int $contextid Ignored. Authorisation is derived from the interaction being written.
      * @return array
+     * @throws \moodle_exception contenttypeunknown or contenttypenotusable when the skip segment type is not usable.
      */
     public static function execute($skipdata, $contextid) {
         global $DB, $CFG;
@@ -106,6 +107,8 @@ class add_skip extends external_api {
         [$cm, $context] = \interactivevideo_util::resolve_instance_context((int) ($submitted['annotationid'] ?? 0));
         self::validate_context($context);
         \mod_interactivevideo\local\coursestaff::require_staff($context, 'mod/interactivevideo:edit');
+        // Creating an interaction is subject to the site's enabled list and activation, as every other writer is.
+        \interactivevideo_util::require_usable_type('skipsegment');
 
         /* Written from the resolved course module, never from the payload. type is forced so the row
            cannot be rendered by another content type's handler. hascompletion is 0 because skipsegment

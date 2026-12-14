@@ -250,6 +250,8 @@ class interactivevideo_util {
             $record->timestamp = $timestamp; // Put the new item at the current timestamp.
         }
         $record->title = $record->title . ' (' . get_string('copynoun', 'mod_interactivevideo') . ')';
+        // The copy lives in the source row's activity, whatever context an older copy left on that row.
+        $record->contextid = (int) $copycontext->id;
         $record->id = $DB->insert_record('interactivevideo_items', $record);
         self::invalidate_items_cache($record->annotationid);
         // Handle related files in item fileareas.
@@ -1834,7 +1836,11 @@ class interactivevideo_util {
      * Load an interaction, confirming it belongs to the activity the caller was authorised against.
      *
      * Item ids come from the client, so without this a caller with rights in one activity could
-     * read, copy, edit or delete an interaction anywhere on the site.
+     * read, copy, edit or delete an interaction anywhere on the site. The tie is the row's annotationid,
+     * as in {@see self::resolve_item_context()}: its contextid and cmid columns were written from copies,
+     * imports and restores that did not always rewrite them, so they are data, not an authorisation source.
+     * A row whose contextid is stale is reachable in its own activity and nowhere else.
+     * Mirrored by {@see \mod_flexbook\util::require_item_in_context()}.
      *
      * @param int $itemid The interactivevideo_items id supplied by the client.
      * @param context $context The context the capability check was made against.
@@ -1845,27 +1851,22 @@ class interactivevideo_util {
         global $DB;
         $cm = self::get_context_cm($context);
         $item = $DB->get_record('interactivevideo_items', ['id' => $itemid], '*', IGNORE_MISSING);
-        $inactivity = $item && (empty($item->contextid)
-            ? (int) $item->annotationid === (int) $cm->instance
-            : (int) $item->contextid === (int) $context->id);
-        if (!$inactivity) {
+        if (!$item || (int) $item->annotationid !== (int) $cm->instance) {
             throw new \moodle_exception('invalidrecord', 'error', '', 'interactivevideo_items');
         }
         return $item;
     }
 
     /**
-     * Get the context of the activity an interaction belongs to.
+     * Get the context of the activity an interaction belongs to, from its annotationid.
      *
-     * @param stdClass $item The item record.
+     * The stored contextid is not read, for the reason {@see self::require_item_in_context()} gives.
+     *
+     * @param stdClass $item The item record, with its annotationid.
      * @return context_module
      */
     public static function get_item_context($item) {
-        if (!empty($item->contextid)) {
-            return context::instance_by_id($item->contextid, MUST_EXIST);
-        }
-        $cm = get_coursemodule_from_instance('interactivevideo', $item->annotationid, 0, false, MUST_EXIST);
-        return context_module::instance($cm->id);
+        return self::resolve_instance_context((int) $item->annotationid)[1];
     }
 
     /**
@@ -3800,12 +3801,8 @@ class interactivevideo_util {
     /**
      * Import interactions from another activity into the activity of $contextid.
      *
-     * Each submitted interaction is only a reference: the source row is read again from the primary
-     * by its id, and its activity must pass require_import_source_access() (staff with :edit there,
-     * entered, the activity visible to the caller). The destination comes from $contextid, which the
-     * caller was authorised against. From the submitted data only the title, the timestamp and the XP
-     * are used: the import modal and the paste flow let the author retitle, re-time and re-score each
-     * interaction before copying. Everything is checked before the first row is inserted.
+     * The copied rows of {@see self::import_annotations_with_report()}, which says what each argument means;
+     * the interactions it left out are not reported here.
      *
      * The course and course module arguments are kept for compatibility and are not trusted.
      *
@@ -3819,8 +3816,7 @@ class interactivevideo_util {
      * @param int $oldcontextid Unused; each source's context is derived from its row's activity. Kept so the
      *                          signature, which dependants may override, does not change.
      * @return array The copied annotations.
-     * @throws \moodle_exception contenttypeunknown when a row's type is not enabled here, invalidrecord for a
-     *                           missing source or one whose stored context is not its activity's.
+     * @throws \moodle_exception invalidrecord for a missing source or one whose stored context is not its activity's.
      * @throws \required_capability_exception|\require_login_exception When the caller may not edit a source.
      */
     public static function import_annotations(
@@ -3833,11 +3829,38 @@ class interactivevideo_util {
         $contextid,
         $oldcontextid
     ) {
+        return self::import_annotations_with_report($annotations, (int) $contextid)['new'];
+    }
+
+    /**
+     * Import interactions from another activity into the activity of $contextid, saying which were left out.
+     *
+     * Each submitted interaction is only a reference: the source row is read again from the primary
+     * by its id, and its activity must pass require_import_source_access() (staff with :edit there,
+     * entered, the activity visible to the caller). The destination comes from $contextid, which the
+     * caller was authorised against. From the submitted data only the title, the timestamp and the XP
+     * are used: the import modal and the paste flow let the author retitle, re-time and re-score each
+     * interaction before copying. Every check is made before the first row is inserted.
+     *
+     * A source whose type this site does not enable or may not use is left out and named in the report,
+     * and the rest are imported: its handler is the only code that copies its embedded files, so it is
+     * not inserted without one. It is judged after the source's access check, so the report never names
+     * an interaction of an activity the caller may not edit.
+     *
+     * @param array $annotations The interactions to import, each with at least its id.
+     * @param int $contextid The destination activity context.
+     * @return array ['new' => the copied annotations, 'skipped' => ['single' => [], 'unavailable' => titles]],
+     *               each title passed through format_string() for HTML, as the bulk upload reports them.
+     * @throws \moodle_exception invalidrecord for a missing source or one whose stored context is not its activity's.
+     * @throws \required_capability_exception|\require_login_exception When the caller may not edit a source.
+     */
+    public static function import_annotations_with_report($annotations, int $contextid): array {
         global $DB, $PAGE;
         $context = context::instance_by_id($contextid, MUST_EXIST);
         $cm = self::get_context_cm($context);
         $PAGE->set_context($context);
 
+        $report = ['new' => [], 'skipped' => ['single' => [], 'unavailable' => []]];
         $submittedbyid = [];
         foreach (is_array($annotations) ? $annotations : [] as $submitted) {
             $submitted = (array) $submitted;
@@ -3847,7 +3870,7 @@ class interactivevideo_util {
             }
         }
         if (!$submittedbyid) {
-            return [];
+            return $report;
         }
         /* From the primary: these rows become the insert payload and drive the cross-context file copy, and
            an author often imports something edited moments ago. */
@@ -3876,14 +3899,14 @@ class interactivevideo_util {
                 throw new \moodle_exception('invalidrecord', 'error', '', 'interactivevideo_items');
             }
             // A type missing from the enabled map would be inserted without copy(), leaving its embedded
-            // files in the source context, so the whole import is refused.
+            // files in the source context, so the row is left out and named.
             $class = $classmap[(string) $source->type] ?? '';
             if ($class === '' || !class_exists($class)) {
-                throw new \moodle_exception('contenttypeunknown', 'mod_interactivevideo');
+                $report['skipped']['unavailable'][] = format_string($source->title, true, ['context' => $sourcecontext]);
+                unset($submittedbyid[$sourceid]);
             }
         }
 
-        $copied = [];
         $idmap = [];
         foreach ($submittedbyid as $sourceid => $submitted) {
             $source = $sources[$sourceid];
@@ -3924,7 +3947,7 @@ class interactivevideo_util {
                 $sourcecontext->id
             );
             $annotation->formattedtitle = format_string($annotation->title);
-            $copied[] = $annotation;
+            $report['new'][] = $annotation;
         }
         self::invalidate_items_cache($cm->instance);
 
@@ -3936,7 +3959,7 @@ class interactivevideo_util {
             }
         }
 
-        return $copied;
+        return $report;
     }
 
 

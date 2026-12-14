@@ -32,6 +32,7 @@ require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 #[CoversMethod(\interactivevideo_util::class, 'import_annotations')]
+#[CoversMethod(\interactivevideo_util::class, 'import_annotations_with_report')]
 #[CoversMethod(\ivplugin_contentbank\main::class, 'copy')]
 final class import_annotations_test extends \advanced_testcase {
     /**
@@ -61,12 +62,71 @@ final class import_annotations_test extends \advanced_testcase {
     }
 
     /**
-     * A row of a type outside the enabled map refuses the whole import before anything is inserted.
+     * Import through the report the editor reads, as an admin who may edit both activities.
      *
-     * The control imports the enabled row alone, so the refusal is the unknown row's doing.
+     * @param array $rows Source rows.
+     * @param \stdClass $target The target instance.
+     * @return array The report: new and skipped.
      */
-    public function test_an_unknown_type_refuses_the_import_before_any_insert(): void {
+    private function import_with_report(array $rows, \stdClass $target): array {
+        global $PAGE;
+        $PAGE = new \moodle_page();
+        $targetcm = get_coursemodule_from_instance('interactivevideo', $target->id, 0, false, MUST_EXIST);
+        return \interactivevideo_util::import_annotations_with_report(
+            array_map(fn($row) => ['id' => $row->id], $rows),
+            (int) \context_module::instance($targetcm->id)->id
+        );
+    }
+
+    /**
+     * A row whose type the site does not enable, or that no content type declares, is left out and named, and the
+     * rest are imported. The control imports usable rows only, and nothing is reported.
+     */
+    public function test_an_unusable_type_is_left_out_and_named(): void {
         global $DB;
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        $generator = $this->getDataGenerator();
+        $ivgenerator = $generator->get_plugin_generator('mod_interactivevideo');
+        $source = $ivgenerator->create_instance(['course' => $generator->create_course()->id]);
+        $target = $ivgenerator->create_instance(['course' => $generator->create_course()->id]);
+        $known = $ivgenerator->create_item($source, ['type' => 'richtext', 'title' => 'Usable']);
+        $disabled = $ivgenerator->create_item($source, ['type' => 'iframe', 'title' => 'Q&A <b>embed</b>']);
+        $unknown = $ivgenerator->create_item($source, ['type' => 'nosuchtype', 'title' => 'Gone']);
+        // Content types installed beside this plugin may give a new activity rows of their own.
+        $existing = $DB->count_records('interactivevideo_items', ['annotationid' => $target->id]);
+
+        // Control: every row usable, nothing reported.
+        $report = $this->import_with_report([$known, $disabled], $target);
+        $this->assertCount(2, $report['new']);
+        $this->assertSame(['single' => [], 'unavailable' => []], $report['skipped']);
+        $existing += 2;
+
+        $enabled = (string) get_config('mod_interactivevideo', 'enablecontenttypes');
+        set_config(
+            'enablecontenttypes',
+            implode(',', array_diff(explode(',', $enabled), ['ivplugin_iframe'])),
+            'mod_interactivevideo'
+        );
+        $report = $this->import_with_report([$known, $disabled, $unknown], $target);
+
+        $this->assertSame(['Usable'], array_map(fn($row) => $row->title, $report['new']));
+        $sourcecontext = \context_module::instance(get_coursemodule_from_instance('interactivevideo', $source->id)->id);
+        $this->assertSame([
+            format_string('Q&A <b>embed</b>', true, ['context' => $sourcecontext]),
+            'Gone',
+        ], $report['skipped']['unavailable']);
+        $this->assertStringNotContainsString('<b>', $report['skipped']['unavailable'][0]);
+        $this->assertStringContainsString('&amp;', $report['skipped']['unavailable'][0]);
+        $this->assertSame($existing + 1, $DB->count_records('interactivevideo_items', ['annotationid' => $target->id]));
+        // The one iframe row is the control's: the refused import wrote none.
+        $this->assertSame(1, $DB->count_records('interactivevideo_items', ['annotationid' => $target->id, 'type' => 'iframe']));
+    }
+
+    /**
+     * The compatibility entry point returns the copied rows alone, and leaves an unusable row out as the report does.
+     */
+    public function test_import_annotations_returns_the_copied_rows(): void {
         $this->resetAfterTest();
         $this->setAdminUser();
         $generator = $this->getDataGenerator();
@@ -75,20 +135,10 @@ final class import_annotations_test extends \advanced_testcase {
         $target = $ivgenerator->create_instance(['course' => $generator->create_course()->id]);
         $known = $ivgenerator->create_item($source, ['type' => 'richtext']);
         $unknown = $ivgenerator->create_item($source, ['type' => 'nosuchtype']);
-        // Content types installed beside this plugin may give a new activity rows of their own.
-        $existing = $DB->count_records('interactivevideo_items', ['annotationid' => $target->id]);
 
-        try {
-            $this->import([$known, $unknown], $source, $target);
-            $this->fail('An import with a type outside the enabled map was accepted.');
-        } catch (\moodle_exception $e) {
-            $this->assertSame('contenttypeunknown', $e->errorcode);
-        }
-        $this->assertSame($existing, $DB->count_records('interactivevideo_items', ['annotationid' => $target->id]));
-
-        $copied = $this->import([$known], $source, $target);
+        $copied = $this->import([$known, $unknown], $source, $target);
         $this->assertCount(1, $copied);
-        $this->assertSame($existing + 1, $DB->count_records('interactivevideo_items', ['annotationid' => $target->id]));
+        $this->assertSame((int) $known->id, (int) $copied[0]->oldid);
     }
 
     /**

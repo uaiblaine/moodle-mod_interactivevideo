@@ -60,10 +60,11 @@ request data also lets a caller instantiate arbitrary classes.
 `interactivevideo_util::get_contenttype_class_map()` is built from `get_all_activitytypes(true)`, which
 reads the `enablecontenttypes` setting and additionally filters on `can_used()`. Upstream 1.9.3 turned
 that setting into a one-click modal and put a licensing gate behind `can_used()` for the paid types, so
-the map now shrinks at runtime for reasons unrelated to what is installed. `import_annotations` checks every
-row's type against it before the first insert and refuses the whole import with `contenttypeunknown` on a
-miss (2026112002); before that the row was inserted, `copy()` never ran and its embedded files stayed in the
-source context. Treat any other lookup miss the same way: an error to surface, not a branch to skip.
+the map now shrinks at runtime for reasons unrelated to what is installed. `import_annotations_with_report()`
+checks every row's type against it before the first insert, after the source's access check, and leaves a miss
+out, naming it in the report the editor shows (owner's decision, 2026121305; from 2026112002 a miss refused the
+whole import; before that the row was inserted, `copy()` never ran and its embedded files stayed in the source
+context). Never insert a row whose type misses the map; any other lookup miss is an error to surface.
 
 **This plugin has dependants, and they inherit from it.** `mod_flexbook` declares
 `class util extends \interactivevideo_util` and redeclares **30 of its methods** (measured

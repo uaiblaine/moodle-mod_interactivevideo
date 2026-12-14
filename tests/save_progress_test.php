@@ -2121,7 +2121,7 @@ final class save_progress_test extends \advanced_testcase {
                 'get_recording_log_id',
                 'read_own_withdrawal_settings',
                 'require_own_clear_allowed',
-                'import_annotations',
+                'import_annotations_with_report',
             ] as $function
         ) {
             $start = strpos($source, "function {$function}(");
