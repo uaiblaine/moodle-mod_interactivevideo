@@ -3,6 +3,14 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Changed (version `2026111102`, upstream 2.5.1 merged)
+- **Upstream 2.5.1 is merged** (see its entry below), with two differences from what that entry says. Import and
+  Paste keep the title, the timestamp and the XP an author gives each interaction in the dialogue, as before; every
+  other field still comes from the stored original. A skip segment added from the editor timeline still never counts
+  towards completion: Skip Segment `1.2.1+` (2026121000) keeps completion off whatever the editor sends.
+- **An import is refused whole when one of its interactions is of a type not enabled on this site**, before anything
+  is written. Before, such an interaction was copied without its files.
+
 ### Changed (version `2026111101`)
 - **Merged upstream 2.5.** The site-wide video watermark (a new appearance setting), `getPoster()` on the provider
   players and the shared `player/poster` module, playback speed for Bunny Stream and Rutube, caption menus for
@@ -403,6 +411,41 @@ All notable changes to this project will be documented in this file.
   plugin's `#0f6cbf` instead of the site's primary colour, on Boost Union's own "colored"
   navbar settings and on the institutional theme's navy alike. The repaint now excludes `.navbar`;
   everything else it colours is unchanged.
+
+## [2.5.1] - 2026-12-10
+### Added
+- Editor: Ctrl/Cmd + click on an interaction in the list selects it, switching bulk editing on if it is off. It no longer opens or plays the interaction.
+
+### Fixed
+- Editor: keyboard shortcuts stopped working after clicking the video, a button or a checkbox, until you clicked an empty area.
+- Editor: after copying interactions, reopening the editor of the same activity left the keyboard shortcuts, Paste and the clean-up after deleting interactions not working.
+- Opened interactions at the bottom, in the drawer or over the video showed a stray browser focus line, cut off by their container. Keyboard focus now shows a ring inside the interaction that follows its rounded corners.
+- Showing an interaction below the video could make the video wider, so it ran under the floating toolbar or past the page edge. The video now only narrows to the interaction's width, and the interaction keeps clear of the toolbar too.
+- Editor: copied interactions stayed stored after Paste, so Paste stayed on and pasted them again. Pasting now clears them and turns Paste off, in other open editor tabs too.
+- Editor: uploading or pasting interactions said they were imported even when every one was skipped, because its type is not enabled on the site or the video already has the one allowed. The editor now says nothing was imported when that happens, and names the skipped interactions and why.
+
+### Security
+- Editor requests are tied to the activity they were authorised for. Getting, copying, quick-editing and deleting interactions, their logs, the XP override and the report only reach records of that activity, and groups of its course. Copying needs the edit capability; listing another activity's interactions (the Import dialog) needs it in that activity.
+- The interaction form and Upload take the activity, course and context from the page, so they can no longer save into, or overwrite an interaction of, another activity.
+- Import and Paste copy the stored originals, need edit rights in the activity they come from, and keep only the title and timestamp from the request.
+- Course defaults are saved and deleted for the course of the page only; the Import dialog lists the current user's courses, and only activities of courses they can edit.
+
+### Interaction types
+Released alongside 2.5.1. Update these too.
+
+- **Skip Segment 1.2.1** (`ivplugin_skipsegment`, 2026121000), security: adding a skip segment saves into the activity of the page only. The activity, course and context come from the server, and only the start, end and completion setting from the request.
+- **Annotations 1.8.1** (`local_ivannotation`, 2026120900), security: adding an annotation canvas needs `mod/interactivevideo:edit` in the activity. Before, any logged-in user could add one to any activity and set any of its fields.
+- **Playlist 1.6.1** (`local_ivplaylist`, 2026121000), security: adding a playlist needs `mod/interactivevideo:edit` in the activity. The item's fields are set on the server.
+- **Analytics 1.4.2** (`local_ivanalytics`, 2026121001), security:
+  - Adding an analytics item needs `mod/interactivevideo:edit` in the activity.
+  - Viewing progress is saved for the current user and activity only.
+  - Reading another user's latest progress needs `mod/interactivevideo:viewreport`.
+- **Form 1.7.2** (`local_ivform`, 2026121002), security: downloading submission files needs access to the activity. Another user's submission needs `mod/interactivevideo:viewreport`. Folder and zip names are cleaned.
+- **PDF viewer 1.5.1** (`local_ivpdfviewer`, 2026121000), fixed: editing a PDF viewer opens with its stored PDF and audio files, so saving no longer fails with "Required" unless the PDF is uploaded again. Also in Flexbook.
+- **Audio track 1.2.1** (`local_ivaudiotrack`, 2026121000), **Quiz 1.3.1** (`local_ivquiz`, 2026121000) and **Video track 1.4.1** (`local_ivvideotrack`, 20261210000), fixed:
+  - Saving one of these went through the user's draft area 0. Its files stayed there and were copied onto the next Audio track, Quiz or Video track saved within about 4 days.
+  - Each save now uses its own empty draft area, so an item keeps exactly the files its content links to. The Quiz fix also covers Flexbook.
+  - Items saved before this update may still hold extra files that nothing displays.
 
 ## [2.5] - 2026-11-27
 ### Added

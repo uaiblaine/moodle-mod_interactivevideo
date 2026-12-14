@@ -32,6 +32,7 @@ $functions = [
         'classname' => ivplugin_skipsegment\external\add_skip::class,
         'description' => 'Add a skip segment',
         'type' => 'write',
+        'capabilities' => 'mod/interactivevideo:edit',
         'ajax' => true,
         'services' => [MOODLE_OFFICIAL_MOBILE_SERVICE],
     ],
