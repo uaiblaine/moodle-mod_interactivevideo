@@ -50,6 +50,7 @@ if (file_exists($CFG->dirroot . '/local/bunnystream/tests/fixtures/fake_bunny.ph
 #[CoversClass(bunnystream::class)]
 #[CoversFunction('interactivevideo_get_coursemodule_info')]
 #[CoversFunction('interactivevideo_displayinline')]
+#[CoversFunction('interactivevideo_appearanceandbehavior_form')]
 final class bunny_poster_test extends \advanced_testcase {
     use lapsed_staff_fixtures;
 
@@ -356,6 +357,35 @@ final class bunny_poster_test extends \advanced_testcase {
         $answer = $this->target((int) $iv->cmid);
         $this->assertLessThanOrEqual(60, $answer['maxage']);
         $this->assertStringContainsString($guid, $answer['url'], 'the image of the stored video');
+    }
+
+    /**
+     * An address the companion signs that is not a web address answers the generated image, never a redirect; the same
+     * video on a CDN hostname that is one is the control. The companion's hostname setting accepts a name whose last
+     * label is a number, which PARAM_URL does not keep.
+     *
+     * @return void
+     */
+    public function test_an_address_that_is_no_web_address_answers_the_generated_image(): void {
+        $fake = $this->configure_bunny();
+        $this->require_images();
+        $guid = $fake->add_video(4);
+        $gen = $this->getDataGenerator();
+        $course = $gen->create_course();
+        $student = $gen->create_and_enrol($course, 'student');
+        $iv = $this->activity($course, self::embed($guid));
+        $this->grant_row($guid, $course);
+        $this->setUser($student);
+
+        $this->assertSame($this->expected($guid, 'thumbnail'), self::shape($this->target((int) $iv->cmid)), 'control');
+
+        set_config('cdnhostname', 'vz.123', 'local_bunnystream');
+        $this->assertStringStartsWith(
+            'https://vz.123/',
+            (string) \local_bunnystream\api::get_image_url($guid, 'thumbnail'),
+            'precondition: the companion still signs an address'
+        );
+        $this->assertNull($this->target((int) $iv->cmid));
     }
 
     /**
@@ -788,5 +818,52 @@ final class bunny_poster_test extends \advanced_testcase {
             $this->assertStringContainsString('/mod/interactivevideo/bunnyposter.php', $customdata['bunnyposter'], 'control');
             $this->assertStringContainsString('iv-bunnypreview', $this->card($course, $on), 'control');
         }
+    }
+
+    /**
+     * The activity form offers the animated poster only while the companion is available; without it the other card
+     * options are still there.
+     *
+     * @return void
+     */
+    public function test_the_form_offers_the_animated_poster_only_with_the_companion(): void {
+        $course = $this->getDataGenerator()->create_course();
+        $this->setAdminUser();
+        if (class_exists('\local_bunnystream\api')) {
+            set_config('enabled', 0, 'local_bunnystream');
+        }
+
+        $options = $this->card_options($course);
+        $this->assertContains('showposterimage', $options, 'control: the card options are read');
+        $this->assertNotContains('animatedposter', $options);
+
+        if (class_exists('\local_bunnystream\fake_bunny')) {
+            $this->configure_bunny();
+            $this->assertContains('animatedposter', $this->card_options($course), 'control: with the companion');
+        }
+    }
+
+    /**
+     * The names of the card checkboxes of the form for a new activity in a course.
+     *
+     * @param \stdClass $course The course.
+     * @return string[]
+     */
+    private function card_options(\stdClass $course): array {
+        global $CFG, $PAGE;
+        require_once($CFG->dirroot . '/course/modlib.php');
+        require_once($CFG->dirroot . '/mod/interactivevideo/mod_form.php');
+
+        // A fresh page per form, and the global course the form reads.
+        $PAGE = new \moodle_page();
+        [, , , , $data] = prepare_new_moduleinfo_data($course, 'interactivevideo', 1);
+        $PAGE->set_course($course);
+        $PAGE->set_url('/course/modedit.php', ['add' => 'interactivevideo', 'course' => $course->id, 'section' => 1]);
+        $form = new \mod_interactivevideo_mod_form($data, 1, null, $course);
+        $quickform = (new \ReflectionProperty(\moodleform::class, '_form'))->getValue($form);
+        return array_map(
+            static fn($element): string => (string) $element->getName(),
+            $quickform->getElement('cardoptiongroup')->getElements()
+        );
     }
 }
