@@ -3,6 +3,11 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Fixed
+- **A learner's own clear no longer tells which interaction ids exist.** `require_own_clearable_item()` refused an
+  id of another activity with `nopermission` but let a missing id surface as a missing-record error; both now get
+  `nopermission`. mod_flexbook inherits the rule for its own clear.
+
 ### Changed (version `2026111102`, upstream 2.5.1 merged)
 - **Upstream 2.5.1 is merged** (see its entry below), with two differences from what that entry says. Import and
   Paste keep the title, the timestamp and the XP an author gives each interaction in the dialogue, as before; every
