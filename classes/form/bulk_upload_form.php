@@ -76,6 +76,30 @@ class bulk_upload_form extends \core_form\dynamic_form {
     }
 
     /**
+     * Submitted data, tied to the activity the capability was checked against.
+     *
+     * The ids are hidden fields; here id is the course module id. They are replaced so that
+     * the imported interactions can only land in this activity.
+     *
+     * @return \stdClass|null
+     */
+    public function get_data() {
+        global $CFG;
+        $data = parent::get_data();
+        if (!$data) {
+            return $data;
+        }
+        require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
+        $context = $this->get_context_for_dynamic_submission();
+        $cm = \interactivevideo_util::get_context_cm($context);
+        $data->contextid = $context->id;
+        $data->id = $cm->id;
+        $data->courseid = $cm->course;
+        $data->annotationid = $cm->instance;
+        return $data;
+    }
+
+    /**
      * Sets data for dynamic submission
      */
     public function set_data_for_dynamic_submission(): void {
@@ -218,6 +242,8 @@ class bulk_upload_form extends \core_form\dynamic_form {
             throw new \moodle_exception('importnotapackage', 'mod_interactivevideo');
         }
         $newannotations = [];
+        // Interactions left out, by reason, so the editor can say what was not imported.
+        $skipped = ['single' => [], 'unavailable' => []];
         require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
         $contentbank = new contentbank();
         /* Refused before any row is written: mod/interactivevideo:edit does not let a user add to the content bank.
@@ -256,12 +282,14 @@ class bulk_upload_form extends \core_form\dynamic_form {
         try {
             foreach ($annotations as $annotation) {
                 if (in_array($annotation->type, $prevent)) {
-                    // Skip this annotation.
+                    // The activity already has the one interaction of this type it may have.
+                    $skipped['single'][] = format_string($annotation->title ?? $annotation->type);
                     continue;
                 }
                 // The archive names its own types, so a bundle can carry interactions of a content
                 // type this site may not use. Skip those rather than failing the whole import.
                 if (!\interactivevideo_util::type_is_usable($annotation->type)) {
+                    $skipped['unavailable'][] = format_string($annotation->title ?? $annotation->type);
                     continue;
                 }
                 $newannotation = $annotation;
@@ -369,6 +397,7 @@ class bulk_upload_form extends \core_form\dynamic_form {
         }
         $transaction->allow_commit();
         $fromform->new = $newannotations;
+        $fromform->skipped = $skipped;
         $fromform->annotations = $annotations;
 
         return $fromform;

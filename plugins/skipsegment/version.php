@@ -25,8 +25,8 @@
 defined('MOODLE_INTERNAL') || die();
 
 $plugin->component    = 'ivplugin_skipsegment';
-$plugin->release      = '1.2';
-$plugin->version      = 2026081500;
+$plugin->release      = '1.2.1+';
+$plugin->version      = 2026121001;
 $plugin->requires     = 2021112800;
 $plugin->supported    = [503, 503];
 $plugin->maturity     = MATURITY_STABLE;

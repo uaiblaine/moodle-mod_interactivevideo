@@ -2763,6 +2763,24 @@ export default {
             }
         });
 
+        // Ctrl/Cmd + click on an interaction selects it, turning bulk editing on if needed. This listens in
+        // the capture phase so that it runs before the row's own handlers (open, seek, edit...).
+        $annotationlist[0].addEventListener('click', function(e) {
+            if (!(e.ctrlKey || e.metaKey) || e.button !== 0) {
+                return;
+            }
+            const $row = $(e.target).closest('tr.annotation');
+            if (!$row.length || $(e.target).closest('.form-check, input, textarea, select, [data-field]').length) {
+                return;
+            }
+            e.preventDefault();
+            e.stopPropagation();
+            if (!$('#annotation-list-bulk-edit').hasClass('active')) {
+                $('#annotation-list-bulk-edit').trigger('click');
+            }
+            $row.find('.form-check-input').trigger('click');
+        }, true);
+
         $(document).on('click', '#annotation-list-bulk-delete', async function(e) {
             e.preventDefault();
             let ids = [];
@@ -2886,6 +2904,21 @@ export default {
             addNotification(M.util.get_string('annotationssavedasdefaults', 'mod_interactivevideo'), 'success');
         });
 
+        // Say which interactions an import left out, and why. Titles come from the server, already escaped.
+        const reportSkipped = (skipped) => {
+            if (!skipped) {
+                return;
+            }
+            if (skipped.unavailable && skipped.unavailable.length) {
+                addNotification(M.util.get_string('importskippedunavailable', 'mod_interactivevideo',
+                    skipped.unavailable.join(', ')), 'warning');
+            }
+            if (skipped.single && skipped.single.length) {
+                addNotification(M.util.get_string('importskippedsingle', 'mod_interactivevideo',
+                    skipped.single.join(', ')), 'warning');
+            }
+        };
+
         // Bulk upload.
         let ModalForm;
         $(document).on('click', '#annotation-list-bulk-upload', async function(e) {
@@ -2917,6 +2950,11 @@ export default {
                 let imported = e.detail.new;
                 // Check if the imported annotations are valid.
                 imported = imported.filter(x => contentTypes.find(y => y.name === x.type));
+                reportSkipped(e.detail.skipped);
+                if (imported.length == 0) {
+                    addNotification(M.util.get_string('interactionsnotimported', 'mod_interactivevideo'), 'danger');
+                    return;
+                }
                 annotations = annotations.concat(decorateWithProp(imported));
                 dispatchEvent('annotationupdated', {
                     annotations: annotations,
@@ -2925,25 +2963,33 @@ export default {
             });
         });
 
+        // Turn the Paste button on or off.
+        const setPasteButton = (on) => {
+            const $paste = $('#annotation-list-bulk-paste');
+            $paste.prop('disabled', !on).toggleClass('btn-primary', on);
+            $paste.find('i').toggleClass('bi-clipboard', !on).toggleClass('bi-clipboard-fill', on);
+        };
+
         window.addEventListener('storage', function(e) {
             // Activate paste button on other tabs.
             e.stopImmediatePropagation();
             if (e.key === 'copiedAnnotations') {
-                // Activate paste button.
-                $('#annotation-list-bulk-paste').removeAttr('disabled');
-                $('#annotation-list-bulk-paste').addClass('btn-primary');
-                $('#annotation-list-bulk-paste').find('i').removeClass('bi-clipboard').addClass('bi-clipboard-fill');
+                // Turn Paste on when interactions are copied, and off when they are pasted.
+                setPasteButton(e.newValue !== null);
             }
         });
 
         // Activate paste button on page load if there are copied annotations.
-        let copiedAnnotations = window.localStorage.getItem('copiedAnnotations');
-        if (copiedAnnotations !== null) {
-            // Don't activate if the same cm.
-            copiedAnnotations = JSON.parse(copiedAnnotations);
-            if (copiedAnnotations[0].cmid == coursemodule) {
-                return;
-            }
+        // Not if they were copied from this activity. Only skip the button here: returning would end the
+        // setup and leave out everything below it, the keyboard shortcuts included.
+        let copiedAnnotations = null;
+        try {
+            copiedAnnotations = JSON.parse(window.localStorage.getItem('copiedAnnotations'));
+        } catch (e) {
+            copiedAnnotations = null;
+        }
+        if (Array.isArray(copiedAnnotations) && copiedAnnotations.length
+            && copiedAnnotations[0].cmid != coursemodule) {
             // Activate paste button.
             $('#annotation-list-bulk-paste').removeAttr('disabled');
             $('#annotation-list-bulk-paste').addClass('btn-primary');
@@ -2958,13 +3004,28 @@ export default {
                 return;
             }
             copiedAnnotations = JSON.parse(copiedAnnotations);
+            const titleOf = (x) => $('<div>').text(x.formattedtitle || x.title || x.type).html();
+            const skipped = {single: [], unavailable: []};
+            // The server leaves out types this site cannot use; name them.
+            copiedAnnotations = copiedAnnotations.filter(x => {
+                if (contentTypes.find(y => y.name === x.type && !y.inactive)) {
+                    return true;
+                }
+                skipped.unavailable.push(titleOf(x));
+                return false;
+            });
             // Make sure we don't copy the interaction with allowmultiple false;
             copiedAnnotations = copiedAnnotations.filter(x => {
                 let allowmultiple = JSON.parse(x.prop || '{}').allowmultiple;
-                return allowmultiple || (!allowmultiple && !annotations.find(y => y.type == x.type));
+                if (allowmultiple || !annotations.find(y => y.type == x.type)) {
+                    return true;
+                }
+                skipped.single.push(titleOf(x));
+                return false;
             });
+            reportSkipped(skipped);
             if (copiedAnnotations.length == 0) {
-                addNotification(M.util.get_string('annotationscopied', 'mod_interactivevideo'), 'danger');
+                addNotification(M.util.get_string('interactionsnotimported', 'mod_interactivevideo'), 'danger');
                 return;
             }
             const fromCourse = copiedAnnotations[0].courseid;
@@ -3001,6 +3062,9 @@ export default {
             if (!interactions) {
                 return;
             }
+            // The copied interactions are pasted: forget them, here and in the other tabs.
+            window.localStorage.removeItem('copiedAnnotations');
+            setPasteButton(false);
             // Add the imported annotations to the current annotations.
             annotations = annotations.concat(decorateWithProp(interactions));
             dispatchEvent('annotationupdated', {
@@ -3031,6 +3095,34 @@ export default {
                 renderAnnotationItems(annotations);
                 addNotification(M.util.get_string('interactionsdeleted', 'mod_interactivevideo', ids.length), 'success');
             }, 1000);
+        });
+
+        // The shortcuts below only run while nothing has focus. A mouse click on a button, checkbox or link
+        // leaves focus on it, so take it off again; keyboard users (detail 0) keep their focus. Dialogs are
+        // left alone, and so are popover buttons: Moodle shows a popover only while its button has focus.
+        // This listens in the capture phase because some click handlers stop propagation.
+        window.addEventListener('click', function(e) {
+            const active = document.activeElement;
+            if (!e.detail || !active || active === document.body || active.closest('.modal')
+                || active.matches('[data-bs-toggle="popover"], [data-toggle="popover"]')) {
+                return;
+            }
+            if (active.matches('button, a[href], input[type="checkbox"], input[type="radio"]')
+                || active.closest('#annotation-canvas')) {
+                active.blur();
+            }
+        }, true);
+
+        // A click on the video moves focus into the player's frame, where the page hears no key presses.
+        // The window loses focus then: take it back from the player, which still gets the click itself.
+        window.addEventListener('blur', function() {
+            setTimeout(() => {
+                const active = document.activeElement;
+                if (active && active.closest('#annotation-canvas')) {
+                    active.blur();
+                    window.focus();
+                }
+            }, 0);
         });
 
         // Implement keyboard shortcuts.

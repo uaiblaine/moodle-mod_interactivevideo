@@ -119,6 +119,10 @@ class add_skip extends external_api {
             'type' => 'skipsegment',
             'hascompletion' => 0,
             'xp' => 0,
+            // Skip before and after completion, as the interaction form stores a box nobody changed; the editor
+            // timeline no longer sends these two.
+            'intg1' => 1,
+            'intg2' => 1,
         ];
         foreach (self::CALLER_COLUMNS as $column) {
             if (isset($submitted[$column])) {
@@ -138,8 +142,13 @@ class add_skip extends external_api {
         if ($defaults) {
             $data['advanced'] = $defaults->advanced;
         }
+        $data['contextid'] = $context->id;
+        $data['cmid'] = $cm->id;
+        $data['courseid'] = $cm->course;
+        $data['annotationid'] = $cm->instance;
+        $data['type'] = 'skipsegment';
         $data['timecreated'] = time();
-        $data['timemodified'] = time();
+        $data['timemodified'] = $data['timecreated'];
         $data['id'] = $DB->insert_record('interactivevideo_items', (object)$data);
 
         \interactivevideo_util::invalidate_items_cache($data['annotationid']);
