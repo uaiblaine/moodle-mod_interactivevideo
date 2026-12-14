@@ -25,3 +25,4 @@
 /.moodle-plugin-ci.yml export-ignore
 /mutations            export-ignore
 /.mdl-ci.yml          export-ignore
+/phpunit.xml          export-ignore

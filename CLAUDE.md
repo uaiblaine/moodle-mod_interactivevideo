@@ -858,6 +858,11 @@ next sync should keep, is **upstream's inputs feeding the fork's write path**:
   On the next sync, check every upstream savepoint against our shipped version number.
 - **The committed `phpunit.xml` files were deleted and ignored.** Core regenerates them with a random
   `PHPUNIT_SEQUENCE_START` on every `phpunit-init`, so they dirtied the checkout on four stacks.
+  **Since 2026-12-14 the root `phpunit.xml` is ours and committed** (`.gitignore` re-includes it): without it
+  moodle-plugin-ci runs `mod_interactivevideo_testsuite`, which names `tests/` alone, so no test under
+  `plugins/*/tests` ever ran in CI. Ours takes in `plugins/*/tests` by wildcard and carries a fixed sequence start;
+  `phpunit-init` writes only core's root file (`util.php --buildconfig`), never a plugin's. Upstream commits a
+  generated file at the same path, so a sync conflicts there: keep ours. The subplugins' own files stay deleted.
 - **A fresh site's `enablecontenttypes` holds no bundled type, and the reachability rule filters by
   it.** `installed_contenttypes::get_default_enabled()` lists only the external content types, so a
   PHPUnit site (a fresh install) enables the nineteen `local_iv*` and none of `ivplugin_*`;
