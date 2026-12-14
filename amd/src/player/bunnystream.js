@@ -863,7 +863,7 @@ class BunnyStream {
         if (muted) {
             this.mute();
         }
-        player[node].setCurrentTime(time);
+        player[node].setCurrentTime(Number(time) || 0);
         player[node].getCurrentTime(() => {
             // Replaced meanwhile: the next iframe is restored instead.
             if (document.getElementById(node) !== frame) {

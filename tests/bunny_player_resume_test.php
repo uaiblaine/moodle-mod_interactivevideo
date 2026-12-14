@@ -42,7 +42,7 @@ final class bunny_player_resume_test extends \basic_testcase {
      */
     public function test_times_reach_the_player_as_numbers(): void {
         preg_match_all('/setCurrentTime\(([^)]*\)?[^)]*)\)/', $this->source(), $calls);
-        $this->assertCount(2, $calls[1], 'seek() and stop() are the two callers of setCurrentTime().');
+        $this->assertCount(3, $calls[1], 'seek(), stop() and restore() are the callers of setCurrentTime().');
         foreach ($calls[1] as $argument) {
             $this->assertStringStartsWith('Number(', $argument);
         }
@@ -63,7 +63,10 @@ final class bunny_player_resume_test extends \basic_testcase {
         $this->assertStringContainsString('self.learnDurationByPlaying(node, announce)', $wiring);
 
         $this->assertSame(1, substr_count($source, 'return withPreload(url.href);'));
-        $this->assertSame(2, substr_count($source, 'buildIframe(node, withPreload(address),'));
+        $this->assertSame(1, substr_count($source, 'buildIframe(node, withPreload(address),'));
+        // The first load with a caption track and the rebuild that changes it.
+        $captioned = 'withCaption(withPreload(address), this.tracks, this.caption)';
+        $this->assertSame(2, substr_count($source, $captioned));
         $this->assertSame(0, substr_count($source, 'buildIframe(node, address,'));
     }
 
