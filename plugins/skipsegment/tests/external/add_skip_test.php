@@ -118,8 +118,8 @@ final class add_skip_test extends \externallib_advanced_testcase {
      * A teacher cannot reach another activity by naming it: the annotationid decides, and they cannot edit there.
      *
      * The posted context is of the teacher's own activity, which upstream compares the annotationid with; here
-     * the annotationid alone names the activity, so the refusal is the capability there. The control adds the same
-     * skip to the teacher's own activity.
+     * the annotationid alone names the activity, in a course the teacher is not enrolled in, so validate_context()
+     * refuses it before the capability is read. The control adds the same skip to the teacher's own activity.
      */
     public function test_another_activity_is_refused(): void {
         global $DB;
@@ -131,7 +131,7 @@ final class add_skip_test extends \externallib_advanced_testcase {
         try {
             $this->call(['annotationid' => $otherinstance->id, 'timestamp' => 1, 'title' => 6], $context->id);
             $this->fail('A skip segment was added to an activity the teacher cannot edit.');
-        } catch (\required_capability_exception $e) {
+        } catch (\require_login_exception $e) {
             $this->assertFalse($DB->record_exists('interactivevideo_items', ['annotationid' => $otherinstance->id,
                 'type' => 'skipsegment']));
         }
