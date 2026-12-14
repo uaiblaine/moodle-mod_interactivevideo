@@ -27,6 +27,7 @@ import allowAutoplay from 'mod_interactivevideo/player/checkautoplay';
 import {fetchThumbnail} from 'mod_interactivevideo/player/poster';
 import {iframeFromHtml, buildIframe} from 'mod_interactivevideo/player/embediframe';
 import {requestGrant, grantAddress, showState, loadPlayerJs, READY_TIMEOUT_MS} from 'mod_interactivevideo/player/bunnystream_grant';
+import WatchBeats from 'mod_interactivevideo/player/watch_beats';
 
 /** The hosts Bunny serves its embeds from: the player's link pattern and the answer name these two. */
 const EMBED_HOSTS = ['iframe.mediadelivery.net', 'player.mediadelivery.net'];
@@ -136,6 +137,8 @@ class BunnyStream {
         this.frequency = 0.25;
         // Counts the caption choices: the grant of an earlier one is dropped.
         this.sequence = 0;
+        // The viewing session the server opened with the grant, for the activity's own video only.
+        this.watch = null;
         this.support = {
             hideControls: false,
             playbackrate: true,
@@ -341,6 +344,9 @@ class BunnyStream {
         this.aspectratio = 16 / 9;
         this.tracks = grantTracks(grant);
         this.caption = savedCaption(this.tracks);
+        if (grant.watch && grant.watch.session) {
+            this.watch = new WatchBeats(grant.watch.session, grant.watch.interval);
+        }
         // The track of the iframe on screen, which a choice that fails goes back to.
         this.shownCaption = this.caption;
         let $parent = $(`#${node}`).parent();
@@ -469,15 +475,20 @@ class BunnyStream {
         const self = this;
         player[node].on('pause', () => {
             self.paused = true;
+            self.beat();
             self.sendEvent('iv:playerPaused', null, self.node);
         });
 
         player[node].on('ended', () => {
             self.ended = true;
+            self.beat();
             self.sendEvent('iv:playerEnded', null, self.node);
         });
 
         player[node].on('timeupdate', (data) => {
+            if (self.watch && !self.paused) {
+                self.watch.position(data.seconds);
+            }
             self.sendEvent('iv:playerPlaying', {time: data.seconds, rate: self.rate}, self.node);
             if (data.seconds >= self.end) {
                 self.ended = true;
@@ -490,6 +501,7 @@ class BunnyStream {
         });
 
         player[node].on('seeked', () => {
+            self.beat();
             player[node].getCurrentTime(value => {
                 self.sendEvent('iv:playerSeek', {time: value}, self.node);
             });
@@ -502,6 +514,16 @@ class BunnyStream {
             self.rate = Number(rate) || 1;
             self.sendEvent('iv:playerRateChange', {rate: self.rate}, self.node);
         });
+    }
+
+    /**
+     * Close what was played (a pause, the end, a seek) and report it to the server now.
+     */
+    beat() {
+        if (this.watch) {
+            this.watch.interrupt();
+            this.watch.flush(false);
+        }
     }
 
     /**
@@ -688,6 +710,10 @@ class BunnyStream {
     destroy() {
         this.sequence++;
         this.resume = null;
+        if (this.watch) {
+            this.watch.stop();
+            this.watch = null;
+        }
         $(`#${this.node}`).remove();
         player[this.node] = null;
         this.sendEvent('iv:playerDestroyed', null, this.node);
@@ -814,6 +840,10 @@ class BunnyStream {
             return;
         }
         this.resume = resume;
+        // The new pair opened a new viewing session: what the old iframe played goes to the old one.
+        if (this.watch && grant.watch && grant.watch.session) {
+            this.watch.setSession(grant.watch.session);
+        }
         const url = new URL(withCaption(withPreload(address), this.tracks, this.caption));
         url.searchParams.set('t', Math.floor(resume.time));
         url.searchParams.set('autoplay', 'false');

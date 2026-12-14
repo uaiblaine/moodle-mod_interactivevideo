@@ -1,8 +1,9 @@
 # Read by mdl ci alone: local_bunnystream is a private plugin GitHub's CI cannot install, so the tests that
-# need it (tests/local/bunnystream_test.php) skip there and run in the local gate. The ref is the companion
-# merge of the caption tracks, which this plugin reads: the checkout must contain it.
+# need it (tests/local/bunnystream_test.php, tests/local/watch/) skip there and run in the local gate. The ref is
+# the companion merge that adds the video's length to the playback answer, which watch analytics reads: the checkout
+# must contain it.
 extra-plugins:
   - repo: moodle-local_bunnystream
     path: local/bunnystream
     branches: [MOODLE_503_STABLE]
-    ref: daa7ca49cf1c09ba7a6768bb811d44f680ee7d23
+    ref: e696ba334756d3b16a5bf0a3365892a69144a762

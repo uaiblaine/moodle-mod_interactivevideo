@@ -325,7 +325,7 @@ final class custom_completion_test extends \advanced_testcase {
         $derivestart = strpos($source, 'function derive_state(');
         $this->assertNotFalse($derivestart, 'derive_state() has been renamed; this test needs updating');
         $this->assertSame(
-            3,
+            4,
             substr_count(substr($source, $derivestart), '\interactivevideo_util::pin_tables_to_primary('),
             'a decisive read in derive_state() lost its pin re-arm, or one was added without updating this count'
         );

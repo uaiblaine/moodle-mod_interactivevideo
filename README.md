@@ -191,8 +191,8 @@ content types list marks such a site with a
 
 ## Data stored ##
 
-Ten tables. The two learner tables, the video acknowledgements, the video upload sessions and the
-retry list of the progress repair hold personal data.
+Twelve tables. The two learner tables, the two watch analytics tables, the video acknowledgements, the video
+upload sessions and the retry list of the progress repair hold personal data.
 
 | Table | What it keeps | How long | What removes it |
 |---|---|---|---|
@@ -205,7 +205,19 @@ retry list of the progress repair hold personal data.
 | `interactivevideo_videoprobe` | One row per uploaded video file the server measured (none for a video accepted without ffprobe), keyed by its content hash: what the server measured (container, codecs, size, frame rate, bitrate, duration and the rest, as JSON), the verdict of the video rules on it, its outcome and the rules revision it was computed under, and its origin (`browser` when the uploading browser said it converted the file, else empty; the first origin recorded stays); or, for a file that could not be read for measuring, an error row with no measurement. No user data | As long as any file of the site (an activity's video, a draft, a flexbook item, a backup) has that content hash, and at least a day after the row was last written; it outlives the uploader | The daily _Delete video measurements and extracted captions no video uses_ task |
 | `interactivevideo_reconcile` | The working state of the nightly _Repair interactive video progress records_ task: where a run that stopped part-way resumes (`cursor`), when the last run and the last full weekly sweep began (`lastrun`, `lastfull`), and one row per learner whose repair failed (`retry:<activity>:<user>`: the activity, the user, the attempts so far and whether only the grade and completion update is left). At most 500 learners | A retry entry until the repair succeeds or has failed five nightly runs in a row; the rest as long as the plugin is installed | The task itself; a privacy deletion for the learner or the activity |
 | `interactivevideo_videoack` | One row per acknowledged upload of a video outside the standard: the user, the course context the upload belonged to (an acknowledgement serves every activity of that course), the video's content hash, the rules it failed with the mode each had, the acknowledgement text shown, the time | Until removed | Deleting the user account or the course; a privacy deletion |
+| `interactivevideo_watchsession` | One row per viewing of a video of the site's Bunny Stream library (`local_bunnystream`), opened by the server when it gives the player its playback pair: the user, the activity (`course_modules.id`), a random key the player reports with, the library and video, the video's length as Bunny reports it, the ranges of the video credited during the viewing, the seconds credited and the seconds claimed beyond real time, when it started, last reported and stops being accepted. Nothing is recorded for a guest, a preview of another video or another player | _Keep viewings for_ (90 days by default) after its last report | The _Delete expired video viewings_ task; deleting the activity, the user account or the course; a course reset with _Delete completion data_; deleting the learner's progress (by a teacher in the report, or by the learner); a privacy deletion |
+| `interactivevideo_watchsummary` | One row per user and activity: the video it was measured on, its length, the merged ranges the server credited across every viewing (at most 500), the seconds they cover, and the user's allowance of seconds that may still be credited (which keeps several tabs from adding up). The measured-percentage completion rule reads this row only | Until removed. A row of another video starts again when the activity plays a new one | Deleting the activity, the user account or the course; a course reset with _Delete completion data_; deleting the learner's progress; a privacy deletion |
 | `interactivevideo_upload` | One row per video being uploaded in chunks: the user, the course, a fingerprint of the file computed by the browser, the file name and size, the bytes received, the state, the lease that lets one browser window write it, the content hash, the verdict of the video rules and the draft item once checked, whether an acknowledgement is pending, why it was refused, whether the browser said it converted the file before the upload (`converted`, a report column only), where the upload started and in which language (`cmid`, `section`, `lang`, for the notification's link and language), when the upload panel last polled it (`lastpolled`), when an activity was saved with the video (`usedtime`) and when the user was notified (`notifiedtime`), the times. While the upload is not finished, the bytes received so far are kept in a part file under `$CFG->dataroot/mod_interactivevideo/uploads/`. A user has at most three unfinished uploads at a time | An unfinished upload, until it has been idle for _Keep incomplete uploads for_ (3 days by default): it is then expired and its part file deleted. A finished one (ready, refused, discarded, expired) for that long plus four days, core's lifetime of an unused draft area | The cleanup task; the user discarding it; deleting the user account or the course; a privacy deletion |
+
+**Watch analytics (Bunny Stream library videos only).** The position the browser reports is never what
+completion reads. The player reports what it played every 20 seconds and on pause, end, seek and leaving the
+page; the server credits at most the real time elapsed (twice the speed, plus two seconds, once per viewing and
+once per user across viewings), only to the user whose viewing it is, only while the activity still stores that
+video and the viewing has not expired, and clips every range to the length Bunny reports. The completion rule
+_Watch at least this percentage of the video, measured by the server_ completes the activity when the credited ranges cover N % of its
+part of the video (its start and end time; the last second is not required). It is never a grade, and the
+older _Watch till the end_ rule is unchanged. YouTube, Vimeo, uploaded files and the other sources are not
+measured. A backup with users carries the summaries (read again on restore, never the viewings).
 
 **A converted copy is kept in the uploader's browser, not on the site.** With `browserconvert` on, a video
 converted before the upload is written to the browser's Origin Private File System (a private storage area
@@ -263,7 +275,8 @@ completion rows and puts back a completed interaction whose completion detail su
 content type licensing_ (scheduled, nightly) refreshes the plugins catalog and queues the
 re-confirmation of activations; _Clean up incomplete video uploads_ (scheduled, daily) expires uploads
 idle for longer than the retention, deletes their part files and the finished sessions past their
-lifetime, and sweeps part files no session owns; _Delete video measurements and extracted captions no video
+lifetime, and sweeps part files no session owns; _Delete expired video viewings_ (scheduled, daily) deletes the
+viewings last reported more than _Keep viewings for_ ago, in one statement; _Delete video measurements and extracted captions no video
 uses_ (scheduled, daily) deletes the `interactivevideo_videoprobe` rows whose content hash no file of the site has
 any more, queues a re-evaluation when measurements of older rules are left, and deletes the extracted captions of
 videos no activity plays any more; _Measure activity videos that have no measurement_
@@ -351,6 +364,9 @@ Site administration > Plugins > Activity modules > Interactive video. Every sett
   conversion fixes), `maxchunkbytes` (_Largest upload chunk_, 16 MiB by default: lower it when a proxy in front of
   the site refuses larger requests; the page shows beside it the size each request may carry on that server and
   whether the PHP limits set it), `videoackmessage` (the text a user ticks to go on with a video outside the standard).
+- **Watch analytics** (its own page): `watchretentiondays` (_Keep viewings for (days)_, 90 by default, from 1 to
+  9999: how long a viewing is kept after its last report; the per-activity summaries completion reads are kept
+  until the activity or the user is deleted).
 - **Video rules** (its own page, linked from _Uploaded video_): `videorules`, one JSON value holding
   the accepted formats (seeded with 720p and 1080p at 30 and 60 fps, H.264 and AAC-LC in MP4 with the
   index first, average bitrate up to 2700, 3700, 4700 and 6200 kbps), one mode per rule (container,

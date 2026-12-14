@@ -534,6 +534,11 @@ class mod_interactivevideo_mod_form extends moodleform_mod {
                 $hascompletion = true;
             }
 
+            // Watched at least a percentage, measured by the server.
+            if (self::watched_percent_posted($data, $suffix) > 0) {
+                $hascompletion = true;
+            }
+
             // Grade completion.
             if (isset($data['completionusegrade']) && $data['completionusegrade'] && $data['grade'] > 0) {
                 $hascompletion = true;
@@ -574,6 +579,21 @@ class mod_interactivevideo_mod_form extends moodleform_mod {
         if (isset($data['completionpercentageenabled' . $suffix])) {
             if (($data['completionpercentage' . $suffix] <= 0 || $data['completionpercentage' . $suffix] > 100)) {
                 $errors['completionpercentagegroup' . $suffix] = get_string('completionpercentageerror', 'mod_interactivevideo');
+            }
+        }
+
+        // The measured percentage is a whole number from 1 to 100, and only a video of the site's Bunny Stream library is
+        // measured: for any other the rule could never be met.
+        if (!empty($data['watchedpercentenabled' . $suffix])) {
+            $watched = (int) ($data['watchedpercent' . $suffix] ?? 0);
+            $watchedgroup = 'completionwatchedpercentgroup' . $suffix;
+            if ($watched < 1 || $watched > 100) {
+                $errors[$watchedgroup] = get_string('completionpercentageerror', 'mod_interactivevideo');
+            } else if (
+                \mod_interactivevideo\local\bunnystream::posted_upload($data) === null
+                && \mod_interactivevideo\local\bunnystream::own_guid((string) ($data['videourl'] ?? '')) === null
+            ) {
+                $errors[$watchedgroup] = get_string('completionwatchedpercent_notbunny', 'mod_interactivevideo');
             }
         }
 
@@ -915,6 +935,13 @@ class mod_interactivevideo_mod_form extends moodleform_mod {
                 $defaultvalues['watchtillend' . $suffix] = 0;
             }
 
+            // Watched at least a percentage, measured by the server.
+            $customcompletion = json_decode((string) ($defaultvalues['extendedcompletion'] ?? ''), true);
+            $watched = is_array($customcompletion) && is_numeric($customcompletion['watchedpercent'] ?? null)
+                ? (int) $customcompletion['watchedpercent'] : 0;
+            $defaultvalues['watchedpercentenabled' . $suffix] = $watched > 0 ? 1 : 0;
+            $defaultvalues['watchedpercent' . $suffix] = $watched > 0 ? $watched : '';
+
             // Handle subplugin.
             foreach ($this->subplugins as $plugin) {
                 if (!method_exists($plugin, 'data_preprocessing')) {
@@ -974,7 +1001,20 @@ class mod_interactivevideo_mod_form extends moodleform_mod {
         $mform->setType('watchtillend' . $suffix, PARAM_INT);
         $mform->addGroup($group, 'completionwatchtillendgroup' . $suffix, '', ' ', false);
 
-        $return = [$completionpercentagegroupel, 'completionwatchtillendgroup' . $suffix];
+        // What the server measured of a Bunny Stream library video ({@see \mod_interactivevideo\local\watch\recorder}).
+        $watchedenabledel = 'watchedpercentenabled' . $suffix;
+        $watchedel = 'watchedpercent' . $suffix;
+        $group = [];
+        $watchedlabel = get_string('completionwatchedpercent', 'interactivevideo');
+        $group[] = &$mform->createElement('checkbox', $watchedenabledel, '', $watchedlabel);
+        $group[] = &$mform->createElement('text', $watchedel, '', ['size' => 3]);
+        $mform->setType($watchedel, PARAM_INT);
+        $watchedgroupel = 'completionwatchedpercentgroup' . $suffix;
+        $mform->addGroup($group, $watchedgroupel, '', ' ', false);
+        $mform->addHelpButton($watchedgroupel, 'completionwatchedpercent', 'interactivevideo');
+        $mform->disabledIf($watchedel, $watchedenabledel, 'notchecked');
+
+        $return = [$completionpercentagegroupel, 'completionwatchtillendgroup' . $suffix, $watchedgroupel];
         // Get other elements from plugins.
         foreach ($this->subplugins as $class) {
             if (!method_exists($class, 'customcompletion_definition')) {
@@ -1012,6 +1052,11 @@ class mod_interactivevideo_mod_form extends moodleform_mod {
             $hascompletion = true;
         }
 
+        // Watched at least a percentage, measured by the server.
+        if (self::watched_percent_posted($data, $suffix) > 0) {
+            $hascompletion = true;
+        }
+
         // Get other elements from plugins that extends ivhascompletion.
         foreach ($this->subplugins as $class) {
             if (!method_exists($class, 'completion_rule_enabled')) {
@@ -1024,6 +1069,21 @@ class mod_interactivevideo_mod_form extends moodleform_mod {
             }
         }
         return $hascompletion;
+    }
+
+    /**
+     * The measured percentage the form asks for: the number when its box is ticked and it is 1 to 100, else 0.
+     *
+     * @param array $data The submitted data.
+     * @param string $suffix The completion elements' suffix.
+     * @return int
+     */
+    private static function watched_percent_posted(array $data, string $suffix): int {
+        if (empty($data['watchedpercentenabled' . $suffix])) {
+            return 0;
+        }
+        $watched = (int) ($data['watchedpercent' . $suffix] ?? 0);
+        return $watched >= 1 && $watched <= 100 ? $watched : 0;
     }
 
     /**
@@ -1048,6 +1108,10 @@ class mod_interactivevideo_mod_form extends moodleform_mod {
                 // Watch till end completion.
                 if (isset($data->{'watchtillend' . $suffix}) && $data->{'watchtillend' . $suffix} == 1) {
                     $customcompletion['watchtillend'] = 1;
+                }
+                $watched = self::watched_percent_posted((array) $data, $suffix);
+                if ($watched > 0) {
+                    $customcompletion['watchedpercent'] = $watched;
                 }
                 foreach ($this->subplugins as $class) {
                     if (!method_exists($class, 'data_postprocessing')) {

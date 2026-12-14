@@ -88,4 +88,14 @@ $tasks = [
         'month' => '*',
         'disabled' => 1,
     ],
+    [
+        'classname' => 'mod_interactivevideo\task\cleanup_watch_sessions',
+        'blocking' => 0,
+        // Once a day: a viewing session is kept for days, so an hour either way changes nothing.
+        'minute' => 'R',
+        'hour' => '5',
+        'day' => '*',
+        'dayofweek' => '*',
+        'month' => '*',
+    ],
 ];

@@ -128,4 +128,14 @@ $functions = [
            application cache. */
         'readonlysession' => true,
     ],
+    'mod_interactivevideo_watch_beat' => [
+        'classname' => mod_interactivevideo\external\watch_beat::class,
+        'description' => 'Credit the ranges a viewer played since the last beat of a viewing session, within the server\'s cap',
+        'type' => 'write',
+        'ajax' => true,
+        'capabilities' => 'mod/interactivevideo:view',
+        /* Not a read-only session: the beat that reaches the activity's measured-percentage rule evaluates its
+           completion, whose events another plugin's observer may answer by writing to the session. Not offered to
+           any service: the player is the only caller. */
+    ],
 ];

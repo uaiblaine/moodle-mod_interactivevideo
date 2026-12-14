@@ -145,6 +145,21 @@ class backup_interactivevideo_activity_structure_step extends backup_activity_st
             $log->annotate_files('mod_interactivevideo', 'text1', 'id');
             $log->annotate_files('mod_interactivevideo', 'text2', 'id');
             $log->annotate_files('mod_interactivevideo', 'text3', 'id');
+
+            /* What the server measured of the activity's video per learner, which the measured-percentage completion
+               rule reads. Viewing sessions do not travel: they are the server's working rows, each bound to a key a
+               player held on this site, and expire on their own. */
+            $watchdata = new backup_nested_element('watchdata');
+            $watch = new backup_nested_element('watch', ['id'], ['userid', 'guid', 'length', 'ranges', 'watched',
+                'timecreated', 'timemodified']);
+            $interactivevideo->add_child($watchdata);
+            $watchdata->add_child($watch);
+            $watch->set_source_table(
+                \mod_interactivevideo\local\watch\recorder::SUMMARIES,
+                ['cmid' => backup::VAR_MODID],
+                'id ASC'
+            );
+            $watch->annotate_ids('user', 'userid');
         }
 
         // Define file annotations.

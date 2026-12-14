@@ -3,6 +3,22 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Added (version `2026121400`)
+- **Watch analytics for videos of the site's Bunny Stream library** (`local_bunnystream` 2026100529 or later, which
+  reports the video's length). The server opens a viewing when it gives the player its playback pair; the player
+  reports what it played every 20 seconds and on pause, end, seek and leaving the page. The server credits at most
+  the real time elapsed, only to the viewing's own user, only while the activity still stores that video, clipped
+  to the length Bunny reports, and keeps one summary per user and activity. New tables
+  `interactivevideo_watchsession` and `interactivevideo_watchsummary`; web service
+  `mod_interactivevideo_watch_beat`.
+- **Completion rule _Watch at least this percentage of the video, measured by the server_**, offered for a video
+  of the library and read from the summary only. It is never a grade; _Watch till the end_ is unchanged.
+- **Task _Delete expired video viewings_** (daily) and setting `watchretentiondays` (90 days by default). The
+  summaries are kept until the activity or the user is deleted; a course reset with _Delete completion data_,
+  deleting a learner's progress, the privacy API and the activity's deletion remove both tables' rows; a backup
+  with users carries the summaries.
+- `amd/src/player/watch_beats.js` sends the reports; `amd/src/player/bunnystream.js` starts it.
+
 ### Changed (version `2026121306`)
 - **Import and Paste leave out an interaction whose type the site does not enable or may not use**, import the
   rest and name what they left out. Before, the whole import was refused with an error the editor did not show.
