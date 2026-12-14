@@ -191,6 +191,34 @@ final class restore_robustness_test extends \advanced_testcase {
     }
 
     /**
+     * Write content bank metadata into the interaction titled $title of an unpacked backup.
+     *
+     * @param string $backupid The unpacked backup.
+     * @param string $title The interaction's title.
+     * @param array $fields The cb* columns to write, by name.
+     * @return void
+     */
+    private function rewrite_item_content_fields(string $backupid, string $title, array $fields): void {
+        global $CFG;
+        $paths = glob($CFG->backuptempdir . '/' . $backupid . '/activities/interactivevideo_*/interactivevideo.xml');
+        $this->assertCount(1, $paths);
+        $dom = new \DOMDocument();
+        $dom->load($paths[0]);
+        $written = 0;
+        foreach ($dom->getElementsByTagName('item') as $item) {
+            if ($item->getElementsByTagName('title')->item(0)?->textContent !== $title) {
+                continue;
+            }
+            foreach ($fields as $name => $value) {
+                $item->getElementsByTagName($name)->item(0)->textContent = (string) $value;
+                $written++;
+            }
+        }
+        $this->assertSame(count($fields), $written, 'the backup carries the interaction once');
+        $dom->save($paths[0]);
+    }
+
+    /**
      * The content bank item a restored interaction titled $title points at.
      *
      * @param \stdClass $restored The restored instance.
@@ -432,6 +460,56 @@ final class restore_robustness_test extends \advanced_testcase {
         $this->assertNull($links['othercategory']);
         $this->assertNull($links['othercourse']);
         $this->assertNull($links['deleted']);
+    }
+
+    /**
+     * An item of another context is never rebuilt, even where the backup carries its metadata.
+     *
+     * The backup joins the metadata of the course's own items only, but a package made by an older
+     * release or by upstream carries it for a category item too, without that context's files. The
+     * restore keeps the original item, which the target course and the admin may use, and creates
+     * nothing in the target course's bank; rebuilding it would ask for files the package lacks.
+     *
+     * @return void
+     */
+    public function test_an_item_of_another_context_is_not_rebuilt_from_an_older_backup(): void {
+        global $DB, $USER;
+        $generator = $this->getDataGenerator();
+        $category = $generator->create_category();
+        $course = $generator->create_course(['category' => $category->id]);
+        $target = $generator->create_course(['category' => $category->id]);
+        $video = $generator->create_module('interactivevideo', ['course' => $course->id]);
+        $categorycontext = \context_coursecat::instance($category->id);
+        $contentid = $this->create_content($categorycontext, (int) $USER->id);
+        $generator->get_plugin_generator('mod_interactivevideo')->create_item(
+            $video,
+            ['type' => 'contentbank', 'title' => 'category', 'contentid' => $contentid]
+        );
+        $hash = $DB->get_field_select(
+            'files',
+            'contenthash',
+            "contextid = :contextid AND component = 'contentbank' AND filearea = 'public' AND itemid = :itemid
+                AND filename <> '.'",
+            ['contextid' => $categorycontext->id, 'itemid' => $contentid],
+            MUST_EXIST
+        );
+
+        $backupid = $this->backup_course_with_users((int) $course->id);
+        $this->rewrite_item_content_fields($backupid, 'category', [
+            'cbname' => 'Carried by an older backup',
+            'cbcontextid' => $categorycontext->id,
+            'cbcontenttype' => 'contenttype_testable',
+            'cbusercreated' => $USER->id,
+            'cbusermodified' => $USER->id,
+            'cbfilecontenthash' => $hash,
+        ]);
+        $restored = $this->restore_into($backupid, (int) $target->id);
+
+        $this->assertSame((string) $contentid, $this->restored_link($restored, 'category'), 'the original item is kept');
+        $this->assertFalse(
+            $DB->record_exists('contentbank_content', ['name' => 'Carried by an older backup']),
+            'no item is rebuilt from metadata whose files the backup does not carry'
+        );
     }
 
     /**
