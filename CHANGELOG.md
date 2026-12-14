@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Fixed (version `2026121303`)
+- **The start screen keeps its play button until the video plays.** With autoplay on, the player pressed the button
+  for the learner and hid the start screen at once, and the seek to a resume point hid it too; when the browser then
+  refused the play, the video sat paused with no button over it. The start screen now goes when the learner presses
+  the button or when the video reports that it plays.
+
 ### Fixed (version `2026121302`)
 - **The animated preview fills the card for a video that is not 16:9.** Bunny draws every preview on a 16:9 canvas
   and fills the rest with black, so the card of a square or portrait video showed black bars on hover. The preview
