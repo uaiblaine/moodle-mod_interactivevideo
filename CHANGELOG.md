@@ -3,6 +3,11 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Fixed
+- **A learner's own clear no longer tells which interaction ids exist.** `require_own_clearable_item()` refused an
+  id of another activity with `nopermission` but let a missing id surface as a missing-record error; both now get
+  `nopermission`. mod_flexbook inherits the rule for its own clear.
+
 ### Added (version `2026121400`)
 - **Watch analytics for videos of the site's Bunny Stream library** (`local_bunnystream` 2026100529 or later, which
   reports the video's length). The server opens a viewing when it gives the player its playback pair; the player
