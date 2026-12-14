@@ -300,6 +300,53 @@ final class bunnystream_test extends \advanced_testcase {
     }
 
     /**
+     * The player is told the video's caption tracks, names as plain text and only codes the player can ask for.
+     *
+     * @return void
+     */
+    public function test_the_player_is_told_the_caption_tracks(): void {
+        $this->resetAfterTest();
+        $fake = $this->configure_bunny();
+        if (!method_exists($fake, 'add_track')) {
+            $this->markTestSkipped('This local_bunnystream has no caption tracks.');
+        }
+        $guid = $fake->add_video(4);
+        $course = $this->getDataGenerator()->create_course();
+        $this->setAdminUser();
+        $context = $this->activity($course, $guid);
+        $this->assertSame([], bunnystream::playback($context, self::embed($guid))['tracks']);
+
+        $fake->add_track($guid, 'en', 'English <b>one</b>');
+        $fake->add_track($guid, 'pt', '');
+        $this->purge();
+        $this->assertSame(
+            [['code' => 'en', 'label' => 'English one'], ['code' => 'pt', 'label' => 'pt']],
+            bunnystream::playback($context, self::embed($guid))['tracks']
+        );
+    }
+
+    /**
+     * The form links to the captions page only for who may open it.
+     *
+     * @return void
+     */
+    public function test_the_captions_page_is_linked_for_an_author_only(): void {
+        $this->resetAfterTest();
+        $this->configure_bunny();
+        if (!method_exists('\local_bunnystream\api', 'get_captions_url')) {
+            $this->markTestSkipped('This local_bunnystream has no captions page.');
+        }
+        $gen = $this->getDataGenerator();
+        $course = $gen->create_course();
+        $teacher = $gen->create_and_enrol($course, 'editingteacher');
+        $student = $gen->create_and_enrol($course, 'student');
+
+        $this->assertNull(bunnystream::captions_url((int) $course->id, (int) $student->id));
+        $url = bunnystream::captions_url((int) $course->id, (int) $teacher->id);
+        $this->assertStringContainsString('/local/bunnystream/captions.php?courseid=' . $course->id, $url);
+    }
+
+    /**
      * A video not ready to play gets no token; a URL that is not the library's, or a module of another type, is
      * not this path; a context of another level is refused.
      *

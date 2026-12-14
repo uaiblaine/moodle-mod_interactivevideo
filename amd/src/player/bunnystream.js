@@ -78,6 +78,53 @@ const IFRAME_ATTRIBUTES = {
  */
 const grantAttributes = (grant) => ({...IFRAME_ATTRIBUTES, referrerpolicy: grant.referrerpolicy});
 
+/**
+ * The caption tracks of a grant, each with a code that can go in an address.
+ *
+ * @param {Object} grant The server's answer
+ * @return {Array} code and label of each
+ */
+const grantTracks = (grant) => (Array.isArray(grant.tracks) ? grant.tracks : [])
+    .filter((track) => /^[A-Za-z]{1,3}(-auto)?$/.test(String(track.code)))
+    .map((track) => ({code: String(track.code), label: String(track.label)}));
+
+/**
+ * The track the viewer chose last, where the page has a caption menu and this video has that track.
+ *
+ * @param {Array} tracks The video's tracks
+ * @return {string} A code, '' for none
+ */
+const savedCaption = (tracks) => {
+    // The menu keeps the choice under this key; a page without the menu could not turn it off again.
+    if (!document.getElementById('changecaption')) {
+        return '';
+    }
+    let code = '';
+    try {
+        code = localStorage.getItem(`caption-${M.cfg.userId}`) || '';
+    } catch (e) {
+        // Storage is refused: no choice was kept.
+    }
+    return tracks.some((track) => track.code === code) ? code : '';
+};
+
+/**
+ * The address with the track Bunny's player starts with: its own parameter, since the player takes no command.
+ *
+ * @param {string} src A player address
+ * @param {Array} tracks The video's tracks; without any, the address is left as it is
+ * @param {string} code A code, '' for none
+ * @return {string}
+ */
+const withCaption = (src, tracks, code) => {
+    if (!tracks.length) {
+        return src;
+    }
+    const url = new URL(src);
+    url.searchParams.set('captions', code || 'off');
+    return url.href;
+};
+
 var player = {};
 class BunnyStream {
     /**
@@ -87,6 +134,8 @@ class BunnyStream {
         this.useAnimationFrame = false;
         this.type = 'bunnystream';
         this.frequency = 0.25;
+        // Counts the caption choices: the grant of an earlier one is dropped.
+        this.sequence = 0;
         this.support = {
             hideControls: false,
             playbackrate: true,
@@ -206,6 +255,7 @@ class BunnyStream {
         // A video of the site's own library (local_bunnystream) plays only with the server's grant.
         const grant = await requestGrant(url);
         if (grant) {
+            this.url = url;
             await this.loadManaged(grant, node, start, end);
             return;
         }
@@ -289,8 +339,13 @@ class BunnyStream {
         this.posterImage = '';
         this.title = '';
         this.aspectratio = 16 / 9;
+        this.tracks = grantTracks(grant);
+        this.caption = savedCaption(this.tracks);
+        // The track of the iframe on screen, which a choice that fails goes back to.
+        this.shownCaption = this.caption;
         let $parent = $(`#${node}`).parent();
-        $(`#${node}`).replaceWith(buildIframe(node, withPreload(address), grantAttributes(grant)));
+        const source = withCaption(withPreload(address), this.tracks, this.caption);
+        $(`#${node}`).replaceWith(buildIframe(node, source, grantAttributes(grant)));
         $parent.removeClass('d-none w-0');
         $('.video-block, #video-block').remove();
         this.wirePlayer(node, start, end);
@@ -333,8 +388,10 @@ class BunnyStream {
      */
     guardReady(node) {
         let ready = false;
+        const frame = document.getElementById(node);
         const timer = setTimeout(() => {
-            if (!ready) {
+            // An iframe already replaced by another is not this timer's to judge.
+            if (!ready && document.getElementById(node) === frame) {
                 showState(node, 'unavailable');
                 this.sendEvent('iv:playerError', {error: 'timeout'}, node);
             }
@@ -368,12 +425,11 @@ class BunnyStream {
                 self.end = end;
                 self.totaltime = Number(totaltime.toFixed(2));
                 self.duration = self.end - self.start;
+                if (self.tracks && self.tracks.length) {
+                    self.sendEvent('iv:playerLoaded', {tracks: self.tracks, reloaded: false}, self.node);
+                }
                 self.sendEvent('iv:playerReady', null, self.node);
-                player[node].on('play', () => {
-                    self.paused = false;
-                    self.ended = false;
-                    self.sendEvent('iv:playerPlay', null, self.node);
-                });
+                self.listenPlay(node);
             };
 
             const known = await self.readDuration(node);
@@ -386,41 +442,65 @@ class BunnyStream {
                 self.learnDurationByPlaying(node, announce);
             }
 
-            player[node].on('pause', () => {
-                self.paused = true;
-                self.sendEvent('iv:playerPaused', null, self.node);
-            });
+            self.listen(node);
+        });
+    }
 
-            player[node].on('ended', () => {
+    /**
+     * Relay the player's play events.
+     *
+     * @param {string} node The player element's id.
+     */
+    listenPlay(node) {
+        const self = this;
+        player[node].on('play', () => {
+            self.paused = false;
+            self.ended = false;
+            self.sendEvent('iv:playerPlay', null, self.node);
+        });
+    }
+
+    /**
+     * Relay the player's other events, and keep it between the start and end times.
+     *
+     * @param {string} node The player element's id.
+     */
+    listen(node) {
+        const self = this;
+        player[node].on('pause', () => {
+            self.paused = true;
+            self.sendEvent('iv:playerPaused', null, self.node);
+        });
+
+        player[node].on('ended', () => {
+            self.ended = true;
+            self.sendEvent('iv:playerEnded', null, self.node);
+        });
+
+        player[node].on('timeupdate', (data) => {
+            self.sendEvent('iv:playerPlaying', {time: data.seconds, rate: self.rate}, self.node);
+            if (data.seconds >= self.end) {
                 self.ended = true;
+                player[node].pause();
                 self.sendEvent('iv:playerEnded', null, self.node);
+            }
+            if (data.seconds < self.start) {
+                self.seek(self.start);
+            }
+        });
+
+        player[node].on('seeked', () => {
+            player[node].getCurrentTime(value => {
+                self.sendEvent('iv:playerSeek', {time: value}, self.node);
             });
 
-            player[node].on('timeupdate', (data) => {
-                self.sendEvent('iv:playerPlaying', {time: data.seconds, rate: self.rate}, self.node);
-                if (data.seconds >= self.end) {
-                    self.ended = true;
-                    player[node].pause();
-                    self.sendEvent('iv:playerEnded', null, self.node);
-                }
-                if (data.seconds < self.start) {
-                    self.seek(self.start);
-                }
-            });
+        });
 
-            player[node].on('seeked', () => {
-                player[node].getCurrentTime(value => {
-                    self.sendEvent('iv:playerSeek', {time: value}, self.node);
-                });
-
-            });
-
-            // Not in the player.js standard; Bunny's player sends it, with the new rate,
-            // also when the viewer picks a speed in the player's own menu.
-            player[node].on('playbackratechange', (rate) => {
-                self.rate = Number(rate) || 1;
-                self.sendEvent('iv:playerRateChange', {rate: self.rate}, self.node);
-            });
+        // Not in the player.js standard; Bunny's player sends it, with the new rate,
+        // also when the viewer picks a speed in the player's own menu.
+        player[node].on('playbackratechange', (rate) => {
+            self.rate = Number(rate) || 1;
+            self.sendEvent('iv:playerRateChange', {rate: self.rate}, self.node);
         });
     }
 
@@ -606,6 +686,8 @@ class BunnyStream {
      * @return {Void}
      */
     destroy() {
+        this.sequence++;
+        this.resume = null;
         $(`#${this.node}`).remove();
         player[this.node] = null;
         this.sendEvent('iv:playerDestroyed', null, this.node);
@@ -684,14 +766,119 @@ class BunnyStream {
     }
 
     /**
-     * Set subtitle
-     * @param {string} track language code
+     * Turn a caption track of a video of the site's library on, or all off.
+     *
+     * Bunny's player takes no command for it, so the iframe is built again with the track in its address, from a new
+     * grant, and put back where it was. A public video has no tracks here and is left alone.
+     *
+     * @param {string} track A code announced in iv:playerLoaded, '' for none
+     * @return {string|null}
      */
     setCaption(track) {
         if (!player[this.node]) {
             return null;
         }
+        if (this.tracks && this.tracks.length) {
+            const next = this.tracks.some((one) => one.code === track) ? track : '';
+            if (next !== this.caption) {
+                this.caption = next;
+                this.rebuild(this.node);
+            }
+        }
         return track;
+    }
+
+    /**
+     * Build the iframe of a video of the site's library again with the chosen caption track.
+     *
+     * The grant comes first: the video goes on while it is asked for, and its position is taken as the iframe is
+     * replaced.
+     *
+     * @param {string} node The player element's id.
+     */
+    async rebuild(node) {
+        const sequence = ++this.sequence;
+        const grant = await requestGrant(this.url);
+        if (sequence !== this.sequence || !player[node]) {
+            return;
+        }
+        const address = grant && grant.playable ? grantAddress(grant) : null;
+        if (!address) {
+            // The video on screen stays as it is, with its own track.
+            this.caption = this.shownCaption;
+            return;
+        }
+        // An iframe not yet put in place keeps the position it was given.
+        const resume = this.resume || await this.snapshot();
+        if (sequence !== this.sequence || !player[node]) {
+            return;
+        }
+        this.resume = resume;
+        const url = new URL(withCaption(withPreload(address), this.tracks, this.caption));
+        url.searchParams.set('t', Math.floor(resume.time));
+        url.searchParams.set('autoplay', 'false');
+        if (!resume.paused) {
+            // The page is told now: the new player only reports what happens after it, and may be kept from playing.
+            this.paused = true;
+            this.sendEvent('iv:playerPaused', null, node);
+        }
+        $(`#${node}`).replaceWith(buildIframe(node, url.href, grantAttributes(grant)));
+        this.shownCaption = this.caption;
+        const frame = document.getElementById(node);
+        player[node] = new window.playerjs.Player(frame);
+        this.guardReady(node);
+        player[node].on('ready', () => {
+            if (document.getElementById(node) === frame) {
+                this.restore(node, frame);
+            }
+        });
+    }
+
+    /**
+     * Where the player on screen is.
+     *
+     * @return {Promise<Object>} time, paused and muted.
+     */
+    async snapshot() {
+        const time = await this.getCurrentTime();
+        const paused = await this.isPaused();
+        const muted = await this.isMuted();
+        return {time: Number(time) || 0, paused, muted};
+    }
+
+    /**
+     * Put a rebuilt player where the one before it was, then relay its events.
+     *
+     * The listeners wait for the position: a time before the start, reported while the video is still loading, would
+     * send the player back there.
+     *
+     * @param {string} node The player element's id.
+     * @param {HTMLElement} frame The iframe being restored.
+     */
+    restore(node, frame) {
+        const {time, paused, muted} = this.resume;
+        if (this.rate !== 1) {
+            this.setRate(this.rate);
+        }
+        if (muted) {
+            this.mute();
+        }
+        player[node].setCurrentTime(time);
+        player[node].getCurrentTime(() => {
+            // Replaced meanwhile: the next iframe is restored instead.
+            if (document.getElementById(node) !== frame) {
+                return;
+            }
+            this.resume = null;
+            this.ended = false;
+            this.listenPlay(node);
+            this.listen(node);
+            if (paused) {
+                this.pause();
+            } else {
+                this.play();
+            }
+        });
     }
 
     /**
