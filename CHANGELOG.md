@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Added (version `2026121305`)
+- **Captions of a Bunny Stream video.** The player's caption menu lists the video's tracks (with `local_bunnystream`
+  2026100524 or later) and switches them: Bunny's player only takes the track when it loads, so choosing one reloads it
+  at the same moment, paused or playing as it was, at the same speed. The activity form links to the page where an
+  author adds, replaces or deletes the tracks.
+
 ### Changed (version `2026121304`, upstream 2.5.1 merged)
 - **Upstream 2.5.1 is merged** (see its entry below), with two differences from what that entry says. Import and
   Paste keep the title, the timestamp and the XP an author gives each interaction in the dialogue, as before; every

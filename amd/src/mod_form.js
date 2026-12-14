@@ -667,6 +667,23 @@ define([
             // A video the panel uploaded to Bunny Stream (js/esm/src/bunny_upload.ts) is saved as its link; the
             // guid goes in bunnyupload, which the server checks against the upload session before saving.
             const bunnyinput = $('input[name=bunnyupload]');
+            // The captions page decides what the user may do with the video, so the link only needs its guid.
+            const captionslink = document.querySelector('[data-region="bunnycaptions"]');
+            const showCaptionsLink = () => {
+                if (!captionslink) {
+                    return;
+                }
+                const found = /mediadelivery\.net\/(?:embed|watch|play)\/\d+\/([a-z0-9-]{36})/i
+                    .exec(String(videourlinput.val() || ''));
+                const guid = found ? found[1] : String(bunnyinput.val() || '');
+                captionslink.hidden = guid === '';
+                if (guid !== '') {
+                    const target = new URL(captionslink.dataset.base, window.location.href);
+                    target.searchParams.set('guid', guid.toLowerCase());
+                    captionslink.querySelector('a').href = target.toString();
+                }
+            };
+            videourlinput.on('input change', showCaptionsLink);
             const useBunnyUpload = (video) => {
                 bunnyinput.val(video.guid);
                 videourlinput.val(video.embedurl);
@@ -680,6 +697,7 @@ define([
                     endinput.val(totaltime);
                     endassistinput.val(convertSecondsToHMS(totaltime));
                 }
+                showCaptionsLink();
                 videowrapper.show().html('<div id="player" class="w-100"></div>');
                 require(['mod_interactivevideo/player/bunnystream'], function(VP) {
                     player = new VP();
@@ -725,6 +743,7 @@ define([
                     onWithdrawn: () => {
                         bunnyinput.val('');
                         videourlinput.val('');
+                        showCaptionsLink();
                         videotype.val('');
                         videowrapper.empty().hide();
                         uploadfield.css('display', 'flex');
