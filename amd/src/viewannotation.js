@@ -1513,6 +1513,8 @@ define([
             };
 
             let videoEnded = false;
+            // Whether the video has played at all on this page; the start screen stays until then.
+            let videoStarted = false;
             /**
              * Handles the end of the video playback.
              *
@@ -1621,7 +1623,10 @@ define([
                 }
                 if (t > start && t < end) {
                     $endscreen.addClass('d-none');
-                    $startscreen.addClass('d-none');
+                    // The seek to the resume point comes before the first play: the start screen keeps its button.
+                    if (videoStarted) {
+                        $startscreen.addClass('d-none');
+                    }
                 }
                 const percentage = (t - start) / (totaltime) * 100;
                 replaceProgressBars(percentage);
@@ -1805,6 +1810,7 @@ define([
                 if (!playerReady) {
                     return;
                 }
+                videoStarted = true;
                 $body.removeClass('disablekb');
                 // Initialize the player visualizer for html5 audio.
                 if (player.audio && !visualized) {
@@ -2303,9 +2309,13 @@ define([
                     location.reload();
                     return;
                 }
-                $startscreen.find('.h1').addClass('trantohide');
-                $startscreen.fadeOut(300);
-                $(this).addClass('d-none');
+                // Autoplay presses this button for the learner, and a browser may still refuse the play: the start
+                // screen then stays, with its button, until the video reports that it plays (onPlay hides it).
+                if (e.originalEvent) {
+                    $startscreen.find('.h1').addClass('trantohide');
+                    $startscreen.fadeOut(300);
+                    $(this).addClass('d-none');
+                }
                 $videoNav.removeClass('d-none');
                 try {
                     player.play();
