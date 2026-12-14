@@ -142,8 +142,8 @@ final class item_context_test extends \advanced_testcase {
     public function test_the_upgrade_step_runs_the_repair(): void {
         global $CFG;
         $upgrade = file_get_contents($CFG->dirroot . '/mod/interactivevideo/db/upgrade.php');
-        $this->assertSame(1, preg_match('/if \(\$oldversion < 2026121305\) \{(.*?)\n    \}/s', $upgrade, $step));
+        $this->assertSame(1, preg_match('/if \(\$oldversion < 2026121306\) \{(.*?)\n    \}/s', $upgrade, $step));
         $this->assertStringContainsString('item_context_repair::run()', $step[1]);
-        $this->assertStringContainsString("upgrade_mod_savepoint(true, 2026121305, 'interactivevideo')", $step[1]);
+        $this->assertStringContainsString("upgrade_mod_savepoint(true, 2026121306, 'interactivevideo')", $step[1]);
     }
 }

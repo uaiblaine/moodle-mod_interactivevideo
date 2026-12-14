@@ -51,7 +51,7 @@ class mod_interactivevideo_mod_form extends moodleform_mod {
      * Defines forms elements
      */
     public function definition() {
-        global $CFG, $PAGE, $OUTPUT;
+        global $CFG, $PAGE, $OUTPUT, $USER;
         $bsaffix = $CFG->branch >= 500 ? '-bs' : '';
         $current = $this->current;
 
@@ -203,6 +203,15 @@ class mod_interactivevideo_mod_form extends moodleform_mod {
         // The guid of a video uploaded to Bunny Stream by the panel; see local\bunnystream::posted_upload().
         $mform->addElement('hidden', 'bunnyupload', '');
         $mform->setType('bunnyupload', PARAM_ALPHANUMEXT);
+
+        // The link to the video's captions, shown by mod_form.js while the field holds a Bunny Stream address.
+        $captions = \mod_interactivevideo\local\bunnystream::captions_url((int) $this->get_course()->id, (int) $USER->id);
+        if ($captions !== null) {
+            $mform->addElement(
+                'html',
+                $OUTPUT->render_from_template('mod_interactivevideo/bunny_captions_link', ['url' => $captions])
+            );
+        }
 
         // Add url field.
         if ($allowlink) {

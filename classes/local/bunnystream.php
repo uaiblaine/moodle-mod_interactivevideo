@@ -213,7 +213,7 @@ final class bunnystream {
      * @param \context $context The context the player posted.
      * @param string $url The video URL the player is about to show.
      * @return array managed (bool); when managed: playable, outcome and, only when playable, embedurl, params (list
-     *     of name and value), referrerpolicy and expires.
+     *     of name and value), tracks (the caption tracks: code and label), referrerpolicy and expires.
      * @throws \moodle_exception|\require_login_exception|\required_capability_exception When the caller may not.
      */
     public static function playback(\context $context, string $url): array {
@@ -271,11 +271,31 @@ final class bunnystream {
             'managed' => true,
             'playable' => true,
             'outcome' => $outcome,
+            'tracks' => self::tracks($grant['tracks'] ?? []),
             'embedurl' => (string) $grant['embedurl'],
             'params' => $params,
             'referrerpolicy' => (string) $grant['referrerpolicy'],
             'expires' => (int) $grant['expires'],
         ];
+    }
+
+    /**
+     * The caption tracks of a grant, typed for the player: a code that can go in an address and a plain name.
+     *
+     * An older companion answers none.
+     *
+     * @param mixed $tracks The tracks the companion answered.
+     * @return array List with code and label.
+     */
+    private static function tracks(mixed $tracks): array {
+        $list = [];
+        foreach (is_array($tracks) ? $tracks : [] as $track) {
+            $code = is_array($track) ? (string) ($track['code'] ?? '') : '';
+            if (preg_match('/^[A-Za-z]{1,3}(-auto)?$/D', $code) === 1) {
+                $list[] = ['code' => $code, 'label' => clean_param((string) ($track['label'] ?? $code), PARAM_TEXT)];
+            }
+        }
+        return $list;
     }
 
     /**
@@ -660,6 +680,24 @@ final class bunnystream {
             return false;
         }
         return self::is_granted($guid, $courseid);
+    }
+
+    /**
+     * The companion's captions page of a course, without the video: the form adds `guid` for the link in the field.
+     *
+     * Null when the companion has no such page or the user may not open it. The page decides again, for the video.
+     *
+     * @param int $courseid The course.
+     * @param int $userid The user.
+     * @return string|null
+     */
+    public static function captions_url(int $courseid, int $userid): ?string {
+        $context = \context_course::instance($courseid, IGNORE_MISSING);
+        if (!$context || !self::available() || !method_exists(self::API, 'get_captions_url')) {
+            return null;
+        }
+        $url = \local_bunnystream\api::get_captions_url($context, $userid);
+        return $url === null ? null : $url->out(false);
     }
 
     /**

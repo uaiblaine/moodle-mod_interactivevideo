@@ -23,7 +23,7 @@ namespace mod_interactivevideo\local;
  * module context, which older copies, imports and restores did not always rewrite. Nothing decides access by
  * it any more ({@see \interactivevideo_util::require_item_in_context()}), but import still refuses a source
  * whose stored contextid is not its activity's, since files are copied from that context. The upgrade step
- * of version 2026121305 runs this once.
+ * of version 2026121306 runs this once.
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine

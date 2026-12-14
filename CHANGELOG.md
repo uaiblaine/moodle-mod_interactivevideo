@@ -3,7 +3,7 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
-### Changed (version `2026121305`)
+### Changed (version `2026121306`)
 - **Import and Paste leave out an interaction whose type the site does not enable or may not use**, import the
   rest and name what they left out. Before, the whole import was refused with an error the editor did not show.
 - **An interaction belongs to the activity its `annotationid` names.** A `contextid` an older copy, import or
@@ -27,6 +27,12 @@ All notable changes to this project will be documented in this file.
   without the edit capability gets them as a learner does; copying them needs the edit capability.
 - **Course defaults** are saved and deleted for the course the request names, entered, with the manage capability;
   the Import dialog lists the courses where the user's enrolment is active and they can edit.
+
+### Added (version `2026121305`)
+- **Captions of a Bunny Stream video.** The player's caption menu lists the video's tracks (with `local_bunnystream`
+  2026100524 or later) and switches them: Bunny's player only takes the track when it loads, so choosing one reloads it
+  at the same moment, paused or playing as it was, at the same speed. The activity form links to the page where an
+  author adds, replaces or deletes the tracks.
 
 ### Changed (version `2026121304`, upstream 2.5.1 merged)
 - **Upstream 2.5.1 is merged** (see its entry below), with two differences from what that entry says. Import and

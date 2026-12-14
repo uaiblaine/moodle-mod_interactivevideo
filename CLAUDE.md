@@ -62,7 +62,7 @@ reads the `enablecontenttypes` setting and additionally filters on `can_used()`.
 that setting into a one-click modal and put a licensing gate behind `can_used()` for the paid types, so
 the map now shrinks at runtime for reasons unrelated to what is installed. `import_annotations_with_report()`
 checks every row's type against it before the first insert, after the source's access check, and leaves a miss
-out, naming it in the report the editor shows (owner's decision, 2026121305; from 2026112002 a miss refused the
+out, naming it in the report the editor shows (owner's decision, 2026121306; from 2026112002 a miss refused the
 whole import; before that the row was inserted, `copy()` never ran and its embedded files stayed in the source
 context). Never insert a row whose type misses the map; any other lookup miss is an error to surface.
 
