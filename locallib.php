@@ -773,11 +773,18 @@ class interactivevideo_util {
      * @param int $itemid The interaction id the request names.
      * @param int $instanceid The activity instance id of the completion row, not a posted value.
      * @return \stdClass The interaction row as resolve_item_context() returns it.
-     * @throws \moodle_exception nopermission for an item of another activity; contenttypeunknown or
-     *         servergradeditem from require_client_writable_type().
+     * An id with no row gets the same refusal as an item of another activity, so the clear does not tell a
+     * learner which interaction ids exist on the site.
+     *
+     * @throws \moodle_exception nopermission for an item of another activity or with no row; contenttypeunknown
+     *         or servergradeditem from require_client_writable_type().
      */
     public static function require_own_clearable_item(int $itemid, int $instanceid): \stdClass {
-        [$item] = static::resolve_item_context($itemid);
+        try {
+            [$item] = static::resolve_item_context($itemid);
+        } catch (\dml_missing_record_exception $e) {
+            throw new \moodle_exception('nopermission', 'error');
+        }
         if ((int) $item->annotationid !== $instanceid) {
             throw new \moodle_exception('nopermission', 'error');
         }
