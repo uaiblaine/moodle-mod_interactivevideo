@@ -533,6 +533,11 @@ function interactivevideo_delete_instance($id) {
     // The scheduled reconciler's retry entries name the learners of this activity.
     \mod_interactivevideo\local\reconciler_state::forget_learners([$id]);
 
+    // What the server measured of the activity's video, per learner.
+    if ($cm) {
+        \mod_interactivevideo\local\watch\recorder::delete_for_cms([(int) $cm->id]);
+    }
+
     return true;
 }
 
@@ -1754,6 +1759,11 @@ function interactivevideo_reset_userdata($data) {
             'interactivevideo_log',
             'cmid IN (SELECT id FROM {interactivevideo} WHERE course = :courseid)',
             ['courseid' => $courseid]
+        );
+
+        // What the server measured of each activity's video goes with the completion it feeds.
+        \mod_interactivevideo\local\watch\recorder::delete_for_cms(
+            \mod_interactivevideo\local\watch\recorder::course_cmids((int) $courseid)
         );
 
         // The reconciler's retry entries would repair progress the reset has just removed.

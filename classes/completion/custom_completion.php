@@ -73,7 +73,8 @@ class custom_completion extends activity_custom_completion {
             'interactivevideo_completion',
             'interactivevideo_log',
             'interactivevideo_items',
-            'interactivevideo'
+            'interactivevideo',
+            \mod_interactivevideo\local\watch\recorder::SUMMARIES
         );
     }
 
@@ -137,6 +138,13 @@ class custom_completion extends activity_custom_completion {
                 return COMPLETION_COMPLETE;
             }
             return COMPLETION_INCOMPLETE;
+        } else if ($rule === 'watchedpercent') {
+            /* What the server credited of the video, never the player's position or percentage: the summary row of
+               \mod_interactivevideo\local\watch\recorder, written under its row lock, read here from the primary. */
+            \interactivevideo_util::pin_tables_to_primary(\mod_interactivevideo\local\watch\recorder::SUMMARIES);
+            $required = (int) $this->cm->customdata['customcompletionrules']['watchedpercent'];
+            $measured = \mod_interactivevideo\local\watch\recorder::user_percent($this->cm, $this->userid);
+            return $required > 0 && $measured >= $required ? COMPLETION_COMPLETE : COMPLETION_INCOMPLETE;
         } else if ($rule === 'watchtillend') {
             $userid = $this->userid;
             $cm = $this->cm;
@@ -176,7 +184,7 @@ class custom_completion extends activity_custom_completion {
      * @return array
      */
     public static function get_defined_custom_rules(): array {
-        $rules = ['completionpercentage', 'watchtillend'];
+        $rules = ['completionpercentage', 'watchtillend', 'watchedpercent'];
         foreach (\mod_interactivevideo\local\installed_contenttypes::get_enabled_classes('ivcompletion') as $class) {
             $rules = $class::get_defined_custom_rules($rules);
         }
@@ -193,6 +201,11 @@ class custom_completion extends activity_custom_completion {
         $description = [
             'completionpercentage' => get_string('completiondetail:percentage', 'interactivevideo', $completionpercentage),
             'watchtillend' => get_string('completiondetail:watchtillend', 'interactivevideo'),
+            'watchedpercent' => get_string(
+                'completiondetail:watchedpercent',
+                'interactivevideo',
+                (int) ($this->cm->customdata['customcompletionrules']['watchedpercent'] ?? 0)
+            ),
         ];
         $extendedcompletion = $this->get_extended_completion();
         // Filter out the conditions that are no longer available.

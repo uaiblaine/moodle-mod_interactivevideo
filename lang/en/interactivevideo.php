@@ -204,6 +204,7 @@ $string['completioncompleted'] = 'Completed';
 $string['completiondatadeleted'] = 'Completion data has been reset for this interaction.';
 $string['completiondetail:nonexistent'] = 'Unknown condition: {$a}';
 $string['completiondetail:percentage'] = 'Complete interactions {$a}%';
+$string['completiondetail:watchedpercent'] = 'Watch at least {$a}% of the video (measured by the server)';
 $string['completiondetail:watchtillend'] = 'Watch till the end';
 $string['completiondisablewarning'] = 'At least one user has completed this activity. To edit the video, you must first unlocked the completion settings. This will also allow the completion status to be re-calculated if applicable.';
 $string['completionincomplete'] = 'Incomplete';
@@ -223,6 +224,18 @@ $string['completionrecordnotfound'] = 'Completion record not found';
 $string['completionreseterror'] = 'Error resetting completion data.';
 $string['completionresetsuccess'] = 'Completion data reset successfully.';
 $string['completiontracking'] = 'Completion tracking';
+$string['completionwatchedpercent'] = 'Watch at least this percentage of the video, measured by the server';
+$string['completionwatchedpercent_help'] = 'The learner completes the activity once the server has measured that they played at least this percentage of the video.
+
+* What counts is what the server credited from the player\'s reports, never the position the browser shows: skipping ahead does not count the part skipped, and the server never credits more than real time allows at the fastest playback speed (2x).
+* Parts watched again count once. Parts watched in different visits add up.
+* Only the activity\'s part of the video counts, between its start and end times; its last second is not required.
+* The rule counts towards completion only, never towards a grade.
+
+**Example**: 90 means a learner who played 9 minutes of a 10-minute video completes the activity, whichever minutes they skipped.
+
+Only a video of the site\'s Bunny Stream library is measured. For any other video this rule cannot be chosen.';
+$string['completionwatchedpercent_notbunny'] = 'Only a video of the site\'s Bunny Stream library is measured. Choose one, or leave this rule off.';
 $string['completionwatchtillend'] = 'Watch till the end';
 $string['confirmdeletedefault'] = 'Are you sure you want to delete the saved default for "{$a}"?';
 $string['congratulationsyoucompletethisactivity'] = 'CONGRATULATIONS!! You have completed all requirements for this activity!';
@@ -551,6 +564,8 @@ $string['privacy:metadata:interactivevideo_log'] = 'A user\'s log for the intera
 $string['privacy:metadata:interactivevideo_reconcile'] = 'The nightly repair of progress records keeps a list of the learners whose repair failed, to try again on its next runs. An entry is removed when the repair succeeds, after five failed attempts, or when the learner\'s data in the activity is deleted.';
 $string['privacy:metadata:interactivevideo_upload'] = 'A video being uploaded in chunks: the upload session and, until it is finished, the bytes received so far, in a file on the server.';
 $string['privacy:metadata:interactivevideo_videoack'] = 'A user\'s acknowledgement that they upload a video outside the platform\'s video standard.';
+$string['privacy:metadata:interactivevideo_watchsession'] = 'One viewing of a Bunny Stream video in an activity: what the server credited of what the player reported. Deleted after the watch retention setting (90 days by default).';
+$string['privacy:metadata:interactivevideo_watchsummary'] = 'What the server credited a user as watched of an activity\'s video, across viewings. Kept until the activity or the user is deleted.';
 $string['privacy:metadata:intg1'] = 'Data stored as Intg1.';
 $string['privacy:metadata:intg2'] = 'Data stored as Intg2.';
 $string['privacy:metadata:intg3'] = 'Data stored as Intg3.';
@@ -613,9 +628,25 @@ $string['privacy:metadata:videoack:contenthash'] = 'The content hash of the uplo
 $string['privacy:metadata:videoack:contextid'] = 'The context the video was uploaded in.';
 $string['privacy:metadata:videoack:timecreated'] = 'The time the user acknowledged.';
 $string['privacy:metadata:videoack:violations'] = 'The video rules the video failed, with the mode each had then.';
+$string['privacy:metadata:watch:allowance'] = 'Seconds of playback the user\'s next reports may still be credited';
+$string['privacy:metadata:watch:allowanceat'] = 'When that allowance was last refilled';
+$string['privacy:metadata:watch:cmid'] = 'The activity';
+$string['privacy:metadata:watch:credited'] = 'Seconds of playback credited in the viewing';
+$string['privacy:metadata:watch:dropped'] = 'Seconds the player reported beyond what the server could credit';
+$string['privacy:metadata:watch:guid'] = 'The Bunny Stream video';
+$string['privacy:metadata:watch:length'] = 'The video\'s length in seconds';
+$string['privacy:metadata:watch:libraryid'] = 'The Bunny Stream library of the video';
+$string['privacy:metadata:watch:ranges'] = 'The parts of the video credited in the viewing';
+$string['privacy:metadata:watch:sessionkey'] = 'The random key the player names the viewing by';
+$string['privacy:metadata:watch:summaryranges'] = 'The parts of the video credited across viewings';
+$string['privacy:metadata:watch:timeexpires'] = 'When the viewing stops being credited';
+$string['privacy:metadata:watch:timelastbeat'] = 'When the player last reported';
+$string['privacy:metadata:watch:timestart'] = 'When the viewing started';
+$string['privacy:metadata:watch:watched'] = 'Seconds of the video covered';
 $string['privacy:metadata:xp'] = 'The experience points earned by user.';
 $string['privacy:videoacknowledgements'] = 'Video acknowledgements';
 $string['privacy:videouploads'] = 'Video uploads';
+$string['privacy:watch'] = 'Watched';
 $string['progress'] = 'Progress';
 $string['progressbar'] = 'Progress bar';
 $string['providerapis'] = 'Provider APIs';
@@ -746,6 +777,7 @@ $string['subtitle'] = 'Subtitle';
 $string['supportedlinks'] = '<b>Supported sources:</b> {$a}';
 $string['task_cleanup_uploads'] = 'Clean up incomplete video uploads';
 $string['task_cleanup_videoprobe'] = 'Delete video measurements and extracted captions no video uses';
+$string['task_cleanup_watch_sessions'] = 'Delete expired video viewings';
 $string['task_extract_captions'] = 'Extract the captions embedded in a video';
 $string['task_finalise_upload'] = 'Finalise an uploaded video';
 $string['task_measure_unmeasured_videos'] = 'Measure activity videos that have no measurement';
@@ -1158,7 +1190,13 @@ $string['visibilityonvideonav_desc'] = 'If checked, the interaction indicator wi
 $string['watch'] = 'Watch';
 $string['watched'] = 'Watched %';
 $string['watchedpercentage'] = 'Watched percentage';
+$string['watchretentiondays'] = 'Keep viewings for (days)';
+$string['watchretentiondays_desc'] = 'Days a viewing of a Bunny Stream video is kept after the player last reported. What each learner watched of an activity, which completion reads, is kept until the activity or the learner is deleted.';
+$string['watchsessionexpired'] = 'This viewing has expired. Reload the page to go on.';
+$string['watchsessionnotfound'] = 'This viewing was not found.';
+$string['watchsettings'] = 'Watch analytics';
 $string['watchtillend'] = 'Watch till the end';
+$string['watchvideochanged'] = 'The activity\'s video has changed. Reload the page.';
 $string['watermark'] = 'Video watermark';
 $string['watermark_desc'] = 'Text shown over the video in the player. Format: <code>text|color|opacity|size%|position</code>. Color is a hex code, colour name or rgb()/hsl() value. Opacity is 0 to 1. Size is the text height as a percentage of the video width. Position is left-top, left-bottom, right-top or right-bottom. The text can include {fullname}, {firstname}, {lastname}, {username}, {email} and {idnumber}, replaced with the details of the viewer. Example: <code>{fullname}|#ffffff|0.5|3%|right-bottom</code>. Leave empty for no watermark.';
 $string['watermark_invalid'] = 'Use the format text|color|opacity|size%|position, for example {fullname}|#ffffff|0.5|3%|right-bottom.';

@@ -37,6 +37,7 @@ class restore_interactivevideo_activity_structure_step extends restore_activity_
         if ($userinfo) {
             $paths[] = new restore_path_element('completiondata', '/activity/interactivevideo/completiondata/completion');
             $paths[] = new restore_path_element('logdata', '/activity/interactivevideo/logdata/log');
+            $paths[] = new restore_path_element('watchdata', '/activity/interactivevideo/watchdata/watch');
         }
 
         // Return the paths wrapped into standard activity structure.
@@ -237,6 +238,47 @@ class restore_interactivevideo_activity_structure_step extends restore_activity_
         $data->completiondetails = json_encode($this->restore_completion_details($data->completiondetails));
         $newitemid = $DB->insert_record('interactivevideo_completion', $data);
         $this->set_mapping('completiondata', $oldid, $newitemid);
+    }
+
+    /**
+     * Restore what the server measured of the video for one learner.
+     *
+     * The row is written as the backup's values allow and no further: ranges read again against the length and
+     * capped, the allowance empty, the video's guid only when it is one. A learner the restore did not map, or one
+     * who already has a row in the new activity, is skipped.
+     *
+     * @param array $data The backed-up summary.
+     * @return void
+     */
+    protected function process_watchdata($data) {
+        global $DB;
+        $data = (object) $data;
+        $recorder = \mod_interactivevideo\local\watch\recorder::class;
+        $ranges = \mod_interactivevideo\local\watch\ranges::class;
+        $userid = (int) $this->get_mappingid('user', $data->userid);
+        $cmid = (int) $this->task->get_moduleid();
+        $guid = strtolower((string) ($data->guid ?? ''));
+        $length = is_numeric($data->length ?? null) ? (int) $data->length : 0;
+        if ($userid <= 0 || $cmid <= 0 || $length <= 0 || !preg_match('/^[0-9a-f-]{36}$/D', $guid)) {
+            return;
+        }
+        if ($DB->record_exists($recorder::SUMMARIES, ['cmid' => $cmid, 'userid' => $userid])) {
+            return;
+        }
+        $union = $ranges::merge([], $ranges::from_json((string) ($data->ranges ?? ''), (float) $length), $recorder::MAX_INTERVALS);
+        $now = time();
+        $DB->insert_record($recorder::SUMMARIES, (object) [
+            'userid' => $userid,
+            'cmid' => $cmid,
+            'guid' => $guid,
+            'length' => $length,
+            'ranges' => $ranges::to_json($union),
+            'watched' => $ranges::length($union),
+            'allowance' => 0,
+            'allowanceat' => $now,
+            'timecreated' => is_numeric($data->timecreated ?? null) ? (int) $data->timecreated : $now,
+            'timemodified' => $now,
+        ]);
     }
 
     /**

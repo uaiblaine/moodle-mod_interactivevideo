@@ -137,6 +137,9 @@ class provider implements
             'timemodified' => 'privacy:metadata:upload:timemodified',
         ], 'privacy:metadata:interactivevideo_upload');
 
+        // What the server measured of the Bunny Stream videos the user played: local\watch\recorder.
+        \mod_interactivevideo\local\watch\privacy::metadata($collection);
+
         // The uploader is told when a video is ready or refused.
         $collection->add_subsystem_link('core_message', [], 'privacy:metadata:core_message');
 
@@ -252,6 +255,8 @@ class provider implements
                  WHERE u.userid = :userid";
         $contextlist->add_from_sql($sql, ['userid' => $userid]);
 
+        \mod_interactivevideo\local\watch\privacy::add_contexts($contextlist, $userid);
+
         return $contextlist;
     }
 
@@ -274,6 +279,7 @@ class provider implements
             'SELECT userid FROM {interactivevideo_upload} WHERE contextid = :contextid',
             ['contextid' => $context->id]
         );
+        \mod_interactivevideo\local\watch\privacy::add_users($userlist);
 
         if (!is_a($context, \context_module::class)) {
             return;
@@ -321,6 +327,7 @@ class provider implements
 
         self::export_video_acknowledgements($contextlist);
         self::export_video_uploads($contextlist);
+        \mod_interactivevideo\local\watch\privacy::export($contextlist);
 
         // Only this module's contexts: another module's would get a generic export of its own context data here.
         $contexts = array_reduce($contextlist->get_contexts(), function ($carry, $context) {
@@ -503,6 +510,7 @@ class provider implements
         // Acknowledgements are erased by the context they recorded, which needs no join to resolve.
         $DB->delete_records('interactivevideo_videoack', ['contextid' => $context->id]);
         upload_session::delete_sessions('contextid = :contextid', ['contextid' => $context->id]);
+        \mod_interactivevideo\local\watch\privacy::delete_context($context);
 
         /* Core calls this for every registered component on every context it erases, whatever its level:
            tool_dataprivacy's expired-contexts purge passes course contexts, user contexts and their children.
@@ -579,6 +587,7 @@ class provider implements
             $params['contextid'] = $context->id;
             $DB->delete_records_select('interactivevideo_videoack', "contextid = :contextid AND userid $insql", $params);
             upload_session::delete_sessions("contextid = :contextid AND userid $insql", $params);
+            \mod_interactivevideo\local\watch\privacy::delete_users($context, $userids);
         }
 
         if (!is_a($context, \context_module::class)) {
@@ -734,6 +743,7 @@ class provider implements
             $params['userid'] = $contextlist->get_user()->id;
             $DB->delete_records_select('interactivevideo_videoack', "userid = :userid AND contextid $insql", $params);
             upload_session::delete_sessions("userid = :userid AND contextid $insql", $params);
+            \mod_interactivevideo\local\watch\privacy::delete_user($contextlist);
         }
 
         // Remove contexts different from COURSE_MODULE.

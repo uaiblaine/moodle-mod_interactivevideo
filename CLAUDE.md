@@ -46,6 +46,7 @@ i.e. `$cm->instance`). `db/install.xml` documents this incorrectly, declaring fo
 | `get_cm_completion`, param `cmid` | `course_modules.id` |
 | `download_annotations`, param `cmid` | `course_modules.id` |
 | `import_annotations`, param `fromcm` (paste flow only) | `course_modules.id` |
+| `interactivevideo_watchsession.cmid`, `interactivevideo_watchsummary.cmid` (watch analytics) | `course_modules.id` |
 
 The import-modal flow sends an *instance* id in that same `fromcm` parameter, so the parameter is not
 usable for authorisation at all. Verify each site before choosing between

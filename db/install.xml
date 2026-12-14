@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" ?>
-<XMLDB PATH="mod/interactivevideo/db" VERSION="20261122" COMMENT="XMLDB file for Moodle mod/interactivevideo"
+<XMLDB PATH="mod/interactivevideo/db" VERSION="20261214" COMMENT="XMLDB file for Moodle mod/interactivevideo"
     xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
     xsi:noNamespaceSchemaLocation="../../../lib/xmldb/xmldb.xsd"
 >
@@ -278,6 +278,57 @@
       </KEYS>
       <INDEXES>
         <INDEX NAME="name" UNIQUE="true" FIELDS="name"/>
+      </INDEXES>
+    </TABLE>
+    <TABLE NAME="interactivevideo_watchsession" COMMENT="One viewing of a Bunny Stream library video in an activity, opened by the server when it hands out the playback pair: what the server credited of the ranges the player reported. Kept for the watch retention setting (90 days by default).">
+      <FIELDS>
+        <FIELD NAME="id" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="true"/>
+        <FIELD NAME="sessionkey" TYPE="char" LENGTH="64" NOTNULL="true" SEQUENCE="false" COMMENT="Random key the player names the session by in each beat."/>
+        <FIELD NAME="userid" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false" COMMENT="The viewer the session was opened for."/>
+        <FIELD NAME="cmid" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false" COMMENT="course_modules.id of the activity, unlike the cmid of the older tables, which holds the instance id."/>
+        <FIELD NAME="libraryid" TYPE="char" LENGTH="32" NOTNULL="true" SEQUENCE="false" COMMENT="The Bunny Stream library of the video."/>
+        <FIELD NAME="guid" TYPE="char" LENGTH="36" NOTNULL="true" SEQUENCE="false" COMMENT="The video, from the activity's stored address when the session was opened."/>
+        <FIELD NAME="length" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false" COMMENT="The video's length in seconds, from Bunny's model when the session was opened."/>
+        <FIELD NAME="ranges" TYPE="text" NOTNULL="false" SEQUENCE="false" COMMENT="JSON list of [start, end] seconds the server credited in this session, merged."/>
+        <FIELD NAME="credited" TYPE="number" LENGTH="12" NOTNULL="true" DEFAULT="0" SEQUENCE="false" DECIMALS="1" COMMENT="Seconds of playback credited, repeats included."/>
+        <FIELD NAME="dropped" TYPE="number" LENGTH="12" NOTNULL="true" DEFAULT="0" SEQUENCE="false" DECIMALS="1" COMMENT="Seconds the beats claimed beyond the server's cap, not credited."/>
+        <FIELD NAME="timestart" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false"/>
+        <FIELD NAME="timelastbeat" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false"/>
+        <FIELD NAME="timeexpires" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false" COMMENT="After this time the session takes no beat."/>
+      </FIELDS>
+      <KEYS>
+        <KEY NAME="primary" TYPE="primary" FIELDS="id"/>
+        <KEY NAME="userid" TYPE="foreign" FIELDS="userid" REFTABLE="user" REFFIELDS="id"/>
+        <KEY NAME="cmid" TYPE="foreign" FIELDS="cmid" REFTABLE="course_modules" REFFIELDS="id"/>
+      </KEYS>
+      <INDEXES>
+        <INDEX NAME="sessionkey" UNIQUE="true" FIELDS="sessionkey"/>
+        <INDEX NAME="useridcmidtimestart" UNIQUE="false" FIELDS="userid, cmid, timestart" COMMENT="The sessions a viewer opened in an activity lately"/>
+        <INDEX NAME="timestart" UNIQUE="false" FIELDS="timestart" COMMENT="Daily totals for the statistics panel"/>
+        <INDEX NAME="timelastbeat" UNIQUE="false" FIELDS="timelastbeat" COMMENT="Retention"/>
+      </INDEXES>
+    </TABLE>
+    <TABLE NAME="interactivevideo_watchsummary" COMMENT="What the server credited a user as watched in an activity, across viewing sessions: the union of their ranges. Completion reads it. Kept until the activity or the user is deleted.">
+      <FIELDS>
+        <FIELD NAME="id" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="true"/>
+        <FIELD NAME="userid" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false"/>
+        <FIELD NAME="cmid" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false" COMMENT="course_modules.id of the activity."/>
+        <FIELD NAME="guid" TYPE="char" LENGTH="36" NOTNULL="true" SEQUENCE="false" COMMENT="The video the ranges are of; a session of another video starts the ranges again."/>
+        <FIELD NAME="length" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false" COMMENT="The video's length in seconds, from Bunny's model."/>
+        <FIELD NAME="ranges" TYPE="text" NOTNULL="false" SEQUENCE="false" COMMENT="JSON list of [start, end] seconds credited, merged across sessions."/>
+        <FIELD NAME="watched" TYPE="number" LENGTH="12" NOTNULL="true" DEFAULT="0" SEQUENCE="false" DECIMALS="1" COMMENT="Seconds covered by the ranges."/>
+        <FIELD NAME="allowance" TYPE="number" LENGTH="12" NOTNULL="true" DEFAULT="0" SEQUENCE="false" DECIMALS="1" COMMENT="Seconds of playback the user's next beats may still be credited, refilled with real time."/>
+        <FIELD NAME="allowanceat" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false" COMMENT="When the allowance was last refilled."/>
+        <FIELD NAME="timecreated" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false"/>
+        <FIELD NAME="timemodified" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false"/>
+      </FIELDS>
+      <KEYS>
+        <KEY NAME="primary" TYPE="primary" FIELDS="id"/>
+        <KEY NAME="userid" TYPE="foreign" FIELDS="userid" REFTABLE="user" REFFIELDS="id"/>
+        <KEY NAME="cmid" TYPE="foreign" FIELDS="cmid" REFTABLE="course_modules" REFFIELDS="id"/>
+      </KEYS>
+      <INDEXES>
+        <INDEX NAME="cmiduserid" UNIQUE="true" FIELDS="cmid, userid"/>
       </INDEXES>
     </TABLE>
   </TABLES>

@@ -205,6 +205,7 @@ $string['completioncompleted'] = 'Concluído';
 $string['completiondatadeleted'] = 'Os dados de conclusão foram redefinidos para esta interação.';
 $string['completiondetail:nonexistent'] = 'Condição desconhecida: {$a}';
 $string['completiondetail:percentage'] = 'Completar pelo menos {$a}%';
+$string['completiondetail:watchedpercent'] = 'Assistir a pelo menos {$a}% do vídeo (medido pelo servidor)';
 $string['completiondetail:watchtillend'] = 'Assistir até o final';
 $string['completiondisablewarning'] = 'Pelo menos um usuário concluiu esta atividade. Para editar o vídeo, você deve primeiro desbloquear as configurações de conclusão. Isso também permitirá que o status de conclusão seja recalculado, se aplicável.';
 $string['completionincomplete'] = 'Incompleto';
@@ -224,6 +225,18 @@ $string['completionrecordnotfound'] = 'Registro de conclusão não encontrado';
 $string['completionreseterror'] = 'Erro ao redefinir os dados de conclusão.';
 $string['completionresetsuccess'] = 'Dados de conclusão redefinidos com sucesso.';
 $string['completiontracking'] = 'Rastreamento de conclusão';
+$string['completionwatchedpercent'] = 'Assistir a pelo menos esta porcentagem do vídeo, medida pelo servidor';
+$string['completionwatchedpercent_help'] = 'O estudante conclui a atividade quando o servidor mede que ele reproduziu pelo menos esta porcentagem do vídeo.
+
+* Conta o que o servidor creditou a partir dos relatos do player, nunca a posição que o navegador mostra: avançar o vídeo não conta a parte pulada, e o servidor nunca credita mais do que o tempo real permite na maior velocidade de reprodução (2x).
+* Trechos assistidos de novo contam uma vez. Trechos assistidos em visitas diferentes se somam.
+* Só conta a parte do vídeo da atividade, entre os tempos de início e fim; o último segundo não é exigido.
+* A regra conta apenas para a conclusão, nunca para a nota.
+
+**Exemplo**: 90 significa que um estudante que reproduziu 9 minutos de um vídeo de 10 minutos conclui a atividade, quaisquer que sejam os minutos que pulou.
+
+Só é medido um vídeo da biblioteca Bunny Stream do site. Para qualquer outro vídeo, esta regra não pode ser escolhida.';
+$string['completionwatchedpercent_notbunny'] = 'Só é medido um vídeo da biblioteca Bunny Stream do site. Escolha um, ou deixe esta regra desligada.';
 $string['completionwatchtillend'] = 'Assistir até o final';
 $string['confirmdeletedefault'] = 'Tem certeza de que deseja excluir o padrão salvo para "{$a}"?';
 $string['congratulationsyoucompletethisactivity'] = 'PARABÉNS!! Você concluiu todos os requisitos desta atividade!';
@@ -552,6 +565,8 @@ $string['privacy:metadata:interactivevideo_log'] = 'O registro de um usuário pa
 $string['privacy:metadata:interactivevideo_reconcile'] = 'O reparo noturno dos registros de progresso guarda uma lista dos alunos cujo reparo falhou, para tentar de novo nas próximas execuções. Uma entrada é removida quando o reparo dá certo, depois de cinco tentativas falhas ou quando os dados do aluno na atividade são excluídos.';
 $string['privacy:metadata:interactivevideo_upload'] = 'Um vídeo sendo enviado em partes: a sessão de envio e, até ela terminar, os bytes já recebidos, num arquivo no servidor.';
 $string['privacy:metadata:interactivevideo_videoack'] = 'A confirmação de um usuário de que envia um vídeo fora do padrão de vídeo da plataforma.';
+$string['privacy:metadata:interactivevideo_watchsession'] = 'Uma visualização de um vídeo do Bunny Stream em uma atividade: o que o servidor creditou do que o player relatou. Excluída depois do prazo da configuração de retenção (90 dias por padrão).';
+$string['privacy:metadata:interactivevideo_watchsummary'] = 'O que o servidor creditou como assistido por um usuário do vídeo de uma atividade, somando as visualizações. Mantido até a exclusão da atividade ou do usuário.';
 $string['privacy:metadata:intg1'] = 'Dados armazenados como Intg1.';
 $string['privacy:metadata:intg2'] = 'Dados armazenados como Intg2.';
 $string['privacy:metadata:intg3'] = 'Dados armazenados como Intg3.';
@@ -614,9 +629,25 @@ $string['privacy:metadata:videoack:contenthash'] = 'O hash do conteúdo do víde
 $string['privacy:metadata:videoack:contextid'] = 'O contexto em que o vídeo foi enviado.';
 $string['privacy:metadata:videoack:timecreated'] = 'O momento em que o usuário confirmou.';
 $string['privacy:metadata:videoack:violations'] = 'As regras de vídeo que o vídeo não cumpriu, com o modo de cada uma naquele momento.';
+$string['privacy:metadata:watch:allowance'] = 'Segundos de reprodução que os próximos relatos do usuário ainda podem receber como crédito';
+$string['privacy:metadata:watch:allowanceat'] = 'Quando essa margem foi recarregada pela última vez';
+$string['privacy:metadata:watch:cmid'] = 'A atividade';
+$string['privacy:metadata:watch:credited'] = 'Segundos de reprodução creditados na visualização';
+$string['privacy:metadata:watch:dropped'] = 'Segundos relatados pelo player além do que o servidor podia creditar';
+$string['privacy:metadata:watch:guid'] = 'O vídeo do Bunny Stream';
+$string['privacy:metadata:watch:length'] = 'A duração do vídeo em segundos';
+$string['privacy:metadata:watch:libraryid'] = 'A biblioteca Bunny Stream do vídeo';
+$string['privacy:metadata:watch:ranges'] = 'Os trechos do vídeo creditados na visualização';
+$string['privacy:metadata:watch:sessionkey'] = 'A chave aleatória pela qual o player identifica a visualização';
+$string['privacy:metadata:watch:summaryranges'] = 'Os trechos do vídeo creditados somando as visualizações';
+$string['privacy:metadata:watch:timeexpires'] = 'Quando a visualização deixa de receber crédito';
+$string['privacy:metadata:watch:timelastbeat'] = 'Quando o player relatou pela última vez';
+$string['privacy:metadata:watch:timestart'] = 'Quando a visualização começou';
+$string['privacy:metadata:watch:watched'] = 'Segundos do vídeo cobertos';
 $string['privacy:metadata:xp'] = 'Os pontos de experiência ganhos pelo usuário.';
 $string['privacy:videoacknowledgements'] = 'Confirmações de vídeo';
 $string['privacy:videouploads'] = 'Envios de vídeo';
+$string['privacy:watch'] = 'Assistido';
 $string['progress'] = 'Progresso';
 $string['progressbar'] = 'Barra de progresso';
 $string['providerapis'] = 'APIs dos provedores';
@@ -747,6 +778,7 @@ $string['subtitle'] = 'Legenda';
 $string['supportedlinks'] = '<b>Fontes compatíveis:</b> {$a}';
 $string['task_cleanup_uploads'] = 'Limpar envios de vídeo incompletos';
 $string['task_cleanup_videoprobe'] = 'Apagar medições de vídeo e legendas extraídas que nenhum vídeo usa';
+$string['task_cleanup_watch_sessions'] = 'Excluir visualizações de vídeo expiradas';
 $string['task_extract_captions'] = 'Extrair as legendas embutidas em um vídeo';
 $string['task_finalise_upload'] = 'Finalizar um vídeo enviado';
 $string['task_measure_unmeasured_videos'] = 'Medir os vídeos de atividades que não têm medição';
@@ -1159,7 +1191,13 @@ $string['visibilityonvideonav_desc'] = 'Se marcado, o indicador de interação f
 $string['watch'] = 'Assistir';
 $string['watched'] = 'Assistido %';
 $string['watchedpercentage'] = 'Porcentagem assistida';
+$string['watchretentiondays'] = 'Manter visualizações por (dias)';
+$string['watchretentiondays_desc'] = 'Dias em que uma visualização de um vídeo do Bunny Stream é mantida depois do último relato do player. O que cada estudante assistiu de uma atividade, que a conclusão lê, é mantido até a exclusão da atividade ou do estudante.';
+$string['watchsessionexpired'] = 'Esta visualização expirou. Recarregue a página para continuar.';
+$string['watchsessionnotfound'] = 'Esta visualização não foi encontrada.';
+$string['watchsettings'] = 'Análise de visualização';
 $string['watchtillend'] = 'Assistir até o final';
+$string['watchvideochanged'] = 'O vídeo da atividade mudou. Recarregue a página.';
 $string['watermark'] = 'Marca d\'água do vídeo';
 $string['watermark_desc'] = 'Texto mostrado sobre o vídeo no player. Formato: <code>texto|cor|opacidade|tamanho%|posição</code>. A cor é um código hexadecimal, um nome de cor ou um valor rgb()/hsl(). A opacidade vai de 0 a 1. O tamanho é a altura do texto como porcentagem da largura do vídeo. A posição é left-top, left-bottom, right-top ou right-bottom. O texto pode incluir {fullname}, {firstname}, {lastname}, {username}, {email} e {idnumber}, substituídos pelos dados de quem assiste. Exemplo: <code>{fullname}|#ffffff|0.5|3%|right-bottom</code>. Deixe em branco para não usar marca d\'água.';
 $string['watermark_invalid'] = 'Use o formato texto|cor|opacidade|tamanho%|posição, por exemplo {fullname}|#ffffff|0.5|3%|right-bottom.';

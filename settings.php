@@ -497,6 +497,20 @@ $uploadsettings->add(new admin_setting_description(
 
 $ADMIN->add('modivfolder', $uploadsettings);
 
+// Watch analytics: what the server measured of the Bunny Stream videos learners played.
+$watchsettings = new admin_settingpage(
+    'mod_interactivevideo_watch',
+    get_string('watchsettings', 'mod_interactivevideo')
+);
+$watchsettings->add(new admin_setting_configtext(
+    'mod_interactivevideo/watchretentiondays',
+    get_string('watchretentiondays', 'mod_interactivevideo'),
+    get_string('watchretentiondays_desc', 'mod_interactivevideo'),
+    \mod_interactivevideo\local\watch\recorder::DEFAULT_RETENTION_DAYS,
+    '/^[1-9][0-9]{0,3}$/'
+));
+$ADMIN->add('modivfolder', $watchsettings);
+
 // The rules have rows, so they are edited on a page of their own rather than as settings.
 $ADMIN->add('modivfolder', new admin_externalpage(
     'mod_interactivevideo_videorules',

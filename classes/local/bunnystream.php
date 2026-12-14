@@ -213,12 +213,15 @@ final class bunnystream {
      * @param \context $context The context the player posted.
      * @param string $url The video URL the player is about to show.
      * @return array managed (bool); when managed: playable, outcome and, only when playable, embedurl, params (list
-     *     of name and value), tracks (the caption tracks: code and label), referrerpolicy and expires.
+     *     of name and value), tracks (the caption tracks: code and label), referrerpolicy, expires and, for a viewer
+     *     of the activity's own video, watch (the viewing session's key and the beat interval in seconds).
      * @throws \moodle_exception|\require_login_exception|\required_capability_exception When the caller may not.
      */
     public static function playback(\context $context, string $url): array {
         global $DB, $USER;
         $unmanaged = ['managed' => false];
+        // The activity whose own stored video this pair plays to a viewer: the only pair a viewing session measures.
+        $viewed = null;
         if ($context->contextlevel == CONTEXT_MODULE) {
             $cm = get_coursemodule_from_id('', $context->instanceid, 0, false, MUST_EXIST);
             if ($cm->modname !== 'interactivevideo') {
@@ -237,6 +240,8 @@ final class bunnystream {
             } else if (!self::is_granted($guid, (int) $cm->course)) {
                 // Written by a restore, a duplication or a copy the course was not given: shown as unavailable.
                 return ['managed' => true, 'playable' => false, 'outcome' => self::OUTCOME_NOTGRANTED];
+            } else {
+                $viewed = $cm;
             }
         } else if (in_array($context->contextlevel, [CONTEXT_COURSE, CONTEXT_COURSECAT], true)) {
             coursestaff::require_entry_as_staff($context, 'mod/interactivevideo:addinstance');
@@ -267,7 +272,7 @@ final class bunnystream {
         foreach ((array) $grant['params'] as $name => $value) {
             $params[] = ['name' => (string) $name, 'value' => (string) $value];
         }
-        return [
+        $answer = [
             'managed' => true,
             'playable' => true,
             'outcome' => $outcome,
@@ -277,6 +282,20 @@ final class bunnystream {
             'referrerpolicy' => (string) $grant['referrerpolicy'],
             'expires' => (int) $grant['expires'],
         ];
+        // The length is Bunny's, through the companion; an older companion answers none and nothing is measured.
+        $length = is_numeric($grant['length'] ?? null) ? (int) $grant['length'] : 0;
+        $session = $viewed === null ? null : watch\recorder::open(
+            $viewed,
+            (int) $USER->id,
+            (string) ($grant['libraryid'] ?? ''),
+            $guid,
+            $length,
+            (int) $grant['expires']
+        );
+        if ($session !== null) {
+            $answer['watch'] = ['session' => $session, 'interval' => watch\recorder::BEAT_SECONDS];
+        }
+        return $answer;
     }
 
     /**

@@ -4056,6 +4056,14 @@ class interactivevideo_util {
         }
         try {
             $DB->delete_records('interactivevideo_completion', ['id' => $recordid]);
+            if ($rec) {
+                // What the server measured of the video feeds the same completion: it starts again with it. The watch
+                // tables name the real course module, the completion row the instance.
+                $cm = get_coursemodule_from_instance('interactivevideo', (int) $rec->cmid, 0, false, IGNORE_MISSING);
+                if ($cm) {
+                    \mod_interactivevideo\local\watch\recorder::delete_for_users([(int) $rec->userid], [(int) $cm->id]);
+                }
+            }
             // Invalidate only after the row is gone: a concurrent read landing between an early
             // invalidation and the delete would re-cache the record we are removing.
             if ($rec) {
