@@ -1290,6 +1290,41 @@ can still move from this branch to `main`. `main` took the same release in its o
   custom properties (stylelint length rule), the three watermark strings in `lang/pt_br`.
   `tests/watermark_test.php` keeps upstream's docblock metadata, which this branch needs for 4.5.
 
+## The 2.5.1 sync of the frozen line (2026-12-13)
+
+`frozen/moodle-405-502` took upstream `80fd715f` (release 2.5.1, seventeen commits over `b7fce00`) on
+`sync/frozen-upstream-2.5.1`. Version **2026111102 / `2.5.1+`**, still below `main`'s first upgrade step (2026111901);
+Skip Segment **2026121000 / `1.2.1+`**, below `main`'s 2026121001. `main` took the same release the same day (its "The
+2.5.1 sync" section has the full account); the choices are the same wherever the code is, and the differences are:
+
+- `ajax.php`: every conflicted action keeps this branch's row-derived authorisation (`require_login()` on the row's
+  activity and the bare capability there: this branch has no `coursestaff`). Upstream's course-context-plus-`cmid`
+  remap and `delete_default`'s course check are taken; the remap only changes what `get_all_contenttypes`,
+  `format_text`, `get_from_url` and `get_vdocipher` read (no Bunny Stream pair here), and every in-tree caller posting
+  a course context sends an interactive video's course module id.
+- `locallib.php`: upstream's `validate_module_instance()` in `get_items()`, `require_item_in_context()` in `get_item()`,
+  in `copy_item()` (inside `read_from_primary()`) and in `quick_edit_field()`. `override_completion_xp()` got the
+  same silent defect as on `main` (upstream's check read `$context` before it existed) and the same fix: the posted
+  `contextid` must be the record's activity's, or `invalidcoursemodule`. `import_annotations()` is `main`'s rebuilt
+  version verbatim (every source re-read from the primary, `require_import_source_access()`, a stored `contextid`
+  that is not the source activity's refused, an unknown type refusing the whole import before the first insert,
+  title, timestamp and XP from the request). That adds two guards this branch lacked: before, a row of a disabled
+  type was inserted without `copy()`, and the source rows' stored `contextid` was never compared. The primary-routed
+  reads in `locallib.php` are now eighteen (`save_progress_test`).
+- `classes/form/base_form.php`: upstream's second `get_data()` (a fatal redeclare) removed; this branch's forces the four
+  ids from the row or the posted `annotationid`. `bulk_upload_form`'s upstream `get_data()` and skipped report kept.
+- Skip Segment: this branch's `add_skip` (activity from the `annotationid` row, `:edit` there, `CALLER_COLUMNS`,
+  `hascompletion` 0), with `intg1`/`intg2` defaulting to 1 and cast to integers, since the timeline no longer sends
+  them; upstream's `capabilities` line in `db/services.php`.
+- `plugins.json`: `local_ivvideotrack` written `2026121000` (upstream's eleven digits, as on `main`).
+- Tests: upstream's `tests/scope_test.php` and `plugins/skipsegment/tests/external/add_skip_test.php` are `main`'s
+  retargeted versions with the class-level `@covers` docblocks this branch needs for 4.5. Two refusals differ here: a
+  teacher not enrolled in the other course is refused by course entry (`require_login_exception`), in
+  `require_import_source_access()` and in `add_skip`'s `validate_context()`, before any capability check.
+- Bundles rebuilt with `mdl grunt m502`; the rebuild changed only `editannotation` and `jszip-lazy`, every other bundle
+  came out byte-identical. JSZip's edit went into `jszip-lazy.js`; the loader is unchanged. The eslint warnings of
+  `amd/src` are the same twelve, by file and rule, as before the merge.
+
 ## Upstream and disclosure
 
 `upstream` points at the original repository and still works for fetching. As of 2026-11-10 the fork is
