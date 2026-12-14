@@ -92,13 +92,13 @@ if (!$keepssessionwrite) {
 
 /* The editor and many interaction types send the course context with the activity's cmid. Work in
    that activity's context instead, so the actions that read the posted context (format_text,
-   get_from_url, get_vdocipher, the Bunny Stream pair) see the activity. The cmid must be an Interactive
-   Video in that course. This decides nothing on its own: it names the same context the caller could have
-   posted, and every action that acts on a row (an item, an instance, a completion) still derives its
-   context from that row and never reads this one. */
+   get_from_url, get_vdocipher, the Bunny Stream pair) see the activity. The course is entered before the
+   cmid is looked at, and every cmid that is not an interactive video this caller is shown in that course
+   gets one answer, so the request is no probe of which activities a course holds. This decides nothing on
+   its own: it names the same context the caller could have posted, and every action that acts on a row
+   (an item, an instance, a completion) still derives its context from that row and never reads this one. */
 if ($context->contextlevel == CONTEXT_COURSE && $cmid) {
-    $requestcm = get_coursemodule_from_id('interactivevideo', $cmid, $context->instanceid, false, MUST_EXIST);
-    $context = context_module::instance($requestcm->id);
+    $context = \mod_interactivevideo\local\course_entry::require_activity_in_course($context, $cmid);
     $contextid = $context->id;
 }
 
@@ -520,7 +520,7 @@ switch ($action) {
             ];
         }
         if (empty($requestedids)) {
-            echo json_encode([]);
+            echo json_encode(['new' => [], 'skipped' => ['single' => [], 'unavailable' => []]]);
             break;
         }
         /* From the primary: these rows become the insert payload of the import and drive the
@@ -532,7 +532,7 @@ switch ($action) {
             'interactivevideo_items'
         );
         if (empty($rows)) {
-            echo json_encode([]);
+            echo json_encode(['new' => [], 'skipped' => ['single' => [], 'unavailable' => []]]);
             break;
         }
         // Every row must belong to one source activity, and the caller must be allowed to edit it.
@@ -557,19 +557,11 @@ switch ($action) {
             }
         }
 
-        $annotations = interactivevideo_util::import_annotations(
-            $sourcecm->course,
-            $cm->course,
-            $cm->id,
-            $sourcecm->id,
-            $tocm,
-            array_values($rows),
-            $modulecontext->id,
-            $sourcecontext->id
-        );
+        // The interactions of a type this site may not use are left out and named, so the editor can say which.
+        $report = interactivevideo_util::import_annotations_with_report(array_values($rows), (int) $modulecontext->id);
         // One per created interaction, carrying where it came from: the import also copies the source
         // files across, so the origin is the part worth being able to trace later.
-        foreach ($annotations as $created) {
+        foreach ($report['new'] as $created) {
             \mod_interactivevideo\event\interaction_created::create([
                 'objectid' => $created->id,
                 'context' => $modulecontext,
@@ -579,7 +571,7 @@ switch ($action) {
                 ],
             ])->trigger();
         }
-        echo json_encode($annotations);
+        echo json_encode($report);
         break;
     case 'quick_edit_field':
         $id = required_param('id', PARAM_INT);

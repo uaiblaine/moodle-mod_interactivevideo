@@ -645,6 +645,13 @@ function xmldb_interactivevideo_upgrade($oldversion) {
         upgrade_mod_savepoint(true, 2026120403, 'interactivevideo');
     }
 
+    if ($oldversion < 2026121306) {
+        // Interactions whose stored contextid an older copy, import or restore left pointing at another context.
+        \mod_interactivevideo\local\item_context_repair::run();
+
+        upgrade_mod_savepoint(true, 2026121306, 'interactivevideo');
+    }
+
     // Enforcement is otherwise silent: an unactivated content type simply stops appearing. Say so
     // while the administrator is looking at the upgrade output.
     interactivevideo_report_unactivated_contenttypes($OUTPUT);

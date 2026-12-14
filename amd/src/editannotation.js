@@ -2574,8 +2574,15 @@ export default {
                                     module: coursemodule
                                 }
                             });
-                            interactions = parseAjaxReply(interactions);
-                            if (!interactions) {
+                            const report = parseAjaxReply(interactions);
+                            if (!report) {
+                                return;
+                            }
+                            // The server leaves out interactions of a type this site may not use, and names them.
+                            reportSkipped(report.skipped);
+                            interactions = report.new || [];
+                            if (interactions.length == 0) {
+                                addNotification(M.util.get_string('interactionsnotimported', 'mod_interactivevideo'), 'danger');
                                 return;
                             }
 
@@ -3058,8 +3065,15 @@ export default {
                     module: coursemodule
                 }
             });
-            interactions = parseAjaxReply(interactions);
-            if (!interactions) {
+            const report = parseAjaxReply(interactions);
+            if (!report) {
+                return;
+            }
+            // The server leaves out interactions of a type this site may not use, and names them.
+            reportSkipped(report.skipped);
+            interactions = report.new || [];
+            if (interactions.length == 0) {
+                addNotification(M.util.get_string('interactionsnotimported', 'mod_interactivevideo'), 'danger');
                 return;
             }
             // The copied interactions are pasted: forget them, here and in the other tabs.

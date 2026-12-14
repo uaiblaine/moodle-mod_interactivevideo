@@ -3,6 +3,31 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Changed (version `2026121306`)
+- **Import and Paste leave out an interaction whose type the site does not enable or may not use**, import the
+  rest and name what they left out. Before, the whole import was refused with an error the editor did not show.
+- **An interaction belongs to the activity its `annotationid` names.** A `contextid` an older copy, import or
+  restore left pointing elsewhere no longer locks the interaction out of its own activity, nor lets it be reached
+  from the activity it names. The upgrade rewrites such a `contextid` to the activity's context, and a copy writes
+  its own.
+- **A request naming a course context and a `cmid` enters the course first**, and a `cmid` that names nothing,
+  an activity of another course or type, or one the caller is not shown gets one answer (`invalidcoursemodule`).
+- **Skip Segment**: adding one from the editor timeline is refused while the skip segment type is not enabled.
+
+### Where this fork differs from upstream's 2.5.1 entry (below)
+- **The activity comes from the stored row** (the interaction, activity or completion acted on) or from the
+  activity the request names, entered as staff whose own enrolment is active. A posted `contextid` is never adopted:
+  most actions ignore it, and the XP override and the course default deletion only compare it. Upstream checks the
+  posted context and refuses an id outside it.
+- **Skip Segment** ignores the posted `contextid`: the activity comes from the `annotationid` in the data, and a
+  skip segment never counts towards completion, whatever the request says.
+- **The interaction form and Upload** take the activity from the interaction's row or the activity they name, not
+  from the page's context.
+- **Listing another activity's interactions** (the Import dialog) needs the view capability there, and a reader
+  without the edit capability gets them as a learner does; copying them needs the edit capability.
+- **Course defaults** are saved and deleted for the course the request names, entered, with the manage capability;
+  the Import dialog lists the courses where the user's enrolment is active and they can edit.
+
 ### Added (version `2026121305`)
 - **Captions of a Bunny Stream video.** The player's caption menu lists the video's tracks (with `local_bunnystream`
   2026100524 or later) and switches them: Bunny's player only takes the track when it loads, so choosing one reloads it

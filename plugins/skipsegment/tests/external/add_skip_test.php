@@ -22,6 +22,7 @@ defined('MOODLE_INTERNAL') || die();
 
 global $CFG;
 require_once($CFG->dirroot . '/webservice/tests/helpers.php');
+require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
 
 /**
  * Tests for the ivplugin_skipsegment_add_skip web service.
@@ -155,5 +156,33 @@ final class add_skip_test extends \externallib_advanced_testcase {
         $coursecontext = \context_course::instance($course->id);
         $item = $this->call(['annotationid' => $instance->id, 'timestamp' => 1, 'title' => 6], $coursecontext->id);
         $this->assertEquals($context->id, $DB->get_field('interactivevideo_items', 'contextid', ['id' => $item['id']]));
+    }
+
+    /**
+     * A skip segment type the site does not enable is refused, and nothing is written; enabled, it is added.
+     *
+     * The editing teacher of the activity passes every other guard, so only the type check can refuse.
+     */
+    public function test_a_disabled_skip_segment_type_is_refused(): void {
+        global $DB;
+        $this->resetAfterTest();
+        [$course, $instance, , $context] = $this->setup_activity();
+        $this->setUser($this->getDataGenerator()->create_and_enrol($course, 'editingteacher'));
+        // The stored list is written, never read here: installed_contenttypes::get_enabled() is its one reader.
+        set_config('enablecontenttypes', 'ivplugin_richtext', 'mod_interactivevideo');
+        $this->assertFalse(\interactivevideo_util::type_is_usable('skipsegment'), 'the type is off');
+        try {
+            $this->call(['annotationid' => $instance->id, 'timestamp' => 1, 'title' => 6], $context->id);
+            $this->fail('A skip segment was added while its type is not enabled.');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('contenttypeunknown', $e->errorcode);
+        }
+        $added = ['annotationid' => $instance->id, 'type' => 'skipsegment'];
+        $this->assertFalse($DB->record_exists('interactivevideo_items', $added));
+
+        // Control: the same call with the type enabled again.
+        set_config('enablecontenttypes', 'ivplugin_richtext,ivplugin_skipsegment', 'mod_interactivevideo');
+        $item = $this->call(['annotationid' => $instance->id, 'timestamp' => 1, 'title' => 6], $context->id);
+        $this->assertTrue($DB->record_exists('interactivevideo_items', ['id' => $item['id'], 'type' => 'skipsegment']));
     }
 }

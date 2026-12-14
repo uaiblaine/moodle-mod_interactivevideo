@@ -64,6 +64,40 @@ final class course_entry {
     }
 
     /**
+     * The context of an interactive video a request names by course context and course module id.
+     *
+     * The editor and many interaction types post their course's context with the activity's cmid. The course
+     * is entered first, before the cmid is looked at, so a reader who may not enter it learns nothing about
+     * which activities it holds. The cmid is then looked up in the course's modinfo as the current user sees it,
+     * and a cmid that names nothing, an activity of another course, an activity of another type and one this
+     * user is not shown are refused alike, so the answer tells none of them apart.
+     *
+     * This widens nothing: the activity is one the caller could have posted the context of, and the actions
+     * that act on a row (an item, an instance, a completion) still derive their context from that row.
+     *
+     * @param \context $context The posted context, of a course.
+     * @param int $cmid The posted course module id.
+     * @return \context_module The activity's context.
+     * @throws \require_login_exception When the current user may not enter the course.
+     * @throws \moodle_exception invalidcoursemodule for any cmid that is not a visible interactive video of the course.
+     */
+    public static function require_activity_in_course(\context $context, int $cmid): \context_module {
+        global $USER;
+
+        if ($context->contextlevel != CONTEXT_COURSE) {
+            throw new \coding_exception('require_activity_in_course() takes a course context');
+        }
+        // No redirect and no wantsurl, as in require_capability() above.
+        require_login((int) $context->instanceid, false, null, false, true);
+        $cm = get_fast_modinfo((int) $context->instanceid, (int) $USER->id)->cms[$cmid] ?? null;
+        if (!$cm || $cm->modname !== 'interactivevideo' || !$cm->uservisible) {
+            throw new \moodle_exception('invalidcoursemodule', 'error');
+        }
+
+        return \context_module::instance((int) $cm->id);
+    }
+
+    /**
      * The courses in which a user's enrolment is active and gives them a capability.
      *
      * Built from enrolments, not from role assignments: enrol_get_users_courses() with $onlyactive
