@@ -496,6 +496,45 @@ final class delete_progress_test extends \advanced_testcase {
     }
 
     /**
+     * An id with no row is refused as an item of another activity is, so the clear tells nothing about which ids exist.
+     *
+     * The control is the activity's own interaction, cleared through the same call.
+     *
+     * @return void
+     */
+    public function test_own_completion_data_refuses_a_missing_item_as_a_foreign_one(): void {
+        global $DB;
+        $this->resetAfterTest();
+        [$course, $instance, , $context, $item] = $this->setup_activity();
+        [, , , , $foreignitem] = $this->setup_activity();
+        $student = $this->getDataGenerator()->create_and_enrol($course, 'student');
+        [$completionid] = $this->seed_progress($instance, $context, $item, $student->id);
+        $this->offer_own_clear($item);
+        $missingid = (int) $DB->get_field_sql('SELECT MAX(id) FROM {interactivevideo_items}') + 1000;
+        $before = $DB->get_record('interactivevideo_completion', ['id' => $completionid]);
+        $this->setUser($student);
+
+        $codes = [];
+        foreach ([(int) $foreignitem->id, $missingid] as $itemid) {
+            try {
+                $this->delete_own_completion_data($completionid, $itemid, $context);
+                $this->fail('An item outside the activity was accepted');
+            } catch (\moodle_exception $e) {
+                $codes[] = $e->errorcode;
+            }
+        }
+        $this->assertSame(['nopermission', 'nopermission'], $codes);
+        $after = $DB->get_record('interactivevideo_completion', ['id' => $completionid]);
+        $this->assertSame($before->completiondetails, $after->completiondetails);
+
+        $this->delete_own_completion_data($completionid, (int) $item->id, $context);
+        $this->assertNotSame(
+            $before->completiondetails,
+            $DB->get_field('interactivevideo_completion', 'completiondetails', ['id' => $completionid])
+        );
+    }
+
+    /**
      * A row whose JSON columns are empty or hold no array is cleared without a TypeError.
      *
      * The control is the second, well-formed detail: it is kept while the cleared one is tombstoned.
