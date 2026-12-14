@@ -90,6 +90,18 @@ if (!$keepssessionwrite) {
     \core\session\manager::write_close();
 }
 
+/* The editor and many interaction types send the course context with the activity's cmid. Work in
+   that activity's context instead, so the actions that read the posted context (format_text,
+   get_from_url, get_vdocipher, the Bunny Stream pair) see the activity. The cmid must be an Interactive
+   Video in that course. This decides nothing on its own: it names the same context the caller could have
+   posted, and every action that acts on a row (an item, an instance, a completion) still derives its
+   context from that row and never reads this one. */
+if ($context->contextlevel == CONTEXT_COURSE && $cmid) {
+    $requestcm = get_coursemodule_from_id('interactivevideo', $cmid, $context->instanceid, false, MUST_EXIST);
+    $context = context_module::instance($requestcm->id);
+    $contextid = $context->id;
+}
+
 switch ($action) {
     case 'get_all_contenttypes':
         // The player and the interaction editor ask it with their activity's context (an interactive video, or a
@@ -741,6 +753,9 @@ switch ($action) {
         $courseid = required_param('courseid', PARAM_INT);
         \mod_interactivevideo\local\course_entry::require_capability($courseid, 'mod/interactivevideo:manage');
         $type = required_param('type', PARAM_TEXT);
+        if ($courseid != $context->get_course_context()->instanceid) {
+            throw new moodle_exception('invalidcourseid', 'error');
+        }
         interactivevideo_util::delete_default($courseid, $type);
         echo json_encode(['status' => 'success', 'type' => $type]);
         break;

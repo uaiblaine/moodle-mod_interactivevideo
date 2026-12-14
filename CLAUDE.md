@@ -1372,11 +1372,128 @@ Fork changes on top of upstream's code:
 
 Tests and gates: see the pull request.
 
+## The 2.5.1 sync (2026-12-13)
+
+Upstream `80fd715f` (release 2.5.1, version 2026121002) is seventeen commits over `a5f416f`, 25 files. Nothing in `db/`
+changed but the skip segment's `services.php`, so there is no upgrade step and no savepoint to check against ours. What it
+brings:
+
+- **Security, three commits.** `13bae81b` ties interaction ids to the checked activity context: new
+  `interactivevideo_util::get_context_cm()`, `require_item_in_context()` and `get_item_context()`; `get_item`,
+  `get_items`, `copy_item`, `quick_edit_field` (which also refuses the id, context and type columns),
+  `override_completion_xp`, `get_log`, `delete_item` and `get_report_data_by_group` scoped to the context;
+  `import_annotations` re-reading each source row and requiring `:edit` in its activity; `base_form` and
+  `bulk_upload_form` forcing their ids in `get_data()`. `68d33f15` restricts `ivplugin_skipsegment_add_skip` to editors
+  and takes its ids from the activity (Skip Segment 1.2.1). `d873a4b1` resolves the activity context in `ajax.php` when a
+  request names a course context and a `cmid`, because the editor and many `local_iv*` types send `get_item` that way.
+  Every one of these is the shape the fork already closed by deriving the context from the row; upstream checks the
+  posted context instead, and checks that the id belongs to it.
+- Editor fixes: shortcuts after clicking the video or a control, Ctrl/Cmd + click selects, popovers stay open, the
+  focus ring of an opened interaction, the video kept in bounds beside a bottom interaction, Paste clears the copied
+  interactions, and Upload and Paste say which interactions they left out (`importskippedsingle`,
+  `importskippedunavailable`, `interactionsnotimported`).
+- JSZip no longer calls RequireJS's synchronous `require("stream")` (the factory shadows `require`), `plugins.json`
+  catalogue versions, the CHANGELOG, and the committed `phpunit.xml` sequence starts.
+
+Merge on `sync/upstream-2.5.1`, in the worktree `~/dev/wt-iv-sync-251`. Conflicts and their resolution:
+
+- `ajax.php`, ten hunks, all **ours**: `format_text`, `get_items`, `copy_item`, `delete_item` (two),
+  `get_report_data_by_group`, `get_log`, `get_taught_courses`, `get_cm_by_courseid`, `set_defaults`. The fork's actions
+  derive the activity from the item, instance or completion row, call `require_login($cm->course, false, $cm)` and
+  `coursestaff::require_staff()` or `course_entry::require_capability()` there; upstream's checks on the posted context
+  add nothing to that and two of them read a fact the fork does not trust (`get_taught_courses` asking `:edit` in
+  whatever context was posted, `get_cm_by_courseid` asking the capability without course entry).
+  Two upstream hunks auto-merged and are kept: the course-context-plus-`cmid` resolution at the top (its comment
+  rewritten to say what it does here: it names the context the caller could have posted, so it widens nothing, and only
+  the actions that read the posted context, `format_text`, `get_from_url`, `get_vdocipher` and the Bunny Stream pair,
+  see it) and `delete_default`'s refusal of a `courseid` that is not the posted context's course, after the fork's
+  course-entry check. Every in-tree caller that posts a course context with a `cmid` sends a real course module id of
+  an interactive video in that course (`type/base.js`, `viewannotation.js`, the five `local_iv*` `get_item` calls).
+- `locallib.php`, six hunks. `get_items`: upstream's `validate_module_instance()` in front of the fork's
+  `get_cached_items()`. `copy_item`: upstream's `require_item_in_context()` inside the fork's `read_from_primary()`.
+  `quick_edit_field`: upstream's (the type from the scoped row); the fork's `QUICK_EDIT_ALLOWED_COLUMNS` above it still
+  refuses everything upstream's new list names. `import_annotations` (docblock, head and loop): rebuilt from both, see
+  below.
+- `classes/form/bulk_upload_form.php`: the fork's pre-check loop (content bank files judged before any row), with
+  upstream's `$skipped` recording moved into the fork's write loop, where upstream had it. Upstream's `get_data()` there
+  auto-merged and is kept: it forces the ids from the fork's own derived context.
+- `amd/src/editannotation.js`, three hunks, both sides: `decorateWithProp()`, `prop || '{}'` and `parseAjaxReply()` kept,
+  upstream's skipped report, empty-import notice and clipboard clear added (the clear after `parseAjaxReply()` succeeds,
+  so a refused paste keeps the clipboard).
+- `amd/src/libraries/jszip.js`: upstream's edit landed on the loader, as the `-lazy` note below predicts. The loader is
+  ours; the comment and the shadowed `require` went into `jszip-lazy.js`, whose body is now upstream's.
+- `plugins/skipsegment/classes/external/add_skip.php`, two hunks: **ours**, see below. `db/services.php`: upstream's
+  `capabilities` line added. `version.php`: **2026121001 / `1.2.1+`**, one above upstream's 2026121000.
+- `version.php`: **2026121304 / `2.5.1+`**, one above ours (2026121303) and upstream's (2026121002); `requires`
+  2026100501 and `supported` `[503, 503]` as before.
+- `lang/en`: both (three fork strings, two of upstream's); `lang/pt_br` gained the three new strings and the
+  Ctrl/Cmd + click line of `keyboardshortcuts`.
+- `plugins.json`: upstream's bump of `local_ivvideotrack`, written `2026121000`. Upstream wrote `20261210000`, the same
+  extra digit the fork corrected in e56f77cf; eleven digits compare above every real version, so the catalogue would
+  offer that update for ever.
+- `phpunit.xml` and `plugins/contentbank/phpunit.xml`: kept deleted (the 2.0.0 rule).
+- The bundles were rebuilt, not merged: `MDL_GRUNT_SRC=$HOME/dev/wt-iv-sync-251 mdl grunt m503 mod/interactivevideo`, and
+  the same for `mod/interactivevideo/plugins/skipsegment` (upstream built its bundle from upstream's source).
+
+**Defects the auto-merge produced without a marker**, all fixed in the merge commit:
+
+1. `classes/form/base_form.php` gained upstream's `public function get_data()` beside the fork's own, a fatal
+   "Cannot redeclare" on every page that loads any content type form. Upstream's copy is removed: the fork's forces the
+   same four ids (and the id and type) from `authoritative_fields()`, which take the activity from the item's row or
+   the posted `annotationid`, never from a posted `contextid`.
+2. `override_completion_xp()`: upstream's `validate_module_instance($context, ...)` landed above the line where the fork
+   first assigns `$context` (from the record's own activity), so every XP override would have thrown on an undefined
+   variable. Its intent is kept after the derivation: the `contextid` the caller passes must be the record's activity's,
+   or `invalidcoursemodule`, before the staff check and the lock.
+3. `import_annotations()`: git kept the fork's signature and pre-check but took upstream's loop, which clones the stored
+   row and keeps only the title and timestamp from the request. Fed by the fork's `ajax.php`, which passes the rows with
+   the author's edits, that silently dropped the XP re-score the import dialogue and the paste flow offer. Rebuilt as
+   both: the destination from the context (`get_context_cm()`), every source row re-read from the primary by id (a
+   twentieth primary-routed read, `save_progress_test` counts 20), each source activity through the fork's
+   `require_import_source_access()` (staff with `:edit`, entered, `uservisible`) rather than upstream's bare
+   `require_capability()`, a row whose stored `contextid` is not its activity's refused (the files are copied from it),
+   the unknown-type refusal, all before the first insert, then title, timestamp and XP from the request. The signature
+   keeps its eighth parameter (now unused) because it is public.
+4. `plugins/skipsegment/amd/src/main.js` arrived unconflicted and no longer sends `intg1`, `intg2` or `advanced`;
+   upstream's server now sets `intg1 = intg2 = 1`. The fork's `add_skip` wrote them only when posted, so a skip added
+   from the timeline would have stored the column default 0. It now defaults both to 1 (the form's value for a box
+   nobody changed), still accepting a posted value through `CALLER_COLUMNS`; `advanced` was already normalised to the
+   form's defaults.
+5. `styles.css`: upstream's two `max-width: min(...)` (the video beside a bottom interaction) fail the fleet's stylelint
+   length rule, and the focus ring read a bare `var(--bs-primary)`. The two values moved into `--iv-below-max-width`
+   read through `var()`, the colour reads the fallback chain.
+
+Checked and clean: the three from the 2.0.0 record (the `update_watchedpoint` zero-id guard, the `$cm` both
+`delete_progress_by_*` use, `override_completion_xp`'s staff check, now after the context check); no
+`grade_item::fetch(` site added; upstream's new `interactivevideo_util` methods collide with no method of `mod_flexbook`
+or the `local_iv*` types, and flexbook overrides every changed method it calls (`get_items`, `get_item`, `copy_item`,
+`override_completion_xp`, `get_report_data_by_group`, `save_defaults`); every caller of `get_items()` and
+`get_items_for_viewer()` passes the instance's own module context, which upstream's new check requires.
+
+**Not taken, and why.** Upstream's `add_skip` takes the activity from the posted `contextid` and compares the
+`annotationid` with it, and takes `hascompletion` from the client. The fork's resolves the activity from the
+`annotationid` row and ignores the posted context (documented since the 2026-08-11 audit), requires staff there rather
+than the bare capability, writes only `CALLER_COLUMNS`, and forces `hascompletion` to 0, since skipsegment declares no
+completion and a row claiming one joins every learner's denominator. In `ajax.php`, every per-action posted-context check
+listed above. In `base_form`, the refusal of an item of "another activity": there is no posted activity to compare with,
+the item's row decides and the edit capability is required there.
+
+**Upstream tests retargeted to the fork's rules** (the 2.2 precedent), both files moved to attribute metadata
+(`#[CoversMethod]`, `#[CoversClass]`) for PHPUnit 11: in `tests/scope_test.php` the import case calls with the eighth
+argument, expects the posted XP kept, and asserts the refused import wrote nothing; the override case gained a control
+through the right context; the three form cases became "the named activity decides" (`base_form` by `annotationid` or the
+item's row, `bulk_upload_form` by the course module `id`). In `plugins/skipsegment/tests/external/add_skip_test.php`,
+`hascompletion` is 0 and `intg1`/`intg2` are 1, another activity is refused by the capability there with a control in the
+teacher's own, and a posted course context is ignored.
+
+Tests and gates: see the pull request.
+
 ## Upstream and disclosure
 
-`upstream` points at the original repository and still works for fetching. As of 2026-11-29 the fork is
-merged up to upstream `a5f416f` (release 2.5, version 2026112701: the video watermark and the players'
-`getPoster()`; see "The 2.5 sync" above, "The 2.4 sync" for generated sound effects and the start-screen-only page, "The 2.3 sync" for the devtools deterrent and the Rich
+`upstream` points at the original repository and still works for fetching. As of 2026-12-13 the fork is
+merged up to upstream `80fd715f` (release 2.5.1, version 2026121002: upstream's own scoping of interaction ids and the
+skip segment service, and editor fixes; see "The 2.5.1 sync" above), and before that `a5f416f` (release 2.5, the video
+watermark and the players' `getPoster()`; see "The 2.5 sync", "The 2.4 sync" for generated sound effects and the start-screen-only page, "The 2.3 sync" for the devtools deterrent and the Rich
 Text audio track, and "The 2.2 sync" for outcomes, VdoCipher OTPs, recordings and Moodle 5.3), and is ahead
 of it by
 the security, locking and replica work, the catalog backoff, the development-site bypass, the outcome

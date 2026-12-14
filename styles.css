@@ -4929,13 +4929,49 @@ body:has(.interactivevideo-card) #format_tiles_overlay {
     line-height: 25px;
 }
 
+/* With an interaction shown below it, the video is no wider than that interaction. This only narrows it:
+   it keeps the page's own limits, so the video stays inside the page and clear of the floating toolbar. */
 #page-mod-interactivevideo-view:has(#message[data-placement=bottom]) #wrapper {
-    max-width: 1100px;
+    --iv-below-max-width: min(1100px, 100%);
+    max-width: var(--iv-below-max-width);
+}
+
+@media (min-width: 992px) {
+    #page-mod-interactivevideo-view:has(#message[data-placement=bottom]):where(.distraction-free:not(.embed-mode):not(
+    .hassidebar):has(#toolbar .btn:not(.d-none))) :is(#wrapper:where(:not(.fullscreen)), #annotation-content) {
+        --iv-below-max-width: min(1100px, calc(100% - 128px));
+        max-width: var(--iv-below-max-width);
+    }
 }
 
 .path-mod-interactivevideo #message[data-placement] {
     container-type: inline-size;
     container-name: message;
+}
+
+/* An opened interaction gets focus. Replace the browser's outline with a ring that follows the rounded
+   corners. It is drawn inside the card, over the header and content, because the bottom card's container
+   clips anything outside it and the header covers the card's own outline. Popups are Moodle dialogs,
+   which have their own focus ring. */
+.path-mod-interactivevideo #message:is([data-placement="bottom"], [data-placement="side"],
+[data-placement="inline"]):focus {
+    outline: 0;
+}
+
+/* The ring below is placed against the interaction itself; the one in the drawer is not positioned yet. */
+.path-mod-interactivevideo #message[data-placement="side"] {
+    position: relative;
+}
+
+.path-mod-interactivevideo #message:is([data-placement="bottom"], [data-placement="side"],
+[data-placement="inline"]):focus-visible::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 10;
+    border-radius: inherit;
+    box-shadow: inset 0 0 0 2px var(--bs-primary, var(--primary, #0f6cbf));
+    pointer-events: none;
 }
 
 @container message (max-width: 900px) {
