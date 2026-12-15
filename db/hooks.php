@@ -26,6 +26,11 @@ defined('MOODLE_INTERNAL') || die();
 
 $callbacks = [
     [
+        'hook' => \core\hook\output\before_footer_html_generation::class,
+        'callback' => \mod_interactivevideo\hook_callbacks::class . '::video_sources_for_page',
+        'priority' => 0,
+    ],
+    [
         'hook' => \core\hook\output\before_http_headers::class,
         'callback' => \mod_interactivevideo\hook_callbacks::class . '::init_plugin_admin_settings',
         'priority' => 0,

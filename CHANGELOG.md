@@ -3,6 +3,18 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Added (version `@@VERSION@@`)
+- **An extension point for video sources.** Another plugin can provide a video source (its URL patterns and its player)
+  by registering it for the hook `\mod_interactivevideo\hook\video_sources`, and ask what an activity plays through
+  `\mod_interactivevideo\local\videosource\activity`. Players are now loaded through one module,
+  `player/loader`, on the activity page, the interactions editor, the activity form and in mod_flexbook. No source
+  ships with this version, and with none registered every video plays as before. See _Video sources from other
+  plugins_ in the README.
+
+### Changed
+- **A player is loaded only for a type that is a plain name** (lower-case letters, digits and underscores), which every
+  type this plugin and its sources store is.
+
 ### Added (version `2026121401`)
 - **A video removed from the Bunny library is named as removed** (`local_bunnystream` 2026100538 or later, which
   confirms the removal with a second read). A learner whose course holds the video reads _This video was removed from

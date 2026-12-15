@@ -3568,6 +3568,11 @@ function interactivevideo_extend_navigation_course(\navigation_node $navigation,
  * @return string The type of the video.
  */
 function interactivevideo_get_type_from_url($url) {
+    $provided = \mod_interactivevideo\local\videosource\registry::type_for_url((string) $url, \context_system::instance());
+    if ($provided !== null) {
+        return $provided;
+    }
+
     $patterns = [
         'yt' => '/(?:https?:\/\/)?(?:www\.)?(?:youtube\.com|youtu\.be|youtube-nocookie\.com)\/' .
             '(?:embed\/|watch\?v=|v\/|.+\?v=)?([^&\/\?]+)(?:[&\/\?].*)?/i',

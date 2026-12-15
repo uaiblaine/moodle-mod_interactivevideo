@@ -29,6 +29,7 @@ import Modal from 'core/modal';
 import ModalEvents from 'core/modal_events';
 import Fragment from 'core/fragment';
 import {get_string as getString} from 'core/str';
+import * as PlayerLoader from 'mod_interactivevideo/player/loader';
 
 /**
  * Show or hide the restart (end) screen; only one of d-flex / d-none is applied.
@@ -131,7 +132,7 @@ export default class InteractiveVideo extends Base {
                     .replaceWith(`<video id="fbvideo-${annotation.id}"
                         class="video-player w-100 h-100 position-absolute left-0 top-0"></video>`);
             }
-            require(['mod_interactivevideo/player/' + type], (VP) => {
+            PlayerLoader.load(type, url, (VP) => {
                 const player = new VP();
                 this['player_' + annotation.id] = player;
                 player.load(url, startTime, endTime, {
