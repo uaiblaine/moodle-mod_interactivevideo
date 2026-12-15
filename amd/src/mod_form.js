@@ -26,13 +26,15 @@ define([
     'core/notification',
     'core/str',
     'core/esm!@moodle/lms/mod_interactivevideo/video_upload',
-], function($, notification, str, VideoUpload) {
+    'mod_interactivevideo/local/form_preview_bar',
+], function($, notification, str, VideoUpload, PreviewBar) {
     return {
         /**
          * Init function on page loads.
          * @param {String} videotypes allowed video types
+         * @param {Boolean} previewbar whether a Bunny Stream video gets play, pause and seek under it
          */
-        'init': function(videotypes) {
+        'init': function(videotypes, previewbar) {
             let totaltime, player;
             let videowrapper = $('#video-wrapper');
             let endinput = $('input[name=endtime]');
@@ -75,6 +77,9 @@ define([
              */
             const whenPlayerReady = async function() {
                 window.IVPLAYER = player;
+                if (previewbar && player.type === 'bunnystream') {
+                    PreviewBar.attach(player, videowrapper[0]).catch(notification.exception);
+                }
                 player.unMute();
                 if (player.audio) {
                     videowrapper.addClass('audio');

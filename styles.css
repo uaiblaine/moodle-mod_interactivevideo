@@ -6517,3 +6517,7 @@ body:has(.interactivevideo-card) #format_tiles_overlay {
     margin-top: .75rem;
     font-variant-numeric: tabular-nums;
 }
+
+.path-mod-interactivevideo .interactivevideo-previewbar .interactivevideo-previewbar-time {
+    font-variant-numeric: tabular-nums;
+}

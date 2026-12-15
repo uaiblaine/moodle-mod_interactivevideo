@@ -3,7 +3,7 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
-### Added (version `@@VERSION@@`)
+### Added (version `2026121501`)
 - **An extension point for video sources.** Another plugin can provide a video source (its URL patterns and its player)
   by registering it for the hook `\mod_interactivevideo\hook\video_sources`, and ask what an activity plays through
   `\mod_interactivevideo\local\videosource\activity`. Players are now loaded through one module,
@@ -14,6 +14,13 @@ All notable changes to this project will be documented in this file.
 ### Changed
 - **A player is loaded only for a type that is a plain name** (lower-case letters, digits and underscores), which every
   type this plugin and its sources store is.
+
+### Added (version `2026121500`)
+- **Play, pause and seek under a Bunny Stream video in the activity form**, when Bunny's own player shows no control
+  that plays the video. The controls Bunny draws belong to the video library (`local_bunnystream` 2026100540 sets them,
+  under _Player controls_), and with none of them a teacher editing the activity could not watch what they chose. The
+  form asks the companion whether Bunny shows a play control and leaves the bar out only when it says yes: it is drawn
+  when the answer is no, when the companion cannot tell, and with an older companion or none.
 
 ### Added (version `2026121401`)
 - **A video removed from the Bunny library is named as removed** (`local_bunnystream` 2026100538 or later, which
