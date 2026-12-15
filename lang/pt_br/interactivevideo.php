@@ -205,7 +205,7 @@ $string['completioncompleted'] = 'Concluído';
 $string['completiondatadeleted'] = 'Os dados de conclusão foram redefinidos para esta interação.';
 $string['completiondetail:nonexistent'] = 'Condição desconhecida: {$a}';
 $string['completiondetail:percentage'] = 'Completar pelo menos {$a}%';
-$string['completiondetail:watchedpercent'] = 'Assistir a pelo menos {$a}% do vídeo (medido pelo servidor)';
+$string['completiondetail:watchedpercent'] = 'Visualização verificada: pelo menos {$a}% do vídeo';
 $string['completiondetail:watchtillend'] = 'Assistir até o final';
 $string['completiondisablewarning'] = 'Pelo menos um usuário concluiu esta atividade. Para editar o vídeo, você deve primeiro desbloquear as configurações de conclusão. Isso também permitirá que o status de conclusão seja recalculado, se aplicável.';
 $string['completionincomplete'] = 'Incompleto';
@@ -225,7 +225,7 @@ $string['completionrecordnotfound'] = 'Registro de conclusão não encontrado';
 $string['completionreseterror'] = 'Erro ao redefinir os dados de conclusão.';
 $string['completionresetsuccess'] = 'Dados de conclusão redefinidos com sucesso.';
 $string['completiontracking'] = 'Rastreamento de conclusão';
-$string['completionwatchedpercent'] = 'Assistir a pelo menos esta porcentagem do vídeo, medida pelo servidor';
+$string['completionwatchedpercent'] = 'Visualização verificada: pelo menos esta porcentagem do vídeo (%)';
 $string['completionwatchedpercent_help'] = 'O estudante conclui a atividade quando o servidor mede que ele reproduziu pelo menos esta porcentagem do vídeo.
 
 * Conta o que o servidor creditou a partir dos relatos do player, nunca a posição que o navegador mostra: avançar o vídeo não conta a parte pulada, e o servidor nunca credita mais do que o tempo real permite na maior velocidade de reprodução (2x).
@@ -235,7 +235,9 @@ $string['completionwatchedpercent_help'] = 'O estudante conclui a atividade quan
 
 **Exemplo**: 90 significa que um estudante que reproduziu 9 minutos de um vídeo de 10 minutos conclui a atividade, quaisquer que sejam os minutos que pulou.
 
-Só é medido um vídeo da biblioteca Bunny Stream do site. Para qualquer outro vídeo, esta regra não pode ser escolhida.';
+Só é medido um vídeo da biblioteca Bunny Stream do site. Para qualquer outro vídeo, esta regra não pode ser escolhida.
+
+Não é a mesma regra que "Assistir a pelo menos (%)", que o Interactive Video analytics acrescenta quando está instalado: aquela conta o que o navegador informa, e só esta é verificada pelo servidor.';
 $string['completionwatchedpercent_notbunny'] = 'Só é medido um vídeo da biblioteca Bunny Stream do site. Escolha um, ou deixe esta regra desligada.';
 $string['completionwatchtillend'] = 'Assistir até o final';
 $string['confirmdeletedefault'] = 'Tem certeza de que deseja excluir o padrão salvo para "{$a}"?';

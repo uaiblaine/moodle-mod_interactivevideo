@@ -3,6 +3,11 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Changed
+- **The server-measured completion rule is now labelled _Verified viewing: at least this percentage of the video
+  (%)_** (_Visualização verificada_ in Brazilian Portuguese), so it no longer reads like _Watch at least (%)_, the
+  browser-reported rule Interactive Video analytics adds; its help says how the two differ.
+
 ### Fixed
 - **A learner's own clear no longer tells which interaction ids exist.** `require_own_clearable_item()` refused an
   id of another activity with `nopermission` but let a missing id surface as a missing-record error; both now get

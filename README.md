@@ -214,7 +214,7 @@ completion reads. The player reports what it played every 20 seconds and on paus
 page; the server credits at most the real time elapsed (twice the speed, plus two seconds, once per viewing and
 once per user across viewings), only to the user whose viewing it is, only while the activity still stores that
 video and the viewing has not expired, and clips every range to the length Bunny reports. The completion rule
-_Watch at least this percentage of the video, measured by the server_ completes the activity when the credited ranges cover N % of its
+_Verified viewing: at least this percentage of the video (%)_ completes the activity when the credited ranges cover N % of its
 part of the video (its start and end time; the last second is not required). It is never a grade, and the
 older _Watch till the end_ rule is unchanged. YouTube, Vimeo, uploaded files and the other sources are not
 measured. A backup with users carries the summaries (read again on restore, never the viewings).
