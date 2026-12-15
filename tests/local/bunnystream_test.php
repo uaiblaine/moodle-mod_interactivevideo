@@ -1481,4 +1481,273 @@ final class bunnystream_test extends \advanced_testcase {
             implode('', array_map('trim', $code))
         );
     }
+
+    /**
+     * Record that the library no longer has a video, as the companion does once a fresh read confirmed it.
+     *
+     * @param string $guid Video guid.
+     * @param int $when When the video was found gone.
+     * @return void
+     */
+    private function record_gone(string $guid, int $when): void {
+        global $DB;
+        \local_bunnystream\local\missing::suspect($guid, \local_bunnystream\local\missing::SOURCE_PLAYBACK, $when - 60);
+        $row = \local_bunnystream\local\missing::get($guid);
+        \local_bunnystream\local\missing::mark_gone($row, $when);
+        $this->assertSame(
+            $when,
+            (int) $DB->get_field('local_bunnystream_missing', 'timegone', ['videoguid' => $guid]),
+            'the fixture holds a confirmed row'
+        );
+    }
+
+    /**
+     * Skip where the companion cannot say when a video was removed; test_without_the_removal_api_nothing_asks covers it.
+     *
+     * @return void
+     */
+    private function require_removal_api(): void {
+        if (!method_exists('\local_bunnystream\api', 'video_missing_since')) {
+            $this->markTestSkipped('This local_bunnystream does not report removed videos.');
+        }
+    }
+
+    /**
+     * The learner reads that the video was removed, but only after the course's grant: a viewer the course did not
+     * give the video to reads "not available" whether the video is there or gone.
+     *
+     * The control is the same video before it is deleted (it plays) and the same activity once granted.
+     *
+     * @return void
+     */
+    public function test_a_removed_video_reads_removed_only_after_the_grant(): void {
+        $this->resetAfterTest();
+        $fake = $this->configure_bunny();
+        $this->require_removal_api();
+        $guid = $fake->add_video(4);
+        $gen = $this->getDataGenerator();
+        $course = $gen->create_course();
+        $other = $gen->create_course();
+        $student = $gen->create_and_enrol($course, 'student');
+        $outsider = $gen->create_and_enrol($other, 'student');
+        $this->setAdminUser();
+        $granted = $this->activity($course, $guid);
+        $ungranted = $this->activity($other, $guid, false);
+        $this->setUser($student);
+        $this->assertTrue(bunnystream::playback($granted, self::embed($guid))['playable'], 'control: it plays while it exists');
+
+        // Deleted at Bunny, and the companion's cache of the video forgotten, as a fresh read finds it.
+        unset($fake->videos[$guid]);
+        $this->purge();
+        $answer = bunnystream::playback($granted, self::embed($guid));
+        $this->assertSame(['managed' => true, 'playable' => false, 'outcome' => 'missing'], $answer);
+
+        $this->setUser($outsider);
+        $notgranted = ['managed' => true, 'playable' => false, 'outcome' => bunnystream::OUTCOME_NOTGRANTED];
+        $this->assertSame($notgranted, bunnystream::playback($ungranted, self::embed($guid)), 'gone, and not given to this course');
+        $this->setAdminUser();
+        $this->assertSame($notgranted, bunnystream::playback($ungranted, self::embed($guid)), 'not even for the admin');
+
+        $this->grant_row($guid, $other);
+        $this->setUser($outsider);
+        $this->assertSame('missing', bunnystream::playback($ungranted, self::embed($guid))['outcome'], 'control: once granted');
+    }
+
+    /**
+     * Any outcome the companion adds later reads as unknown; only the listed ones reach the player.
+     *
+     * @return void
+     */
+    public function test_an_outcome_nobody_listed_reads_as_unknown(): void {
+        $this->resetAfterTest();
+        $fake = $this->configure_bunny();
+        $guid = $fake->add_video(0);
+        $course = $this->getDataGenerator()->create_course();
+        $student = $this->getDataGenerator()->create_and_enrol($course, 'student');
+        $this->setAdminUser();
+        $context = $this->activity($course, $guid);
+        $this->setUser($student);
+        $this->assertSame('processing', bunnystream::playback($context, self::embed($guid))['outcome'], 'control: a listed one');
+        $outcomes = (new \ReflectionClassConstant(bunnystream::class, 'OUTCOMES'))->getValue();
+        $this->assertContains('missing', $outcomes);
+        $this->assertNotContains('anything-else', $outcomes);
+    }
+
+    /**
+     * The edit form dates the removal of the stored video, from the companion's record and with no call to Bunny.
+     *
+     * The refusals sit beside the control in one method: a video still in the library, a suspicion that nothing
+     * confirmed, a video the course was not given (its grant notice, never the date of a removal the course has no
+     * right to read), and another library's record.
+     *
+     * @return void
+     */
+    public function test_the_form_notice_dates_a_removal_from_the_record(): void {
+        $this->resetAfterTest();
+        $fake = $this->configure_bunny();
+        $this->require_removal_api();
+        $gen = $this->getDataGenerator();
+        $course = $gen->create_course();
+        $guid = $fake->add_video(4);
+        $this->setAdminUser();
+        $this->activity($course, $guid);
+        $url = self::embed($guid);
+
+        $this->assertNull(bunnystream::unavailable_notice($url, (int) $course->id), 'a video in the library');
+        \local_bunnystream\local\missing::suspect($guid, \local_bunnystream\local\missing::SOURCE_PLAYBACK);
+        $this->assertNull(bunnystream::unavailable_notice($url, (int) $course->id), 'suspected, not confirmed');
+
+        // Near midnight UTC, so that the viewer's own day differs from the server's: the date is the viewer's.
+        $when = gmmktime(20, 30, 0, 3, 10, 2026);
+        $this->setAdminUser();
+        get_admin()->timezone = 'Pacific/Auckland';
+        $GLOBALS['USER']->timezone = 'Pacific/Auckland';
+        $format = get_string('strftimedatefullshort', 'langconfig');
+        $expected = userdate($when, $format);
+        $this->assertNotSame(userdate($when, $format, 'UTC'), $expected, 'the fixture tells the viewer\'s day from UTC');
+        $this->record_gone($guid, $when);
+        $before = count($fake->requests_matching('GET', '#.*#'));
+        $notice = bunnystream::unavailable_notice($url, (int) $course->id);
+        $this->assertSame(get_string('bunnylibrary_removed', 'mod_interactivevideo', $expected), $notice);
+        $this->assertStringContainsString($expected, $notice);
+        $this->assertSame($before, count($fake->requests_matching('GET', '#.*#')), 'read from the record, not from Bunny');
+
+        // Another library's record says nothing about this one.
+        set_config('libraryid', '99999', 'local_bunnystream');
+        $this->assertNull(bunnystream::unavailable_notice(self::embed($guid, '99999'), (int) $course->id));
+        set_config('libraryid', self::LIBRARY, 'local_bunnystream');
+
+        // A course that was not given the video reads the grant notice and never the date.
+        $elsewhere = $gen->create_course();
+        $this->activity($elsewhere, $guid, false);
+        $this->assertSame(
+            get_string('bunnylibrary_unavailable', 'mod_interactivevideo'),
+            bunnystream::unavailable_notice($url, (int) $elsewhere->id)
+        );
+        $this->assertNull(bunnystream::unavailable_notice('https://www.youtube.com/watch?v=abc', (int) $course->id));
+    }
+
+    /**
+     * The form an editing teacher opens carries the notice for a removed video, and a learner is not given the form.
+     *
+     * Rendered through the real form of an existing activity. The control is the same activity before its video is
+     * removed, which carries no notice at all.
+     *
+     * @return void
+     */
+    public function test_the_edit_form_shows_the_removal_to_its_editors(): void {
+        global $CFG, $PAGE;
+        require_once($CFG->dirroot . '/course/modlib.php');
+        require_once($CFG->dirroot . '/mod/interactivevideo/mod_form.php');
+        $this->resetAfterTest();
+        $fake = $this->configure_bunny();
+        $this->require_removal_api();
+        $gen = $this->getDataGenerator();
+        $course = $gen->create_course();
+        $PAGE->set_course($course);
+        $guid = $fake->add_video(4);
+        $teacher = $gen->create_and_enrol($course, 'editingteacher');
+        $student = $gen->create_and_enrol($course, 'student');
+        $this->setAdminUser();
+        $context = $this->activity($course, $guid);
+        $cm = get_coursemodule_from_id('interactivevideo', $context->instanceid, 0, false, MUST_EXIST);
+        $PAGE->set_url('/course/modedit.php', ['update' => $cm->id]);
+
+        $render = function () use ($cm, $course): string {
+            [, , , $data, $section] = get_moduleinfo_data($cm, $course);
+            $form = new \mod_interactivevideo_mod_form($data, $section->section, $cm, $course);
+            ob_start();
+            $form->display();
+            return ob_get_clean();
+        };
+
+        $this->setUser($teacher);
+        $this->assertStringNotContainsString('data-region="bunnyunavailable"', $render(), 'control: the video is in the library');
+        $this->record_gone($guid, gmmktime(12, 0, 0, 3, 10, 2026));
+        $html = $render();
+        $this->assertStringContainsString('data-region="bunnyunavailable"', $html);
+        $this->assertStringContainsString(
+            s(get_string('bunnylibrary_removed', 'mod_interactivevideo', userdate(gmmktime(12, 0, 0, 3, 10, 2026), get_string(
+                'strftimedatefullshort',
+                'langconfig'
+            )))),
+            $html
+        );
+
+        // The form is the editors' door: core's modedit.php asks the capability before it builds this form.
+        $this->assertTrue(has_capability('moodle/course:manageactivities', $context, $teacher));
+        $this->assertFalse(has_capability('moodle/course:manageactivities', $context, $student));
+    }
+
+    /**
+     * The notice is built in one place and only the activity form asks for it: a caller anywhere else would show a
+     * removal to someone who cannot edit the activity.
+     *
+     * Members found by walking the tree, so a new caller is checked the day it is added.
+     *
+     * @return void
+     */
+    public function test_only_the_activity_form_asks_for_the_notice(): void {
+        global $CFG;
+        $root = $CFG->dirroot . '/mod/interactivevideo';
+        $callers = [];
+        $files = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($root, \FilesystemIterator::SKIP_DOTS));
+        foreach ($files as $file) {
+            $path = $file->getPathname();
+            $relative = substr($path, strlen($root) + 1);
+            if (!str_ends_with($path, '.php') || str_starts_with($relative, 'tests/') || str_contains($relative, '/tests/')) {
+                continue;
+            }
+            if (strpos(file_get_contents($path), 'unavailable_notice(') === false) {
+                continue;
+            }
+            $callers[] = $relative;
+        }
+        sort($callers);
+        $this->assertSame(['classes/local/bunnystream.php', 'mod_form.php'], $callers);
+    }
+
+    /**
+     * The player maps the outcome to a sentence in one closed list: "missing" says the video was removed, "processing"
+     * says it is converting, and any other outcome says "not available".
+     *
+     * Read from the source: the player's own run needs a browser, and the sentences must not drift apart from the lang
+     * strings the server and the player share.
+     *
+     * @return void
+     */
+    public function test_the_player_names_the_removal_in_a_closed_list(): void {
+        global $CFG;
+        $source = file_get_contents($CFG->dirroot . '/mod/interactivevideo/amd/src/player/bunnystream_grant.js');
+        $this->assertSame(1, preg_match('/const STATE_STRINGS = new Map\(\[(.*?)\]\);/s', $source, $match));
+        $this->assertStringContainsString("['processing', 'bunnystream_processing']", $match[1]);
+        $this->assertStringContainsString("['missing', 'bunnystream_removed']", $match[1]);
+        $this->assertSame(2, substr_count($match[1], '['), 'two named outcomes, every other one is unavailable');
+        $this->assertStringContainsString("'bunnystream_unavailable'", $source);
+        $this->assertTrue(get_string_manager()->string_exists('bunnystream_removed', 'mod_interactivevideo'));
+        $this->assertNotSame(
+            get_string('bunnystream_removed', 'mod_interactivevideo'),
+            get_string('bunnystream_unavailable', 'mod_interactivevideo')
+        );
+    }
+
+    /**
+     * Without the companion, or with one that cannot say when a video was removed, the notice asks nothing of it and
+     * the playback keeps its answers.
+     *
+     * Runs where the companion is not installed, too.
+     *
+     * @return void
+     */
+    public function test_without_the_removal_api_nothing_asks(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        $guid = '0000abcd-0000-4000-8000-000000000002';
+        $course = $this->getDataGenerator()->create_course();
+        if (class_exists('\local_bunnystream\api')) {
+            set_config('enabled', 0, 'local_bunnystream');
+        }
+        $this->assertNull(bunnystream::unavailable_notice(self::embed($guid), (int) $course->id));
+        $this->assertTrue(get_string_manager()->string_exists('bunnylibrary_removed', 'mod_interactivevideo'));
+    }
 }

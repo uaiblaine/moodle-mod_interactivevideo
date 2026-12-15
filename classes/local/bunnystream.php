@@ -48,7 +48,7 @@ final class bunnystream {
     public const SOURCE = 'bunnystream';
 
     /** @var string[] The outcomes the player may be told about; anything else reads as unknown. */
-    private const OUTCOMES = ['processing', 'ready', 'readywitherrors', 'failed', 'unknown'];
+    private const OUTCOMES = ['processing', 'ready', 'readywitherrors', 'failed', 'missing', 'unknown'];
 
     /** @var string The outcome of a video the activity's course was not given: the player shows it as unavailable. */
     public const OUTCOME_NOTGRANTED = 'notgranted';
@@ -720,18 +720,38 @@ final class bunnystream {
     }
 
     /**
-     * The sentence the edit form shows when the activity's video of the library is not available to its course.
+     * The sentence the edit form shows when the activity's video of the library cannot be played by its course.
+     *
+     * Two reasons, in this order: the course was not given the video (a restore or a copy brought it), or the
+     * course holds the grant and the library no longer has the video. The second is read from the companion's record
+     * of a removal it confirmed, never from Bunny, and only after the grant: a course that was not given the video
+     * learns nothing of its removal. Only the activity form asks, whose page core opens to the activity's editors.
      *
      * @param string $videourl The stored videourl.
      * @param int $courseid The activity's course.
-     * @return string|null Plain text, or null when the video is not the library's or its course holds the grant.
+     * @return string|null Plain text, or null when the video is not the library's, or is played by its course.
      */
     public static function unavailable_notice(string $videourl, int $courseid): ?string {
         $guid = self::own_guid($videourl);
-        if ($guid === null || self::is_granted($guid, $courseid)) {
+        if ($guid === null) {
             return null;
         }
-        return get_string('bunnylibrary_unavailable', 'mod_interactivevideo');
+        if (!self::is_granted($guid, $courseid)) {
+            return get_string('bunnylibrary_unavailable', 'mod_interactivevideo');
+        }
+        // An older companion cannot say: the form stays as it was.
+        if (!method_exists(self::API, 'video_missing_since')) {
+            return null;
+        }
+        $since = \local_bunnystream\api::video_missing_since($guid);
+        if ($since === null) {
+            return null;
+        }
+        return get_string(
+            'bunnylibrary_removed',
+            'mod_interactivevideo',
+            userdate($since, get_string('strftimedatefullshort', 'langconfig'))
+        );
     }
 
     /**

@@ -3,6 +3,15 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Added (version `2026121401`)
+- **A video removed from the Bunny library is named as removed** (`local_bunnystream` 2026100538 or later, which
+  confirms the removal with a second read). A learner whose course holds the video reads _This video was removed from
+  the video library._ instead of _This video is not available._; the grant is still asked first, so a viewer the course
+  did not give the video to reads the generic sentence whether the video is there or gone. The activity form, for a
+  course that holds the video, says _The video of this activity was removed from the Bunny library on <date>. Choose
+  another video._, with the date read from the companion's record in the editor's own time zone and no call to Bunny.
+  With an older companion, or none, both stay as they were.
+
 ### Changed
 - **The server-measured completion rule is now labelled _Verified viewing: at least this percentage of the video
   (%)_** (_Visualização verificada_ in Brazilian Portuguese), so it no longer reads like _Watch at least (%)_, the

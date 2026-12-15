@@ -157,15 +157,22 @@ export const grantAddress = (grant) => {
     return address.href;
 };
 
+// The outcomes that have a sentence of their own; every other one reads as unavailable, so the server's word is never a key.
+const STATE_STRINGS = new Map([
+    ['processing', 'bunnystream_processing'],
+    ['missing', 'bunnystream_removed'],
+]);
+
 /**
  * Show, in place of the player node, why the video does not play.
  *
  * @param {string} node The id of the player's element.
- * @param {string} outcome The grant's outcome: processing shows "processing", anything else "unavailable".
+ * @param {string} outcome The grant's outcome: processing shows "processing", missing shows "removed from the library",
+ *     anything else "unavailable".
  * @return {Promise<void>}
  */
 export const showState = async(node, outcome) => {
-    const key = outcome === 'processing' ? 'bunnystream_processing' : 'bunnystream_unavailable';
+    const key = STATE_STRINGS.get(outcome) ?? 'bunnystream_unavailable';
     const text = await getString(key, 'mod_interactivevideo');
     const box = document.createElement('div');
     box.id = node;
