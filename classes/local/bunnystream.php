@@ -81,6 +81,23 @@ final class bunnystream {
     }
 
     /**
+     * Whether the activity form draws its own play button and progress bar under a video of Bunny Stream.
+     *
+     * The companion is asked whether Bunny's player shows a control that plays the video, and only a yes leaves the bar
+     * out: a companion that cannot tell, an older one without the question and an absent one all get the bar, since
+     * without it the teacher may have no way to play the video.
+     *
+     * @param string $api The companion's API class; tests name their own.
+     * @return bool
+     */
+    public static function preview_bar_needed(string $api = self::API): bool {
+        if (!class_exists($api) || !method_exists($api, 'player_shows_play')) {
+            return true;
+        }
+        return $api::player_shows_play() !== true;
+    }
+
+    /**
      * Whether the administrator lists Bunny Stream among the video sources (the videosources setting).
      *
      * Out of the list, no new video of the site's library is stored, picked or listed; an activity that holds one keeps
