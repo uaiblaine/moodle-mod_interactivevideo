@@ -204,7 +204,7 @@ $string['completioncompleted'] = 'Completed';
 $string['completiondatadeleted'] = 'Completion data has been reset for this interaction.';
 $string['completiondetail:nonexistent'] = 'Unknown condition: {$a}';
 $string['completiondetail:percentage'] = 'Complete interactions {$a}%';
-$string['completiondetail:watchedpercent'] = 'Watch at least {$a}% of the video (measured by the server)';
+$string['completiondetail:watchedpercent'] = 'Verified viewing: at least {$a}% of the video';
 $string['completiondetail:watchtillend'] = 'Watch till the end';
 $string['completiondisablewarning'] = 'At least one user has completed this activity. To edit the video, you must first unlocked the completion settings. This will also allow the completion status to be re-calculated if applicable.';
 $string['completionincomplete'] = 'Incomplete';
@@ -224,7 +224,7 @@ $string['completionrecordnotfound'] = 'Completion record not found';
 $string['completionreseterror'] = 'Error resetting completion data.';
 $string['completionresetsuccess'] = 'Completion data reset successfully.';
 $string['completiontracking'] = 'Completion tracking';
-$string['completionwatchedpercent'] = 'Watch at least this percentage of the video, measured by the server';
+$string['completionwatchedpercent'] = 'Verified viewing: at least this percentage of the video (%)';
 $string['completionwatchedpercent_help'] = 'The learner completes the activity once the server has measured that they played at least this percentage of the video.
 
 * What counts is what the server credited from the player\'s reports, never the position the browser shows: skipping ahead does not count the part skipped, and the server never credits more than real time allows at the fastest playback speed (2x).
@@ -234,7 +234,9 @@ $string['completionwatchedpercent_help'] = 'The learner completes the activity o
 
 **Example**: 90 means a learner who played 9 minutes of a 10-minute video completes the activity, whichever minutes they skipped.
 
-Only a video of the site\'s Bunny Stream library is measured. For any other video this rule cannot be chosen.';
+Only a video of the site\'s Bunny Stream library is measured. For any other video this rule cannot be chosen.
+
+Not the same as "Watch at least (%)", the rule Interactive Video analytics adds when it is installed: that one counts what the browser reports, and only this one is verified by the server.';
 $string['completionwatchedpercent_notbunny'] = 'Only a video of the site\'s Bunny Stream library is measured. Choose one, or leave this rule off.';
 $string['completionwatchtillend'] = 'Watch till the end';
 $string['confirmdeletedefault'] = 'Are you sure you want to delete the saved default for "{$a}"?';
