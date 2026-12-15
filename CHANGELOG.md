@@ -3,6 +3,13 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Added (version `2026121500`)
+- **Play, pause and seek under a Bunny Stream video in the activity form**, when Bunny's own player shows no control
+  that plays the video. The controls Bunny draws belong to the video library (`local_bunnystream` 2026100540 sets them,
+  under _Player controls_), and with none of them a teacher editing the activity could not watch what they chose. The
+  form asks the companion whether Bunny shows a play control and leaves the bar out only when it says yes: it is drawn
+  when the answer is no, when the companion cannot tell, and with an older companion or none.
+
 ### Added (version `2026121401`)
 - **A video removed from the Bunny library is named as removed** (`local_bunnystream` 2026100538 or later, which
   confirms the removal with a second read). A learner whose course holds the video reads _This video was removed from

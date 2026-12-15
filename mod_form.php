@@ -503,7 +503,9 @@ class mod_interactivevideo_mod_form extends moodleform_mod {
         $this->add_action_buttons();
 
         // Add the js.
-        $PAGE->requires->js_call_amd('mod_interactivevideo/mod_form', 'init', [$videotypes]);
+        // The companion is asked only by a form that can show a Bunny Stream video at all.
+        $previewbar = in_array('bunnystream', $videotypes) && \mod_interactivevideo\local\bunnystream::preview_bar_needed();
+        $PAGE->requires->js_call_amd('mod_interactivevideo/mod_form', 'init', [$videotypes, $previewbar]);
     }
 
     /**
