@@ -79,13 +79,15 @@ export const moduleFor = (type, url) => {
 };
 
 /**
- * The type an offered video source gives a URL, asked before the built-in URL patterns.
+ * The type a video source gives a URL, asked before the built-in URL patterns.
  *
  * @param {String} url The URL of the video.
- * @returns {String|null} The type, or null when no offered source takes the URL.
+ * @param {String} [current] The type the activity being edited already has: its source takes the URL even while it is
+ *     not offered for new videos.
+ * @returns {String|null} The type, or null when no source takes the URL.
  */
-export const typeFor = (url) => {
-    const source = sources().find((candidate) => candidate.offered === true
+export const typeFor = (url, current) => {
+    const source = sources().find((candidate) => (candidate.offered === true || candidate.type === current)
         && typeof candidate.type === 'string'
         && TYPE.test(candidate.type)
         && matches(candidate.patterns, url));

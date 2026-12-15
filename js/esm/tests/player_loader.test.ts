@@ -201,6 +201,12 @@ describe('detecting a type', () => {
         expect(run([{...SOURCE, offered: false}]).loader.typeFor(PUBLIC)).toBeNull();
     });
 
+    test('a source that is not offered keeps the URL of an activity that already has its type', () => {
+        const {loader} = run([{...SOURCE, offered: false}]);
+        expect(loader.typeFor(PUBLIC, 'fixturetube')).toBe('fixturetube');
+        expect(loader.typeFor(PUBLIC, 'yt')).toBeNull();
+    });
+
     test('a URL no pattern matches is left to the built-in list', () => {
         expect(run([SOURCE]).loader.typeFor('https://www.youtube.com/watch?v=dQw4w9WgXcQ')).toBeNull();
     });
