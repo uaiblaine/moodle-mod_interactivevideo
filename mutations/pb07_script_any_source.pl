@@ -1,2 +1,2 @@
 # The bar is drawn under another source's player.
-s/previewbar && player.type === 'bunnystream'/previewbar/;
+s/if \(player\.type === 'bunnystream'\) \{\n?/if (true) {/;
