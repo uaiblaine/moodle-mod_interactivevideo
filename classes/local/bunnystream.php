@@ -158,15 +158,19 @@ final class bunnystream {
     }
 
     /**
-     * Whether the activity form uploads to Bunny: the administrator chose it, lists Bunny Stream among the video sources,
-     * and the companion is available.
+     * Whether the activity form uploads to Bunny with this plugin's own panel: the administrator chose it, lists Bunny
+     * Stream among the video sources, and the companion is available but does not take the uploads itself.
+     *
+     * A companion whose source implements {@see videosource\upload_source} draws the panel instead
+     * ({@see videosource\upload}), so this one stands down exactly then.
      *
      * @return bool
      */
     public static function uploads_to_bunny(): bool {
         return get_config('mod_interactivevideo', 'uploaddestination') === self::DESTINATION_BUNNY
             && self::listed_as_source()
-            && self::available();
+            && self::available()
+            && !videosource\upload::handed_over(self::SOURCE);
     }
 
     /**

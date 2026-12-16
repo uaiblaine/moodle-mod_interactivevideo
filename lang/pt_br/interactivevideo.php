@@ -834,16 +834,16 @@ $string['uploaddestination_bunnystream'] = 'Biblioteca de vídeos do Bunny Strea
 $string['uploaddestination_desc'] = 'Onde fica um vídeo enviado pelo formulário da atividade. Os professores veem um único botão "Enviar vídeo" em qualquer caso.
 
 * **Arquivos do Moodle**: o vídeo é verificado pelas regras de vídeo e armazenado na atividade, neste site.
-* **Biblioteca de vídeos do Bunny Stream**: o vídeo vai do navegador do professor diretamente para a biblioteca configurada no plugin Bunny Stream, que o converte e o entrega aos estudantes com um token de curta duração.
+* **Bunny Stream**, ou o nome de outra fonte de vídeo que recebe envios: o vídeo vai do navegador do professor diretamente para esse serviço, que o converte e o entrega aos estudantes. Um site cujo plugin Bunny Stream ainda não recebe os envios por conta própria mostra **Biblioteca de vídeos do Bunny Stream** para o mesmo destino.
 
 Quando usar cada um:
 
-* Os vídeos precisam ficar neste site, ou o site não tem conta no Bunny Stream: **Arquivos do Moodle**.
-* Vídeos grandes, muitos espectadores ou vários dispositivos: **Biblioteca de vídeos do Bunny Stream**.
+* Os vídeos precisam ficar neste site, ou o site não tem conta em um serviço de vídeo: **Arquivos do Moodle**.
+* Vídeos grandes, muitos espectadores ou vários dispositivos: o serviço de vídeo, como o **Bunny Stream**.
 
-**Exemplo**: um site com uma biblioteca do Bunny Stream para os seus cursos escolhe **Biblioteca de vídeos do Bunny Stream**; as atividades já salvas mantêm os vídeos onde estão.
+**Exemplo**: um site com uma biblioteca do Bunny Stream para os seus cursos escolhe **Bunny Stream**; as atividades já salvas mantêm os vídeos onde estão.
 
-Esta configuração só aparece enquanto o plugin Bunny Stream estiver ativado e configurado. A **Biblioteca de vídeos do Bunny Stream** só é usada enquanto "Bunny Stream" estiver marcado em "Fontes de vídeo/áudio habilitadas"; caso contrário, o formulário oferece **Arquivos do Moodle**.';
+Esta configuração só aparece enquanto uma fonte de vídeo puder receber envios. Uma fonte de vídeo só é usada enquanto estiver marcada em "Fontes de vídeo/áudio habilitadas" e o seu serviço estiver disponível no curso; caso contrário, o formulário oferece **Arquivos do Moodle**.';
 $string['uploaddestination_moodle'] = 'Arquivos do Moodle';
 $string['uploadedvideosettings'] = 'Vídeo enviado';
 $string['uploadfile'] = 'Enviar arquivo';

@@ -57,6 +57,8 @@ export interface BunnyVideo {
     provider: 'bunnystream';
     /** The video's guid, for the form's bunnyupload field. */
     guid: string;
+    /** The form's hidden fields the video fills: bunnyupload, with the guid. */
+    fields: Record<string, string>;
     /** The player URL the activity stores. */
     embedurl: string;
     /** The title Bunny holds. */
@@ -611,6 +613,7 @@ export class BunnyPanel {
         this.options.onReady({
             provider: 'bunnystream',
             guid: item.guid,
+            fields: {bunnyupload: item.guid},
             embedurl: `${EMBED_BASE}${libraryid}/${item.guid}`,
             title,
             filename: title,
@@ -969,6 +972,7 @@ export class BunnyPanel {
         this.options.onReady({
             provider: 'bunnystream',
             guid: pending.guid,
+            fields: {bunnyupload: pending.guid},
             embedurl: `${EMBED_BASE}${pending.libraryid}/${pending.guid}`,
             title: pending.title,
             filename: pending.name,

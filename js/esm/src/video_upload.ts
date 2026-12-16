@@ -116,7 +116,9 @@ import {ConversionRun, deleteCopy, encodableCodec, probeConversion, probeRemux, 
 import type {Availability, ConversionJob, Unavailable} from './video_convert';
 import {loadSubset, measure} from './video_measure';
 import {BunnyPanel} from './bunny_upload';
-import type {BunnyPanelOptions} from './bunny_upload';
+import type {BunnyPanelOptions, BunnyVideo} from './bunny_upload';
+import {loadSourcePanel, sourceHolder} from './upload_source';
+import type {SourcePanel, SourceVideo} from './upload_source';
 import type {CaptionsOutcome} from './captions';
 
 declare const M: {
@@ -2483,4 +2485,31 @@ export const init = (options: PanelOptions): Panel | BunnyPanel =>
         ? new BunnyPanel(options as unknown as BunnyPanelOptions)
         : new Panel(options);
 
-export default {init};
+/** How the activity form sets up whichever panel the server drew. */
+export interface FormPanelOptions {
+    /** The panel's element, [data-region="interactivevideo-upload"]. */
+    root: HTMLElement;
+    /** A video is ready: this plugin's own upload, or a video source's (it then carries provider). */
+    onReady: (video: ReadyVideo | BunnyVideo | SourceVideo) => void;
+    /** Whether saving must wait, and why. */
+    onBlocking?: (reason: string | null) => void;
+    /** A source's video handed over before is gone. */
+    onWithdrawn?: () => void;
+}
+
+/**
+ * Set up the panel the server drew in the activity form: a video source's, loaded from the module the server named,
+ * or this plugin's own.
+ *
+ * @param options The form's callbacks.
+ * @returns The panel.
+ */
+export const load = (options: FormPanelOptions): Promise<SourcePanel> => {
+    const holder = sourceHolder(options.root);
+    if (holder) {
+        return loadSourcePanel(holder, options, {measure, PageGuard});
+    }
+    return Promise.resolve(init(options as PanelOptions));
+};
+
+export default {init, load};

@@ -3,6 +3,21 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Added (version `2026121601`)
+- **A video source can take the activity form's uploads.** A source that implements `videosource\upload_source` draws
+  the upload panel in the form while the _Upload destination_ setting names it, the administrator ticks it under
+  _Video sources_ and it is available in the course; its ES module (`upload_module()`) drives the panel and is handed
+  this plugin's measurement of the file and its page guard (`docs/upload-interface.md`). Only a user who may add an
+  interactive video to the course, or edit the one the form is for, is drawn a source's panel. _Upload destination_
+  offers this site's storage and the ticked sources that take uploads. With `local_bunnystream` 2026100544 or later,
+  that plugin draws the panel for the site's Bunny Stream library and this plugin's own Bunny Stream panel stands
+  aside; with an older companion, or none, nothing changes, and the stored value `bunnystream` keeps its meaning.
+  A source's panel fills only the hidden fields its own form part added, never core's or this plugin's.
+
+### Fixed (version `2026121601`)
+- The form's list of supported links names a registered video source by its own name; it asked this plugin's
+  language file for the source's type and showed a missing string.
+
 ### Added (version `2026121600`)
 - **A video source can own its part of an activity's form, save, restore and poster.** A source that implements
   `videosource\activity_source` adds to the activity form and validates it, takes or refuses the video before every
