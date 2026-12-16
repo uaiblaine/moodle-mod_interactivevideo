@@ -34,6 +34,7 @@
     * maxduration - The duration limit in seconds, 0 for none.
     * maxdurationtext - The duration limit for reading, empty for none.
     * library - Whether the library tab is offered.
+    * libraryservice - Whether the library is read from local_bunnystream's web service instead of ajax.php.
 
     Example context (json):
     {
@@ -46,13 +47,14 @@
         "maxsize": "1 GB",
         "maxduration": 3600,
         "maxdurationtext": "1 hour",
-        "library": true
+        "library": true,
+        "libraryservice": true
     }
 }}
 <div class="row fitem femptylabel interactivevideo-upload-formrow">
     <div class="col-md-3 col-form-label d-flex pb-0 pe-md-0"></div>
     <div class="col-md-9 felement">
-        <div class="interactivevideo-upload" data-region="interactivevideo-upload" data-destination="bunnystream"
+        <div class="interactivevideo-upload" data-region="interactivevideo-upload" data-destination="bunnystream"{{#libraryservice}} data-libraryservice="1"{{/libraryservice}}
             data-courseid="{{courseid}}" data-userid="{{userid}}" data-contextid="{{contextid}}" data-maxbytes="{{maxbytes}}"
             data-maxduration="{{maxduration}}">
             <div class="interactivevideo-upload-banners">

@@ -195,14 +195,17 @@ A plugin can provide a video source: a player of its own for the videos of a ser
 sources. This is the plugin's extension point for video services, and it is a Moodle hook.
 
 1. Implement `\mod_interactivevideo\local\videosource\source` in the providing plugin. The interface documents each
-   method; the ones read today are `type()`, `name()`, `url_patterns()`, `claim_patterns()`, `player_module()` and
-   `available()`.
+   method; the ones read today are `type()`, `name()`, `url_patterns()`, `claim_patterns()`, `player_module()`,
+   `available()` and `plays_in()`.
 2. Register it for `\mod_interactivevideo\hook\video_sources` in the plugin's `db/hooks.php`, and have the callback
    call `$hook->add_source(new my_source())`.
-3. An administrator ticks the source under _Video sources_ (`videosources`). Until then nothing changes: the source
-   is offered to no form, takes no URL and its player loads on no page, whatever type an activity stores. Unticking
-   it turns it off again, for the activities that already use it as well. A source that provides one of the types
-   built into this plugin (`vimeo`, say) is governed by that type's existing tick.
+3. An administrator ticks the source under _Video sources_ (`videosources`) for it to be offered: until then it takes
+   no URL in a form. The tick decides what new videos may be chosen, not what is published: an activity that already
+   stores the source's type keeps playing with the source's player while the source is installed, and stops being
+   played by it when the providing plugin is uninstalled. What a source's web service answers for a video that is not
+   the stored one (a preview, a picker) is the source's to refuse while it is not ticked, with
+   `registry::is_ticked()`. A source that provides one of the types built into this plugin (`vimeo`, say) is governed
+   by that type's existing tick.
 
 What the plugin enforces on a source:
 
@@ -217,8 +220,16 @@ A provider that needs to know what an activity plays, for a web service of its o
 `\mod_interactivevideo\local\videosource\activity::require_playback($cmid)` or `require_edit($cmid)`. Both enter the
 activity as the current user and answer the stored type and URL; a provider does not read this plugin's tables and
 does not take the URL from the request. `require_playback()` admits the guest account wherever it may watch, so a
-service that mints anything of value asks `isguestuser()` itself. A source's patterns are sent to every viewer of
-the pages that play videos, so they hold no secret.
+service that mints anything of value asks `isguestuser()` itself. A service that also answers the form of an activity
+that does not exist yet asks `require_add($courseid)`. A source's patterns are sent to every viewer of the pages that
+play videos, so they hold no secret, and they are sent only where the source's `plays_in()` answers true.
+
+`activity::open_viewing_session()` opens the viewing session behind _Verified viewing_ for a video of the site's Bunny
+Stream library. It is opened only for the video the activity stores, only for a course that holds that video's grant,
+and never for a guest; the player sends its beats with `mod_interactivevideo/player/watch_beats`.
+
+`local_bunnystream` 2026100541 or later provides the source for the site's Bunny Stream library. While it does, this
+plugin's own player and `ajax.php` actions for that library stand aside; with an older companion they work as before.
 
 The player class the module exports is described in `docs/player-interface.md` of the repository.
 

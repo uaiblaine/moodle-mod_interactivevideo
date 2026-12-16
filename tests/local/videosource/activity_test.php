@@ -17,7 +17,12 @@
 namespace mod_interactivevideo\local\videosource;
 
 use mod_interactivevideo\local\coursestaff;
+use mod_interactivevideo\tests\fixtures\lapsed_staff_fixtures;
 use PHPUnit\Framework\Attributes\CoversClass;
+
+defined('MOODLE_INTERNAL') || die();
+
+require_once(__DIR__ . '/../../fixtures/lapsed_staff_fixtures.php');
 
 /**
  * The activity API a video source asks before it plays or edits anything.
@@ -32,6 +37,8 @@ use PHPUnit\Framework\Attributes\CoversClass;
  */
 #[CoversClass(activity::class)]
 final class activity_test extends \advanced_testcase {
+    use lapsed_staff_fixtures;
+
     /** @var string The URL the fixture activity stores. */
     private const STORED = 'https://videos.example.test/managed/stored';
 
@@ -260,5 +267,74 @@ final class activity_test extends \advanced_testcase {
         $this->setUser(null);
         $this->setUser($teacher);
         $this->assertSame('allowed', $this->answer(fn() => activity::require_edit($cmid)));
+    }
+
+    /**
+     * A new activity's form asks with its course: a learner is refused, and the course's teacher gets its context.
+     *
+     * @return void
+     */
+    public function test_add_refuses_a_learner(): void {
+        [$course] = $this->make_activity();
+        $this->setUser($this->getDataGenerator()->create_and_enrol($course, 'student'));
+        $denied = \core\exception\required_capability_exception::class;
+        $this->assertSame($denied, $this->answer(fn() => activity::require_add((int) $course->id)));
+
+        $this->setUser($this->getDataGenerator()->create_and_enrol($course, 'editingteacher'));
+        $this->assertEquals(\context_course::instance($course->id)->id, activity::require_add((int) $course->id)->id);
+    }
+
+    /**
+     * A teacher who may edit and may no longer add activities is refused the form's door.
+     *
+     * @return void
+     */
+    public function test_add_asks_the_addinstance_capability(): void {
+        global $DB;
+        [$course, $cmid] = $this->make_activity();
+        $teacher = $this->getDataGenerator()->create_and_enrol($course, 'editingteacher');
+        $roleid = (int) $DB->get_field('role', 'id', ['shortname' => 'editingteacher'], MUST_EXIST);
+        $context = \context_course::instance($course->id);
+        assign_capability('mod/interactivevideo:addinstance', CAP_PROHIBIT, $roleid, $context->id, true);
+        $this->setUser($teacher);
+
+        $this->assertSame('allowed', $this->answer(fn() => activity::require_edit($cmid)));
+        $denied = \core\exception\required_capability_exception::class;
+        $this->assertSame($denied, $this->answer(fn() => activity::require_add((int) $course->id)));
+
+        unassign_capability('mod/interactivevideo:addinstance', $roleid, $context->id);
+        $this->assertSame('allowed', $this->answer(fn() => activity::require_add((int) $course->id)));
+    }
+
+    /**
+     * A teacher whose enrolment lapsed, let into the course as a guest, keeps the capability and may not add.
+     *
+     * @return void
+     */
+    public function test_add_refuses_a_lapsed_teacher_let_in_as_a_guest(): void {
+        [$course] = $this->make_activity();
+        $context = \context_course::instance($course->id);
+        $teacher = $this->lapsed_teacher($course, 'mod/interactivevideo:addinstance', $context);
+        $this->assertNotSame('allowed', $this->answer(fn() => activity::require_add((int) $course->id)));
+
+        $this->reactivate($teacher, $course);
+        $this->assertSame('allowed', $this->answer(fn() => activity::require_add((int) $course->id)));
+    }
+
+    /**
+     * An id of no course, and a course the reader is not in, are refused alike.
+     *
+     * @return void
+     */
+    public function test_add_refuses_a_course_that_is_not_there_as_one_that_is_closed(): void {
+        [$course] = $this->make_activity();
+        $this->setUser($this->getDataGenerator()->create_user());
+        $closed = \core\exception\require_login_exception::class;
+        foreach ([(int) $course->id, (int) $course->id + 100000, 0, -1] as $id) {
+            $this->assertSame($closed, $this->answer(fn() => activity::require_add($id)), (string) $id);
+        }
+
+        $this->setUser($this->getDataGenerator()->create_and_enrol($course, 'editingteacher'));
+        $this->assertSame('allowed', $this->answer(fn() => activity::require_add((int) $course->id)));
     }
 }

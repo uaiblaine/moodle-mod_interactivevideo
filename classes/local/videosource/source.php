@@ -20,8 +20,9 @@ namespace mod_interactivevideo\local\videosource;
  * A video source provided by another plugin, registered through {@see \mod_interactivevideo\hook\video_sources}.
  *
  * Every method answers from the provider's own state. This version of the plugin calls type(), name(), url_patterns(),
- * claim_patterns(), player_module() and available(); the others are the contract's place for the form, the save, the
- * restore, the poster and the upload panel, and are not called yet. docs/player-interface.md describes the player.
+ * claim_patterns(), player_module(), available() and plays_in(); the others are the contract's place for the form, the
+ * save, the restore, the poster and the upload panel, and are not called yet. docs/player-interface.md describes the
+ * player.
  *
  * Patterns are regular expression sources without delimiters or flags, matched case-insensitively both by PHP (PCRE)
  * and by the browser (JavaScript's RegExp), so they use only the syntax the two share.
@@ -78,6 +79,18 @@ interface source {
      * @return bool
      */
     public function available(\context $context): bool;
+
+    /**
+     * Whether the source's player plays videos in this context.
+     *
+     * In a context where it answers false the source takes no part: it is not offered, a page there is not told of
+     * it, and its type is played by the module the activity would use without it. A source whose player and services
+     * know interactive videos alone answers false for another activity module that loads players from this plugin.
+     *
+     * @param \context $context The page's context, or the one a detection runs in.
+     * @return bool
+     */
+    public function plays_in(\context $context): bool;
 
     /**
      * Add the source's own options to the activity form.

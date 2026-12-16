@@ -18,6 +18,10 @@ implementation to read beside it.
   built-in module. A type that is not lower-case letters, digits and underscores loads nothing.
 - `typeFor(url)` answers the type an offered source gives a URL, or `null`. Detection asks it before its own list.
 
+A page is told of a source where the source's `plays_in()` answers true for the page's context, and either the source
+is ticked or the page is an activity that stores the source's type. An unticked source is therefore loaded for what
+is already published and takes no URL in a form.
+
 Do not build a player's module id anywhere else: `tests/local/videosource/loader_sites_test.php` fails on it.
 
 ## Constructor
@@ -29,7 +33,7 @@ No arguments. It sets:
 | `type` | The player's type, as stored on the activity. |
 | `frequency` | Seconds between two position reports; also the margin used at the end of the trimmed window. |
 | `useAnimationFrame` | `true` when the caller must poll `getCurrentTime()` on animation frames because the player sends no time events of its own. |
-| `support` | What the controls may offer: `playbackrate`, `quality`, `hideControls`, `password`, each a boolean. |
+| `support` | What the controls may offer: `playbackrate`, `quality`, `hideControls`, `password`, each a boolean. A player that knows whether it draws a play control of its own also sets `playcontrol` before `iv:playerReady`: the activity form draws its preview bar under a Bunny Stream player that answers `false`, and leaves it out under one that answers `true`. A player that does not set it leaves the decision to the page. |
 
 ## Loading
 
@@ -120,14 +124,12 @@ Modules of this plugin a provider's player may import, and which therefore keep 
 | `mod_interactivevideo/player/checkautoplay` | Default export `allowAutoplay(element)`. |
 | `mod_interactivevideo/player/poster` | `fetchThumbnail(url)`, `fetchPage(url)`, `fetchPageImage(url)`. |
 | `mod_interactivevideo/player/embediframe` | `iframeFromHtml(html, allowedHosts)`, `buildIframe(id, src, attributes)`, `aspectRatio(embed)`. A player that embeds a service's iframe builds it with these and never inserts markup a service answered. |
-| `mod_interactivevideo/player/watch_beats` | Default export: the sender of watch analytics for a viewing session the server opened. Only a server-side grant opens one. |
+| `mod_interactivevideo/player/watch_beats` | Default export: the sender of watch analytics for a viewing session the server opened, with `activity::open_viewing_session()`. |
 
 ## Not decided by this contract yet
 
-- **The activity form's preview bar** has to know whether a player shows a play control of its own. That is a fact
-  about the player, so it belongs in the player's `support` object, answered by the class, and not in a list of types
-  kept by the form. It moves there when the first player that needs a different answer leaves this plugin.
-- **Watch analytics for other players.** A viewing session is opened for the managed videos that have one today. This
-  contract gives a source no way to open one.
+- **The preview bar for other players.** The form asks `support.playcontrol` only of a player of type `bunnystream`.
+- **Watch analytics for other services.** `activity::open_viewing_session()` opens a session for a video of the site's
+  Bunny Stream library alone. This contract gives a source of another service no way to open one.
 - **Content types that load a player themselves.** A content type plugin that builds `mod_interactivevideo/player/` +
   type on its own does not go through the loader, so it does not see a source's player. It should call `load()`.

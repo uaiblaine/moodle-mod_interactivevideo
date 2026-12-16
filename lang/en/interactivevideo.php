@@ -112,6 +112,7 @@ $string['bunnylibrary_wholelibrary'] = 'Whole library';
 $string['bunnystream'] = 'Bunny Stream';
 $string['bunnystream_processing'] = 'This video is still being converted. Come back in a few minutes.';
 $string['bunnystream_removed'] = 'This video was removed from the video library.';
+$string['bunnystream_sourcedeclared'] = 'This video is played by the Bunny Stream plugin. Reload the page and try again.';
 $string['bunnystream_unavailable'] = 'This video is not available.';
 $string['bunnyupload_cansave'] = 'You can save the activity now. Learners see the video when the conversion ends.';
 $string['bunnyupload_checking'] = 'Reading the video.';

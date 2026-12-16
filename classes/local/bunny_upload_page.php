@@ -61,6 +61,7 @@ final class bunny_upload_page {
             'maxduration' => $limits['maxduration'],
             'maxdurationtext' => $limits['maxduration'] > 0 ? format_time($limits['maxduration']) : '',
             'library' => bunnystream::library_available(),
+            'libraryservice' => bunnystream::source_declared(),
         ];
     }
 

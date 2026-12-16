@@ -235,6 +235,52 @@ final class registry_test extends \advanced_testcase {
     }
 
     /**
+     * A source whose player does not play in a context is neither offered nor told of there.
+     *
+     * @return void
+     */
+    public function test_a_source_that_does_not_play_in_a_context_is_left_out_of_it(): void {
+        $context = \context_system::instance();
+        $this->provide(new videosource_fixture(plays: false));
+        $this->tick(['fixturetube']);
+        $this->assertSame([], registry::offered($context));
+        $this->assertNull(registry::type_for_url(self::PUBLIC_URL, $context));
+        $this->assertSame([], registry::page_data($context));
+
+        $this->provide(new videosource_fixture());
+        $this->assertSame(['fixturetube'], array_keys(registry::offered($context)));
+        $this->assertSame(['fixturetube'], array_column(registry::page_data($context), 'type'));
+    }
+
+    /**
+     * A source that cannot say whether it plays in a context does not play there.
+     *
+     * @return void
+     */
+    public function test_a_source_that_cannot_say_where_it_plays_plays_nowhere(): void {
+        $this->provide(new videosource_fixture(fails: ['plays_in']));
+        $this->tick(['fixturetube']);
+        $this->assertSame([], registry::page_data(\context_system::instance()));
+        $this->assertDebuggingCalled();
+    }
+
+    /**
+     * A source can ask whether its own type is ticked, by the whole name.
+     *
+     * @return void
+     */
+    public function test_whether_a_type_is_ticked(): void {
+        $this->provide();
+        $this->tick(['yt', 'fixturetubes']);
+        $this->assertFalse(registry::is_ticked('fixturetube'));
+        $this->assertFalse(registry::is_ticked(''));
+        $this->assertTrue(registry::is_ticked('yt'));
+
+        $this->tick(['yt', 'fixturetube']);
+        $this->assertTrue(registry::is_ticked('fixturetube'));
+    }
+
+    /**
      * A stored type whose provider is no longer installed is in no page data, so the loader takes IV's own player.
      *
      * @return void

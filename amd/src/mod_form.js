@@ -78,8 +78,12 @@ define([
              */
             const whenPlayerReady = async function() {
                 window.IVPLAYER = player;
-                if (previewbar && player.type === 'bunnystream') {
-                    PreviewBar.attach(player, videowrapper[0]).catch(notification.exception);
+                if (player.type === 'bunnystream') {
+                    // A player that knows whether it draws its own play control says so; otherwise the page does.
+                    const playcontrol = player.support ? player.support.playcontrol : undefined;
+                    if (typeof playcontrol === 'boolean' ? !playcontrol : previewbar) {
+                        PreviewBar.attach(player, videowrapper[0]).catch(notification.exception);
+                    }
                 }
                 player.unMute();
                 if (player.audio) {

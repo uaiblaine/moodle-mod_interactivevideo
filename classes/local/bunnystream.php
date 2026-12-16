@@ -111,6 +111,30 @@ final class bunnystream {
     }
 
     /**
+     * Whether another plugin provides Bunny Stream as a video source.
+     *
+     * Its player and services then take the site's library over, and this class's playback and library doors are
+     * closed for it. The public player, the form, the save and the restore stay here.
+     *
+     * @return bool
+     */
+    public static function source_declared(): bool {
+        return isset(videosource\registry::sources()[self::SOURCE]);
+    }
+
+    /**
+     * Refuse a door of this class that the declared source has taken over.
+     *
+     * @return void
+     * @throws \moodle_exception While a source is declared.
+     */
+    private static function require_no_source(): void {
+        if (self::source_declared()) {
+            throw new \moodle_exception('bunnystream_sourcedeclared', 'mod_interactivevideo');
+        }
+    }
+
+    /**
      * Whether the activity form uploads to Bunny: the administrator chose it, lists Bunny Stream among the video sources,
      * and the companion is available.
      *
@@ -250,6 +274,7 @@ final class bunnystream {
             if ($guid === null) {
                 return $unmanaged;
             }
+            self::require_no_source();
             $stored = (string) $DB->get_field('interactivevideo', 'videourl', ['id' => $cm->instance]);
             if (self::own_guid($stored) !== $guid) {
                 coursestaff::require_staff($context, 'mod/interactivevideo:edit');
@@ -266,6 +291,7 @@ final class bunnystream {
             if ($guid === null) {
                 return $unmanaged;
             }
+            self::require_no_source();
             $coursecontext = $context->get_course_context(false);
             if (!$coursecontext) {
                 throw new \moodle_exception('bunnylibrary_notgranted', 'mod_interactivevideo');
@@ -808,6 +834,7 @@ final class bunnystream {
         } else {
             throw new \moodle_exception('invalidcontext');
         }
+        self::require_no_source();
         if (!self::library_available()) {
             throw new \moodle_exception('bunnyupload_unavailable', 'mod_interactivevideo');
         }

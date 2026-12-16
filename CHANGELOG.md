@@ -3,6 +3,17 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Changed (version `2026121502`)
+- **The site's Bunny Stream library can be played by `local_bunnystream` itself** (2026100541 or later), through the
+  extension point for video sources. While that plugin provides the source, its player and its web services play and
+  list the library's videos, and this plugin's own player and `ajax.php` actions for the library stand aside. With an
+  older companion, or none, nothing changes. _Verified viewing_ is measured as before.
+- **A video source's tick decides what may be chosen, not what is published**: an activity that already stores a
+  source's type keeps playing while the source is installed, after an administrator unticks it.
+- **For video sources:** the interface has `plays_in()`, which says on which pages a source's player works, and
+  `videosource\activity` has `require_add()` and `open_viewing_session()`. A player may answer `support.playcontrol`
+  for the activity form's preview bar.
+
 ### Added (version `2026121501`)
 - **An extension point for video sources.** Another plugin can provide a video source (its URL patterns and its player)
   by registering it for the hook `\mod_interactivevideo\hook\video_sources`, and ask what an activity plays through

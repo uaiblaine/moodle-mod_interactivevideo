@@ -137,6 +137,54 @@ final class registry {
     }
 
     /**
+     * Whether the administrator ticked a type in the videosources setting.
+     *
+     * A source asks this before it takes a new video: playing what an activity already stores does not depend on it.
+     *
+     * @param string $type The type.
+     * @return bool
+     */
+    public static function is_ticked(string $type): bool {
+        return $type !== '' && in_array($type, self::ticked(), true);
+    }
+
+    /**
+     * Whether a source says its player plays in a context. A source that cannot answer plays nowhere.
+     *
+     * @param source $source The source.
+     * @param \context $context The context.
+     * @return bool
+     */
+    private static function plays(source $source, \context $context): bool {
+        try {
+            return $source->plays_in($context);
+        } catch (\Throwable $e) {
+            $class = get_class($source);
+            debugging("mod_interactivevideo leaves the video source {$class} out: {$e->getMessage()}", DEBUG_DEVELOPER);
+            return false;
+        }
+    }
+
+    /**
+     * The type the interactive video of a module context stores for its URL.
+     *
+     * @param \context $context The context.
+     * @return string|null The type, or null outside such an activity or when it plays no URL.
+     */
+    private static function stored_type(\context $context): ?string {
+        global $DB;
+        if ($context->contextlevel != CONTEXT_MODULE) {
+            return null;
+        }
+        $cm = get_coursemodule_from_id('interactivevideo', (int) $context->instanceid);
+        if (!$cm) {
+            return null;
+        }
+        $instance = $DB->get_record('interactivevideo', ['id' => $cm->instance], 'id, source, type');
+        return $instance && $instance->source === 'url' ? (string) $instance->type : null;
+    }
+
+    /**
      * Whether a source says it can be used in a context. A source that cannot answer cannot be used there.
      *
      * @param source $source The source.
@@ -171,7 +219,7 @@ final class registry {
     }
 
     /**
-     * The sources a new video can be given to: ticked in videosources, and available in the context.
+     * The sources a new video can be given to: ticked in videosources, playing in the context, and available there.
      *
      * @param \context $context The context a form or a detection runs in.
      * @return source[] By type.
@@ -180,7 +228,9 @@ final class registry {
         $ticked = self::ticked();
         return array_filter(
             self::sources(),
-            fn(source $source, string $type): bool => in_array($type, $ticked, true) && self::available($source, $context),
+            fn(source $source, string $type): bool => in_array($type, $ticked, true)
+                && self::plays($source, $context)
+                && self::available($source, $context),
             ARRAY_FILTER_USE_BOTH
         );
     }
@@ -202,11 +252,13 @@ final class registry {
     }
 
     /**
-     * What a page that loads players is told: the sources the administrator ticked, and no other.
+     * What a page that loads players is told: the sources the administrator ticked and, on an interactive video's own
+     * pages, the source whose type that activity stores.
      *
-     * The type an activity stores is its author's to choose and a backup's to carry, so it is never what admits a
-     * source. A ticked source that is unavailable in the context is told of, as not offered: it keeps playing what
-     * is stored and takes no new URL.
+     * Unticking a source stops new videos from it and leaves the published ones playing. A source that is unticked or
+     * unavailable is told of as not offered: it keeps playing what is stored and takes no new URL. The stored type is
+     * an author's to choose, so being told of a source authorises nothing: what a source's player may fetch is decided
+     * by the source's own services.
      *
      * @param \context $context The page's context.
      * @return array A list of arrays with type, module, patterns, claims and offered, as player/loader reads them.
@@ -215,7 +267,8 @@ final class registry {
         $ticked = self::ticked();
         $data = [];
         foreach (self::sources() as $type => $source) {
-            if (!in_array($type, $ticked, true)) {
+            $isticked = in_array($type, $ticked, true);
+            if ((!$isticked && self::stored_type($context) !== $type) || !self::plays($source, $context)) {
                 continue;
             }
             $data[] = [
@@ -223,7 +276,7 @@ final class registry {
                 'module' => $source->player_module(),
                 'patterns' => array_values($source->url_patterns()),
                 'claims' => array_values($source->claim_patterns()),
-                'offered' => self::available($source, $context),
+                'offered' => $isticked && self::available($source, $context),
             ];
         }
         return $data;
