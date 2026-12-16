@@ -3,6 +3,14 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Added (version `2026121600`)
+- **A video source can own its part of an activity's form, save, restore and poster.** A source that implements
+  `videosource\activity_source` adds to the activity form and validates it, takes or refuses the video before every
+  save, is told of every restored activity, and gives the activity's card its poster and animated preview;
+  `videosource\activity::require_poster()` decides who a poster is served to. With `local_bunnystream` 2026100543 or
+  later, that plugin does these for the site's Bunny Stream library and this plugin's own code for them stands aside;
+  with an older companion, or none, nothing changes.
+
 ### Changed (version `2026121502`)
 - **The site's Bunny Stream library can be played by `local_bunnystream` itself** (2026100541 or later), through the
   extension point for video sources. While that plugin provides the source, its player and its web services play and

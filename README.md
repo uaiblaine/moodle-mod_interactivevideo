@@ -194,9 +194,11 @@ content types list marks such a site with a
 A plugin can provide a video source: a player of its own for the videos of a service, chosen like the built-in
 sources. This is the plugin's extension point for video services, and it is a Moodle hook.
 
-1. Implement `\mod_interactivevideo\local\videosource\source` in the providing plugin. The interface documents each
-   method; the ones read today are `type()`, `name()`, `url_patterns()`, `claim_patterns()`, `player_module()`,
-   `available()` and `plays_in()`.
+1. Implement `\mod_interactivevideo\local\videosource\source` in the providing plugin: the URLs the source takes and
+   its player (`type()`, `name()`, `url_patterns()`, `claim_patterns()`, `player_module()`, `available()`,
+   `plays_in()`). A source that also owns what an activity of its may store implements
+   `\mod_interactivevideo\local\videosource\activity_source`, which extends it: see below. The interfaces document each
+   method.
 2. Register it for `\mod_interactivevideo\hook\video_sources` in the plugin's `db/hooks.php`, and have the callback
    call `$hook->add_source(new my_source())`.
 3. An administrator ticks the source under _Video sources_ (`videosources`) for it to be offered: until then it takes
@@ -224,12 +226,28 @@ service that mints anything of value asks `isguestuser()` itself. A service that
 that does not exist yet asks `require_add($courseid)`. A source's patterns are sent to every viewer of the pages that
 play videos, so they hold no secret, and they are sent only where the source's `plays_in()` answers true.
 
+A source that implements `activity_source` is also asked:
+
+- `form_elements()` and `validate()`, on the activity form, with the course's context and the stored row. A `validate()`
+  that throws refuses the submission.
+- `posted_video()`, the URL of a video its own controls put in the form, which is then stored as a link of its type.
+- `before_save()`, before the activity's row is written on every add and update; an exception refuses the save.
+- `restored()`, for each restored activity, with the target course's context and the restoring user. It cannot change
+  the row, and an exception does not end the restore.
+- `image_url()` and `has_previews()`, for the poster and the animated preview of the activity's card. An entry script
+  that serves such an image decides each request with `activity::require_poster($cmid)`, which admits whoever is shown
+  the activity's card and answers the stored video.
+
+Every registered `activity_source` is asked, ticked or not: each answers only for videos of its own.
+
 `activity::open_viewing_session()` opens the viewing session behind _Verified viewing_ for a video of the site's Bunny
 Stream library. It is opened only for the video the activity stores, only for a course that holds that video's grant,
 and never for a guest; the player sends its beats with `mod_interactivevideo/player/watch_beats`.
 
 `local_bunnystream` 2026100541 or later provides the source for the site's Bunny Stream library. While it does, this
-plugin's own player and `ajax.php` actions for that library stand aside; with an older companion they work as before.
+plugin's own player and `ajax.php` actions for that library stand aside, and from 2026100543, whose source is an
+`activity_source`, so do this plugin's own checks of the library's videos in the form, the save, the restore and the
+poster. With an older companion they work as before.
 
 The player class the module exports is described in `docs/player-interface.md` of the repository.
 

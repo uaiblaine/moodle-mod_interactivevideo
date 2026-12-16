@@ -128,6 +128,10 @@ Modules of this plugin a provider's player may import, and which therefore keep 
 
 ## Not decided by this contract yet
 
+- **The upload panel.** `source::upload_module()` is not called: the activity form's upload panel is this plugin's own.
+- **The form's own events.** When the form itself puts a video in the URL field (an upload that finished, a video picked
+  from the library) or takes it out, it dispatches `mod_interactivevideo:videochosen` on `document`, so what a source
+  added to the form can read the field again. The event carries no data.
 - **The preview bar for other players.** The form asks `support.playcontrol` only of a player of type `bunnystream`.
 - **Watch analytics for other services.** `activity::open_viewing_session()` opens a session for a video of the site's
   Bunny Stream library alone. This contract gives a source of another service no way to open one.

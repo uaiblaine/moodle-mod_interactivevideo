@@ -27,9 +27,9 @@ use mod_interactivevideo\local\watch\recorder;
  * after the current user has been admitted to the activity. There is no URL parameter, so a URL from a request is
  * never the one a provider decides on.
  *
- * require_playback(), require_edit() and require_poster() answer with the same object: cmid, instanceid, courseid (integers), context
- * (the module's), source ('url', or the activity's other source), type and videourl. An activity that plays an uploaded
- * file answers html5video and an empty videourl, whatever its row still holds from an earlier source.
+ * require_playback(), require_edit() and require_poster() answer with the same object: cmid, instanceid, courseid
+ * (integers), context (the module's), source ('url', or the activity's other source), type and videourl. An activity that
+ * plays an uploaded file answers html5video and an empty videourl, whatever its row still holds from an earlier source.
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine

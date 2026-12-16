@@ -261,6 +261,7 @@ final class dispatch_test extends \advanced_testcase {
             'source' => 'url',
             'grade' => 100,
             'gradepass' => 0,
+            'usecustomposterimage' => 0,
         ], []);
     }
 

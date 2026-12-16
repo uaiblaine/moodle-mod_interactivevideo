@@ -1808,7 +1808,7 @@ final class bunnystream_test extends \advanced_testcase {
         // A source from before the interface: this plugin decides.
         $this->declare_source(true);
         $this->assertFalse(bunnystream::handed_over());
-        $this->assertNotNull($this->answer($save));
+        $this->assertNotSame('allowed', $this->answer($save));
         $this->assertNotNull(bunnystream::video_refusal(null, self::embed($outside), $courseid, $userid));
         $this->assertNotNull(bunnystream::unavailable_notice(self::embed($outside), $courseid));
         $this->assertNotNull(bunnystream::poster_address($cmid, self::embed($outside), 'thumbnail'));
@@ -1823,7 +1823,7 @@ final class bunnystream_test extends \advanced_testcase {
             $hook->add_source(new activity_source_fixture(type: 'bunnystream'));
         });
         $this->assertTrue(bunnystream::handed_over());
-        $this->assertNull($this->answer($save));
+        $this->assertSame('allowed', $this->answer($save));
         $this->assertSame([], $this->grants_of($outside));
         $this->assertNull(bunnystream::video_refusal(null, self::embed($outside), $courseid, $userid));
         $this->assertNull(bunnystream::unavailable_notice(self::embed($outside), $courseid));
