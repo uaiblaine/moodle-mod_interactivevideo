@@ -1,9 +1,9 @@
 # Read by mdl ci alone: local_bunnystream is a private plugin GitHub's CI cannot install, so the tests that
 # need it (tests/local/bunnystream_test.php, tests/local/watch/) skip there and run in the local gate. The ref is
-# the companion merge that adds the `missing` playback outcome and `video_missing_since()`, which the learner's
-# sentence and the activity form read: the checkout must contain it.
+# the companion merge that declares Bunny Stream as a video source, which the tests of this plugin's own playback
+# path take out: the checkout must contain it.
 extra-plugins:
   - repo: moodle-local_bunnystream
     path: local/bunnystream
     branches: [MOODLE_503_STABLE]
-    ref: a84d1a8d04f4eb9ca38fe8383c917aec6cbbc51d
+    ref: a9ee72b9987d821abca978090617b600c7560ffa

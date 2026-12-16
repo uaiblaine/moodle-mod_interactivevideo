@@ -72,6 +72,9 @@ final class bunnystream_test extends \advanced_testcase {
         set_config('playbackauth', 'embedtoken', 'local_bunnystream');
         // The administrator lists Bunny Stream among the video sources; test_a_hidden_source_* take it out.
         $this->show_source(true);
+        // The installed companion declares Bunny Stream as a source, which closes this plugin's own doors; the cases about
+        // that declare the source themselves.
+        $this->declare_source(false);
         $this->fake = new \local_bunnystream\fake_bunny(self::LIBRARY);
         \local_bunnystream\local\api\client::set_transport_for_testing($this->fake);
         $this->purge();
