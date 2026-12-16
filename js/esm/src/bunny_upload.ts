@@ -204,12 +204,14 @@ const errorText = (error: unknown): string => {
 };
 
 /**
- * Ask ajax.php for a page of the library, as the page's own context.
+ * Ask for a page of the library, as the page's own context.
  *
  * @param search The search text.
  * @param collection The collection, '' for the default.
  * @param page The page.
  * @param showhidden Whether to ask for hidden categories too.
+ * @param service Whether local_bunnystream provides Bunny Stream as a video source: its web service answers then,
+ *     and ajax.php otherwise.
  * @returns The page.
  */
 export const fetchLibrary = async(
@@ -217,7 +219,11 @@ export const fetchLibrary = async(
     collection: string,
     page: number,
     showhidden = false,
+    service = false,
 ): Promise<LibraryPage> => {
+    if (service) {
+        return call<LibraryPage>('list_library', {contextid: Number(M.cfg.contextid), search, collection, page, showhidden});
+    }
     const body = new URLSearchParams({
         action: 'list_bunnystream',
         contextid: String(M.cfg.contextid),
@@ -474,7 +480,13 @@ export class BunnyPanel {
         this.region('librarygrid').setAttribute('aria-busy', 'true');
         let page: LibraryPage;
         try {
-            page = await fetchLibrary(this.librarySearch, this.libraryCollection, this.libraryPageNo, this.libraryShowHidden);
+            page = await fetchLibrary(
+                this.librarySearch,
+                this.libraryCollection,
+                this.libraryPageNo,
+                this.libraryShowHidden,
+                this.root.dataset.libraryservice === '1',
+            );
         } catch (error) {
             if (request === this.libraryRequest) {
                 this.region('librarystate').textContent = str('bunnylibrary_error', errorText(error));

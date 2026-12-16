@@ -16,13 +16,17 @@
 
 namespace mod_interactivevideo\local;
 
+use mod_interactivevideo\hook\video_sources;
+use mod_interactivevideo\local\videosource\activity as videoactivity;
 use mod_interactivevideo\tests\fixtures\lapsed_staff_fixtures;
+use mod_interactivevideo\tests\fixtures\videosource_fixture;
 use PHPUnit\Framework\Attributes\CoversClass;
 
 defined('MOODLE_INTERNAL') || die();
 
 global $CFG;
 require_once(__DIR__ . '/../fixtures/lapsed_staff_fixtures.php');
+require_once(__DIR__ . '/../fixtures/videosource_fixture.php');
 if (file_exists($CFG->dirroot . '/local/bunnystream/tests/fixtures/fake_bunny.php')) {
     require_once($CFG->dirroot . '/local/bunnystream/tests/fixtures/fake_bunny.php');
 }
@@ -42,6 +46,7 @@ if (file_exists($CFG->dirroot . '/local/bunnystream/tests/fixtures/fake_bunny.ph
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 #[CoversClass(bunnystream::class)]
+#[CoversClass(videoactivity::class)]
 final class bunnystream_test extends \advanced_testcase {
     use lapsed_staff_fixtures;
 
@@ -1749,5 +1754,195 @@ final class bunnystream_test extends \advanced_testcase {
         }
         $this->assertNull(bunnystream::unavailable_notice(self::embed($guid), (int) $course->id));
         $this->assertTrue(get_string_manager()->string_exists('bunnylibrary_removed', 'mod_interactivevideo'));
+    }
+
+    /**
+     * Register what the companion registers once it provides Bunny Stream itself, or take it away again.
+     *
+     * @param bool $declared Whether a source of the type is registered.
+     * @return void
+     */
+    private function declare_source(bool $declared): void {
+        $this->redirectHook(video_sources::class, function (video_sources $hook) use ($declared): void {
+            if ($declared) {
+                $hook->add_source(new videosource_fixture(
+                    type: 'bunnystream',
+                    urlpatterns: ['^https://player\.mediadelivery\.net/embed/' . self::LIBRARY . '/'],
+                    claimpatterns: ['^https://player\.mediadelivery\.net/embed/' . self::LIBRARY . '/'],
+                ));
+            }
+        });
+    }
+
+    /**
+     * While the companion declares Bunny Stream as a source, this plugin's own door gives nobody a token for a video
+     * of the library: not the learner its activity plays for, not its teacher, not the form of a new activity.
+     *
+     * @return void
+     */
+    public function test_the_old_playback_path_is_closed_while_a_source_is_declared(): void {
+        $this->resetAfterTest();
+        $fake = $this->configure_bunny();
+        $own = $fake->add_video(4);
+        $gen = $this->getDataGenerator();
+        $course = $gen->create_course();
+        $student = $gen->create_and_enrol($course, 'student');
+        $teacher = $gen->create_and_enrol($course, 'editingteacher');
+        $this->setAdminUser();
+        $mine = $fake->add_video(4, $this->course_collection($course));
+        $context = $this->activity($course, $own);
+        $coursecontext = \context_course::instance($course->id);
+        $public = self::embed('9a1c6c2e-2f4b-4c57-9d0e-6b1f1f4f2a10', '99999');
+
+        $doors = [
+            'the stored video' => [$student, $context, $own],
+            'another video in the editor' => [$teacher, $context, $mine],
+            'the form of a new activity' => [$teacher, $coursecontext, $mine],
+        ];
+        foreach ($doors as $door => [$user, $where, $guid]) {
+            $this->declare_source(true);
+            $this->setUser($user);
+            $fake->requests = [];
+            $this->assertSame(
+                'bunnystream_sourcedeclared',
+                $this->answer(fn() => bunnystream::playback($where, self::embed($guid))),
+                $door
+            );
+            $this->assertSame([], $fake->requests, $door);
+            // A video that is not of the site's library keeps the public player.
+            $this->assertSame(['managed' => false], bunnystream::playback($where, $public), $door);
+
+            $this->declare_source(false);
+            $this->assertTrue(bunnystream::playback($where, self::embed($guid))['playable'], $door);
+        }
+    }
+
+    /**
+     * The library tab's old door is closed the same way.
+     *
+     * @return void
+     */
+    public function test_the_old_library_path_is_closed_while_a_source_is_declared(): void {
+        $this->resetAfterTest();
+        $fake = $this->configure_bunny();
+        $course = $this->getDataGenerator()->create_course();
+        $this->setAdminUser();
+        $fake->add_video(4, $this->course_collection($course));
+        $context = \context_course::instance($course->id);
+        $this->setUser($this->getDataGenerator()->create_and_enrol($course, 'editingteacher'));
+
+        $this->declare_source(true);
+        $this->assertSame('bunnystream_sourcedeclared', $this->answer(fn() => bunnystream::library($context, '', '', 1)));
+
+        $this->declare_source(false);
+        $this->assertSame(1, bunnystream::library($context, '', '', 1)['totalitems']);
+    }
+
+    /**
+     * How many viewing sessions are recorded.
+     *
+     * @return int
+     */
+    private function sessions(): int {
+        global $DB;
+        return $DB->count_records('interactivevideo_watchsession');
+    }
+
+    /**
+     * A source opens a viewing session for the video the activity stores and its course was given, and for no other.
+     *
+     * @return void
+     */
+    public function test_a_viewing_session_opens_for_the_granted_stored_video_only(): void {
+        $this->resetAfterTest();
+        $fake = $this->configure_bunny();
+        $own = $fake->add_video(4);
+        $other = $fake->add_video(4);
+        $gen = $this->getDataGenerator();
+        $course = $gen->create_course();
+        $elsewhere = $gen->create_course();
+        $student = $gen->create_and_enrol($course, 'student');
+        $gen->enrol_user($student->id, $elsewhere->id, 'student');
+        $this->setAdminUser();
+        $cmid = (int) $this->activity($course, $own)->instanceid;
+        $ungranted = (int) $this->activity($elsewhere, $own, false)->instanceid;
+        $this->setUser($student);
+        $this->declare_source(true);
+        $open = fn(int $id, string $guid): ?array => videoactivity::open_viewing_session(
+            $id,
+            self::LIBRARY,
+            $guid,
+            600,
+            time() + 3600
+        );
+
+        $this->assertNull($open($cmid, $other), 'a video the activity does not store');
+        $this->assertNull($open($cmid, ''), 'no video');
+        $this->assertNull($open($ungranted, $own), 'a video the course was not given');
+        $this->assertSame(0, $this->sessions());
+
+        $this->declare_source(false);
+        $this->assertNull($open($cmid, $own), 'a type no source provides');
+        $this->assertSame(0, $this->sessions());
+
+        $this->declare_source(true);
+        $opened = $open($cmid, $own);
+        $this->assertSame(['session', 'interval'], array_keys($opened));
+        $this->assertSame(watch\recorder::BEAT_SECONDS, $opened['interval']);
+        $this->assertSame(1, $this->sessions());
+    }
+
+    /**
+     * A source that claims other URLs than the one stored measures nothing there.
+     *
+     * @return void
+     */
+    public function test_a_viewing_session_needs_a_source_that_claims_the_stored_url(): void {
+        $this->resetAfterTest();
+        $fake = $this->configure_bunny();
+        $own = $fake->add_video(4);
+        $course = $this->getDataGenerator()->create_course();
+        $student = $this->getDataGenerator()->create_and_enrol($course, 'student');
+        $this->setAdminUser();
+        $cmid = (int) $this->activity($course, $own)->instanceid;
+        $this->setUser($student);
+        $this->redirectHook(video_sources::class, function (video_sources $hook): void {
+            $hook->add_source(new videosource_fixture(type: 'bunnystream', claimpatterns: ['^https://elsewhere\.test/']));
+        });
+        $this->assertNull(videoactivity::open_viewing_session($cmid, self::LIBRARY, $own, 600, time() + 3600));
+
+        $this->declare_source(true);
+        $this->assertNotNull(videoactivity::open_viewing_session($cmid, self::LIBRARY, $own, 600, time() + 3600));
+    }
+
+    /**
+     * The session's door enters the activity as the reader: without :view nothing is opened.
+     *
+     * @return void
+     */
+    public function test_a_viewing_session_is_refused_without_view(): void {
+        global $DB;
+        $this->resetAfterTest();
+        $fake = $this->configure_bunny();
+        $own = $fake->add_video(4);
+        $course = $this->getDataGenerator()->create_course();
+        $student = $this->getDataGenerator()->create_and_enrol($course, 'student');
+        $this->setAdminUser();
+        $context = $this->activity($course, $own);
+        $cmid = (int) $context->instanceid;
+        $roleid = (int) $DB->get_field('role', 'id', ['shortname' => 'student'], MUST_EXIST);
+        assign_capability('mod/interactivevideo:view', CAP_PROHIBIT, $roleid, $context->id, true);
+        $this->setUser($student);
+        $this->declare_source(true);
+        $open = fn() => videoactivity::open_viewing_session($cmid, self::LIBRARY, $own, 600, time() + 3600);
+        $this->assertNotSame('allowed', $this->answer($open));
+        $this->assertSame(0, $this->sessions());
+
+        unassign_capability('mod/interactivevideo:view', $roleid, $context->id);
+        \course_modinfo::clear_instance_cache();
+        $this->setUser(null);
+        $this->setUser($student);
+        $this->assertSame('allowed', $this->answer($open));
+        $this->assertSame(1, $this->sessions());
     }
 }

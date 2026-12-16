@@ -23,7 +23,8 @@ use mod_interactivevideo\local\bunnystream;
  *
  * The position and the percentage the browser reports are never what completion reads. A session is opened by the
  * server when it hands out a Bunny Stream playback pair for the activity's own stored video
- * ({@see bunnystream::playback()}), bound to the viewer, the course module and the guid of the stored address at that
+ * ({@see bunnystream::playback()}, or {@see \mod_interactivevideo\local\videosource\activity::open_viewing_session()}
+ * for a video source), bound to the viewer, the course module and the guid of the stored address at that
  * moment, with the video's length from Bunny's model. A beat names the session and claims the ranges played since the
  * last one; the server credits them only within real elapsed time ({@see self::budget()}), clipped to the length,
  * and merges what it credited into the session and into the user's summary for the activity, which completion reads
@@ -79,8 +80,9 @@ final class recorder {
     /**
      * Open a viewing session for the activity's own stored video, after the caller's right to play it was decided.
      *
-     * Only {@see bunnystream::playback()} calls it, on the branch where the guid is the stored one, the course holds
-     * its grant and the pair is playable. The summary row is made first, so a beat always finds it.
+     * {@see bunnystream::playback()} and {@see \mod_interactivevideo\local\videosource\activity::open_viewing_session()}
+     * call it, each only where the guid is the stored one and the course holds its grant. The summary row is made
+     * first, so a beat always finds it.
      *
      * @param \stdClass|\cm_info $cm The activity's course module.
      * @param int $userid The viewer.

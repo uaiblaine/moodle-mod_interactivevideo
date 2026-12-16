@@ -97,9 +97,23 @@ final class bunny_preview_bar_test extends \advanced_testcase {
         global $CFG;
         foreach (['src/mod_form.js'] as $file) {
             $script = file_get_contents($CFG->dirroot . '/mod/interactivevideo/amd/' . $file);
-            $this->assertStringContainsString("if (previewbar && player.type === 'bunnystream') {", $script);
+            $this->assertStringContainsString("if (player.type === 'bunnystream') {", $script);
+            $this->assertStringContainsString(
+                "if (typeof playcontrol === 'boolean' ? !playcontrol : previewbar) {",
+                $script
+            );
             $this->assertSame(1, substr_count($script, 'PreviewBar.attach('));
         }
+    }
+
+    public function test_the_players_own_answer_comes_before_the_pages(): void {
+        global $CFG;
+        $script = file_get_contents($CFG->dirroot . '/mod/interactivevideo/amd/src/mod_form.js');
+        $this->assertStringContainsString(
+            "const playcontrol = player.support ? player.support.playcontrol : undefined;",
+            $script
+        );
+        $this->assertStringContainsString("if (typeof playcontrol === 'boolean' ? !playcontrol : previewbar) {", $script);
     }
 
     public function test_the_bar_is_operable_by_name_and_neither_submits_nor_dirties_the_form(): void {

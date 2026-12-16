@@ -109,11 +109,51 @@ final class page_data_test extends \advanced_testcase {
     }
 
     /**
-     * The page of an activity that stores an unticked source's type is told nothing: its author does not tick it.
+     * The page of an activity is told of the source that activity stores, ticked or not: unticking a source stops new
+     * videos from it and leaves the published ones playing. Nothing else about the page admits an unticked source.
      *
      * @return void
      */
-    public function test_the_activity_of_the_page_does_not_tick_its_stored_type(): void {
+    public function test_an_unticked_source_is_told_only_to_the_activity_that_stores_its_type(): void {
+        global $DB;
+        $this->provide('yt');
+        $this->setAdminUser();
+        $course = $this->getDataGenerator()->create_course();
+        $module = fn(string $url, string $type): \stdClass => $this->getDataGenerator()->create_module('interactivevideo', [
+            'course' => $course->id,
+            'videourl' => $url,
+            'type' => $type,
+        ]);
+        $stored = $module('https://videos.example.test/managed/1', 'fixturetube');
+        $other = $module('https://www.youtube.com/watch?v=dQw4w9WgXcQ', 'yt');
+        $told = fn(int $cmid): array => $this->variables('mod-interactivevideo-view', $cmid);
+
+        $variables = $told((int) $stored->cmid);
+        $this->assertSame(['fixturetube'], array_column($variables['mod_interactivevideo_videosources'] ?? [], 'type'));
+        $this->assertSame([false], array_column($variables['mod_interactivevideo_videosources'], 'offered'));
+
+        // Another activity of the same course, and a page that is no activity's.
+        $this->assertSame([], $told((int) $other->cmid));
+        $this->assertSame([], $told(0));
+
+        // The type left in the row of an activity that plays an uploaded file is not a stored video.
+        $DB->set_field('interactivevideo', 'source', 'file', ['id' => $stored->id]);
+        $this->assertSame([], $told((int) $stored->cmid));
+        $DB->set_field('interactivevideo', 'source', 'url', ['id' => $stored->id]);
+        $this->assertCount(1, $told((int) $stored->cmid));
+
+        set_config('videosources', 'yt,fixturetube', 'mod_interactivevideo');
+        $variables = $told((int) $stored->cmid);
+        $this->assertSame([true], array_column($variables['mod_interactivevideo_videosources'] ?? [], 'offered'));
+    }
+
+    /**
+     * Only an interactive video's own page admits an unticked source: another module's page does not.
+     *
+     * @return void
+     */
+    public function test_another_modules_page_is_not_told_of_an_unticked_source(): void {
+        global $DB;
         $this->provide('yt');
         $this->setAdminUser();
         $course = $this->getDataGenerator()->create_course();
@@ -122,12 +162,15 @@ final class page_data_test extends \advanced_testcase {
             'videourl' => 'https://videos.example.test/managed/1',
             'type' => 'fixturetube',
         ]);
+        $page = $this->getDataGenerator()->create_module('page', ['course' => $course->id]);
+        // A page whose instance id is the interactive video's, so only the module's name tells them apart.
+        $DB->set_field('course_modules', 'instance', $stored->id, ['id' => $page->cmid]);
+        $moodlepage = new \moodle_page();
+        $moodlepage->set_url('/');
+        $moodlepage->set_context(\context_module::instance($page->cmid));
 
-        $this->assertSame([], $this->variables('mod-interactivevideo-view', (int) $stored->cmid));
-
-        set_config('videosources', 'yt,fixturetube', 'mod_interactivevideo');
-        $variables = $this->variables('mod-interactivevideo-view', (int) $stored->cmid);
-        $this->assertSame(['fixturetube'], array_column($variables['mod_interactivevideo_videosources'] ?? [], 'type'));
+        $this->assertSame([], registry::page_data($moodlepage->context));
+        $this->assertCount(1, registry::page_data(\context_module::instance($stored->cmid)));
     }
 
     /**

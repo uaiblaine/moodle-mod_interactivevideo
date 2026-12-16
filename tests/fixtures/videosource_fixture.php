@@ -38,7 +38,8 @@ final class videosource_fixture implements source {
      * @param array $claimpatterns The patterns of the URLs the module plays.
      * @param bool $isavailable Whether the service is usable.
      * @param bool $broken Whether asking for the type throws.
-     * @param string[] $fails The methods among name and available that throw.
+     * @param string[] $fails The methods among name, available and plays_in that throw.
+     * @param bool $plays Whether the source's player plays in the context it is asked about.
      */
     public function __construct(
         /** @var string The stored type. */
@@ -55,6 +56,8 @@ final class videosource_fixture implements source {
         private bool $broken = false,
         /** @var string[] The methods among name and available that throw. */
         private array $fails = [],
+        /** @var bool Whether the source's player plays in the context it is asked about. */
+        private bool $plays = true,
     ) {
     }
 
@@ -95,6 +98,14 @@ final class videosource_fixture implements source {
             throw new \RuntimeException('The fixture service does not answer');
         }
         return $this->isavailable;
+    }
+
+    #[\Override]
+    public function plays_in(\context $context): bool {
+        if (in_array('plays_in', $this->fails, true)) {
+            throw new \RuntimeException('The fixture source cannot say where it plays');
+        }
+        return $this->plays;
     }
 
     #[\Override]

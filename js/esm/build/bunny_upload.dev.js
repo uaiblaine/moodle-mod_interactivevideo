@@ -45,7 +45,10 @@ const errorText = /* @__PURE__ */ __name((error) => {
   }
   return String(error);
 }, "errorText");
-const fetchLibrary = /* @__PURE__ */ __name(async (search, collection, page, showhidden = false) => {
+const fetchLibrary = /* @__PURE__ */ __name(async (search, collection, page, showhidden = false, service = false) => {
+  if (service) {
+    return call("list_library", { contextid: Number(M.cfg.contextid), search, collection, page, showhidden });
+  }
   const body = new URLSearchParams({
     action: "list_bunnystream",
     contextid: String(M.cfg.contextid),
@@ -274,7 +277,13 @@ class BunnyPanel {
     this.region("librarygrid").setAttribute("aria-busy", "true");
     let page;
     try {
-      page = await fetchLibrary(this.librarySearch, this.libraryCollection, this.libraryPageNo, this.libraryShowHidden);
+      page = await fetchLibrary(
+        this.librarySearch,
+        this.libraryCollection,
+        this.libraryPageNo,
+        this.libraryShowHidden,
+        this.root.dataset.libraryservice === "1"
+      );
     } catch (error) {
       if (request === this.libraryRequest) {
         this.region("librarystate").textContent = str("bunnylibrary_error", errorText(error));

@@ -16,7 +16,9 @@
 
 namespace mod_interactivevideo\local\videosource;
 
+use mod_interactivevideo\local\bunnystream;
 use mod_interactivevideo\local\coursestaff;
+use mod_interactivevideo\local\watch\recorder;
 
 /**
  * What a video source asks this plugin before it plays or edits the video of an activity.
@@ -25,9 +27,9 @@ use mod_interactivevideo\local\coursestaff;
  * after the current user has been admitted to the activity. There is no URL parameter, so a URL from a request is
  * never the one a provider decides on.
  *
- * Both methods answer with the same object: cmid, instanceid, courseid (integers), context (the module's), source
- * ('url', or the activity's other source), type and videourl. An activity that plays an uploaded file answers
- * html5video and an empty videourl, whatever its row still holds from an earlier source.
+ * require_playback() and require_edit() answer with the same object: cmid, instanceid, courseid (integers), context
+ * (the module's), source ('url', or the activity's other source), type and videourl. An activity that plays an uploaded
+ * file answers html5video and an empty videourl, whatever its row still holds from an earlier source.
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine
@@ -62,6 +64,60 @@ final class activity {
         [$cm, $context] = self::enter($cmid);
         coursestaff::require_staff($context, 'mod/interactivevideo:edit');
         return self::answer($cm, $context);
+    }
+
+    /**
+     * Require that the current user may add an interactive video to a course as staff: the door of the form of an
+     * activity that does not exist yet.
+     *
+     * @param int $courseid The course the activity would be added to.
+     * @return \context_course The course's context.
+     * @throws \require_login_exception When there is no such course, or the user may not enter it as staff.
+     * @throws \required_capability_exception Without mod/interactivevideo:addinstance there.
+     */
+    public static function require_add(int $courseid): \context_course {
+        $context = $courseid > 0 ? \context_course::instance($courseid, IGNORE_MISSING) : false;
+        if (!$context) {
+            // An id of nothing is refused as a course the user may not enter is.
+            throw new \require_login_exception('Course is not available');
+        }
+        coursestaff::require_entry_as_staff($context, 'mod/interactivevideo:addinstance');
+        return $context;
+    }
+
+    /**
+     * Open a viewing session of the current user for the video an activity plays.
+     *
+     * A source calls this after it gave the viewer what plays the video. Whether anything is measured is decided
+     * here, from the activity: the video must be the one the activity stores, its course must have been given it, and
+     * the activity's type must be a registered source that claims the stored URL. The player sends its beats to
+     * mod_interactivevideo with the session.
+     *
+     * @param int $cmid The course module id of an interactive video.
+     * @param string $libraryid The service's library of the video.
+     * @param string $guid The video being played.
+     * @param int $length The video's length in seconds, as the service reports it.
+     * @param int $expires When the viewer's playback token expires, or 0.
+     * @return array|null ['session' => string, 'interval' => int], or null when nothing is measured.
+     * @throws \require_login_exception When there is no such interactive video, or the user may not enter it.
+     * @throws \required_capability_exception Without mod/interactivevideo:view there.
+     */
+    public static function open_viewing_session(int $cmid, string $libraryid, string $guid, int $length, int $expires): ?array {
+        global $USER;
+        $activity = self::require_playback($cmid);
+        $stored = bunnystream::own_guid($activity->videourl);
+        if ($stored === null || $stored !== strtolower($guid)) {
+            return null;
+        }
+        $source = registry::sources()[$activity->type] ?? null;
+        if (!$source || !registry::claims($source, $activity->videourl)) {
+            return null;
+        }
+        if (!bunnystream::is_granted($stored, $activity->courseid)) {
+            return null;
+        }
+        $session = recorder::open((object) ['id' => $cmid], (int) $USER->id, $libraryid, $stored, $length, $expires);
+        return $session === null ? null : ['session' => $session, 'interval' => recorder::BEAT_SECONDS];
     }
 
     /**
