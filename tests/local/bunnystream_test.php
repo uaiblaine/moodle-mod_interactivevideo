@@ -203,7 +203,7 @@ final class bunnystream_test extends \advanced_testcase {
     private function course_collection(\stdClass $course): string {
         return \local_bunnystream\local\collections::for_course(
             \context_course::instance($course->id),
-            \local_bunnystream\local\api\client::from_config()
+            \local_bunnystream\local\api\client::from_config(\local_bunnystream\local\profile::course())
         );
     }
 
