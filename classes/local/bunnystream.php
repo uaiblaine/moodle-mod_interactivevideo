@@ -707,10 +707,11 @@ final class bunnystream {
      * @param \stdClass $moduleinstance The data being saved: videourl, course, instance on an update, and bunnyupload
      *     for a video the panel sent.
      * @param int $userid The user saving.
+     * @param bool $new Whether the activity is being added: it stores no video yet, whatever instance its data names.
      * @return void
      * @throws \moodle_exception
      */
-    public static function require_video_allowed(\stdClass $moduleinstance, int $userid): void {
+    public static function require_video_allowed(\stdClass $moduleinstance, int $userid, bool $new = false): void {
         if (self::handed_over()) {
             return;
         }
@@ -721,7 +722,7 @@ final class bunnystream {
         }
         $videourl = (string) ($moduleinstance->videourl ?? '');
         $courseid = (int) $moduleinstance->course;
-        $instanceid = (int) ($moduleinstance->instance ?? 0);
+        $instanceid = $new ? 0 : (int) ($moduleinstance->instance ?? 0);
         $refusal = self::video_refusal($posted === '' ? null : $posted, $videourl, $courseid, $userid, $instanceid);
         if ($refusal !== null) {
             throw new \moodle_exception($refusal, 'mod_interactivevideo');

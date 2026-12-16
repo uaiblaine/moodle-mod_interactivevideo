@@ -177,6 +177,28 @@ final class dispatch_test extends \advanced_testcase {
      *
      * @return void
      */
+    public function test_a_new_activity_is_handed_over_without_a_stored_row(): void {
+        $source = $this->fixture();
+        $iv = $this->add(self::PLAIN);
+
+        $data = (object) [
+            'coursemodule' => 0,
+            'course' => $this->course->id,
+            'instance' => $iv->id,
+            'source' => 'url',
+            'videourl' => self::REFUSED,
+        ];
+        $this->assertSame('videosource_unchecked', $this->refusal(fn() => interactivevideo_add_instance($data)));
+        $calls = $source->calls_to('before_save');
+        [, , $current, ] = end($calls);
+        $this->assertNull($current, 'only an update has a stored row');
+    }
+
+    /**
+     * The source is asked about an update with the row as it is stored.
+     *
+     * @return void
+     */
     public function test_update_asks_the_source_before_the_row_is_written(): void {
         global $DB;
         $source = $this->fixture();

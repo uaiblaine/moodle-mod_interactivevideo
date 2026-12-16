@@ -167,8 +167,8 @@ function interactivevideo_add_instance($moduleinstance, $mform = null, $batch = 
     }
     // A video of a source another plugin provides, then one of the site's Bunny Stream library while this plugin still
     // decides it: refused or recorded before the write.
-    \mod_interactivevideo\local\videosource\dispatch::before_save($moduleinstance, (int) $USER->id);
-    \mod_interactivevideo\local\bunnystream::require_video_allowed($moduleinstance, (int) $USER->id);
+    \mod_interactivevideo\local\videosource\dispatch::before_save($moduleinstance, (int) $USER->id, true);
+    \mod_interactivevideo\local\bunnystream::require_video_allowed($moduleinstance, (int) $USER->id, true);
 
     $moduleinstance->timecreated = time();
     $moduleinstance->timemodified = time();

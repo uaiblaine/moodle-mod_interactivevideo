@@ -135,17 +135,16 @@ final class dispatch {
     }
 
     /**
-     * Let each source refuse, or take, the video an activity is about to store. Called before the row is written.
+     * Ask each source to take or refuse the video an activity is about to be saved with, before its row is written.
      *
-     * A source's exception is the refusal and is not caught.
-     *
-     * @param \stdClass $data The activity about to be written: course, and instance on an update.
-     * @param int $userid The user saving.
+     * @param \stdClass $data The activity as it is about to be saved.
+     * @param int $userid The user saving it.
+     * @param bool $new Whether the activity is being added: it has no stored row then, whatever instance its data names.
      * @return void
      * @throws \moodle_exception When a source refuses the video.
      */
-    public static function before_save(\stdClass $data, int $userid): void {
-        $current = self::stored((int) ($data->instance ?? 0));
+    public static function before_save(\stdClass $data, int $userid, bool $new = false): void {
+        $current = $new ? null : self::stored((int) ($data->instance ?? 0));
         foreach (self::sources() as $source) {
             $source->before_save($data, \context_course::instance((int) $data->course), $current, $userid);
         }

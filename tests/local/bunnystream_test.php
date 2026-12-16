@@ -1780,6 +1780,50 @@ final class bunnystream_test extends \advanced_testcase {
     }
 
     /**
+     * Only an update has a stored video to keep: a new activity is decided as new, whatever instance its data names.
+     *
+     * @return void
+     */
+    public function test_a_new_activity_has_no_stored_video(): void {
+        global $CFG, $DB;
+        require_once($CFG->dirroot . '/mod/interactivevideo/lib.php');
+        $this->resetAfterTest();
+        $fake = $this->configure_bunny();
+        $gen = $this->getDataGenerator();
+        $gen->get_plugin_generator('mod_interactivevideo')->enable_bundled_contenttypes();
+        $course = $gen->create_course();
+        $teacher = $gen->create_and_enrol($course, 'editingteacher');
+        $this->setAdminUser();
+        $stored = $fake->add_video(4, $this->course_collection($gen->create_course()));
+        $context = $this->activity($course, $stored, false);
+        $instanceid = (int) get_coursemodule_from_id('interactivevideo', $context->instanceid)->instance;
+        $this->setUser($teacher);
+        $data = fn() => (object) [
+            'coursemodule' => 0,
+            'course' => (int) $course->id,
+            'instance' => $instanceid,
+            'source' => 'url',
+            'videourl' => self::embed($stored),
+        ];
+        $userid = (int) $teacher->id;
+        $this->assertSame(
+            'allowed',
+            $this->answer(fn() => bunnystream::require_video_allowed($data(), $userid)),
+            'control: an update keeps the stored video'
+        );
+
+        $rows = $DB->count_records('interactivevideo');
+        $refused = null;
+        try {
+            interactivevideo_add_instance($data());
+        } catch (\moodle_exception $e) {
+            $refused = $e->module;
+        }
+        $this->assertSame('mod_interactivevideo', $refused);
+        $this->assertSame($rows, $DB->count_records('interactivevideo'));
+    }
+
+    /**
      * While the companion's source takes the form, the save, the restore and the poster, none of them is decided
      * here: the same calls under a source from before that interface are the control.
      *
