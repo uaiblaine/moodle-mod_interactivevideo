@@ -277,8 +277,8 @@ $appearancechoices = [
     'hidemainvideocontrols' => get_string('hidemainvideocontrols', 'mod_interactivevideo'),
     'hideinteractions' => get_string('hideinteractions', 'mod_interactivevideo'),
 ];
-if (\mod_interactivevideo\local\bunnystream::available()) {
-    // Painted only for a video of the site's Bunny Stream library, as the activity form offers it.
+if (\mod_interactivevideo\local\bunnystream::previews_offered()) {
+    // Painted only for a video whose source has animated previews, as the activity form offers it.
     $appearancechoices['animatedposter'] = get_string('animatedposter', 'mod_interactivevideo');
 }
 $asettings->add(new admin_setting_configmulticheckbox(

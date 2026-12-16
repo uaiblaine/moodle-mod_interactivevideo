@@ -32,25 +32,25 @@ let ModalFactory;
 let previewsFitted = false;
 
 /**
- * Enlarge the animated preview of a library video until the video covers the card.
+ * Enlarge the animated preview of a video source's video until the video covers the card.
  *
- * Bunny draws every preview on a 16:9 canvas and fills what a video of another shape leaves with black. The poster
- * of such a card is a frame of the same video, so its natural shape says how much of the canvas the video takes;
- * styles.css scales the preview by the result. A poster that never loads, or is not the library's thumbnail, leaves
- * the preview as it came.
+ * A preview comes on a 16:9 canvas, filled with black where a video of another shape leaves room. A card whose poster
+ * is a frame of the same video says so in data-iv-previewfit, and that frame's natural shape says how much of the
+ * canvas the video takes; styles.css scales the preview by the result. A poster that never loads leaves the preview
+ * as it came.
  *
  * @param {HTMLImageElement} img The poster image of a card.
  */
 const fitPreview = (img) => {
-    const poster = img.closest ? img.closest('.poster.iv-bunnypreview') : null;
-    // Only the library's own thumbnail has the video's shape; a poster address the teacher typed may not.
-    if (!poster || !img.naturalWidth || !img.naturalHeight || !img.src.includes('/mod/interactivevideo/bunnyposter.php')) {
+    // Only a frame of the video has its shape; a poster address the teacher typed may not.
+    const poster = img.closest ? img.closest('.poster.iv-bunnypreview[data-iv-previewfit]') : null;
+    if (!poster || !img.naturalWidth || !img.naturalHeight) {
         return;
     }
     const canvas = 16 / 9;
     const shape = img.naturalWidth / img.naturalHeight;
     const zoom = Math.max(canvas / shape, shape / canvas);
-    // Two per cent over, since Bunny rounds the video's size on the canvas to whole pixels.
+    // Two per cent over, since a service rounds the video's size on the canvas to whole pixels.
     poster.style.setProperty('--iv-bunny-preview-zoom', zoom > 1.01 ? (zoom * 1.02).toFixed(4) : '1');
 };
 
@@ -64,7 +64,7 @@ const fitPreviews = () => {
     previewsFitted = true;
     // The load event does not bubble: listen in the capture phase.
     document.addEventListener('load', (e) => fitPreview(e.target), true);
-    document.querySelectorAll('.poster.iv-bunnypreview > img').forEach(fitPreview);
+    document.querySelectorAll('.poster.iv-bunnypreview[data-iv-previewfit] > img').forEach(fitPreview);
 };
 export default {
     init: async function() {

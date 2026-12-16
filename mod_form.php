@@ -66,6 +66,10 @@ class mod_interactivevideo_mod_form extends moodleform_mod {
             explode(',', (string) $videotypes),
             $this->_cm ? (int) $this->_cm->instance : 0
         );
+        $videotypes = \mod_interactivevideo\local\videosource\dispatch::types(
+            $videotypes,
+            $this->_cm ? (int) $this->_cm->instance : 0
+        );
         $allowupload = in_array('html5video', $videotypes);
         // Allow link if $videotypes length is greater than 0 after removing html5video.
         $allowlink = count(array_diff($videotypes, ['html5video'])) > 0;
@@ -203,6 +207,13 @@ class mod_interactivevideo_mod_form extends moodleform_mod {
         // The guid of a video uploaded to Bunny Stream by the panel; see local\bunnystream::posted_upload().
         $mform->addElement('hidden', 'bunnyupload', '');
         $mform->setType('bunnyupload', PARAM_ALPHANUMEXT);
+
+        // What the video sources add to the form: a notice about the stored video, links that belong to it.
+        \mod_interactivevideo\local\videosource\dispatch::form_elements(
+            $mform,
+            (int) $this->get_course()->id,
+            $this->_cm ? (int) $this->_cm->instance : 0
+        );
 
         // The link to the video's captions, shown by mod_form.js while the field holds a Bunny Stream address.
         $captions = \mod_interactivevideo\local\bunnystream::captions_url((int) $this->get_course()->id, (int) $USER->id);
@@ -628,6 +639,12 @@ class mod_interactivevideo_mod_form extends moodleform_mod {
 
         // A video of the site's Bunny Stream library, uploaded or typed, is stored only under local\bunnystream's rule.
         $bunnyupload = \mod_interactivevideo\local\bunnystream::posted_upload($data);
+        $sourcevideo = \mod_interactivevideo\local\videosource\dispatch::posted_video($data);
+        $errors = array_merge($errors, \mod_interactivevideo\local\videosource\dispatch::validate(
+            $data,
+            (int) $this->get_course()->id,
+            (int) $this->_instance
+        ));
         if ($bunnyupload !== null || $data['source'] != 'file') {
             $refusal = \mod_interactivevideo\local\bunnystream::video_refusal(
                 $bunnyupload,
@@ -642,12 +659,12 @@ class mod_interactivevideo_mod_form extends moodleform_mod {
                 $errors[$bunnyupload !== null ? 'upload' : 'videourl'] = get_string($refusal, 'mod_interactivevideo');
             }
         }
-        if ($bunnyupload === null && $data['source'] == 'file') {
+        if ($bunnyupload === null && $sourcevideo === null && $data['source'] == 'file') {
             // If source is file, video file must be uploaded.
             if (empty($data['video'])) {
                 $errors['upload'] = get_string('novideofile', 'mod_interactivevideo');
             }
-        } else if ($bunnyupload === null) {
+        } else if ($bunnyupload === null && $sourcevideo === null) {
             // If source is url, video url must be provided.
             if (empty($data['videourl'])) {
                 $errors['videourl'] = get_string('novideourl', 'mod_interactivevideo');
@@ -1094,6 +1111,7 @@ class mod_interactivevideo_mod_form extends moodleform_mod {
      */
     public function data_postprocessing($data) {
         \mod_interactivevideo\local\bunnystream::store_as_link($data);
+        \mod_interactivevideo\local\videosource\dispatch::store_posted($data);
         $suffix = '';
         if (method_exists($this, 'get_suffix')) {
             $suffix = $this->get_suffix();

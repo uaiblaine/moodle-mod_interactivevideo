@@ -66,8 +66,13 @@ class restore_interactivevideo_activity_structure_step extends restore_activity_
             }
         }
 
-        // A video of the site's Bunny Stream library plays only where its course holds the grant: the restoring user
-        // gives it when the companion lets them, and otherwise the activity shows the video as unavailable.
+        // A video source decides what a restored video of its own may do here; while this plugin still decides for the
+        // site's Bunny Stream library, the restoring user gives the course the video when the companion lets them.
+        \mod_interactivevideo\local\videosource\dispatch::restored(
+            $data,
+            (int) $this->task->get_userid(),
+            (string) $this->get_restoreid()
+        );
         \mod_interactivevideo\local\bunnystream::grant_on_restore(
             (string) ($data->videourl ?? ''),
             (int) $data->course,

@@ -1161,6 +1161,7 @@ $string['videorulessaved'] = 'As regras de vídeo foram salvas como revisão {$a
 $string['videorulesunenforced'] = 'Não aplicadas: o servidor não consegue verificar vídeos até que o ffprobe seja instalado. Os modos ficam guardados e passam a valer quando ele for instalado.';
 $string['videosharinginstructions'] = 'Instruções de compartilhamento de mídia para todo o site';
 $string['videosharinginstructions_desc'] = 'Digite as instruções para compartilhamento de mídia no site. Por exemplo, se sua organização tiver políticas específicas para mídias hospedadas externamente, este é o lugar ideal para especificá-las. Essas instruções serão exibidas na parte superior do formulário de edição da atividade.';
+$string['videosource_unchecked'] = 'Não foi possível verificar este vídeo. Tente de novo em alguns minutos.';
 $string['videotoolbar'] = 'Barra de ferramentas do vídeo';
 $string['videouploadopenform'] = 'Abrir o formulário';
 $string['videouploadready_body'] = 'Seu vídeo {$a->filename} está pronto. Abra o formulário para colocá-lo em uma atividade e salvar.';

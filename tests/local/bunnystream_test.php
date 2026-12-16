@@ -17,6 +17,7 @@
 namespace mod_interactivevideo\local;
 
 use mod_interactivevideo\hook\video_sources;
+use mod_interactivevideo\tests\fixtures\activity_source_fixture;
 use mod_interactivevideo\local\videosource\activity as videoactivity;
 use mod_interactivevideo\tests\fixtures\lapsed_staff_fixtures;
 use mod_interactivevideo\tests\fixtures\videosource_fixture;
@@ -27,6 +28,7 @@ defined('MOODLE_INTERNAL') || die();
 global $CFG;
 require_once(__DIR__ . '/../fixtures/lapsed_staff_fixtures.php');
 require_once(__DIR__ . '/../fixtures/videosource_fixture.php');
+require_once(__DIR__ . '/../fixtures/activity_source_fixture.php');
 if (file_exists($CFG->dirroot . '/local/bunnystream/tests/fixtures/fake_bunny.php')) {
     require_once($CFG->dirroot . '/local/bunnystream/tests/fixtures/fake_bunny.php');
 }
@@ -1775,6 +1777,121 @@ final class bunnystream_test extends \advanced_testcase {
                 ));
             }
         });
+    }
+
+    /**
+     * Only an update has a stored video to keep: a new activity is decided as new, whatever instance its data names.
+     *
+     * @return void
+     */
+    public function test_a_new_activity_has_no_stored_video(): void {
+        global $CFG, $DB;
+        require_once($CFG->dirroot . '/mod/interactivevideo/lib.php');
+        $this->resetAfterTest();
+        $fake = $this->configure_bunny();
+        $gen = $this->getDataGenerator();
+        $gen->get_plugin_generator('mod_interactivevideo')->enable_bundled_contenttypes();
+        $course = $gen->create_course();
+        $teacher = $gen->create_and_enrol($course, 'editingteacher');
+        $this->setAdminUser();
+        $stored = $fake->add_video(4, $this->course_collection($gen->create_course()));
+        $context = $this->activity($course, $stored, false);
+        $instanceid = (int) get_coursemodule_from_id('interactivevideo', $context->instanceid)->instance;
+        $this->setUser($teacher);
+        $data = fn() => (object) [
+            'coursemodule' => 0,
+            'course' => (int) $course->id,
+            'instance' => $instanceid,
+            'source' => 'url',
+            'videourl' => self::embed($stored),
+        ];
+        $userid = (int) $teacher->id;
+        $this->assertSame(
+            'allowed',
+            $this->answer(fn() => bunnystream::require_video_allowed($data(), $userid)),
+            'control: an update keeps the stored video'
+        );
+
+        $rows = $DB->count_records('interactivevideo');
+        $refused = null;
+        try {
+            interactivevideo_add_instance($data());
+        } catch (\moodle_exception $e) {
+            $refused = $e->module;
+        }
+        $this->assertSame('mod_interactivevideo', $refused);
+        $this->assertSame($rows, $DB->count_records('interactivevideo'));
+    }
+
+    /**
+     * While the companion's source takes the form, the save, the restore and the poster, none of them is decided
+     * here: the same calls under a source from before that interface are the control.
+     *
+     * @return void
+     */
+    public function test_the_old_path_stands_down_for_a_source_that_takes_part(): void {
+        $this->resetAfterTest();
+        $fake = $this->configure_bunny();
+        $gen = $this->getDataGenerator();
+        $gen->get_plugin_generator('mod_interactivevideo')->enable_bundled_contenttypes();
+        $course = $gen->create_course();
+        $teacher = $gen->create_and_enrol($course, 'editingteacher');
+        $this->setAdminUser();
+        $outside = $fake->add_video(4, $this->course_collection($gen->create_course()));
+        $mine = $fake->add_video(4, $this->course_collection($course));
+        $context = $this->activity($course, $outside, false);
+        $instanceid = (int) get_coursemodule_from_id('interactivevideo', $context->instanceid)->instance;
+        $cmid = (int) $context->instanceid;
+        $courseid = (int) $course->id;
+        $this->setUser($teacher);
+        $userid = (int) $teacher->id;
+        $save = fn() => bunnystream::require_video_allowed(
+            (object) ['videourl' => self::embed($outside), 'course' => $courseid],
+            $userid
+        );
+
+        // A source from before the interface: this plugin decides.
+        $this->declare_source(true);
+        $this->assertFalse(bunnystream::handed_over());
+        $this->assertNotSame('allowed', $this->answer($save));
+        $this->assertNotNull(bunnystream::video_refusal(null, self::embed($outside), $courseid, $userid));
+        $this->assertNotNull(bunnystream::unavailable_notice(self::embed($outside), $courseid));
+        $this->assertNotNull(bunnystream::poster_address($cmid, self::embed($outside), 'thumbnail'));
+        $this->assertNotNull(bunnystream::captions_url($courseid, $userid));
+        $this->assertSame(['yt', 'bunnystream'], bunnystream::video_types(['yt'], $instanceid));
+        $data = (object) ['source' => 'file', 'bunnyupload' => $mine];
+        bunnystream::store_as_link($data);
+        $this->assertSame('url', $data->source);
+
+        // A source that takes part: nothing is decided, drawn or given here.
+        $this->redirectHook(video_sources::class, function (video_sources $hook): void {
+            $hook->add_source(new activity_source_fixture(type: 'bunnystream'));
+        });
+        $this->assertTrue(bunnystream::handed_over());
+        $this->assertSame('allowed', $this->answer($save));
+        $this->assertSame([], $this->grants_of($outside));
+        $this->assertNull(bunnystream::video_refusal(null, self::embed($outside), $courseid, $userid));
+        $this->assertNull(bunnystream::unavailable_notice(self::embed($outside), $courseid));
+        $this->assertNull(bunnystream::poster_address($cmid, self::embed($outside), 'thumbnail'));
+        $this->assertNull(bunnystream::captions_url($courseid, $userid));
+        $this->assertSame(['yt'], bunnystream::video_types(['yt'], $instanceid));
+        $data = (object) ['source' => 'file', 'bunnyupload' => $mine];
+        bunnystream::store_as_link($data);
+        $this->assertSame('file', $data->source, 'the source stores its own panel\'s video');
+        $typed = (object) ['source' => 'url', 'bunnyupload' => $mine];
+        bunnystream::store_as_link($typed);
+        $this->assertObjectNotHasProperty('bunnyupload', $typed, 'a link typed after an upload still drops the guid');
+
+        $this->setAdminUser();
+        $inuse = $fake->add_video(4, $this->course_collection($course));
+        $target = $gen->create_course();
+        $this->grant_row($inuse, $course);
+        $this->activity($course, $inuse, false);
+        $this->assertFalse(bunnystream::grant_on_restore(self::embed($inuse), (int) $target->id, get_admin()->id));
+        $this->assertCount(1, $this->grants_of($inuse));
+        $this->declare_source(true);
+        $this->assertTrue(bunnystream::grant_on_restore(self::embed($inuse), (int) $target->id, get_admin()->id));
+        $this->assertCount(2, $this->grants_of($inuse));
     }
 
     /**

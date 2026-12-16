@@ -1160,6 +1160,7 @@ $string['videorulessaved'] = 'The video rules are saved as revision {$a}.';
 $string['videorulesunenforced'] = 'Not enforced: the server cannot check videos until ffprobe is installed. The modes are kept, and apply once it is.';
 $string['videosharinginstructions'] = 'Site-wide media sharing instructions';
 $string['videosharinginstructions_desc'] = 'Enter the instructions for sharing media on the site. For instance, if your organization has specific policies for externally-hosted media, this is a perfect place to specify them. These instructions will be displayed at the top of the activity editing form.';
+$string['videosource_unchecked'] = 'This video could not be checked. Try again in a few minutes.';
 $string['videotoolbar'] = 'Video toolbar';
 $string['videouploadopenform'] = 'Open the form';
 $string['videouploadready_body'] = 'Your video {$a->filename} is ready. Open the form to put it in an activity and save.';
