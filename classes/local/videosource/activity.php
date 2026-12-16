@@ -27,7 +27,7 @@ use mod_interactivevideo\local\watch\recorder;
  * after the current user has been admitted to the activity. There is no URL parameter, so a URL from a request is
  * never the one a provider decides on.
  *
- * require_playback() and require_edit() answer with the same object: cmid, instanceid, courseid (integers), context
+ * require_playback(), require_edit() and require_poster() answer with the same object: cmid, instanceid, courseid (integers), context
  * (the module's), source ('url', or the activity's other source), type and videourl. An activity that plays an uploaded
  * file answers html5video and an empty videourl, whatever its row still holds from an earlier source.
  *
@@ -83,6 +83,38 @@ final class activity {
         }
         coursestaff::require_entry_as_staff($context, 'mod/interactivevideo:addinstance');
         return $context;
+    }
+
+    /**
+     * Require that the current user is shown the poster of an activity, and answer what the activity plays.
+     *
+     * A source's image address calls this on every request. The rule is the course page's, whoever is shown the
+     * activity's card ({@see interactivevideo_require_poster_access()}), which is wider than playing it: the card of an
+     * activity shown with its restrictions is drawn for a learner who cannot open it yet. Nothing but an image may be
+     * given for this answer.
+     *
+     * The answer is require_playback()'s, with animated: whether the activity's card asks for an animated preview (the
+     * option on and no custom poster).
+     *
+     * @param int $cmid The course module id of an interactive video.
+     * @return \stdClass
+     * @throws \require_login_exception When there is no such interactive video, or the user is not shown it.
+     * @throws \required_capability_exception Without mod/interactivevideo:view there.
+     */
+    public static function require_poster(int $cmid): \stdClass {
+        global $CFG, $DB;
+        require_once($CFG->dirroot . '/mod/interactivevideo/lib.php');
+        if ($cmid <= 0 || !get_coursemodule_from_id('interactivevideo', $cmid)) {
+            throw new \require_login_exception('Activity is not available');
+        }
+        [$course, $cm] = get_course_and_cm_from_cmid($cmid, 'interactivevideo');
+        $context = \context_module::instance((int) $cm->id);
+        interactivevideo_require_poster_access($course, $cm, $context);
+        $answer = self::answer($cm->get_course_module_record(), $context);
+        $stored = $DB->get_field('interactivevideo', 'displayoptions', ['id' => $answer->instanceid]);
+        $options = json_decode((string) $stored, true);
+        $answer->animated = is_array($options) && !empty($options['animatedposter']) && empty($options['usecustomposterimage']);
+        return $answer;
     }
 
     /**

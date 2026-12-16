@@ -704,6 +704,8 @@ define([
                 }
             };
             videourlinput.on('input change', showCaptionsLink);
+            // A value set by this script raises no input event, and what a video source added to the form reads the field.
+            const announceVideo = () => document.dispatchEvent(new CustomEvent('mod_interactivevideo:videochosen'));
             const useBunnyUpload = (video) => {
                 bunnyinput.val(video.guid);
                 videourlinput.val(video.embedurl);
@@ -718,6 +720,7 @@ define([
                     endassistinput.val(convertSecondsToHMS(totaltime));
                 }
                 showCaptionsLink();
+                announceVideo();
                 videowrapper.show().html('<div id="player" class="w-100"></div>');
                 PlayerLoader.load('bunnystream', video.embedurl, function(VP) {
                     player = new VP();
@@ -764,6 +767,7 @@ define([
                         bunnyinput.val('');
                         videourlinput.val('');
                         showCaptionsLink();
+                        announceVideo();
                         videotype.val('');
                         videowrapper.empty().hide();
                         uploadfield.css('display', 'flex');

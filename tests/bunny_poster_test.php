@@ -92,6 +92,9 @@ final class bunny_poster_test extends \advanced_testcase {
         set_config('cdnhostname', 'vz-test.b-cdn.net', 'local_bunnystream');
         set_config('playbackauth', 'embedtoken', 'local_bunnystream');
         set_config('videosources', 'html5video,videolink,vimeo,yt,bunnystream', 'mod_interactivevideo');
+        // These cases are this plugin's own path, which a companion without a video source leaves to it.
+        $this->redirectHook(\mod_interactivevideo\hook\video_sources::class, function (): void {
+        });
         $this->fake = new \local_bunnystream\fake_bunny(self::LIBRARY);
         \local_bunnystream\local\api\client::set_transport_for_testing($this->fake);
         \cache::make('local_bunnystream', 'videostate')->purge();

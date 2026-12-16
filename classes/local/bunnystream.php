@@ -123,6 +123,29 @@ final class bunnystream {
     }
 
     /**
+     * Whether the source another plugin provides for Bunny Stream also takes the form, the save, the restore and the
+     * poster ({@see videosource\activity_source}).
+     *
+     * That part of this class then does nothing: the source is called for it ({@see videosource\dispatch}). A provider
+     * from before that interface leaves it here.
+     *
+     * @return bool
+     */
+    public static function handed_over(): bool {
+        return isset(videosource\dispatch::sources()[self::SOURCE]);
+    }
+
+    /**
+     * Whether the appearance option for animated previews is offered: a video source has them, or this plugin draws
+     * them itself for the site's library.
+     *
+     * @return bool
+     */
+    public static function previews_offered(): bool {
+        return videosource\dispatch::has_previews() || (!self::handed_over() && self::available());
+    }
+
+    /**
      * Refuse a door of this class that the declared source has taken over.
      *
      * @return void
@@ -160,7 +183,7 @@ final class bunnystream {
      */
     public static function video_types(array $types, int $instanceid = 0): array {
         $types = array_values(array_filter($types, fn($type): bool => $type !== ''));
-        if (!in_array(self::SOURCE, $types, true) && self::holds_library_video($instanceid)) {
+        if (!self::handed_over() && !in_array(self::SOURCE, $types, true) && self::holds_library_video($instanceid)) {
             $types[] = self::SOURCE;
         }
         return $types;
@@ -376,7 +399,7 @@ final class bunnystream {
         if (!in_array($kind, self::POSTER_KINDS, true)) {
             throw new \coding_exception('Unknown poster kind: ' . $kind);
         }
-        if (self::own_guid($videourl) === null) {
+        if (self::own_guid($videourl) === null || self::handed_over()) {
             return null;
         }
         return (new \moodle_url('/mod/interactivevideo/bunnyposter.php', ['id' => $cmid, 'kind' => $kind]))->out(false);
@@ -398,7 +421,9 @@ final class bunnystream {
         if (external_url::clean($poster) !== '') {
             return $poster;
         }
-        return self::poster_address($cmid, $videourl, 'thumbnail') ?? $poster;
+        return videosource\dispatch::image_url($cmid, $videourl, 'thumbnail')
+            ?? self::poster_address($cmid, $videourl, 'thumbnail')
+            ?? $poster;
     }
 
     /**
@@ -427,6 +452,9 @@ final class bunnystream {
         }
         [$course, $cm] = get_course_and_cm_from_cmid($cmid, 'interactivevideo');
         interactivevideo_require_poster_access($course, $cm, \context_module::instance($cm->id));
+        if (self::handed_over()) {
+            return null;
+        }
 
         $guid = self::own_guid((string) $DB->get_field('interactivevideo', 'videourl', ['id' => $cm->instance], MUST_EXIST));
         if ($guid === null || !self::is_granted($guid, (int) $course->id)) {
@@ -512,6 +540,9 @@ final class bunnystream {
         int $userid,
         int $instanceid = 0
     ): ?string {
+        if (self::handed_over()) {
+            return null;
+        }
         $guid = self::own_guid($videourl);
         if ($posted !== null) {
             if (!self::available()) {
@@ -655,6 +686,9 @@ final class bunnystream {
             unset($data->bunnyupload);
             return;
         }
+        if (self::handed_over()) {
+            return;
+        }
         $data->source = 'url';
         $data->type = 'bunnystream';
         $data->video = 0;
@@ -677,6 +711,9 @@ final class bunnystream {
      * @throws \moodle_exception
      */
     public static function require_video_allowed(\stdClass $moduleinstance, int $userid): void {
+        if (self::handed_over()) {
+            return;
+        }
         $posted = strtolower(trim((string) ($moduleinstance->bunnyupload ?? '')));
         if ($posted !== '') {
             // A panel's video is stored under the address the companion gives, whatever the caller sent.
@@ -729,7 +766,7 @@ final class bunnystream {
         if (self::is_granted($guid, $courseid)) {
             return true;
         }
-        if (!self::library_available()) {
+        if (self::handed_over() || !self::library_available()) {
             return false;
         }
         self::$restoreattempts[$restoreid] = (self::$restoreattempts[$restoreid] ?? 0) + 1;
@@ -755,7 +792,7 @@ final class bunnystream {
      */
     public static function captions_url(int $courseid, int $userid): ?string {
         $context = \context_course::instance($courseid, IGNORE_MISSING);
-        if (!$context || !self::available() || !method_exists(self::API, 'get_captions_url')) {
+        if (!$context || self::handed_over() || !self::available() || !method_exists(self::API, 'get_captions_url')) {
             return null;
         }
         $url = \local_bunnystream\api::get_captions_url($context, $userid);
@@ -776,7 +813,7 @@ final class bunnystream {
      */
     public static function unavailable_notice(string $videourl, int $courseid): ?string {
         $guid = self::own_guid($videourl);
-        if ($guid === null) {
+        if ($guid === null || self::handed_over()) {
             return null;
         }
         if (!self::is_granted($guid, $courseid)) {

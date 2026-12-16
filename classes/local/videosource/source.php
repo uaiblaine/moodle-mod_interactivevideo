@@ -19,10 +19,10 @@ namespace mod_interactivevideo\local\videosource;
 /**
  * A video source provided by another plugin, registered through {@see \mod_interactivevideo\hook\video_sources}.
  *
- * Every method answers from the provider's own state. This version of the plugin calls type(), name(), url_patterns(),
- * claim_patterns(), player_module(), available() and plays_in(); the others are the contract's place for the form, the
- * save, the restore, the poster and the upload panel, and are not called yet. docs/player-interface.md describes the
- * player.
+ * Every method answers from the provider's own state. A source that implements this interface alone is called for
+ * type(), name(), url_patterns(), claim_patterns(), player_module(), available() and plays_in(); the form, the save, the
+ * restore and the poster are asked of a source that implements {@see activity_source}. poster(), upload_module() and
+ * uses_embedly() are not called yet. docs/player-interface.md describes the player.
  *
  * Patterns are regular expression sources without delimiters or flags, matched case-insensitively both by PHP (PCRE)
  * and by the browser (JavaScript's RegExp), so they use only the syntax the two share.
