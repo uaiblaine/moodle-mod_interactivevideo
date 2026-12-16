@@ -649,14 +649,20 @@ final class dispatch_test extends \advanced_testcase {
         $store = fn(array $options, string $source = 'url') => $DB->update_record('interactivevideo', (object) [
             'id' => $iv->id, 'source' => $source, 'displayoptions' => json_encode($options),
         ]);
+        // Each call is a request of its own: the door logs into the course, which a page with a theme refuses.
+        $ask = function () use ($cmid): \stdClass {
+            global $PAGE;
+            $PAGE = new \moodle_page();
+            return activity::require_poster($cmid);
+        };
 
         $store([]);
-        $this->assertFalse(activity::require_poster($cmid)->animated);
+        $this->assertFalse($ask()->animated);
         $store(['animatedposter' => 1]);
-        $this->assertTrue(activity::require_poster($cmid)->animated);
+        $this->assertTrue($ask()->animated);
         $store(['animatedposter' => 1, 'usecustomposterimage' => 1]);
-        $this->assertFalse(activity::require_poster($cmid)->animated);
+        $this->assertFalse($ask()->animated);
         $store(['animatedposter' => 1], 'file');
-        $this->assertSame('', activity::require_poster($cmid)->videourl);
+        $this->assertSame('', $ask()->videourl);
     }
 }
