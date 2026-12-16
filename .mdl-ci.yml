@@ -1,9 +1,9 @@
 # Read by mdl ci alone: local_bunnystream is a private plugin GitHub's CI cannot install, so the tests that
 # need it (tests/local/bunnystream_test.php, tests/local/watch/) skip there and run in the local gate. The ref is
-# the companion merge whose Bunny Stream source takes the uploads (S4), which the tests of this plugin's own Bunny
-# Stream path take out: the checkout must contain it.
+# the companion merge whose client factories take a library profile (L1), after its Bunny Stream source took the
+# uploads (S4): the checkout must contain it.
 extra-plugins:
   - repo: moodle-local_bunnystream
     path: local/bunnystream
     branches: [MOODLE_503_STABLE]
-    ref: 3bd802ccf2c0cc1685cd043728cfd44cba25f25e
+    ref: 2df517ae5a2b50b3773decf7c5ed66f19924d362
