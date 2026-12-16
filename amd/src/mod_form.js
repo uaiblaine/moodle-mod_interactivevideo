@@ -27,7 +27,8 @@ define([
     'core/str',
     'core/esm!@moodle/lms/mod_interactivevideo/video_upload',
     'mod_interactivevideo/local/form_preview_bar',
-], function($, notification, str, VideoUpload, PreviewBar) {
+    'mod_interactivevideo/player/loader',
+], function($, notification, str, VideoUpload, PreviewBar, PlayerLoader) {
     return {
         /**
          * Init function on page loads.
@@ -226,7 +227,7 @@ define([
                 }
 
                 let defaultLoadFunction = (type) => {
-                    require(['mod_interactivevideo/player/' + type], function(VP) {
+                    PlayerLoader.load(type, url, function(VP) {
                         player = new VP();
                         player.load(url, 0, null, {
                             'showControls': true,
@@ -235,6 +236,16 @@ define([
                         });
                     });
                 };
+
+                // A video source of another plugin is asked before the built-in URL patterns.
+                let provided = PlayerLoader.typeFor(url, currenttype);
+                if (provided) {
+                    videowrapper.show();
+                    videowrapper.html('<div id="player" class="w-100"></div>');
+                    videotype.val(provided);
+                    defaultLoadFunction(provided);
+                    return;
+                }
 
                 // YOUTUBE:: Check if the video is a youtube video.
                 // e.g. https://www.youtube.com/watch?v={id}
@@ -704,7 +715,7 @@ define([
                 }
                 showCaptionsLink();
                 videowrapper.show().html('<div id="player" class="w-100"></div>');
-                require(['mod_interactivevideo/player/bunnystream'], function(VP) {
+                PlayerLoader.load('bunnystream', video.embedurl, function(VP) {
                     player = new VP();
                     player.load(video.embedurl, 0, null, {
                         'showControls': true,

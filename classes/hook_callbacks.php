@@ -25,6 +25,27 @@ namespace mod_interactivevideo;
  */
 class hook_callbacks {
     /**
+     * Tell the pages that load a video player about the video sources other plugins provide.
+     *
+     * This activity's pages and mod_flexbook's, whose content type plays videos through this plugin's loader. A page
+     * with no source to hear of is left as it was.
+     *
+     * @param \core\hook\output\before_footer_html_generation $hook The hook.
+     * @return void
+     */
+    public static function video_sources_for_page(\core\hook\output\before_footer_html_generation $hook): void {
+        $page = $hook->renderer->get_page();
+        if (!preg_match('/^mod-(?:interactivevideo|flexbook)-/', (string) $page->pagetype)) {
+            return;
+        }
+
+        $data = \mod_interactivevideo\local\videosource\registry::page_data($page->context);
+        if ($data) {
+            $page->requires->data_for_js('mod_interactivevideo_videosources', $data);
+        }
+    }
+
+    /**
      * Load AMD for Interactive Video admin settings pages.
      *
      * Must not run from settings.php because that file is included while the admin tree is building.

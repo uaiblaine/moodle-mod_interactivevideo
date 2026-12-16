@@ -189,6 +189,41 @@ hostname is never a development site because it starts with `dev.`, `staging.` o
 content types list marks such a site with a
 "Development site" badge. On a public site the activation is required as before.
 
+## Video sources from other plugins ##
+
+A plugin can provide a video source: a player of its own for the videos of a service, chosen like the built-in
+sources. This is the plugin's extension point for video services, and it is a Moodle hook.
+
+1. Implement `\mod_interactivevideo\local\videosource\source` in the providing plugin. The interface documents each
+   method; the ones read today are `type()`, `name()`, `url_patterns()`, `claim_patterns()`, `player_module()` and
+   `available()`.
+2. Register it for `\mod_interactivevideo\hook\video_sources` in the plugin's `db/hooks.php`, and have the callback
+   call `$hook->add_source(new my_source())`.
+3. An administrator ticks the source under _Video sources_ (`videosources`). Until then nothing changes: the source
+   is offered to no form, takes no URL and its player loads on no page, whatever type an activity stores. Unticking
+   it turns it off again, for the activities that already use it as well. A source that provides one of the types
+   built into this plugin (`vimeo`, say) is governed by that type's existing tick.
+
+What the plugin enforces on a source:
+
+- `type()` is lower-case letters, digits and underscores, starting with a letter, and one source provides it.
+- `player_module()` is an AMD module of the providing plugin itself.
+- `url_patterns()` and `claim_patterns()` are regular expression sources without delimiters, none empty, matched
+  case-insensitively by PHP and by the browser. A URL that matches no claim pattern is played by
+  `mod_interactivevideo/player/<type>`.
+- A source that breaks one of these is ignored whole, with a developer debugging message.
+
+A provider that needs to know what an activity plays, for a web service of its own, asks
+`\mod_interactivevideo\local\videosource\activity::require_playback($cmid)` or `require_edit($cmid)`. Both enter the
+activity as the current user and answer the stored type and URL; a provider does not read this plugin's tables and
+does not take the URL from the request. `require_playback()` admits the guest account wherever it may watch, so a
+service that mints anything of value asks `isguestuser()` itself. A source's patterns are sent to every viewer of
+the pages that play videos, so they hold no secret.
+
+The player class the module exports is described in `docs/player-interface.md` of the repository.
+
+With no plugin providing a source, nothing in this section applies and no page changes.
+
 ## Data stored ##
 
 Twelve tables. The two learner tables, the two watch analytics tables, the video acknowledgements, the video

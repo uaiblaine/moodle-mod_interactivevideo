@@ -117,6 +117,10 @@ $sources = [
     'mux' => get_string('mux', 'mod_interactivevideo'),
     'gumlet' => get_string('gumlet', 'mod_interactivevideo'),
 ];
+// Then the sources other plugins provide, which are offered only once they are ticked here.
+foreach (\mod_interactivevideo\local\videosource\registry::names() as $sourcetype => $sourcename) {
+    $sources[$sourcetype] ??= s($sourcename);
+}
 // Sort the sources by name a-z.
 asort($sources);
 $gsettings->add(new admin_setting_configmulticheckbox(
