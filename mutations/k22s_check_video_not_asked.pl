@@ -1,9 +1,7 @@
-# K22S_check_video_not_asked: the video check trusts validate_context(), guest access included.
+# K22S_check_video_not_asked: check_video asks the capability alone, not the staff way in.
+# Literal text on both sides: \Q quotes the pattern and the replacement is a variable.
 BEGIN {
-    $from = q~        if (!\mod_interactivevideo\local\coursestaff::enters(get_course((int) $params['courseid']))) {
-            throw new \require_login_exception('Course is not available to this user');
-        }
-~;
-    $to = q~~;
+    $from = q~\mod_interactivevideo\local\coursestaff::require_staff($context, 'mod/interactivevideo:addinstance');~;
+    $to = q~require_capability('mod/interactivevideo:addinstance', $context);~;
 }
 s/\Q$from\E/$to/;

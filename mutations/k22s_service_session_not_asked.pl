@@ -1,11 +1,9 @@
-# K22S_service_session_not_asked: a service naming a session trusts validate_context(), guest access included.
+# K22S_service_session_not_asked: a session service asks the capability alone, not the staff way in.
+# Literal text on both sides: \Q quotes the pattern and the replacement is a variable.
 BEGIN {
-    $from = q~        self::validate_context($context);
-        self::require_staff_way_in($context);
-        require_capability('mod/interactivevideo:addinstance', $context);
+    $from = q~        coursestaff::require_staff($context, 'mod/interactivevideo:addinstance');
         return [$row, $context];~;
-    $to = q~        self::validate_context($context);
-        require_capability('mod/interactivevideo:addinstance', $context);
+    $to = q~        require_capability('mod/interactivevideo:addinstance', $context);
         return [$row, $context];~;
 }
 s/\Q$from\E/$to/;

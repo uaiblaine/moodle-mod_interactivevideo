@@ -1,8 +1,9 @@
-# PF_COURSE_END_SCREEN_OPEN: the course defaults are served to a holder of the capability who may not enter the course.
+# pf_course_end_screen_open: The course defaults are served without require_login().
+# Literal text on both sides: \Q quotes the pattern and the replacement is a variable.
 BEGIN {
     $from = q~        require_login($course, true);
-        if (!has_any_capability(~;
+        // As staff: require_login() admits~;
     $to = q~        // Mutated: no login.
-        if (!has_any_capability(~;
+        // As staff: require_login() admits~;
 }
 s/\Q$from\E/$to/;

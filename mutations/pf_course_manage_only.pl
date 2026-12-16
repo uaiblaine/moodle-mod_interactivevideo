@@ -1,6 +1,7 @@
-# PF_COURSE_MANAGE_ONLY: a user who may add the activity but not manage the course settings is refused the defaults.
+# pf_course_manage_only: The course defaults are served to the manage capability alone.
+# Literal text on both sides: \Q quotes the pattern and the replacement is a variable.
 BEGIN {
-    $from = q~has_any_capability(['mod/interactivevideo:manage', 'mod/interactivevideo:addinstance'], $context)~;
-    $to = q~has_any_capability(['mod/interactivevideo:manage'], $context)~;
+    $from = q~['mod/interactivevideo:manage', 'mod/interactivevideo:addinstance']~;
+    $to = q~['mod/interactivevideo:manage']~;
 }
 s/\Q$from\E/$to/;
