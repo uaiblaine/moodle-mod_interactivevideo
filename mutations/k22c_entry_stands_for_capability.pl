@@ -1,9 +1,8 @@
-# K22C_entry_stands_for_capability: whoever may enter the course passes the rule.
+# K22C_entry_stands_for_capability: Entering the course stands for the capability.
 # Literal text on both sides: \Q quotes the pattern and the replacement is a variable.
 BEGIN {
-    $from = q~        require_capability($capability, $context);
-
-        return $context;~;
-    $to = q~        return $context;~;
+    $from = q~        coursestaff::require_staff($context, $capability);
+~;
+    $to = q~~;
 }
 s/\Q$from\E/$to/;
