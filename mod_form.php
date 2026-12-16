@@ -191,17 +191,22 @@ class mod_interactivevideo_mod_form extends moodleform_mod {
 
             // The resumable upload panel, opened by the upload button. It is the only way a video file enters the
             // activity: validation() and lib.php refuse a draft it did not produce.
-            // With Bunny Stream as the destination its own panel takes the same place (local\bunny_upload_page).
+            // A video source the uploads go to draws its own panel in the same place (local\videosource\upload), and
+            // with Bunny Stream as the destination and no such source, this plugin's (local\bunny_upload_page).
+            $sourcepanel = \mod_interactivevideo\local\videosource\upload::panel(
+                (int) $this->get_course()->id,
+                $this->_cm ? (int) $this->_cm->id : 0
+            );
             $mform->addElement(
                 'html',
-                \mod_interactivevideo\local\bunnystream::uploads_to_bunny()
+                $sourcepanel ?? (\mod_interactivevideo\local\bunnystream::uploads_to_bunny()
                     ? \mod_interactivevideo\local\bunny_upload_page::render((int) $this->get_course()->id)
                     : \mod_interactivevideo\local\video\upload_page::render(
                         (int) $this->get_course()->id,
                         true,
                         $this->_cm ? (int) $this->_cm->id : 0,
                         $this->_section === null ? -1 : (int) $this->_section
-                    )
+                    ))
             );
         }
         // The guid of a video uploaded to Bunny Stream by the panel; see local\bunnystream::posted_upload().
@@ -228,8 +233,10 @@ class mod_interactivevideo_mod_form extends moodleform_mod {
         if ($allowlink) {
             // Video source url string.
             $allowedlinks = array_diff($videotypes, ['html5video']);
-            $allowedlinks = array_map(function ($link) {
-                return get_string($link, 'mod_interactivevideo');
+            // A registered video source names itself; this plugin's own types have a string each. Printed as HTML below.
+            $sourcenames = \mod_interactivevideo\local\videosource\registry::names();
+            $allowedlinks = array_map(function ($link) use ($sourcenames) {
+                return s($sourcenames[$link] ?? get_string($link, 'mod_interactivevideo'));
             }, $allowedlinks);
             $allowedlinks = implode(', ', $allowedlinks);
             $attr = [

@@ -86,6 +86,39 @@ final class activity {
     }
 
     /**
+     * The course of the activity form the current user authors, or null when they may not: the staff decision of
+     * {@see self::require_edit()} for an existing activity and of {@see self::require_add()} for a new one, without
+     * their login.
+     *
+     * For a form being drawn, whose page entered the course and the module already (course/modedit.php calls
+     * require_login() before it builds the form, and the form has set up the theme, after which core refuses another).
+     * That login also asks mod/interactivevideo:view, through the module's uservisible.
+     * A teacher whose own enrolment lapsed, whom that login lets in as a guest, is refused here as by the doors.
+     *
+     * @param int $courseid The course the form adds an activity to; not read for an existing activity.
+     * @param int $cmid The course module the form edits, 0 for a new activity.
+     * @return \context_course|null The course's context: the edited activity's own course, whatever $courseid says.
+     */
+    public static function authoring_course(int $courseid, int $cmid): ?\context_course {
+        if ($cmid > 0) {
+            $cm = get_coursemodule_from_id('interactivevideo', $cmid);
+            if (!$cm) {
+                return null;
+            }
+            $context = \context_module::instance((int) $cm->id);
+            if (!coursestaff::is_staff($context, 'mod/interactivevideo:edit')) {
+                return null;
+            }
+            return \context_course::instance((int) $cm->course);
+        }
+        $context = $courseid > 0 ? \context_course::instance($courseid, IGNORE_MISSING) : false;
+        if (!$context || !coursestaff::is_staff($context, 'mod/interactivevideo:addinstance')) {
+            return null;
+        }
+        return $context;
+    }
+
+    /**
      * Require that the current user is shown the poster of an activity, and answer what the activity plays.
      *
      * A source's image address calls this on every request. The rule is the course page's, whoever is shown the

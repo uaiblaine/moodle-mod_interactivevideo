@@ -684,9 +684,13 @@ define([
                 savewait.hidden = !blocked;
             };
             let blockreason = null;
-            // A video the panel uploaded to Bunny Stream (js/esm/src/bunny_upload.ts) is saved as its link; the
-            // guid goes in bunnyupload, which the server checks against the upload session before saving.
+            // A video a video source's panel uploaded or picked is saved as its link; the values it names for the
+            // source's hidden fields (Bunny Stream's guid in bunnyupload) are what the server checks before saving.
             const bunnyinput = $('input[name=bunnyupload]');
+            let sourcefields = [];
+            // A hidden field of this form by its name.
+            const hiddenField = (name) => $(uploadroot ? uploadroot.closest('form') : document)
+                .find('input[type=hidden]').filter((i, input) => input.name === name);
             // The captions page decides what the user may do with the video, so the link only needs its guid.
             const captionslink = document.querySelector('[data-region="bunnycaptions"]');
             const showCaptionsLink = () => {
@@ -706,10 +710,12 @@ define([
             videourlinput.on('input change', showCaptionsLink);
             // A value set by this script raises no input event, and what a video source added to the form reads the field.
             const announceVideo = () => document.dispatchEvent(new CustomEvent('mod_interactivevideo:videochosen'));
-            const useBunnyUpload = (video) => {
-                bunnyinput.val(video.guid);
+            const useSourceVideo = (video) => {
+                // Only hidden fields the form already has: the panel's markup names nothing that is submitted.
+                sourcefields = Object.keys(video.fields || {}).filter((name) => hiddenField(name).length > 0);
+                sourcefields.forEach((name) => hiddenField(name).val(String(video.fields[name])));
                 videourlinput.val(video.embedurl);
-                videotype.val('bunnystream');
+                videotype.val(video.provider);
                 if (nameinput.val() == '') {
                     nameinput.val(video.title);
                 }
@@ -722,7 +728,7 @@ define([
                 showCaptionsLink();
                 announceVideo();
                 videowrapper.show().html('<div id="player" class="w-100"></div>');
-                PlayerLoader.load('bunnystream', video.embedurl, function(VP) {
+                PlayerLoader.load(video.provider, video.embedurl, function(VP) {
                     player = new VP();
                     player.load(video.embedurl, 0, null, {
                         'showControls': true,
@@ -735,15 +741,15 @@ define([
             };
             if (uploadroot) {
                 uploadroot.hidden = $('[name="source"]').val() != 'file';
-                uploadpanel = VideoUpload.init({
+                VideoUpload.load({
                     root: uploadroot,
                     onBlocking: (reason) => {
                         blockreason = reason;
                         applySaveWait(reason);
                     },
                     onReady: (video) => {
-                        if (video.provider === 'bunnystream') {
-                            useBunnyUpload(video);
+                        if (video.provider) {
+                            useSourceVideo(video);
                             return;
                         }
                         videofile.val(video.url);
@@ -764,7 +770,8 @@ define([
                         deletefield.css('display', 'flex');
                     },
                     onWithdrawn: () => {
-                        bunnyinput.val('');
+                        sourcefields.forEach((name) => hiddenField(name).val(''));
+                        sourcefields = [];
                         videourlinput.val('');
                         showCaptionsLink();
                         announceVideo();
@@ -773,7 +780,10 @@ define([
                         uploadfield.css('display', 'flex');
                         deletefield.css('display', 'none');
                     },
-                });
+                }).then((panel) => {
+                    uploadpanel = panel;
+                    return panel;
+                }).catch(notification.exception);
             }
 
             $(document).on('click', '#id_upload', function(e) {
@@ -822,7 +832,8 @@ define([
                     ).then(() => {
                         videoinput.val('');
                         videofile.val('');
-                        bunnyinput.val('');
+                        sourcefields.forEach((name) => hiddenField(name).val(''));
+                        sourcefields = [];
                         if (uploadpanel) {
                             uploadpanel.reset();
                         }
@@ -841,7 +852,8 @@ define([
                         function() {
                             videoinput.val('');
                             videofile.val('');
-                            bunnyinput.val('');
+                            sourcefields.forEach((name) => hiddenField(name).val(''));
+                            sourcefields = [];
                             videowrapper.empty().hide();
                             uploadfield.show();
                             deletefield.hide();

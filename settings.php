@@ -148,18 +148,24 @@ $gsettings->add(new admin_setting_configselect(
     ],
 ));
 
-// Where the form's upload sends a video; offered only while local_bunnystream can take uploads.
-if (\mod_interactivevideo\local\bunnystream::available()) {
-    $bunny = \mod_interactivevideo\local\bunnystream::class;
+// Where the form's upload sends a video: this plugin's storage, or a ticked video source that takes uploads. Offered only
+// while there is a choice. A companion that registers Bunny Stream without taking uploads keeps this plugin's own
+// Bunny Stream destination; the stored value is the source's type in both cases.
+$uploaddestinations = [
+    \mod_interactivevideo\local\videosource\upload::OWN => get_string('uploaddestination_moodle', 'mod_interactivevideo'),
+];
+$uploaddestinations += \mod_interactivevideo\local\videosource\upload::destinations();
+$bunny = \mod_interactivevideo\local\bunnystream::class;
+if ($bunny::available() && !\mod_interactivevideo\local\videosource\upload::handed_over($bunny::DESTINATION_BUNNY)) {
+    $uploaddestinations[$bunny::DESTINATION_BUNNY] = get_string('uploaddestination_bunnystream', 'mod_interactivevideo');
+}
+if (count($uploaddestinations) > 1) {
     $gsettings->add(new admin_setting_configselect(
         'mod_interactivevideo/uploaddestination',
         get_string('uploaddestination', 'mod_interactivevideo'),
         get_string('uploaddestination_desc', 'mod_interactivevideo'),
-        $bunny::DESTINATION_MOODLE,
-        [
-            $bunny::DESTINATION_MOODLE => get_string('uploaddestination_moodle', 'mod_interactivevideo'),
-            $bunny::DESTINATION_BUNNY => get_string('uploaddestination_bunnystream', 'mod_interactivevideo'),
-        ],
+        \mod_interactivevideo\local\videosource\upload::OWN,
+        $uploaddestinations,
     ));
 }
 

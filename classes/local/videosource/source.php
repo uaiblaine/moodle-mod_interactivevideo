@@ -21,8 +21,9 @@ namespace mod_interactivevideo\local\videosource;
  *
  * Every method answers from the provider's own state. A source that implements this interface alone is called for
  * type(), name(), url_patterns(), claim_patterns(), player_module(), available() and plays_in(); the form, the save, the
- * restore and the poster are asked of a source that implements {@see activity_source}. poster(), upload_module() and
- * uses_embedly() are not called yet. docs/player-interface.md describes the player.
+ * restore and the poster are asked of a source that implements {@see activity_source}, and upload_module() of one that
+ * implements {@see upload_source}. poster() and uses_embedly() are not called yet. docs/player-interface.md describes
+ * the player, docs/upload-interface.md the upload panel.
  *
  * Patterns are regular expression sources without delimiters or flags, matched case-insensitively both by PHP (PCRE)
  * and by the browser (JavaScript's RegExp), so they use only the syntax the two share.
@@ -141,9 +142,10 @@ interface source {
     public function restored(\stdClass $instance, \context $context): void;
 
     /**
-     * The module of the upload panel's transport for this source.
+     * The ES module that drives the source's upload panel, asked of a source that implements {@see upload_source}.
      *
-     * @return string|null An ES module of the source's plugin, or null when the source takes no uploads.
+     * @return string|null `<component>/<path>` of a module under the source's plugin's js/esm/src, served by the import
+     *     map as `@moodle/lms/<component>/<path>`; null when the source takes no uploads.
      */
     public function upload_module(): ?string;
 

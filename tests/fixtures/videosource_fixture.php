@@ -40,6 +40,7 @@ final class videosource_fixture implements source {
      * @param bool $broken Whether asking for the type throws.
      * @param string[] $fails The methods among name, available and plays_in that throw.
      * @param bool $plays Whether the source's player plays in the context it is asked about.
+     * @param string|null $uploadmodule What upload_module() answers, though the source does not take uploads.
      */
     public function __construct(
         /** @var string The stored type. */
@@ -58,6 +59,8 @@ final class videosource_fixture implements source {
         private array $fails = [],
         /** @var bool Whether the source's player plays in the context it is asked about. */
         private bool $plays = true,
+        /** @var string|null What upload_module() answers, though the source does not take uploads. */
+        private ?string $uploadmodule = null,
     ) {
     }
 
@@ -132,7 +135,7 @@ final class videosource_fixture implements source {
 
     #[\Override]
     public function upload_module(): ?string {
-        return null;
+        return $this->uploadmodule;
     }
 
     #[\Override]

@@ -87,6 +87,7 @@ import {
 import { ConversionRun, deleteCopy, encodableCodec, probeConversion, probeRemux, pruneCopies, storedCopies } from "./video_convert";
 import { loadSubset, measure } from "./video_measure";
 import { BunnyPanel } from "./bunny_upload";
+import { loadSourcePanel, sourceHolder } from "./upload_source";
 const POLL_MS = 3e3;
 const ELSEWHERE_POLL_MS = 5e3;
 const SHEET_QUERY = "(max-width: 575.98px)";
@@ -2236,10 +2237,18 @@ const init = /* @__PURE__ */ __name((options) => (
   // The panel bunny_upload_page renders when the site uploads to Bunny Stream: the same five stages, Bunny's transport.
   options.root.dataset.destination === "bunnystream" ? new BunnyPanel(options) : new Panel(options)
 ), "init");
-var video_upload_default = { init };
+const load = /* @__PURE__ */ __name((options) => {
+  const holder = sourceHolder(options.root);
+  if (holder) {
+    return loadSourcePanel(holder, options, { measure, PageGuard });
+  }
+  return Promise.resolve(init(options));
+}, "load");
+var video_upload_default = { init, load };
 export {
   Panel,
   video_upload_default as default,
-  init
+  init,
+  load
 };
 //# sourceMappingURL=video_upload.dev.js.map

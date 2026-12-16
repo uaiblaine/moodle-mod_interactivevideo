@@ -833,16 +833,16 @@ $string['uploaddestination_bunnystream'] = 'Bunny Stream video library';
 $string['uploaddestination_desc'] = 'Where a video uploaded from the activity form is stored. Teachers see one "Upload video" button either way.
 
 * **Moodle files**: the video is checked against the video rules and stored in the activity, on this site.
-* **Bunny Stream video library**: the video goes from the teacher\'s browser straight to the library set up in the Bunny Stream plugin, which converts it and serves it to learners with a short-lived token.
+* **Bunny Stream**, or the name of another video source that takes uploads: the video goes from the teacher\'s browser straight to that service, which converts it and serves it to learners. A site whose Bunny Stream plugin does not take the uploads itself shows **Bunny Stream video library** for the same destination.
 
 When to use each one:
 
-* Videos must stay on this site, or the site has no Bunny Stream account: **Moodle files**.
-* Large videos, many viewers or several devices: **Bunny Stream video library**.
+* Videos must stay on this site, or the site has no account with a video service: **Moodle files**.
+* Large videos, many viewers or several devices: the video service, such as **Bunny Stream**.
 
-**Example**: a site with a Bunny Stream library for its courses picks **Bunny Stream video library**; activities already saved keep their videos where they are.
+**Example**: a site with a Bunny Stream library for its courses picks **Bunny Stream**; activities already saved keep their videos where they are.
 
-This setting is offered only while the Bunny Stream plugin is enabled and configured. **Bunny Stream video library** is used only while "Bunny Stream" is ticked in "Enabled video/audio sources"; otherwise the form offers **Moodle files**.';
+This setting is offered only while a video source can take uploads. A video source is used only while it is ticked in "Enabled video/audio sources" and its service is available in the course; otherwise the form offers **Moodle files**.';
 $string['uploaddestination_moodle'] = 'Moodle files';
 $string['uploadedvideosettings'] = 'Uploaded video';
 $string['uploadfile'] = 'Upload file';

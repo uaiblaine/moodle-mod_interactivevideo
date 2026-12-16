@@ -240,6 +240,15 @@ A source that implements `activity_source` is also asked:
 
 Every registered `activity_source` is asked, ticked or not: each answers only for videos of its own.
 
+A source that takes the activity form's uploads implements `\mod_interactivevideo\local\videosource\upload_source`,
+which extends `activity_source`: `upload_panel()` draws the panel as a row of the form and `upload_module()` names the
+ES module of the providing plugin that drives it. The panel is drawn only while _Upload destination_
+(`uploaddestination`) names the source, the source is ticked under _Video sources_ and says it is available in the
+course, and only for a user `activity::require_add()` or `require_edit()` admits; otherwise the form draws its own
+panel. The module is handed this plugin's measurement of a chosen file and its page guard, and puts the chosen video
+into the form through `posted_video()`'s fields: `docs/upload-interface.md` of the repository is the contract. The
+upload itself goes through the source's own services, which decide again.
+
 `activity::open_viewing_session()` opens the viewing session behind _Verified viewing_ for a video of the site's Bunny
 Stream library. It is opened only for the video the activity stores, only for a course that holds that video's grant,
 and never for a guest; the player sends its beats with `mod_interactivevideo/player/watch_beats`.
@@ -247,7 +256,8 @@ and never for a guest; the player sends its beats with `mod_interactivevideo/pla
 `local_bunnystream` 2026100541 or later provides the source for the site's Bunny Stream library. While it does, this
 plugin's own player and `ajax.php` actions for that library stand aside, and from 2026100543, whose source is an
 `activity_source`, so do this plugin's own checks of the library's videos in the form, the save, the restore and the
-poster. With an older companion they work as before.
+poster. From 2026100544, whose source is an `upload_source`, the companion draws the form's upload panel for the
+library and this plugin's own Bunny Stream panel stands aside. With an older companion they work as before.
 
 The player class the module exports is described in `docs/player-interface.md` of the repository.
 

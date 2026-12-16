@@ -20,6 +20,7 @@ use mod_interactivevideo\hook\video_sources;
 use mod_interactivevideo\tests\fixtures\activity_source_fixture;
 use mod_interactivevideo\local\videosource\activity as videoactivity;
 use mod_interactivevideo\tests\fixtures\lapsed_staff_fixtures;
+use mod_interactivevideo\tests\fixtures\upload_source_fixture;
 use mod_interactivevideo\tests\fixtures\videosource_fixture;
 use PHPUnit\Framework\Attributes\CoversClass;
 
@@ -29,6 +30,7 @@ global $CFG;
 require_once(__DIR__ . '/../fixtures/lapsed_staff_fixtures.php');
 require_once(__DIR__ . '/../fixtures/videosource_fixture.php');
 require_once(__DIR__ . '/../fixtures/activity_source_fixture.php');
+require_once(__DIR__ . '/../fixtures/upload_source_fixture.php');
 if (file_exists($CFG->dirroot . '/local/bunnystream/tests/fixtures/fake_bunny.php')) {
     require_once($CFG->dirroot . '/local/bunnystream/tests/fixtures/fake_bunny.php');
 }
@@ -792,6 +794,8 @@ final class bunnystream_test extends \advanced_testcase {
      * @return void
      */
     public function test_the_form_stores_an_upload_as_a_link(): void {
+        // This plugin's own Bunny path: the companion registers no source that would take it over.
+        $this->declare_source(false);
         $guid = '0000abcd-0000-4000-8000-000000000001';
         $data = (object) ['source' => 'file', 'bunnyupload' => strtoupper($guid), 'video' => 5, 'type' => 'yt'];
         $this->assertSame($guid, bunnystream::posted_upload($data));
@@ -816,6 +820,8 @@ final class bunnystream_test extends \advanced_testcase {
         global $DB;
         $this->resetAfterTest();
         $this->setAdminUser();
+        // This plugin's own Bunny path: the companion registers no source that would take it over.
+        $this->declare_source(false);
         set_config('uploaddestination', bunnystream::DESTINATION_BUNNY, 'mod_interactivevideo');
         // Listed as a source, so the companion being off is the only reason left.
         $this->show_source(true);
@@ -855,6 +861,13 @@ final class bunnystream_test extends \advanced_testcase {
 
         $this->assertFalse(bunnystream::uploads_to_bunny());
         set_config('uploaddestination', bunnystream::DESTINATION_BUNNY, 'mod_interactivevideo');
+        $this->assertTrue(bunnystream::uploads_to_bunny());
+        // A source that takes Bunny Stream's uploads draws the panel instead: this plugin's own stands aside.
+        $this->redirectHook(video_sources::class, function (video_sources $hook): void {
+            $hook->add_source(new upload_source_fixture(type: 'bunnystream'));
+        });
+        $this->assertFalse(bunnystream::uploads_to_bunny());
+        $this->declare_source(false);
         $this->assertTrue(bunnystream::uploads_to_bunny());
         // Out of the video sources, the destination stays chosen and nothing is sent to Bunny.
         $this->show_source(false);

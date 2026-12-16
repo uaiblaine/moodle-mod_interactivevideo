@@ -400,6 +400,7 @@ class BunnyPanel {
     this.options.onReady({
       provider: "bunnystream",
       guid: item.guid,
+      fields: { bunnyupload: item.guid },
       embedurl: `${EMBED_BASE}${libraryid}/${item.guid}`,
       title,
       filename: title,
@@ -751,6 +752,7 @@ class BunnyPanel {
     this.options.onReady({
       provider: "bunnystream",
       guid: pending.guid,
+      fields: { bunnyupload: pending.guid },
       embedurl: `${EMBED_BASE}${pending.libraryid}/${pending.guid}`,
       title: pending.title,
       filename: pending.name,
