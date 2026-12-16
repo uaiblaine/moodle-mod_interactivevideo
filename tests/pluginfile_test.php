@@ -527,6 +527,41 @@ final class pluginfile_test extends \advanced_testcase {
     }
 
     /**
+     * The course defaults are read only after the course login, whose own conditions the staff rule does not ask.
+     *
+     * The teacher authors the defaults and enters the course as staff, so what refuses them is the site policy they have
+     * not agreed to, which only require_login() asks; the control is the same teacher once they have agreed.
+     *
+     * @return void
+     */
+    public function test_the_course_defaults_wait_for_the_site_policy(): void {
+        global $CFG, $DB;
+        $this->resetAfterTest();
+
+        $video = $this->create_video();
+        $course = $DB->get_record('course', ['id' => $video->courseid], '*', MUST_EXIST);
+        $coursecontext = \context_course::instance($video->courseid);
+        $teacher = $this->getDataGenerator()->create_and_enrol($course, 'editingteacher');
+        $this->store_in($coursecontext, 'endscreentext', 0);
+        $CFG->sitepolicy = 'https://example.com/policy.html';
+
+        $DB->set_field('user', 'policyagreed', 0, ['id' => $teacher->id]);
+        $this->setUser($DB->get_record('user', ['id' => $teacher->id], '*', MUST_EXIST));
+        $this->assertTrue(
+            \mod_interactivevideo\local\coursestaff::is_staff($coursecontext, 'mod/interactivevideo:manage'),
+            'fixture: the teacher acts as staff in the course'
+        );
+        $this->assert_login_refused(
+            fn() => $this->request_in($coursecontext, $course, null, 'endscreentext', 0),
+            'The course default end screen was served to a user who has not agreed to the site policy.'
+        );
+
+        $DB->set_field('user', 'policyagreed', 1, ['id' => $teacher->id]);
+        $this->setUser($DB->get_record('user', ['id' => $teacher->id], '*', MUST_EXIST));
+        $this->assertTrue($this->request_in($coursecontext, $course, null, 'endscreentext', 0), 'control: agreed');
+    }
+
+    /**
      * Outside a course or a module nothing is served, an area open at module level included.
      *
      * @return void
