@@ -113,6 +113,7 @@ final class bunny_preview_bar_test extends \advanced_testcase {
             "const playcontrol = player.support ? player.support.playcontrol : undefined;",
             $script
         );
+        $this->assertStringContainsString("if (typeof playcontrol === 'boolean' ? !playcontrol : previewbar) {", $script);
     }
 
     public function test_the_bar_is_operable_by_name_and_neither_submits_nor_dirties_the_form(): void {
