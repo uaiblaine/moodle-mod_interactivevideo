@@ -3,6 +3,14 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Fixed (version `2026121602`)
+- **A Bunny Stream upload that cannot be signed again stops with the reason.** When the site refused a new signature
+  during an upload, the panel waited and retried as if the network had failed; it now stops the upload and shows the
+  site's message. A new signature that failed because the site was not reached is still waited out and retried. A
+  paused upload is told apart from a stopped one by the upload client's `aborted` flag.
+- **A stalled Bunny Stream request no longer holds the upload.** Every request of the upload has a timeout (ten
+  minutes for a chunk, thirty seconds otherwise), after which it is retried as a network failure.
+
 ### Added (version `2026121601`)
 - **A video source can take the activity form's uploads.** A source that implements `videosource\upload_source` draws
   the upload panel in the form while the _Upload destination_ setting names it, the administrator ticks it under

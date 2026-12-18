@@ -3,8 +3,8 @@
     "outfile": "build/mediabunny/bundle.js",
     "sources": {
         "src/box_reader.ts": "c1ffb697dac4c33f88e48ac8380f8d4d84f4ced0",
-        "src/bunny_tus.ts": "cbe303adf62f08a8a25b8181c875dc3f75d5b829",
-        "src/bunny_upload.ts": "653033d4ab744e7d7660a89d9f5620052190af3b",
+        "src/bunny_tus.ts": "028330b843fc68b06f3efa35d689105b524b5b61",
+        "src/bunny_upload.ts": "8696f93de6a79822d8fc0f58ae83a99157c97f5f",
         "src/captions.ts": "cb67a1f5379bfd3891da0f85732d794d65907ae1",
         "src/mediabunny_subset.ts": "6bf91cfbfb4cad3dc7abe9fe37e5b9f86f801b6c",
         "src/upload_logic.ts": "6a32146fe407d58081758d903a8be3d5c844c578",

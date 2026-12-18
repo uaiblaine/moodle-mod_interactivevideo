@@ -22,7 +22,7 @@ var __name = (target, value) => __defProp(target, "name", { value, configurable:
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 import { fetchOne } from "@moodle/lms/core/ajax";
-import { TusError, TusUpload, resolveLocation, xhrSend } from "./bunny_tus";
+import { TusError, TusUpload, errorMessage, resolveLocation, xhrSend } from "./bunny_tus";
 import { PageGuard } from "./upload_transport";
 import { measure } from "./video_measure";
 const WHOLE = "all";
@@ -39,12 +39,6 @@ const clock = /* @__PURE__ */ __name((seconds) => {
   const rest = String(s % 60).padStart(2, "0");
   return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${rest}` : `${m}:${rest}`;
 }, "clock");
-const errorText = /* @__PURE__ */ __name((error) => {
-  if (typeof error === "object" && error !== null && "message" in error) {
-    return String(error.message);
-  }
-  return String(error);
-}, "errorText");
 const fetchLibrary = /* @__PURE__ */ __name(async (search, collection, page, showhidden = false, service = false) => {
   if (service) {
     return call("list_library", { contextid: Number(M.cfg.contextid), search, collection, page, showhidden });
@@ -286,7 +280,7 @@ class BunnyPanel {
       );
     } catch (error) {
       if (request === this.libraryRequest) {
-        this.region("librarystate").textContent = str("bunnylibrary_error", errorText(error));
+        this.region("librarystate").textContent = str("bunnylibrary_error", errorMessage(error));
         this.region("librarygrid").removeAttribute("aria-busy");
       }
       return;
@@ -564,7 +558,7 @@ class BunnyPanel {
         this.follow();
         return;
       }
-      this.message(str("bunnyupload_error", errorText(error)), "danger", str("bunnyupload_status_stopped"));
+      this.message(str("bunnyupload_error", errorMessage(error)), "danger", str("bunnyupload_status_stopped"));
       return;
     }
     this.current = pending ?? {
@@ -637,7 +631,7 @@ class BunnyPanel {
       this.guard.release();
       const status = error instanceof TusError ? error.status : 0;
       this.message(
-        str("bunnyupload_error", String(status || errorText(error))),
+        str("bunnyupload_error", String(status || errorMessage(error))),
         "danger",
         str("bunnyupload_status_stopped")
       );
@@ -696,7 +690,7 @@ class BunnyPanel {
       try {
         status = await call("get_upload_status", { guid: pending.guid });
       } catch (error) {
-        this.message(str("bunnyupload_error", errorText(error)), "danger", str("bunnyupload_status_stopped"));
+        this.message(str("bunnyupload_error", errorMessage(error)), "danger", str("bunnyupload_status_stopped"));
         this.block(null);
         return;
       }
