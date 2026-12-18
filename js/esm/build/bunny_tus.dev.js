@@ -20,20 +20,35 @@ const CHUNK_BYTES = 5 * 1024 * 1024;
 const RESIGN_MARGIN = 120;
 const TUS_VERSION = "1.0.0";
 const MAX_REFUSALS = 3;
+const CHUNK_TIMEOUT_MS = 10 * 60 * 1e3;
+const SHORT_TIMEOUT_MS = 30 * 1e3;
 class TusError extends Error {
   static {
     __name(this, "TusError");
   }
   status;
+  aborted;
+  refusal;
   /**
-   * @param status The HTTP status.
+   * @param status The HTTP status, or 0.
    * @param message What happened.
+   * @param aborted Whether the page stopped the upload itself.
+   * @param refusal The rejection of the page's re-signature, as it came.
    */
-  constructor(status, message) {
+  constructor(status, message, aborted = false, refusal = null) {
     super(message);
     this.status = status;
+    this.aborted = aborted;
+    this.refusal = refusal;
   }
 }
+const errorMessage = /* @__PURE__ */ __name((error) => {
+  if (typeof error === "object" && error !== null && "message" in error) {
+    return String(error.message);
+  }
+  return String(error);
+}, "errorMessage");
+const isRefusal = /* @__PURE__ */ __name((error) => typeof error === "object" && error !== null && typeof error.errorcode === "string", "isRefusal");
 const signatureHeaders = /* @__PURE__ */ __name((signed) => ({
   "AuthorizationSignature": signed.signature,
   "AuthorizationExpire": String(signed.expires),
@@ -79,6 +94,7 @@ class TusUpload {
   signed;
   url;
   aborted = false;
+  stale = false;
   /**
    * @param file The file.
    * @param signed The signature from start_upload or resume_upload.
@@ -105,7 +121,7 @@ class TusUpload {
    * Upload until Bunny holds the whole file.
    *
    * @returns Resolves once the last byte is acknowledged.
-   * @throws TusError When Bunny refuses for good, or the upload was aborted (status 0).
+   * @throws TusError When Bunny or the page refuses for good, or the upload was aborted (`aborted`).
    */
   async run() {
     let failures = 0;
@@ -113,8 +129,9 @@ class TusUpload {
     let offset = null;
     while (!this.aborted) {
       try {
-        if (needsResign(this.signed, this.now())) {
-          this.signed = await this.events.resign();
+        if (this.stale || needsResign(this.signed, this.now())) {
+          this.signed = await this.renew();
+          this.stale = false;
         }
         if (this.url === null) {
           await this.create();
@@ -143,7 +160,7 @@ class TusUpload {
         if (error instanceof TusError) {
           if (error.status === 400 && refusals < MAX_REFUSALS) {
             refusals++;
-            this.signed = await this.events.resign();
+            this.stale = true;
             offset = null;
             continue;
           }
@@ -159,7 +176,28 @@ class TusUpload {
         throw new TusError(409, "offset");
       }
     }
-    throw new TusError(0, "aborted");
+    throw new TusError(0, "aborted", true);
+  }
+  /**
+   * A new signature from the page. The page refusing is not the network failing: a TusError, or a service refusal
+   * (core/ajax's object, which carries an `errorcode`), ends the upload as a TusError keeping that refusal, instead of
+   * being retried for ever; any other failure (the site not reached) is thrown as it is, for {@see run()} to wait out.
+   *
+   * @returns The new signature.
+   * @throws TusError When the page refuses to sign again.
+   */
+  async renew() {
+    try {
+      return await this.events.resign();
+    } catch (error) {
+      if (error instanceof TusError) {
+        throw error;
+      }
+      if (isRefusal(error)) {
+        throw new TusError(0, errorMessage(error), false, error);
+      }
+      throw error;
+    }
   }
   /** POST a new upload for the video and keep its URL. */
   async create() {
@@ -227,6 +265,7 @@ class TusUpload {
 const xhrSend = /* @__PURE__ */ __name((method, url, headers, body, progress) => new Promise((resolve, reject) => {
   const xhr = new XMLHttpRequest();
   xhr.open(method, url);
+  xhr.timeout = body === null ? SHORT_TIMEOUT_MS : CHUNK_TIMEOUT_MS;
   Object.entries(headers).forEach(([name, value]) => xhr.setRequestHeader(name, value));
   xhr.upload.addEventListener("progress", (e) => progress(e.loaded));
   xhr.addEventListener("load", () => resolve({ status: xhr.status, header: /* @__PURE__ */ __name((name) => xhr.getResponseHeader(name), "header") }));
@@ -236,9 +275,12 @@ const xhrSend = /* @__PURE__ */ __name((method, url, headers, body, progress) =>
 }), "xhrSend");
 export {
   CHUNK_BYTES,
+  CHUNK_TIMEOUT_MS,
   RESIGN_MARGIN,
+  SHORT_TIMEOUT_MS,
   TusError,
   TusUpload,
+  errorMessage,
   metadataHeader,
   needsResign,
   resolveLocation,

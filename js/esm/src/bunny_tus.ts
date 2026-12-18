@@ -88,19 +88,58 @@ const TUS_VERSION = '1.0.0';
 /** Stop after this many refusals in a row that a new signature or a new offset did not cure. */
 const MAX_REFUSALS = 3;
 
-/** The error a refused upload ends with; `status` is Bunny's answer. */
+/** Milliseconds a request that carries a chunk may take before it counts as a network failure and is retried. */
+export const CHUNK_TIMEOUT_MS = 10 * 60 * 1000;
+
+/** Milliseconds a request without a body (the upload's creation, the offset's read) may take. */
+export const SHORT_TIMEOUT_MS = 30 * 1000;
+
+/**
+ * The error an upload ends with: `status` is Bunny's answer, 0 when there was none (the page could not sign again, or the
+ * upload was aborted). Only `aborted` tells a pause the page asked for from a refusal; `refusal` is the page's own
+ * rejection when it could not sign again (core/ajax's object, with its `errorcode`), null otherwise.
+ */
 export class TusError extends Error {
     readonly status: number;
+    readonly aborted: boolean;
+    readonly refusal: unknown;
 
     /**
-     * @param status The HTTP status.
+     * @param status The HTTP status, or 0.
      * @param message What happened.
+     * @param aborted Whether the page stopped the upload itself.
+     * @param refusal The rejection of the page's re-signature, as it came.
      */
-    constructor(status: number, message: string) {
+    constructor(status: number, message: string, aborted = false, refusal: unknown = null) {
         super(message);
         this.status = status;
+        this.aborted = aborted;
+        this.refusal = refusal;
     }
 }
+
+/**
+ * The message of a rejection: core/ajax rejects a service's exception with a plain object, not an Error.
+ *
+ * @param error The rejection.
+ * @returns Its message, or the value as text.
+ */
+export const errorMessage = (error: unknown): string => {
+    if (typeof error === 'object' && error !== null && 'message' in error) {
+        return String((error as {message: unknown}).message);
+    }
+    return String(error);
+};
+
+/**
+ * Whether a rejection is the service refusing, as core/ajax hands it over: an object with an `errorcode`. A request that
+ * never reached the site rejects with an Error that has none.
+ *
+ * @param error The rejection.
+ * @returns True for a refusal.
+ */
+const isRefusal = (error: unknown): boolean =>
+    typeof error === 'object' && error !== null && typeof (error as {errorcode?: unknown}).errorcode === 'string';
 
 /**
  * The headers every request carries: the signature and the protocol version.
@@ -185,6 +224,7 @@ export class TusUpload {
     private signed: Signed;
     private url: string | null;
     private aborted = false;
+    private stale = false;
 
     /**
      * @param file The file.
@@ -222,7 +262,7 @@ export class TusUpload {
      * Upload until Bunny holds the whole file.
      *
      * @returns Resolves once the last byte is acknowledged.
-     * @throws TusError When Bunny refuses for good, or the upload was aborted (status 0).
+     * @throws TusError When Bunny or the page refuses for good, or the upload was aborted (`aborted`).
      */
     async run(): Promise<void> {
         let failures = 0;
@@ -230,8 +270,9 @@ export class TusUpload {
         let offset: number | null = null;
         while (!this.aborted) {
             try {
-                if (needsResign(this.signed, this.now())) {
-                    this.signed = await this.events.resign();
+                if (this.stale || needsResign(this.signed, this.now())) {
+                    this.signed = await this.renew();
+                    this.stale = false;
                 }
                 if (this.url === null) {
                     await this.create();
@@ -263,7 +304,9 @@ export class TusUpload {
                     if (error.status === 400 && refusals < MAX_REFUSALS) {
                         // An expiry Bunny reads as past: sign again and repeat the step.
                         refusals++;
-                        this.signed = await this.events.resign();
+                        // Signed again at the top of the loop, inside the try, so a failure to reach the site is
+                        // waited out there like any other.
+                        this.stale = true;
                         offset = null;
                         continue;
                     }
@@ -279,7 +322,29 @@ export class TusUpload {
                 throw new TusError(409, 'offset');
             }
         }
-        throw new TusError(0, 'aborted');
+        throw new TusError(0, 'aborted', true);
+    }
+
+    /**
+     * A new signature from the page. The page refusing is not the network failing: a TusError, or a service refusal
+     * (core/ajax's object, which carries an `errorcode`), ends the upload as a TusError keeping that refusal, instead of
+     * being retried for ever; any other failure (the site not reached) is thrown as it is, for {@see run()} to wait out.
+     *
+     * @returns The new signature.
+     * @throws TusError When the page refuses to sign again.
+     */
+    private async renew(): Promise<Signed> {
+        try {
+            return await this.events.resign();
+        } catch (error) {
+            if (error instanceof TusError) {
+                throw error;
+            }
+            if (isRefusal(error)) {
+                throw new TusError(0, errorMessage(error), false, error);
+            }
+            throw error;
+        }
     }
 
     /** POST a new upload for the video and keep its URL. */
@@ -362,6 +427,8 @@ export class TusUpload {
 export const xhrSend: Send = (method, url, headers, body, progress) => new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open(method, url);
+    // Without a timeout the 'timeout' listener below never fires and a stalled connection holds the upload for ever.
+    xhr.timeout = body === null ? SHORT_TIMEOUT_MS : CHUNK_TIMEOUT_MS;
     Object.entries(headers).forEach(([name, value]) => xhr.setRequestHeader(name, value));
     xhr.upload.addEventListener('progress', (e) => progress(e.loaded));
     xhr.addEventListener('load', () => resolve({status: xhr.status, header: (name) => xhr.getResponseHeader(name)}));

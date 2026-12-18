@@ -25,7 +25,8 @@
 
 import {TextEncoder as NodeTextEncoder} from 'util';
 import {
-    CHUNK_BYTES, TusError, TusUpload, metadataHeader, needsResign, resolveLocation, retryDelay, signatureHeaders,
+    CHUNK_BYTES, CHUNK_TIMEOUT_MS, SHORT_TIMEOUT_MS, TusError, TusUpload, errorMessage, metadataHeader, needsResign,
+    resolveLocation, retryDelay, signatureHeaders, xhrSend,
 } from '../src/bunny_tus';
 import type {Answer, Signed, TusEvents} from '../src/bunny_tus';
 
@@ -278,7 +279,130 @@ describe('the upload', () => {
         const fake = server();
         const upload = new TusUpload(file(10), signed(), null, events().handlers, fake.send, now, wait);
         upload.abort();
-        await expect(upload.run()).rejects.toEqual(expect.objectContaining({status: 0}));
+        await expect(upload.run()).rejects.toEqual(expect.objectContaining({status: 0, aborted: true}));
         expect(fake.seen).toHaveLength(0);
+    });
+});
+
+describe('a page that cannot sign again', () => {
+    it('ends the upload with the refusal and its message instead of retrying, from either place that signs again', async() => {
+        const waits: number[] = [];
+        const counting = async(ms: number): Promise<void> => {
+            waits.push(ms);
+        };
+        // A service refusal reaches the page as core/ajax's plain object, not an Error: its message is kept, and the
+        // upload ends as a refusal, never as the pause an abort is.
+        const refusing = (): TusEvents => ({...events().handlers, resign: () => Promise.reject({
+            errorcode: 'uploadstate',
+            message: 'The cut-off has passed',
+        })});
+
+        // Before the next request, the signature being about to expire.
+        const early = server();
+        const first = await new TusUpload(file(10), signed('old', 1050), null, refusing(), early.send, now, counting)
+            .run().catch((error) => error);
+        expect(first).toBeInstanceOf(TusError);
+        expect(first).toEqual(expect.objectContaining({status: 0, aborted: false, message: 'The cut-off has passed'}));
+        // The page's own rejection is kept as it came, for a page that reads its errorcode.
+        expect(first.refusal).toEqual({errorcode: 'uploadstate', message: 'The cut-off has passed'});
+        expect(early.seen).toHaveLength(0);
+
+        // After Bunny read the signature as expired.
+        const refused = server([answer(400)]);
+        const second = await new TusUpload(file(10), signed(), null, refusing(), refused.send, now, counting)
+            .run().catch((error) => error);
+        expect(second).toEqual(expect.objectContaining({status: 0, aborted: false, message: 'The cut-off has passed'}));
+        expect(refused.seen).toHaveLength(1);
+        expect(waits).toEqual([]);
+
+        // A TusError the page throws (an endpoint it does not trust) ends the upload as it is.
+        const distrusting = (): TusEvents => ({...events().handlers, resign: () => Promise.reject(new TusError(0, 'endpoint'))});
+        await expect(new TusUpload(file(10), signed('old', 1050), null, distrusting(), server().send, now, counting).run())
+            .rejects.toEqual(expect.objectContaining({status: 0, aborted: false, message: 'endpoint'}));
+        expect(waits).toEqual([]);
+
+        // Control: a network failure of the request itself is still waited out and retried.
+        const flaky = server([null, new Error('offline')]);
+        await new TusUpload(file(10), signed(), null, events().handlers, flaky.send, now, counting).run();
+        expect(waits).toHaveLength(1);
+    });
+
+    it('waits out a re-signature that never reached the site, from either place that signs again', async() => {
+        const waits: number[] = [];
+        const counting = async(ms: number): Promise<void> => {
+            waits.push(ms);
+        };
+        // The page's call failed on the way, as core/ajax rejects a fetch that did not reach the site: once, then signed.
+        const unreachable = (): {handlers: TusEvents; told: {resigns: number}} => {
+            const told = {resigns: 0};
+            const handlers: TusEvents = {...events().handlers, resign: () => {
+                told.resigns++;
+                if (told.resigns === 1) {
+                    return Promise.reject(new TypeError('Failed to fetch'));
+                }
+                return Promise.resolve(signed('again', 50000));
+            }};
+            return {handlers, told};
+        };
+
+        // Before the next request, the signature being about to expire.
+        const early = unreachable();
+        const first = server();
+        await new TusUpload(file(10), signed('old', 1050), null, early.handlers, first.send, now, counting).run();
+        expect(early.told.resigns).toBe(2);
+        expect(waits).toHaveLength(1);
+        expect(first.seen.every((r) => r.headers.AuthorizationSignature === 'again')).toBe(true);
+
+        // After Bunny read the signature as expired.
+        const late = unreachable();
+        const second = server([answer(400)]);
+        await new TusUpload(file(10), signed(), null, late.handlers, second.send, now, counting).run();
+        expect(late.told.resigns).toBe(2);
+        expect(waits).toHaveLength(2);
+        expect(second.seen.slice(1).every((r) => r.headers.AuthorizationSignature === 'again')).toBe(true);
+    });
+
+    it('gives every request of the browser a timeout, longer for a chunk', async() => {
+        const timeouts: number[] = [];
+        class FakeXhr {
+            timeout = 0;
+            upload = {addEventListener: (): void => undefined};
+            private handlers: Record<string, () => void> = {};
+            status = 204;
+            open(): void {
+                // Nothing to open.
+            }
+            setRequestHeader(): void {
+                // Nor to sign.
+            }
+            addEventListener(name: string, handler: () => void): void {
+                this.handlers[name] = handler;
+            }
+            getResponseHeader(): null {
+                return null;
+            }
+            send(): void {
+                timeouts.push(this.timeout);
+                this.handlers.timeout();
+            }
+        }
+        const original = globalThis.XMLHttpRequest;
+        (globalThis as unknown as {XMLHttpRequest: unknown}).XMLHttpRequest = FakeXhr;
+        try {
+            await expect(xhrSend('PATCH', ENDPOINT, {}, new Blob(['x']), () => undefined)).rejects.toThrow('timeout');
+            await expect(xhrSend('HEAD', ENDPOINT, {}, null, () => undefined)).rejects.toThrow('timeout');
+        } finally {
+            (globalThis as unknown as {XMLHttpRequest: unknown}).XMLHttpRequest = original;
+        }
+        expect(timeouts).toEqual([CHUNK_TIMEOUT_MS, SHORT_TIMEOUT_MS]);
+    });
+});
+
+describe('errorMessage', () => {
+    it('reads the message of a service refusal, an Error and anything else', () => {
+        expect(errorMessage({errorcode: 'nopermissions', message: 'No permission'})).toBe('No permission');
+        expect(errorMessage(new TusError(0, 'aborted', true))).toBe('aborted');
+        expect(errorMessage('text')).toBe('text');
+        expect(errorMessage(null)).toBe('null');
     });
 });

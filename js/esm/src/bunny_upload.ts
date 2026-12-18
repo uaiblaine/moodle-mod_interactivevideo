@@ -36,7 +36,7 @@
  */
 
 import {fetchOne} from '@moodle/lms/core/ajax';
-import {TusError, TusUpload, resolveLocation, xhrSend} from './bunny_tus';
+import {TusError, TusUpload, errorMessage, resolveLocation, xhrSend} from './bunny_tus';
 import type {Signed} from './bunny_tus';
 import {PageGuard} from './upload_transport';
 import {measure} from './video_measure';
@@ -190,19 +190,6 @@ const clock = (seconds: number): string => {
     const m = Math.floor((s % 3600) / 60);
     const rest = String(s % 60).padStart(2, '0');
     return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${rest}` : `${m}:${rest}`;
-};
-
-/**
- * The message of an error a service threw.
- *
- * @param error The rejection.
- * @returns A sentence.
- */
-const errorText = (error: unknown): string => {
-    if (typeof error === 'object' && error !== null && 'message' in error) {
-        return String((error as {message: unknown}).message);
-    }
-    return String(error);
 };
 
 /**
@@ -491,7 +478,7 @@ export class BunnyPanel {
             );
         } catch (error) {
             if (request === this.libraryRequest) {
-                this.region('librarystate').textContent = str('bunnylibrary_error', errorText(error));
+                this.region('librarystate').textContent = str('bunnylibrary_error', errorMessage(error));
                 this.region('librarygrid').removeAttribute('aria-busy');
             }
             return;
@@ -785,7 +772,7 @@ export class BunnyPanel {
                 this.follow();
                 return;
             }
-            this.message(str('bunnyupload_error', errorText(error)), 'danger', str('bunnyupload_status_stopped'));
+            this.message(str('bunnyupload_error', errorMessage(error)), 'danger', str('bunnyupload_status_stopped'));
             return;
         }
         this.current = pending ?? {
@@ -859,7 +846,7 @@ export class BunnyPanel {
             this.run = null;
             this.guard.release();
             const status = error instanceof TusError ? error.status : 0;
-            this.message(str('bunnyupload_error', String(status || errorText(error))), 'danger',
+            this.message(str('bunnyupload_error', String(status || errorMessage(error))), 'danger',
                 str('bunnyupload_status_stopped'));
             this.block(null);
         });
@@ -921,7 +908,7 @@ export class BunnyPanel {
             try {
                 status = await call<Status>('get_upload_status', {guid: pending.guid});
             } catch (error) {
-                this.message(str('bunnyupload_error', errorText(error)), 'danger', str('bunnyupload_status_stopped'));
+                this.message(str('bunnyupload_error', errorMessage(error)), 'danger', str('bunnyupload_status_stopped'));
                 this.block(null);
                 return;
             }
