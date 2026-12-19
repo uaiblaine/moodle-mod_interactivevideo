@@ -134,8 +134,9 @@ final class recorder_test extends \advanced_testcase {
         global $DB;
         $grant = ['videoguid' => $guid, 'contextid' => \context_course::instance($course->id)->id];
         if (!$DB->record_exists('local_bunnystream_grant', $grant)) {
+            // The companion reads a grant of no recorded library as a video of none, which no course door plays.
             $DB->insert_record('local_bunnystream_grant', (object) ($grant + ['userid' => get_admin()->id, 'how' => 'picked',
-                'timecreated' => time()]));
+                'libraryid' => self::LIBRARY, 'timecreated' => time()]));
         }
     }
 

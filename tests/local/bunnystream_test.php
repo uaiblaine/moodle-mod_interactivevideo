@@ -170,6 +170,8 @@ final class bunnystream_test extends \advanced_testcase {
             'videoguid' => $guid,
             'contextid' => \context_course::instance($course->id)->id,
             'userid' => get_admin()->id,
+            // The companion reads a grant of no recorded library as a video of none, which no course door plays.
+            'libraryid' => self::LIBRARY,
             'how' => 'picked',
             'timecreated' => time(),
         ]);
@@ -1514,7 +1516,12 @@ final class bunnystream_test extends \advanced_testcase {
      */
     private function record_gone(string $guid, int $when): void {
         global $DB;
-        \local_bunnystream\local\missing::suspect($guid, \local_bunnystream\local\missing::SOURCE_PLAYBACK, $when - 60);
+        \local_bunnystream\local\missing::suspect(
+            $guid,
+            \local_bunnystream\local\missing::SOURCE_PLAYBACK,
+            \local_bunnystream\local\profile::course(),
+            $when - 60
+        );
         $row = \local_bunnystream\local\missing::get($guid);
         \local_bunnystream\local\missing::mark_gone($row, $when);
         $this->assertSame(
@@ -1606,6 +1613,7 @@ final class bunnystream_test extends \advanced_testcase {
      * @return void
      */
     public function test_the_form_notice_dates_a_removal_from_the_record(): void {
+        global $DB;
         $this->resetAfterTest();
         $fake = $this->configure_bunny();
         $this->require_removal_api();
@@ -1617,7 +1625,11 @@ final class bunnystream_test extends \advanced_testcase {
         $url = self::embed($guid);
 
         $this->assertNull(bunnystream::unavailable_notice($url, (int) $course->id), 'a video in the library');
-        \local_bunnystream\local\missing::suspect($guid, \local_bunnystream\local\missing::SOURCE_PLAYBACK);
+        \local_bunnystream\local\missing::suspect(
+            $guid,
+            \local_bunnystream\local\missing::SOURCE_PLAYBACK,
+            \local_bunnystream\local\profile::course()
+        );
         $this->assertNull(bunnystream::unavailable_notice($url, (int) $course->id), 'suspected, not confirmed');
 
         // Near midnight UTC, so that the viewer's own day differs from the server's: the date is the viewer's.
@@ -1635,10 +1647,13 @@ final class bunnystream_test extends \advanced_testcase {
         $this->assertStringContainsString($expected, $notice);
         $this->assertSame($before, count($fake->requests_matching('GET', '#.*#')), 'read from the record, not from Bunny');
 
-        // Another library's record says nothing about this one.
+        // Another library's record says nothing about this one, where the course holds the video in that library.
+        $grant = ['videoguid' => $guid, 'contextid' => \context_course::instance($course->id)->id];
+        $DB->set_field('local_bunnystream_grant', 'libraryid', '99999', $grant);
         set_config('libraryid', '99999', 'local_bunnystream');
         $this->assertNull(bunnystream::unavailable_notice(self::embed($guid, '99999'), (int) $course->id));
         set_config('libraryid', self::LIBRARY, 'local_bunnystream');
+        $DB->set_field('local_bunnystream_grant', 'libraryid', self::LIBRARY, $grant);
 
         // A course that was not given the video reads the grant notice and never the date.
         $elsewhere = $gen->create_course();
