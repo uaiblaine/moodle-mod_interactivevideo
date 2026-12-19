@@ -16,6 +16,10 @@
 
 namespace mod_interactivevideo\external;
 
+defined('MOODLE_INTERNAL') || die();
+
+require_once(__DIR__ . '/../fixtures/caption_source_fixture.php');
+
 use core_external\external_api;
 use mod_interactivevideo\local\plugins_catalog;
 use PHPUnit\Framework\Attributes\CoversClass;
@@ -41,6 +45,7 @@ use PHPUnit\Framework\Attributes\CoversClass;
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 #[CoversClass(\mod_interactivevideo\external\check_video::class)]
+#[CoversClass(\mod_interactivevideo\external\get_captions::class)]
 #[CoversClass(\mod_interactivevideo\external\get_interaction_content::class)]
 #[CoversClass(\mod_interactivevideo\external\get_plugins_catalog::class)]
 #[CoversClass(\mod_interactivevideo\external\get_report_page::class)]
@@ -136,6 +141,7 @@ final class readonly_session_test extends \advanced_testcase {
         $this->assertSame(
             [
                 'mod_interactivevideo_check_video',
+                'mod_interactivevideo_get_captions',
                 'mod_interactivevideo_get_interaction_content',
                 'mod_interactivevideo_get_plugins_catalog',
                 'mod_interactivevideo_get_report_export_chunk',
@@ -329,5 +335,41 @@ final class readonly_session_test extends \advanced_testcase {
         $this->assertFalse($result['error'], json_encode($result['exception'] ?? null));
         $this->assertSame('pass', $result['data']['outcome']);
         $this->assertSame([], self::changed_keys($before, $after), 'check_video changed $SESSION');
+    }
+
+    /**
+     * Reading an activity's caption track as its editor leaves the session untouched.
+     *
+     * The control is the document in the answer: the whole read ran, the editor's entry and the source included.
+     *
+     * @return void
+     */
+    public function test_reading_a_caption_track_leaves_the_session_untouched(): void {
+        global $CFG;
+
+        $this->resetAfterTest();
+        $this->redirectHook(\mod_interactivevideo\hook\video_sources::class, function ($hook): void {
+            $hook->add_source(new \mod_interactivevideo\tests\fixtures\caption_source_fixture());
+        });
+        $course = $this->getDataGenerator()->create_course();
+        $teacher = $this->getDataGenerator()->create_and_enrol($course, 'editingteacher');
+        $instance = $this->getDataGenerator()->create_module('interactivevideo', [
+            'course' => $course->id,
+            'videourl' => 'https://videos.example.test/managed/stored',
+            'type' => 'fixturetube',
+        ]);
+        $CFG->enable_read_only_sessions = true;
+
+        $this->begin_request($teacher);
+        $before = self::session_snapshot();
+        $result = external_api::call_external_function('mod_interactivevideo_get_captions', [
+            'cmid' => (int) $instance->cmid,
+            'code' => 'en',
+        ], true);
+        $after = self::session_snapshot();
+
+        $this->assertFalse($result['error'], json_encode($result['exception'] ?? null));
+        $this->assertStringStartsWith('WEBVTT', $result['data']['vtt']);
+        $this->assertSame([], self::changed_keys($before, $after), 'get_captions changed $SESSION');
     }
 }

@@ -26,6 +26,16 @@
 defined('MOODLE_INTERNAL') || die();
 
 $functions = [
+    'mod_interactivevideo_get_captions' => [
+        'classname' => mod_interactivevideo\external\get_captions::class,
+        'description' => 'List the caption tracks of an interactive video\'s video, and read one as WebVTT, for an editor of it',
+        'type' => 'read',
+        'ajax' => true,
+        'capabilities' => 'mod/interactivevideo:edit',
+        /* Nothing on its path writes the session: the activity is entered with preventredirect, and a source reads its
+           service. Not offered to any service: an editor's page is the only caller. */
+        'readonlysession' => true,
+    ],
     'mod_interactivevideo_get_interaction_content' => [
         'classname' => mod_interactivevideo\external\get_interaction_content::class,
         'description' => 'Render one interaction\'s content for the player',

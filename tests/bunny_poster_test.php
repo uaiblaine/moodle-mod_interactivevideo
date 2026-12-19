@@ -158,6 +158,8 @@ final class bunny_poster_test extends \advanced_testcase {
             'videoguid' => $guid,
             'contextid' => \context_course::instance($course->id)->id,
             'userid' => get_admin()->id,
+            // The companion reads a grant of no recorded library as a video of none, which no course door plays.
+            'libraryid' => self::LIBRARY,
             'how' => 'picked',
             'timecreated' => time(),
         ]);
