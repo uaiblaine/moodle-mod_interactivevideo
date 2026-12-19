@@ -37,6 +37,7 @@ final class caption_source_fixture implements caption_source {
      * @param array $tracks What caption_tracks() answers.
      * @param array $files What caption_vtt() answers, by track code.
      * @param string[] $fails The methods that throw a moodle_exception.
+     * @param string[] $claims The addresses it claims, as patterns.
      */
     public function __construct(
         /** @var string The stored type. */
