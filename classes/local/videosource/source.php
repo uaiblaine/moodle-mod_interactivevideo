@@ -22,7 +22,8 @@ namespace mod_interactivevideo\local\videosource;
  * Every method answers from the provider's own state. A source that implements this interface alone is called for
  * type(), name(), url_patterns(), claim_patterns(), player_module(), available() and plays_in(); the form, the save, the
  * restore and the poster are asked of a source that implements {@see activity_source}, and upload_module() of one that
- * implements {@see upload_source}. poster() and uses_embedly() are not called yet. docs/player-interface.md describes
+ * implements {@see upload_source}, and the caption tracks of one that implements {@see caption_source}. poster() and
+ * uses_embedly() are not called yet. docs/player-interface.md describes
  * the player, docs/upload-interface.md the upload panel.
  *
  * Patterns are regular expression sources without delimiters or flags, matched case-insensitively both by PHP (PCRE)

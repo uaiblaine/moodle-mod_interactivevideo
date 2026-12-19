@@ -3,6 +3,17 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Added (version `2026121800`)
+- **A video source can hand over the caption tracks of an activity's video.** A source that implements
+  `videosource\caption_source` lists the tracks of the video an activity plays and gives one of them as a WebVTT
+  document. The new web service `mod_interactivevideo_get_captions` answers both for an editor of the activity: it
+  enters the activity as its editor first, asks only the source registered for the activity's stored type and only
+  about an address it claims, reads only a track that source listed, keeps labels as plain text, and refuses an answer
+  that is not a WebVTT document of at most 2 MiB. A source without the
+  two methods, and an activity that plays a file of its own, have no tracks. What is handed over is a copy: a later
+  change of the track on the service does not reach it. With `local_bunnystream` 2026100559 or later, Bunny Stream
+  videos of the site's library answer with their tracks; `local_ivtranscript` imports a language from this service.
+
 ### Fixed (version `2026121602`)
 - **A Bunny Stream upload that cannot be signed again stops with the reason.** When the site refused a new signature
   during an upload, the panel waited and retried as if the network had failed; it now stops the upload and shows the
