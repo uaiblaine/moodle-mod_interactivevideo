@@ -17,7 +17,6 @@
 namespace mod_interactivevideo\local\videosource;
 
 use mod_interactivevideo\hook\video_sources;
-use mod_interactivevideo\local\bunnystream;
 use mod_interactivevideo\tests\fixtures\activity_source_fixture;
 use mod_interactivevideo\tests\fixtures\lapsed_staff_fixtures;
 use mod_interactivevideo\tests\fixtures\upload_source_fixture;
@@ -274,17 +273,17 @@ final class upload_test extends \advanced_testcase {
      */
     public function test_only_a_source_that_takes_uploads_takes_the_old_path_over(): void {
         $this->register(new videosource_fixture(type: 'bunnystream'));
-        $this->assertFalse(upload::handed_over(bunnystream::SOURCE));
+        $this->assertFalse(upload::handed_over('bunnystream'));
         // A source that names a module but does not implement upload_source takes nothing over.
         $this->register(new videosource_fixture(type: 'bunnystream', uploadmodule: 'mod_interactivevideo/fixture/upload'));
-        $this->assertFalse(upload::handed_over(bunnystream::SOURCE));
+        $this->assertFalse(upload::handed_over('bunnystream'));
         $this->assertSame([], upload::destinations());
         $this->register(new activity_source_fixture(type: 'bunnystream'));
-        $this->assertFalse(upload::handed_over(bunnystream::SOURCE));
+        $this->assertFalse(upload::handed_over('bunnystream'));
         $this->register(new upload_source_fixture());
-        $this->assertFalse(upload::handed_over(bunnystream::SOURCE), 'another type');
+        $this->assertFalse(upload::handed_over('bunnystream'), 'another type');
         $this->register(new upload_source_fixture(type: 'bunnystream', module: 'mod_interactivevideo/fixture/upload'));
-        $this->assertTrue(upload::handed_over(bunnystream::SOURCE));
+        $this->assertTrue(upload::handed_over('bunnystream'));
     }
 
     /**

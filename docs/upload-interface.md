@@ -12,9 +12,7 @@ The server decides which panel the form shows (`classes/local/videosource/upload
    with an `upload_module()` of its own plugin, is ticked under _Video sources_, plays in the course and says it is
    available there, and if the current user passes `activity::require_add()` (a new activity) or
    `activity::require_edit()` (an existing one). Its `upload_panel()` draws the row.
-2. Otherwise, this plugin's own Bunny Stream panel, while a companion from before `upload_source` registers Bunny
-   Stream (until stage S6 of the extension point).
-3. Otherwise, this plugin's own upload panel.
+2. Otherwise, this plugin's own upload panel.
 
 A source's row is wrapped in a holder:
 

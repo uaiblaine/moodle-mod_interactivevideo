@@ -165,10 +165,8 @@ function interactivevideo_add_instance($moduleinstance, $mform = null, $batch = 
             requirefile: true
         );
     }
-    // A video of a source another plugin provides, then one of the site's Bunny Stream library while this plugin still
-    // decides it: refused or recorded before the write.
+    // A video of a source another plugin provides: refused or recorded before the write.
     \mod_interactivevideo\local\videosource\dispatch::before_save($moduleinstance, (int) $USER->id, true);
-    \mod_interactivevideo\local\bunnystream::require_video_allowed($moduleinstance, (int) $USER->id, true);
 
     $moduleinstance->timecreated = time();
     $moduleinstance->timemodified = time();
@@ -334,7 +332,6 @@ function interactivevideo_update_instance($moduleinstance, $mform = null) {
         );
     }
     \mod_interactivevideo\local\videosource\dispatch::before_save($moduleinstance, (int) $USER->id);
-    \mod_interactivevideo\local\bunnystream::require_video_allowed($moduleinstance, (int) $USER->id);
     // The previous grade maximum decides how existing grades are brought back into step, so it is
     // read from the primary: a replica still holding the old maximum would rescale the wrong way.
     require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
@@ -937,10 +934,6 @@ function interactivevideo_get_coursemodule_info($coursemodule) {
     if ($interactive->source === 'url') {
         foreach (['bunnyposter' => 'thumbnail', 'bunnypreview' => 'preview'] as $key => $kind) {
             $address = \mod_interactivevideo\local\videosource\dispatch::image_url(
-                (int) $coursemodule->id,
-                (string) $interactive->videourl,
-                $kind
-            ) ?? \mod_interactivevideo\local\bunnystream::poster_address(
                 (int) $coursemodule->id,
                 (string) $interactive->videourl,
                 $kind
@@ -3038,7 +3031,7 @@ function interactivevideo_appearanceandbehavior_form($mform, $current, $sections
             ['showposterimageright', get_string('showposterimageright', 'mod_interactivevideo')],
             ['usecustomdescription', get_string('usecustomdescription', 'mod_interactivevideo')],
         ];
-        if (\mod_interactivevideo\local\bunnystream::previews_offered()) {
+        if (\mod_interactivevideo\local\videosource\dispatch::has_previews()) {
             // Painted only for a video whose source has animated previews, so offered only while one has.
             array_splice(
                 $checkboxes,

@@ -3,6 +3,21 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Removed (version `2026121900`)
+- **The managed Bunny Stream path moved to `local_bunnystream` for good.** The plugin's own code for the site's Bunny
+  Stream library is gone: the player's grant client (`bunnystream_grant`), the `get_bunnystream` and `list_bunnystream`
+  actions, the poster door (`bunnyposter.php`), the upload and library panel with its TUS client, the save, restore and
+  privacy rules for the library's videos, and their strings, styles and tests. The video-source extension point
+  (`\mod_interactivevideo\hook\video_sources`) now carries all of it, and the companion's source plays, uploads, posts
+  and restores the library's videos. What stays is upstream's public Bunny Stream player, which plays a link to a video
+  anyone can open, the watch recording, and the extension point. An activity that stores a link to a video of the
+  library on a site without the companion plays through the public player, and a stored `uploaddestination` of
+  `bunnystream` offers the plugin's own upload panel until the companion is installed. Needs `local_bunnystream`
+  from the release that adds the form's `bunnyupload` field itself (the activity form no longer declares it).
+- The viewing session now asks only that a registered source claims the activity's stored address and that the video's
+  id is a segment of that address's path (`videosource\activity::stores_video()`, `registry::claimed()`); whether the
+  viewer may play the video is the source's to decide before it asks.
+
 ### Added (version `2026121800`)
 - **A video source can hand over the caption tracks of an activity's video.** A source that implements
   `videosource\caption_source` lists the tracks of the video an activity plays and gives one of them as a WebVTT

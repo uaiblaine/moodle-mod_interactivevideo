@@ -17,23 +17,22 @@
 namespace mod_interactivevideo\local\watch;
 
 use core_external\external_api;
-use mod_interactivevideo\local\bunnystream;
+use mod_interactivevideo\hook\video_sources;
+use mod_interactivevideo\local\videosource\activity as videoactivity;
+use mod_interactivevideo\tests\fixtures\videosource_fixture;
 use PHPUnit\Framework\Attributes\CoversClass;
 
 defined('MOODLE_INTERNAL') || die();
 
-global $CFG;
-if (file_exists($CFG->dirroot . '/local/bunnystream/tests/fixtures/fake_bunny.php')) {
-    require_once($CFG->dirroot . '/local/bunnystream/tests/fixtures/fake_bunny.php');
-}
+require_once(__DIR__ . '/../../fixtures/videosource_fixture.php');
 
 /**
- * Watch analytics through its real doors: the playback answer that opens a session, the beat web service, the
+ * Watch analytics through its real doors: the viewing session a video source opens, the beat web service, the
  * completion rule, and every path that removes what was measured.
  *
  * Time passes by moving a session's and a summary's times back, as if it had been opened that long ago. Every refusal
- * sits beside the same beat accepted, in the same method. The companion is a private plugin: these cases skip where it
- * is not installed (GitHub's CI) and run in the local gate.
+ * sits beside the same beat accepted, in the same method. A fixture source stands for the video service, so no companion
+ * plugin is needed.
  *
  * @package    mod_interactivevideo
  * @category   test
@@ -48,46 +47,36 @@ final class recorder_test extends \advanced_testcase {
     /** @var string The library the tests configure. */
     private const LIBRARY = '12345';
 
-    /** @var \local_bunnystream\fake_bunny|null The fake library. */
-    private ?\local_bunnystream\fake_bunny $fake = null;
-
     /**
-     * Switch the companion on against a fresh fake library (videos 60 s long), or skip without it.
+     * Register a fixture source that claims the library's player URLs, and freeze the clock.
      *
-     * @return \local_bunnystream\fake_bunny
+     * @return object With add_video(), which makes up the guid of a video of the library.
      */
-    private function configure_bunny(): \local_bunnystream\fake_bunny {
-        if (!class_exists('\local_bunnystream\api') || !class_exists('\local_bunnystream\fake_bunny')) {
-            $this->markTestSkipped('local_bunnystream is not installed.');
-        }
-        set_config('enabled', 1, 'local_bunnystream');
-        set_config('libraryid', self::LIBRARY, 'local_bunnystream');
-        set_config('apikey', \core\encryption::encrypt('library-api-key-secret'), 'local_bunnystream');
-        set_config('tokenkey', \core\encryption::encrypt('token-auth-key-secret'), 'local_bunnystream');
-        set_config('playbackauth', 'embedtoken', 'local_bunnystream');
+    private function configure_bunny(): object {
         set_config('videosources', 'html5video,videolink,vimeo,yt,bunnystream', 'mod_interactivevideo');
-        // The sessions here open through this plugin's own playback answer, which is closed while a source of the type
-        // is declared, as the installed companion declares one.
-        $this->redirectHook(\mod_interactivevideo\hook\video_sources::class, function (): void {
+        $this->redirectHook(video_sources::class, function (video_sources $hook): void {
+            $hook->add_source(new videosource_fixture(
+                type: 'bunnystream',
+                urlpatterns: ['^https://player\.mediadelivery\.net/embed/' . self::LIBRARY . '/'],
+                claimpatterns: ['^https://player\.mediadelivery\.net/embed/' . self::LIBRARY . '/[0-9a-f-]{36}$'],
+            ));
         });
-        $this->fake = new \local_bunnystream\fake_bunny(self::LIBRARY);
-        \local_bunnystream\local\api\client::set_transport_for_testing($this->fake);
-        \cache::make('local_bunnystream', 'videostate')->purge();
         // The credits these cases assert are exact: no second may pass between moving a session back and its beat.
         $this->mock_clock_with_frozen();
-        if (!bunnystream::library_available()) {
-            $this->markTestSkipped('This local_bunnystream records no grants.');
-        }
-        return $this->fake;
-    }
+        return new class {
+            /** @var int Videos made so far. */
+            private int $made = 0;
 
-    #[\Override]
-    public function tearDown(): void {
-        if ($this->fake) {
-            \local_bunnystream\local\api\client::set_transport_for_testing(null);
-            $this->fake = null;
-        }
-        parent::tearDown();
+            /**
+             * The guid of a new video.
+             *
+             * @param int $status Ignored: the library's own state is not this plugin's.
+             * @return string
+             */
+            public function add_video(int $status = 4): string {
+                return sprintf('00000000-0000-4000-8000-%012x', ++$this->made);
+            }
+        };
     }
 
     /**
@@ -118,30 +107,12 @@ final class recorder_test extends \advanced_testcase {
         $iv = $this->getDataGenerator()->create_module('interactivevideo', $options);
         $DB->update_record('interactivevideo', (object) ['id' => $iv->id, 'videourl' => self::embed($guid),
             'type' => 'bunnystream', 'starttime' => 0, 'endtime' => 0]);
-        $this->grant($guid, $course);
         rebuild_course_cache($course->id, true);
         return \context_module::instance($iv->cmid);
     }
 
     /**
-     * Record that a course holds a video's grant, as the companion writes it, once.
-     *
-     * @param string $guid Video guid.
-     * @param \stdClass $course The course.
-     * @return void
-     */
-    private function grant(string $guid, \stdClass $course): void {
-        global $DB;
-        $grant = ['videoguid' => $guid, 'contextid' => \context_course::instance($course->id)->id];
-        if (!$DB->record_exists('local_bunnystream_grant', $grant)) {
-            // The companion reads a grant of no recorded library as a video of none, which no course door plays.
-            $DB->insert_record('local_bunnystream_grant', (object) ($grant + ['userid' => get_admin()->id, 'how' => 'picked',
-                'libraryid' => self::LIBRARY, 'timecreated' => time()]));
-        }
-    }
-
-    /**
-     * Open a viewing session the way the player does: ask for the playback pair, as the current user.
+     * Open a viewing session the way a source does, as the current user.
      *
      * @param \context_module $context The activity.
      * @param string $guid The video.
@@ -151,8 +122,8 @@ final class recorder_test extends \advanced_testcase {
         global $PAGE;
         // Each playback is its own request on a site; require_login() refuses to move one page to another module.
         $PAGE = new \moodle_page();
-        $answer = bunnystream::playback($context, self::embed($guid));
-        return $answer['watch']['session'] ?? null;
+        $answer = videoactivity::open_viewing_session((int) $context->instanceid, self::LIBRARY, $guid, 60, time() + 3600);
+        return $answer['session'] ?? null;
     }
 
     /**
@@ -343,7 +314,6 @@ final class recorder_test extends \advanced_testcase {
 
         // A session of the newer video starts the summary again: what was watched of the old one is not its.
         $DB->set_field('interactivevideo', 'videourl', self::embed($newer), ['id' => $instance]);
-        $this->grant($newer, $course);
         $this->assertNotNull($this->open($context, $newer));
         $summary = $this->summary($context, (int) $student->id);
         $this->assertSame([$newer, '[]'], [$summary->guid, $summary->ranges]);
@@ -471,23 +441,10 @@ final class recorder_test extends \advanced_testcase {
         $course = $this->getDataGenerator()->create_course();
         $context = $this->activity($course, $guid);
         $teacher = $this->getDataGenerator()->create_and_enrol($course, 'editingteacher');
-        $this->grant($other, $course);
         $this->setUser($teacher);
 
-        // An author's preview of another video of the library plays, and is not measured.
-        $preview = bunnystream::playback($context, self::embed($other));
-        $this->assertTrue($preview['playable']);
-        $this->assertArrayNotHasKey('watch', $preview);
-        // A video still converting gets no pair, so no session.
-        $converting = $fake->add_video(2);
-        $DB->set_field(
-            'interactivevideo',
-            'videourl',
-            self::embed($converting),
-            ['id' => $DB->get_field('course_modules', 'instance', ['id' => $context->instanceid])]
-        );
-        $this->grant($converting, $course);
-        $this->assertArrayNotHasKey('watch', bunnystream::playback($context, self::embed($converting)));
+        // A video the activity does not store is no session, whoever asks.
+        $this->assertNull($this->open($context, $other));
         $this->assertSame(0, $DB->count_records(recorder::SESSIONS));
 
         // Control: the activity's own playable video opens one.

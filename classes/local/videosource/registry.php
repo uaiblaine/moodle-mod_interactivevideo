@@ -128,6 +128,21 @@ final class registry {
     }
 
     /**
+     * Whether any registered source plays a URL with its own player module.
+     *
+     * @param string $url The URL.
+     * @return bool
+     */
+    public static function claimed(string $url): bool {
+        foreach (self::sources() as $source) {
+            if (self::claims($source, $url)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * The types the administrator ticked in the videosources setting.
      *
      * @return string[]

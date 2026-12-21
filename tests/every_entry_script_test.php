@@ -56,16 +56,7 @@ final class every_entry_script_test extends \basic_testcase {
                 'plugins/richtext/lib.php', // Not an entry script.
                 'plugins/richtext/version.php', // Not an entry script.
                 'plugins/skipsegment/version.php', // Not an entry script.
-                // The login is the poster rule's, asked first inside bunnystream::poster_target(): held by the rule
-                // below and by bunny_poster_test.
-                'bunnyposter.php',
             ],
-        ],
-        // A door that serves an image drawn on the course page decides through the poster rule, in the seam.
-        'poster_doors_follow_the_poster_rule' => [
-            'globs' => ['bunnyposter.php'],
-            'pattern' => '/\\\\mod_interactivevideo\\\\local\\\\bunnystream::poster_target\(\$id, \$kind\)/',
-            'exempt' => [],
         ],
     ];
 

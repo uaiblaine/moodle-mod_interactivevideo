@@ -149,16 +149,11 @@ $gsettings->add(new admin_setting_configselect(
 ));
 
 // Where the form's upload sends a video: this plugin's storage, or a ticked video source that takes uploads. Offered only
-// while there is a choice. A companion that registers Bunny Stream without taking uploads keeps this plugin's own
-// Bunny Stream destination; the stored value is the source's type in both cases.
+// while there is a choice; the stored value is the source's type.
 $uploaddestinations = [
     \mod_interactivevideo\local\videosource\upload::OWN => get_string('uploaddestination_moodle', 'mod_interactivevideo'),
 ];
 $uploaddestinations += \mod_interactivevideo\local\videosource\upload::destinations();
-$bunny = \mod_interactivevideo\local\bunnystream::class;
-if ($bunny::available() && !\mod_interactivevideo\local\videosource\upload::handed_over($bunny::DESTINATION_BUNNY)) {
-    $uploaddestinations[$bunny::DESTINATION_BUNNY] = get_string('uploaddestination_bunnystream', 'mod_interactivevideo');
-}
 if (count($uploaddestinations) > 1) {
     $gsettings->add(new admin_setting_configselect(
         'mod_interactivevideo/uploaddestination',
@@ -283,7 +278,7 @@ $appearancechoices = [
     'hidemainvideocontrols' => get_string('hidemainvideocontrols', 'mod_interactivevideo'),
     'hideinteractions' => get_string('hideinteractions', 'mod_interactivevideo'),
 ];
-if (\mod_interactivevideo\local\bunnystream::previews_offered()) {
+if (\mod_interactivevideo\local\videosource\dispatch::has_previews()) {
     // Painted only for a video whose source has animated previews, as the activity form offers it.
     $appearancechoices['animatedposter'] = get_string('animatedposter', 'mod_interactivevideo');
 }

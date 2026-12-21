@@ -249,15 +249,16 @@ panel. The module is handed this plugin's measurement of a chosen file and its p
 into the form through `posted_video()`'s fields: `docs/upload-interface.md` of the repository is the contract. The
 upload itself goes through the source's own services, which decide again.
 
-`activity::open_viewing_session()` opens the viewing session behind _Verified viewing_ for a video of the site's Bunny
-Stream library. It is opened only for the video the activity stores, only for a course that holds that video's grant,
-and never for a guest; the player sends its beats with `mod_interactivevideo/player/watch_beats`.
+`activity::open_viewing_session()` opens the viewing session behind _Verified viewing_ for a video of a registered
+source. It is opened only for the video the activity stores, at an address a source claims, for a user who may enter
+the activity, and never for a guest; the source decides whether the viewer may play the video before it asks. The
+player sends its beats with `mod_interactivevideo/player/watch_beats`.
 
-`local_bunnystream` 2026100541 or later provides the source for the site's Bunny Stream library. While it does, this
-plugin's own player and `ajax.php` actions for that library stand aside, and from 2026100543, whose source is an
-`activity_source`, so do this plugin's own checks of the library's videos in the form, the save, the restore and the
-poster. From 2026100544, whose source is an `upload_source`, the companion draws the form's upload panel for the
-library and this plugin's own Bunny Stream panel stands aside. With an older companion they work as before.
+The site's Bunny Stream library (uploading, the library picker, playback grants, captions, the animated preview) is
+provided by the companion plugin `local_bunnystream` through this extension point; this plugin keeps only upstream's
+public Bunny Stream player, which plays a link to a video anyone can open. Without the companion, an activity that
+stores a link to a video of the library plays through that public player, and an activity saved with the library's
+upload destination offers this plugin's own upload panel.
 
 The player class the module exports is described in `docs/player-interface.md` of the repository.
 

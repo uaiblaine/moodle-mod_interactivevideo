@@ -16,7 +16,6 @@
 
 namespace mod_interactivevideo\local\videosource;
 
-use mod_interactivevideo\local\bunnystream;
 use mod_interactivevideo\local\coursestaff;
 use mod_interactivevideo\local\watch\recorder;
 
@@ -153,10 +152,11 @@ final class activity {
     /**
      * Open a viewing session of the current user for the video an activity plays.
      *
-     * A source calls this after it gave the viewer what plays the video. Whether anything is measured is decided
-     * here, from the activity: the video must be the one the activity stores, its course must have been given it, and
-     * the activity's type must be a registered source that claims the stored URL. The player sends its beats to
-     * mod_interactivevideo with the session.
+     * A source calls this after it decided that the viewer's course may play the video and gave the viewer what plays
+     * it: a source that gives a video to a course ungranted gets a session the recorder measures all the same. Whether
+     * anything is measured is decided here, from the activity: the video must be the one the activity stores
+     * ({@see self::stores_video()}) and the activity's type must be a registered source that claims the stored URL. The
+     * player sends its beats to mod_interactivevideo with the session.
      *
      * @param int $cmid The course module id of an interactive video.
      * @param string $libraryid The service's library of the video.
@@ -170,19 +170,34 @@ final class activity {
     public static function open_viewing_session(int $cmid, string $libraryid, string $guid, int $length, int $expires): ?array {
         global $USER;
         $activity = self::require_playback($cmid);
-        $stored = bunnystream::own_guid($activity->videourl);
-        if ($stored === null || $stored !== strtolower($guid)) {
-            return null;
-        }
+        $stored = strtolower($guid);
         $source = registry::sources()[$activity->type] ?? null;
-        if (!$source || !registry::claims($source, $activity->videourl)) {
-            return null;
-        }
-        if (!bunnystream::is_granted($stored, $activity->courseid)) {
+        if (!$source || !registry::claims($source, $activity->videourl) || !self::stores_video($activity->videourl, $stored)) {
             return null;
         }
         $session = recorder::open((object) ['id' => $cmid], (int) $USER->id, $libraryid, $stored, $length, $expires);
         return $session === null ? null : ['session' => $session, 'interval' => recorder::BEAT_SECONDS];
+    }
+
+    /**
+     * Whether a stored URL is a registered source's address of a video: some source claims it, and the video's id is a
+     * segment of the URL's path, so a query or a fragment that carries another video's id proves nothing.
+     *
+     * The watch recording asks this on every beat, so a session opened for one video measures no other.
+     *
+     * @param string $videourl The URL an activity stores.
+     * @param string $videoid The video's id, as the source's address carries it.
+     * @return bool
+     */
+    public static function stores_video(string $videourl, string $videoid): bool {
+        if ($videoid === '') {
+            return false;
+        }
+        $path = (string) parse_url($videourl, PHP_URL_PATH);
+        if (!in_array(strtolower($videoid), array_map('strtolower', explode('/', $path)), true)) {
+            return false;
+        }
+        return registry::claimed($videourl);
     }
 
     /**

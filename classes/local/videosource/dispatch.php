@@ -193,6 +193,25 @@ final class dispatch {
     }
 
     /**
+     * The poster a page prints: the stored one when it is an address, else the thumbnail a source has for the video, else
+     * the stored value as it was.
+     *
+     * The value handed back still goes through each page's own cleaning and escaping, as the stored one always did; an
+     * uploaded custom poster is decided by the caller before or after, and wins.
+     *
+     * @param string $poster The stored poster.
+     * @param int $cmid The activity's course module id.
+     * @param string $videourl The activity's stored video URL.
+     * @return string
+     */
+    public static function poster_or_thumbnail(string $poster, int $cmid, string $videourl): string {
+        if (\mod_interactivevideo\local\external_url::clean($poster) !== '') {
+            return $poster;
+        }
+        return self::image_url($cmid, $videourl, 'thumbnail') ?? $poster;
+    }
+
+    /**
      * Whether any source has animated previews.
      *
      * @return bool

@@ -92,7 +92,7 @@ if (!$keepssessionwrite) {
 
 /* The editor and many interaction types send the course context with the activity's cmid. Work in
    that activity's context instead, so the actions that read the posted context (format_text,
-   get_from_url, get_vdocipher, the Bunny Stream pair) see the activity. The course is entered before the
+   get_from_url and get_vdocipher) see the activity. The course is entered before the
    cmid is looked at, and every cmid that is not an interactive video this caller is shown in that course
    gets one answer, so the request is no probe of which activities a course holds. This decides nothing on
    its own: it names the same context the caller could have posted, and every action that acts on a row
@@ -797,21 +797,5 @@ switch ($action) {
         }
 
         echo $response;
-        break;
-    case 'get_bunnystream':
-        // A playback grant for one iframe of a video of the site's Bunny Stream library: the rule, on the
-        // get_vdocipher model, is \mod_interactivevideo\local\bunnystream::playback().
-        echo json_encode(\mod_interactivevideo\local\bunnystream::playback($context, required_param('url', PARAM_URL)));
-        break;
-    case 'list_bunnystream':
-        // A page of the site's Bunny Stream library for the activity form's picker: the rule is
-        // \mod_interactivevideo\local\bunnystream::library(), the visibility local_bunnystream's.
-        echo json_encode(\mod_interactivevideo\local\bunnystream::library(
-            $context,
-            optional_param('search', '', PARAM_TEXT),
-            optional_param('collection', '', PARAM_ALPHANUMEXT),
-            optional_param('page', 1, PARAM_INT),
-            (bool) optional_param('showhidden', false, PARAM_BOOL)
-        ));
         break;
 }

@@ -33,7 +33,7 @@ No arguments. It sets:
 | `type` | The player's type, as stored on the activity. |
 | `frequency` | Seconds between two position reports; also the margin used at the end of the trimmed window. |
 | `useAnimationFrame` | `true` when the caller must poll `getCurrentTime()` on animation frames because the player sends no time events of its own. |
-| `support` | What the controls may offer: `playbackrate`, `quality`, `hideControls`, `password`, each a boolean. A player that knows whether it draws a play control of its own also sets `playcontrol` before `iv:playerReady`: the activity form draws its preview bar under a Bunny Stream player that answers `false`, and leaves it out under one that answers `true`. A player that does not set it leaves the decision to the page. |
+| `support` | What the controls may offer: `playbackrate`, `quality`, `hideControls`, `password`, each a boolean. A player that knows whether it draws a play control of its own also sets `playcontrol` before `iv:playerReady`: the activity form draws its preview bar under any player that answers `false`, and leaves it out under one that answers `true` or does not answer. |
 
 ## Loading
 
@@ -132,8 +132,9 @@ Modules of this plugin a provider's player may import, and which therefore keep 
 - **The form's own events.** When the form itself puts a video in the URL field (an upload that finished, a video picked
   from the library) or takes it out, it dispatches `mod_interactivevideo:videochosen` on `document`, so what a source
   added to the form can read the field again. The event carries no data.
-- **The preview bar for other players.** The form asks `support.playcontrol` only of a player of type `bunnystream`.
-- **Watch analytics for other services.** `activity::open_viewing_session()` opens a session for a video of the site's
-  Bunny Stream library alone. This contract gives a source of another service no way to open one.
+- **Watch analytics.** `activity::open_viewing_session()` opens a session for any source that claims the activity's
+  stored address; the video's id must be a segment of the path of that address (`activity::stores_video()`), so a query
+  or a fragment that carries another video's id proves nothing. A source decides before calling it whether the viewer
+  may play the video: this plugin records and credits, it does not grant.
 - **Content types that load a player themselves.** A content type plugin that builds `mod_interactivevideo/player/` +
   type on its own does not go through the loader, so it does not see a source's player. It should call `load()`.
