@@ -193,6 +193,7 @@ final class activity {
         if ($videoid === '') {
             return false;
         }
+        $videourl = trim($videourl);
         $path = (string) parse_url($videourl, PHP_URL_PATH);
         if (!in_array(strtolower($videoid), array_map('strtolower', explode('/', $path)), true)) {
             return false;

@@ -530,19 +530,20 @@ final class dispatch_test extends \advanced_testcase {
     }
 
     /**
-     * This plugin declares no external location of a video service: a source declares its own in its privacy provider.
+     * This plugin declares the public Bunny Stream player's external location whatever sources are registered: a source
+     * declares its own in its privacy provider.
      *
      * @return void
      */
-    public function test_a_video_services_external_location_is_the_sources_to_declare(): void {
+    public function test_the_public_players_external_location_is_declared_whatever_sources_are_registered(): void {
         $declared = function (): array {
             $collection = privacyprovider::get_metadata(new \core_privacy\local\metadata\collection('mod_interactivevideo'));
             return array_map(fn($item) => $item->get_name(), $collection->get_collection());
         };
         $this->register(new activity_source_fixture(type: 'bunnystream'));
-        $this->assertNotContains('bunnystream', $declared());
+        $this->assertContains('bunnystream', $declared());
         $this->register();
-        $this->assertNotContains('bunnystream', $declared());
+        $this->assertContains('bunnystream', $declared());
         $this->assertContains('oembed', $declared(), 'control: the other locations stay');
     }
 

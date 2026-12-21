@@ -14,6 +14,8 @@ All notable changes to this project will be documented in this file.
   library on a site without the companion plays through the public player, and a stored `uploaddestination` of
   `bunnystream` offers the plugin's own upload panel until the companion is installed. Needs `local_bunnystream`
   from the release that adds the form's `bunnyupload` field itself (the activity form no longer declares it).
+- The privacy metadata keeps declaring Bunny Stream as an external location, now for the public player alone (every
+  viewer's browser loads it from Bunny), whatever plugin provides the library.
 - The viewing session now asks only that a registered source claims the activity's stored address and that the video's
   id is a segment of that address's path (`videosource\activity::stores_video()`, `registry::claimed()`); whether the
   viewer may play the video is the source's to decide before it asks.

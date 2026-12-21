@@ -175,7 +175,7 @@ $string['completionwatchedpercent_help'] = 'O estudante conclui a atividade quan
 Só é medido um vídeo da biblioteca Bunny Stream do site. Para qualquer outro vídeo, esta regra não pode ser escolhida.
 
 Não é a mesma regra que "Assistir a pelo menos (%)", que o Interactive Video analytics acrescenta quando está instalado: aquela conta o que o navegador informa, e só esta é verificada pelo servidor.';
-$string['completionwatchedpercent_notbunny'] = 'Só é medido um vídeo da biblioteca Bunny Stream do site. Escolha um, ou deixe esta regra desligada.';
+$string['completionwatchedpercent_notbunny'] = 'Só é medido um vídeo de uma fonte que mede a exibição. Escolha um, ou deixe esta regra desligada.';
 $string['completionwatchtillend'] = 'Assistir até o final';
 $string['confirmdeletedefault'] = 'Tem certeza de que deseja excluir o padrão salvo para "{$a}"?';
 $string['congratulationsyoucompletethisactivity'] = 'PARABÉNS!! Você concluiu todos os requisitos desta atividade!';
@@ -481,6 +481,10 @@ $string['previewseek'] = 'Ir para outro momento do vídeo';
 $string['previous'] = 'Anterior';
 $string['privacy:metadata:annotationid'] = 'A interação à qual o registro pertence.';
 $string['privacy:metadata:attachments'] = 'O itemid do anexo.';
+$string['privacy:metadata:bunnystream'] = 'O navegador de cada pessoa que assiste carrega o player do Bunny Stream (bunny.net) para um link de vídeo que um professor adicionou a um vídeo interativo.';
+$string['privacy:metadata:bunnystream:ipaddress'] = 'O endereço IP do navegador de quem assiste.';
+$string['privacy:metadata:bunnystream:useragent'] = 'O agente de usuário do navegador de quem assiste.';
+$string['privacy:metadata:bunnystream:video'] = 'O endereço do vídeo que o player carrega.';
 $string['privacy:metadata:char1'] = 'Dados armazenados como Char1.';
 $string['privacy:metadata:char2'] = 'Dados armazenados como Char2.';
 $string['privacy:metadata:char3'] = 'Dados armazenados como Char3.';

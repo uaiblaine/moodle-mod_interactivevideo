@@ -185,6 +185,7 @@ final class viewing_session_test extends \advanced_testcase {
         $this->assertFalse(activity::stores_video(self::url(self::OTHER, '#' . self::OWN), self::OWN));
         $this->assertFalse(activity::stores_video(self::url(self::OWN), self::OTHER));
         $this->assertFalse(activity::stores_video(self::url(self::OWN), ''));
+        $this->assertTrue(activity::stores_video(self::url(self::OWN) . ' ', self::OWN), 'a trailing blank the claim allows');
         // An address no source claims names no video, whatever its path holds.
         $this->assertFalse(activity::stores_video('https://elsewhere.test/embed/12345/' . self::OWN, self::OWN));
         $this->declare_source(false);

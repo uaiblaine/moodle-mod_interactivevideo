@@ -184,6 +184,13 @@ class provider implements
             'url' => 'privacy:metadata:oembed:url',
         ], 'privacy:metadata:oembed');
 
+        // The public Bunny Stream player: every viewer's browser loads it from Bunny, whatever plugin provides the library.
+        $collection->add_external_location_link('bunnystream', [
+            'ipaddress' => 'privacy:metadata:bunnystream:ipaddress',
+            'useragent' => 'privacy:metadata:bunnystream:useragent',
+            'video' => 'privacy:metadata:bunnystream:video',
+        ], 'privacy:metadata:bunnystream');
+
         return $collection;
     }
 
