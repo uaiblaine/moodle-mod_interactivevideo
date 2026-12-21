@@ -149,6 +149,18 @@ final class viewing_session_test extends \advanced_testcase {
         $this->assertNull($open(), 'a source that claims other addresses');
         $this->assertSame(0, $this->sessions());
 
+        // Another source claims the address, but the activity's own type does not: the stored type's source decides.
+        $this->redirectHook(video_sources::class, function (video_sources $hook): void {
+            $hook->add_source(new videosource_fixture(type: 'viewable', claimpatterns: ['^https://elsewhere\.test/']));
+            $hook->add_source(new videosource_fixture(
+                type: 'neighbour',
+                claimpatterns: ['^https://player\.example\.test/embed/12345/[0-9a-f-]{36}/?(?:[?#].*)?$'],
+            ));
+        });
+        set_config('videosources', 'html5video,viewable,neighbour', 'mod_interactivevideo');
+        $this->assertNull($open(), 'an address another type claims');
+        $this->assertSame(0, $this->sessions());
+
         $this->declare_source(true);
         $this->assertNotNull($open());
         $this->assertSame(1, $this->sessions());
