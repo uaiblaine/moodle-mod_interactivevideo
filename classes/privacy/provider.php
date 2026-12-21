@@ -184,16 +184,12 @@ class provider implements
             'url' => 'privacy:metadata:oembed:url',
         ], 'privacy:metadata:oembed');
 
-        /* With a local_bunnystream that leaves the form and the poster to this plugin, the teacher's browser uploads the
-           video straight to Bunny Stream and every viewer's browser loads Bunny's player: each request carries what any
-           browser request does. A later companion declares this itself. */
-        if (!\mod_interactivevideo\local\bunnystream::handed_over()) {
-            $collection->add_external_location_link('bunnystream', [
-                'ipaddress' => 'privacy:metadata:bunnystream:ipaddress',
-                'useragent' => 'privacy:metadata:bunnystream:useragent',
-                'video' => 'privacy:metadata:bunnystream:video',
-            ], 'privacy:metadata:bunnystream');
-        }
+        // The public Bunny Stream player: every viewer's browser loads it from Bunny, whatever plugin provides the library.
+        $collection->add_external_location_link('bunnystream', [
+            'ipaddress' => 'privacy:metadata:bunnystream:ipaddress',
+            'useragent' => 'privacy:metadata:bunnystream:useragent',
+            'video' => 'privacy:metadata:bunnystream:video',
+        ], 'privacy:metadata:bunnystream');
 
         return $collection;
     }

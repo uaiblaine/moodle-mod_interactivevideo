@@ -16,19 +16,18 @@
 
 namespace mod_interactivevideo\local\watch;
 
-use mod_interactivevideo\local\bunnystream;
+use mod_interactivevideo\local\videosource\activity;
 
 /**
  * Watch analytics: the viewing sessions the server opens and the beats that credit what a learner watched.
  *
  * The position and the percentage the browser reports are never what completion reads. A session is opened by the
- * server when it hands out a Bunny Stream playback pair for the activity's own stored video
- * ({@see bunnystream::playback()}, or {@see \mod_interactivevideo\local\videosource\activity::open_viewing_session()}
- * for a video source), bound to the viewer, the course module and the guid of the stored address at that
- * moment, with the video's length from Bunny's model. A beat names the session and claims the ranges played since the
- * last one; the server credits them only within real elapsed time ({@see self::budget()}), clipped to the length,
- * and merges what it credited into the session and into the user's summary for the activity, which completion reads
- * ({@see self::percent()}).
+ * server when a video source gives the player the video the activity stores
+ * ({@see \mod_interactivevideo\local\videosource\activity::open_viewing_session()}), bound to the viewer, the course
+ * module and the id of the stored video at that moment, with the video's length as the source reports it. A beat names
+ * the session and claims the ranges played since the last one; the server credits them only within real elapsed time
+ * ({@see self::budget()}), clipped to the length, and merges what it credited into the session and into the user's
+ * summary for the activity, which completion reads ({@see self::percent()}).
  *
  * Everything is in the database, so a beat may reach any node: one session row and one summary row, locked in that
  * order inside one transaction, so one writer at a time changes a user's credit in an activity.
@@ -80,9 +79,9 @@ final class recorder {
     /**
      * Open a viewing session for the activity's own stored video, after the caller's right to play it was decided.
      *
-     * {@see bunnystream::playback()} and {@see \mod_interactivevideo\local\videosource\activity::open_viewing_session()}
-     * call it, each only where the guid is the stored one and the course holds its grant. The summary row is made
-     * first, so a beat always finds it.
+     * {@see \mod_interactivevideo\local\videosource\activity::open_viewing_session()} calls it, only where the guid is
+     * the stored one and the source gave the viewer's course the video. The summary row is made first, so a beat always
+     * finds it.
      *
      * @param \stdClass|\cm_info $cm The activity's course module.
      * @param int $userid The viewer.
@@ -186,7 +185,7 @@ final class recorder {
             throw new \moodle_exception('watchsessionexpired', 'mod_interactivevideo');
         }
         $stored = (string) $DB->get_field('interactivevideo', 'videourl', ['id' => $cm->instance]);
-        if (bunnystream::own_guid($stored) !== (string) $session->guid) {
+        if (!activity::stores_video($stored, (string) $session->guid)) {
             throw new \moodle_exception('watchvideochanged', 'mod_interactivevideo');
         }
         return $cm;
@@ -344,7 +343,7 @@ final class recorder {
     public static function user_percent(\cm_info $cm, int $userid): int {
         global $DB;
         $summary = $DB->get_record(self::SUMMARIES, ['cmid' => $cm->id, 'userid' => $userid]);
-        if (!$summary || bunnystream::own_guid((string) ($cm->customdata['videourl'] ?? '')) !== (string) $summary->guid) {
+        if (!$summary || !activity::stores_video((string) ($cm->customdata['videourl'] ?? ''), (string) $summary->guid)) {
             return 0;
         }
         [$start, $end] = self::segment($cm, (int) $summary->length);

@@ -1412,7 +1412,7 @@ Merge on `sync/upstream-2.5.1`, in the worktree `~/dev/wt-iv-sync-251`. Conflict
   whatever context was posted, `get_cm_by_courseid` asking the capability without course entry).
   Two upstream hunks auto-merged and are kept: the course-context-plus-`cmid` resolution at the top (its comment
   rewritten to say what it does here: it names the context the caller could have posted, so it widens nothing, and only
-  the actions that read the posted context, `format_text`, `get_from_url`, `get_vdocipher` and the Bunny Stream pair,
+  the actions that read the posted context, `format_text`, `get_from_url` and `get_vdocipher`,
   see it) and `delete_default`'s refusal of a `courseid` that is not the posted context's course, after the fork's
   course-entry check. Every in-tree caller that posts a course context with a `cmid` sends a real course module id of
   an interactive video in that course (`type/base.js`, `viewannotation.js`, the five `local_iv*` `get_item` calls).

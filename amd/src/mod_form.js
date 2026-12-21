@@ -33,9 +33,8 @@ define([
         /**
          * Init function on page loads.
          * @param {String} videotypes allowed video types
-         * @param {Boolean} previewbar whether a Bunny Stream video gets play, pause and seek under it
          */
-        'init': function(videotypes, previewbar) {
+        'init': function(videotypes) {
             let totaltime, player;
             let videowrapper = $('#video-wrapper');
             let endinput = $('input[name=endtime]');
@@ -78,12 +77,9 @@ define([
              */
             const whenPlayerReady = async function() {
                 window.IVPLAYER = player;
-                if (player.type === 'bunnystream') {
-                    // A player that knows whether it draws its own play control says so; otherwise the page does.
-                    const playcontrol = player.support ? player.support.playcontrol : undefined;
-                    if (typeof playcontrol === 'boolean' ? !playcontrol : previewbar) {
-                        PreviewBar.attach(player, videowrapper[0]).catch(notification.exception);
-                    }
+                // A player that draws no play control of its own says so, and the page gives the teacher one.
+                if (player.support && player.support.playcontrol === false) {
+                    PreviewBar.attach(player, videowrapper[0]).catch(notification.exception);
                 }
                 player.unMute();
                 if (player.audio) {
@@ -685,29 +681,11 @@ define([
             };
             let blockreason = null;
             // A video a video source's panel uploaded or picked is saved as its link; the values it names for the
-            // source's hidden fields (Bunny Stream's guid in bunnyupload) are what the server checks before saving.
-            const bunnyinput = $('input[name=bunnyupload]');
+            // source's hidden fields (its video's id, for the source to read) are what the server checks before saving.
             let sourcefields = [];
             // A hidden field of this form by its name.
             const hiddenField = (name) => $(uploadroot ? uploadroot.closest('form') : document)
                 .find('input[type=hidden]').filter((i, input) => input.name === name);
-            // The captions page decides what the user may do with the video, so the link only needs its guid.
-            const captionslink = document.querySelector('[data-region="bunnycaptions"]');
-            const showCaptionsLink = () => {
-                if (!captionslink) {
-                    return;
-                }
-                const found = /mediadelivery\.net\/(?:embed|watch|play)\/\d+\/([a-z0-9-]{36})/i
-                    .exec(String(videourlinput.val() || ''));
-                const guid = found ? found[1] : String(bunnyinput.val() || '');
-                captionslink.hidden = guid === '';
-                if (guid !== '') {
-                    const target = new URL(captionslink.dataset.base, window.location.href);
-                    target.searchParams.set('guid', guid.toLowerCase());
-                    captionslink.querySelector('a').href = target.toString();
-                }
-            };
-            videourlinput.on('input change', showCaptionsLink);
             // A value set by this script raises no input event, and what a video source added to the form reads the field.
             const announceVideo = () => document.dispatchEvent(new CustomEvent('mod_interactivevideo:videochosen'));
             const useSourceVideo = (video) => {
@@ -725,7 +703,6 @@ define([
                     endinput.val(totaltime);
                     endassistinput.val(convertSecondsToHMS(totaltime));
                 }
-                showCaptionsLink();
                 announceVideo();
                 videowrapper.show().html('<div id="player" class="w-100"></div>');
                 PlayerLoader.load(video.provider, video.embedurl, function(VP) {
@@ -773,7 +750,6 @@ define([
                         sourcefields.forEach((name) => hiddenField(name).val(''));
                         sourcefields = [];
                         videourlinput.val('');
-                        showCaptionsLink();
                         announceVideo();
                         videotype.val('');
                         videowrapper.empty().hide();

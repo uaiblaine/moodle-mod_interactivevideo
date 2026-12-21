@@ -476,8 +476,8 @@ if (isset($moduleinstance->displayoptions['usecustomposterimage']) && $moduleins
     }
 }
 
-// A video of the site's Bunny Stream library with no poster of its own: the stable address of its thumbnail.
-$moduleinstance->posterimage = \mod_interactivevideo\local\bunnystream::poster_or_library_thumbnail(
+// A video whose source has a thumbnail, with no poster of its own: the stable address of that thumbnail.
+$moduleinstance->posterimage = \mod_interactivevideo\local\videosource\dispatch::poster_or_thumbnail(
     (string) $moduleinstance->posterimage,
     (int) $cm->id,
     (string) $moduleinstance->videourl

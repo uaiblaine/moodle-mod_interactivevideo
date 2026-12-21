@@ -261,6 +261,44 @@ final class client_sinks_test extends \advanced_testcase {
     }
 
     /**
+     * The managed Bunny Stream path lives in the companion plugin: no Bunny address pattern is left here but upstream's
+     * public adapter and the pages that classify a dropped link.
+     *
+     * Change that must make it fail: add a Bunny player address to any other file of the plugin's own code.
+     *
+     * @return void
+     */
+    public function test_bunny_addresses_are_read_only_where_the_public_adapter_reads_them(): void {
+        $root = dirname(__DIR__);
+        $allowed = [
+            'amd/src/player/bunnystream.js',
+            'amd/src/mod_form.js',
+            'amd/src/fb_util.js',
+            'lib.php',
+        ];
+        $skipped = '#^(tests|amd/build|js/esm/build|js/esm/vendor|node_modules|vendor|docs)/#';
+        $found = [];
+        $iterator = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($root, \FilesystemIterator::SKIP_DOTS));
+        foreach ($iterator as $file) {
+            $relative = substr($file->getPathname(), strlen($root) + 1);
+            if (
+                !preg_match('/\.(php|js|ts|mustache)$/', $relative)
+                || preg_match($skipped, $relative)
+                || str_contains($relative, '/tests/')
+                || str_contains($relative, '/amd/build/')
+            ) {
+                continue;
+            }
+            if (str_contains(file_get_contents($file->getPathname()), 'mediadelivery.net')) {
+                $found[] = $relative;
+            }
+        }
+        $this->assertSame([], array_values(array_diff($found, $allowed)), 'a Bunny address read outside the public adapter');
+        // Control: the scan sees the public adapter.
+        $this->assertContains('amd/src/player/bunnystream.js', $found);
+    }
+
+    /**
      * The tooltip titles escape ampersands before the entities the other replacements write.
      *
      * Escaped last, the ampersand step re-escaped those entities, so a formatted title that carries

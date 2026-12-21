@@ -17,7 +17,6 @@
 namespace mod_interactivevideo\local\videosource;
 
 use mod_interactivevideo\hook\video_sources;
-use mod_interactivevideo\local\bunnystream;
 use mod_interactivevideo\privacy\provider as privacyprovider;
 use mod_interactivevideo\tests\fixtures\activity_source_fixture;
 use mod_interactivevideo\tests\fixtures\videosource_fixture;
@@ -42,8 +41,6 @@ require_once(__DIR__ . '/../../fixtures/activity_source_fixture.php');
  */
 #[CoversClass(dispatch::class)]
 #[CoversMethod(activity::class, 'require_poster')]
-#[CoversMethod(bunnystream::class, 'handed_over')]
-#[CoversMethod(bunnystream::class, 'previews_offered')]
 final class dispatch_test extends \advanced_testcase {
     /** @var string A URL the fixture source claims. */
     private const MANAGED = 'https://videos.example.test/managed/one';
@@ -493,10 +490,10 @@ final class dispatch_test extends \advanced_testcase {
 
         $this->assertSame($address('thumbnail'), $customdata()['bunnyposter']);
         $this->assertSame($address('preview'), $customdata()['bunnypreview']);
-        $this->assertSame($address('thumbnail'), bunnystream::poster_or_library_thumbnail('', $cmid, self::MANAGED));
+        $this->assertSame($address('thumbnail'), dispatch::poster_or_thumbnail('', $cmid, self::MANAGED));
         $this->assertSame(
             'https://example.com/own.jpg',
-            bunnystream::poster_or_library_thumbnail('https://example.com/own.jpg', $cmid, self::MANAGED),
+            dispatch::poster_or_thumbnail('https://example.com/own.jpg', $cmid, self::MANAGED),
             'a stored poster wins'
         );
 
@@ -525,7 +522,7 @@ final class dispatch_test extends \advanced_testcase {
      */
     public function test_previews_are_offered_while_a_source_has_them(): void {
         $this->register(new activity_source_fixture(previews: true));
-        $this->assertTrue(bunnystream::previews_offered());
+        $this->assertTrue(dispatch::has_previews());
         $this->register(new activity_source_fixture(previews: false));
         $this->assertFalse(dispatch::has_previews());
         $this->register();
@@ -533,35 +530,20 @@ final class dispatch_test extends \advanced_testcase {
     }
 
     /**
-     * Bunny Stream's part of the activity is handed over only to a source of its type that takes part.
+     * This plugin declares the public Bunny Stream player's external location whatever sources are registered: a source
+     * declares its own in its privacy provider.
      *
      * @return void
      */
-    public function test_handed_over_needs_a_bunny_source_that_takes_part(): void {
-        $this->register();
-        $this->assertFalse(bunnystream::handed_over());
-        $this->register(new videosource_fixture(type: 'bunnystream'));
-        $this->assertFalse(bunnystream::handed_over(), 'a source from before the interface');
-        $this->register(new activity_source_fixture());
-        $this->assertFalse(bunnystream::handed_over(), 'another source that takes part');
-        $this->register(new activity_source_fixture(type: 'bunnystream'));
-        $this->assertTrue(bunnystream::handed_over());
-    }
-
-    /**
-     * The library's external location is declared by this plugin only while it still draws the library's part itself.
-     *
-     * @return void
-     */
-    public function test_the_librarys_external_location_follows_the_handoff(): void {
+    public function test_the_public_players_external_location_is_declared_whatever_sources_are_registered(): void {
         $declared = function (): array {
             $collection = privacyprovider::get_metadata(new \core_privacy\local\metadata\collection('mod_interactivevideo'));
             return array_map(fn($item) => $item->get_name(), $collection->get_collection());
         };
-        $this->register(new videosource_fixture(type: 'bunnystream'));
-        $this->assertContains('bunnystream', $declared());
         $this->register(new activity_source_fixture(type: 'bunnystream'));
-        $this->assertNotContains('bunnystream', $declared());
+        $this->assertContains('bunnystream', $declared());
+        $this->register();
+        $this->assertContains('bunnystream', $declared());
         $this->assertContains('oembed', $declared(), 'control: the other locations stay');
     }
 

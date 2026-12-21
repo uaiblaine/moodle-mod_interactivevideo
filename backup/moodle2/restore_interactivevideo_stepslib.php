@@ -66,16 +66,9 @@ class restore_interactivevideo_activity_structure_step extends restore_activity_
             }
         }
 
-        // A video source decides what a restored video of its own may do here; while this plugin still decides for the
-        // site's Bunny Stream library, the restoring user gives the course the video when the companion lets them.
+        // A video source decides what a restored video of its own may do here.
         \mod_interactivevideo\local\videosource\dispatch::restored(
             $data,
-            (int) $this->task->get_userid(),
-            (string) $this->get_restoreid()
-        );
-        \mod_interactivevideo\local\bunnystream::grant_on_restore(
-            (string) ($data->videourl ?? ''),
-            (int) $data->course,
             (int) $this->task->get_userid(),
             (string) $this->get_restoreid()
         );

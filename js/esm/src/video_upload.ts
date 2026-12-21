@@ -115,8 +115,6 @@ import type {ListedSession, Progress, Session, StatusSession, UploadOrigin, Writ
 import {ConversionRun, deleteCopy, encodableCodec, probeConversion, probeRemux, pruneCopies, storedCopies} from './video_convert';
 import type {Availability, ConversionJob, Unavailable} from './video_convert';
 import {loadSubset, measure} from './video_measure';
-import {BunnyPanel} from './bunny_upload';
-import type {BunnyPanelOptions, BunnyVideo} from './bunny_upload';
 import {loadSourcePanel, sourceHolder} from './upload_source';
 import type {SourcePanel, SourceVideo} from './upload_source';
 import type {CaptionsOutcome} from './captions';
@@ -2479,18 +2477,14 @@ export class Panel {
  * @param options The caller's options.
  * @returns The panel.
  */
-export const init = (options: PanelOptions): Panel | BunnyPanel =>
-    // The panel bunny_upload_page renders when the site uploads to Bunny Stream: the same five stages, Bunny's transport.
-    options.root.dataset.destination === 'bunnystream'
-        ? new BunnyPanel(options as unknown as BunnyPanelOptions)
-        : new Panel(options);
+export const init = (options: PanelOptions): Panel => new Panel(options);
 
 /** How the activity form sets up whichever panel the server drew. */
 export interface FormPanelOptions {
     /** The panel's element, [data-region="interactivevideo-upload"]. */
     root: HTMLElement;
     /** A video is ready: this plugin's own upload, or a video source's (it then carries provider). */
-    onReady: (video: ReadyVideo | BunnyVideo | SourceVideo) => void;
+    onReady: (video: ReadyVideo | SourceVideo) => void;
     /** Whether saving must wait, and why. */
     onBlocking?: (reason: string | null) => void;
     /** A source's video handed over before is gone. */
