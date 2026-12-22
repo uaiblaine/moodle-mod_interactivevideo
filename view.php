@@ -433,6 +433,10 @@ if (isset($moduleinstance->displayoptions['usecustomposterimage']) && $moduleins
     }
 }
 
+// The poster of a video source of another plugin.
+$moduleinstance->posterimage = \mod_interactivevideo\local\videosource\dispatch::missing_poster($moduleinstance, (int) $cm->id)
+    ?? $moduleinstance->posterimage;
+
 // Fallback poster image.
 // Mobile app has no poster image.
 if (empty($moduleinstance->posterimage) && optional_param('mobileapp', 0, PARAM_INT) == 1) {

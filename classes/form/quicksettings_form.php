@@ -314,7 +314,8 @@ class quicksettings_form extends \core_form\dynamic_form {
             }
         }
         if (empty($data->posterimage)) {
-            $data->posterimage = $OUTPUT->get_generated_image_for_id($fromform->cmid);
+            $customdata = get_fast_modinfo($fromform->courseid)->get_cm($fromform->cmid)->customdata;
+            $data->posterimage = $customdata['sourceposter'] ?? $OUTPUT->get_generated_image_for_id($fromform->cmid);
         }
         if ($fromform->origin == 'coursepage') {
             $data->courseid = $fromform->courseid;

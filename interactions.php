@@ -255,6 +255,10 @@ unset(
 
 echo '<div id="iv-m-version" data-value="' . $CFG->branch . '"></div>';
 
+// The poster of a video source of another plugin.
+$moduleinstance->posterimage = \mod_interactivevideo\local\videosource\dispatch::missing_poster($moduleinstance, (int) $cm->id)
+    ?? $moduleinstance->posterimage;
+
 $PAGE->requires->js_call_amd(
     'mod_interactivevideo/editannotation',
     'init',

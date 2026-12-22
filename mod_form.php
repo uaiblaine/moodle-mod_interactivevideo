@@ -67,6 +67,7 @@ class mod_interactivevideo_mod_form extends moodleform_mod {
 
         $videotypes = get_config('mod_interactivevideo', 'videosources');
         $videotypes = explode(',', $videotypes);
+        $videotypes = \mod_interactivevideo\local\videosource\dispatch::types($videotypes, (int) $this->_instance);
         $allowupload = in_array('html5video', $videotypes);
         // Allow link if $videotypes length is greater than 0 after removing html5video.
         $allowlink = count(array_diff($videotypes, ['html5video'])) > 0;
@@ -174,6 +175,13 @@ class mod_interactivevideo_mod_form extends moodleform_mod {
             ]);
             $mform->hideIf('delete', 'source', 'eq', 'url');
         }
+
+        // What the video sources of other plugins add.
+        \mod_interactivevideo\local\videosource\dispatch::form_elements(
+            $mform,
+            (int) $this->get_course()->id,
+            (int) $this->_instance
+        );
 
         // Add url field.
         if ($allowlink) {
@@ -555,6 +563,14 @@ class mod_interactivevideo_mod_form extends moodleform_mod {
                 $errors['videourl'] = get_string('novideourl', 'mod_interactivevideo');
             }
         }
+
+        // A video source of another plugin may refuse the video.
+        $sourceerrors = \mod_interactivevideo\local\videosource\dispatch::validate(
+            $data,
+            (int) $this->get_course()->id,
+            (int) $this->_instance
+        );
+        $errors = array_merge($errors, $sourceerrors);
 
         // End time must be greater than 0 & greater than start.
         if ($data['endtime'] < $data['starttime']) {

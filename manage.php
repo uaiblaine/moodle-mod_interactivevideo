@@ -224,6 +224,9 @@ if ($tab === 'settings' && get_config('mod_interactivevideo', 'enablecoursesetti
                     }
                 }
             }
+            if ($item['posterimage'] == '') {
+                $item['posterimage'] = $cm->customdata['sourceposter'] ?? '';
+            }
             $item['posterimage'] = $item['posterimage'] == '' ?
                 $OUTPUT->get_generated_image_for_id($cm->id) : $item['posterimage']; // Fallback to default image.
             $items = $cache->get($cm->instance);

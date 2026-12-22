@@ -158,6 +158,9 @@ function interactivevideo_add_instance($moduleinstance, $mform = null, $batch = 
 
     $cmid = $moduleinstance->coursemodule;
 
+    // A video source of another plugin may refuse the video.
+    \mod_interactivevideo\local\videosource\dispatch::before_save($moduleinstance, 0);
+
     $moduleinstance->timecreated = time();
     $moduleinstance->timemodified = time();
 
@@ -285,6 +288,8 @@ function interactivevideo_add_instance($moduleinstance, $mform = null, $batch = 
 function interactivevideo_update_instance($moduleinstance, $mform = null) {
     global $DB, $USER;
     $moduleinstance->id = $moduleinstance->instance;
+    // A video source of another plugin may refuse the video.
+    \mod_interactivevideo\local\videosource\dispatch::before_save($moduleinstance, (int) $moduleinstance->id);
     // Before we do anything, we need to check if the module instance has any video file, so we can delete it later.
     $oldvideo = $DB->get_field('interactivevideo', 'video', ['id' => $moduleinstance->id]);
     // The previous grade maximum decides how existing grades are brought back into step.
@@ -674,6 +679,11 @@ function interactivevideo_get_coursemodule_info($coursemodule) {
     $result->customdata['type'] = $interactive->type;
     $result->customdata['posterimage'] = $interactive->posterimage;
     $result->customdata['videourl'] = $interactive->videourl;
+    // Kept apart from posterimage, which the settings forms save back.
+    $sourceposter = \mod_interactivevideo\local\videosource\dispatch::missing_poster($interactive, (int) $coursemodule->id);
+    if ($sourceposter !== null) {
+        $result->customdata['sourceposter'] = $sourceposter;
+    }
     $context = context_module::instance($coursemodule->id);
     $endcontent = file_rewrite_pluginfile_urls(
         $interactive->endscreentext,
@@ -928,6 +938,9 @@ function interactivevideo_displayinline(cm_info $cm) {
         }
     }
 
+    if ($interactivevideo->posterimage == '') {
+        $interactivevideo->posterimage = $customdata['sourceposter'] ?? '';
+    }
     $interactivevideo->posterimage = $interactivevideo->posterimage == '' ?
         $OUTPUT->get_generated_image_for_id($cm->id) : $interactivevideo->posterimage; // Fallback to default image.
     $duration = (int)$interactivevideo->endtime - (int)$interactivevideo->starttime;

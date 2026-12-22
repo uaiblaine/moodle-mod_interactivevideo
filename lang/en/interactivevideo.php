@@ -574,6 +574,7 @@ $string['videoprogress'] = 'Video progress';
 $string['videoquality'] = 'Video quality';
 $string['videosharinginstructions'] = 'Site-wide media sharing instructions';
 $string['videosharinginstructions_desc'] = 'Enter the instructions for sharing media on the site. For instance, if your organization has specific policies for externally-hosted media, this is a perfect place to specify them. These instructions will be displayed at the top of the activity editing form.';
+$string['videosourceunchecked'] = 'The video could not be checked with the service it comes from. Please try again later.';
 $string['videotoolbar'] = 'Video toolbar';
 $string['videourl'] = 'Video/audio URL';
 $string['videourlempty'] = 'Video URL cannot be empty';

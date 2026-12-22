@@ -58,6 +58,13 @@ class restore_interactivevideo_activity_structure_step extends restore_activity_
         $data->timecreated = time();
         $data->timemodified = time();
 
+        // A video source of another plugin decides what the restored activity may do with its video.
+        \mod_interactivevideo\local\videosource\dispatch::restored(
+            $data,
+            (int) $this->task->get_userid(),
+            (string) $this->get_restoreid()
+        );
+
         // Insert the interactivevideo record.
         $newitemid = $DB->insert_record('interactivevideo', $data);
         // Immediately after inserting "activity" record, call this.

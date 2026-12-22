@@ -212,7 +212,7 @@ class reset_form extends \core_form\dynamic_form {
                             $cmdata->posterimage = $posterimage->out();
                         }
                     }
-                    if (empty($cmdata->posterimage)) {
+                    if (empty($cmdata->posterimage) && empty($customdata['sourceposter'])) {
                         $cmdata->posterimage = $OUTPUT->get_generated_image_for_id($fromform->cmid);
                     }
                 }
@@ -263,6 +263,10 @@ class reset_form extends \core_form\dynamic_form {
                     // Reset the cache.
                     \course_modinfo::purge_course_module_cache($courseid, $cmid);
                 }
+                if (empty($cmdata->posterimage) && !empty($customdata['sourceposter'])) {
+                    // Shown in the table, not stored.
+                    $cmdata->posterimage = $customdata['sourceposter'];
+                }
                 $updated[] = $cmdata;
             }
             return $updated;
@@ -306,7 +310,7 @@ class reset_form extends \core_form\dynamic_form {
                         }
                     }
                     if (empty($data->posterimage)) {
-                        $data->posterimage = $OUTPUT->get_generated_image_for_id($fromform->cmid);
+                        $data->posterimage = $customdata['sourceposter'] ?? $OUTPUT->get_generated_image_for_id($fromform->cmid);
                     }
                 } else if ($fromform->action == 'behavior') {
                     foreach ($behavior as $setting) {
@@ -343,7 +347,7 @@ class reset_form extends \core_form\dynamic_form {
         $mform->addElement('hidden', 'contextid', $this->optional_param('contextid', null, PARAM_INT));
         $mform->setType('contextid', PARAM_INT);
         $mform->addElement('hidden', 'cmids', $this->optional_param('cmid', null, PARAM_RAW));
-        $mform->setType('cmid', PARAM_RAW);
+        $mform->setType('cmids', PARAM_RAW);
         $mform->addElement('hidden', 'courseid', $this->optional_param('courseid', null, PARAM_INT));
         $mform->setType('courseid', PARAM_INT);
 
