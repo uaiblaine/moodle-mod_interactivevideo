@@ -21,7 +21,9 @@
  * @copyright  2024 Sokunthearith Makara <sokunthearithmakara@gmail.com>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
-define(['jquery', 'core/notification', 'core_form/modalform', 'core/str'], function($, notification, ModalForm, str) {
+define([
+    'jquery', 'core/notification', 'core_form/modalform', 'core/str', 'mod_interactivevideo/player/loader'
+], function($, notification, ModalForm, str, PlayerLoader) {
     return {
         /**
          * Init function on page loads.
@@ -214,7 +216,7 @@ define(['jquery', 'core/notification', 'core_form/modalform', 'core/str'], funct
                 }
 
                 let defaultLoadFunction = (type) => {
-                    require(['mod_interactivevideo/player/' + type], function(VP) {
+                    PlayerLoader.load(type, url, function(VP) {
                         player = new VP();
                         player.load(url, 0, null, {
                             'showControls': true,
@@ -223,6 +225,15 @@ define(['jquery', 'core/notification', 'core_form/modalform', 'core/str'], funct
                         });
                     });
                 };
+
+                // The video sources of other plugins come first.
+                const sourceType = PlayerLoader.typeFor(url, currenttype);
+                if (sourceType) {
+                    videowrapper.show();
+                    videotype.val(sourceType);
+                    defaultLoadFunction(sourceType);
+                    return;
+                }
 
                 // YOUTUBE:: Check if the video is a youtube video.
                 // e.g. https://www.youtube.com/watch?v={id}

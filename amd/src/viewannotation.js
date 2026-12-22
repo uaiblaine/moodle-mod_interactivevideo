@@ -24,8 +24,9 @@
 
 define([
     'jquery', 'core/str', 'core/event_dispatcher', 'core/toast', 'core/templates',
-    'mod_interactivevideo/quickform', 'mod_interactivevideo/sound', 'mod_interactivevideo/libraries/jquery-ui'
-], function($, str, eventDispatcher, Toast, Templates, quickform, Sound) {
+    'mod_interactivevideo/quickform', 'mod_interactivevideo/sound',
+    'mod_interactivevideo/player/loader', 'mod_interactivevideo/libraries/jquery-ui'
+], function($, str, eventDispatcher, Toast, Templates, quickform, Sound, PlayerLoader) {
     const getString = str.get_string;
     const {dispatchEvent} = eventDispatcher;
     const ctRenderer = {};
@@ -1514,7 +1515,7 @@ define([
             };
 
             // Implement the player.
-            require(['mod_interactivevideo/player/' + vtype], function(VideoPlayer) {
+            PlayerLoader.load(vtype, url, function(VideoPlayer) {
                 player = new VideoPlayer();
                 player.poster = $('#posterimagehidden').attr('src');
                 player.doptions = doptions;
