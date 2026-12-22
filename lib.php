@@ -699,9 +699,11 @@ function interactivevideo_embedded_captions_file($context, array $args): ?stored
  *
  * The course page draws the poster on the activity's card, and draws that card for an activity the viewer cannot open
  * yet (an access restriction shown with its conditions) as well as for one they can; core serves an activity's intro
- * files on the same rule (file_pluginfile(), the intro area). A visitor without a login, a learner of another course,
- * a learner kept out of a hidden activity and a role without mod/interactivevideo:view are refused: cm_info hides the
- * activity from the course page for each of them.
+ * files on that rule (file_pluginfile(), the intro area), without asking the section. A visitor without a login, a
+ * learner of another course, a learner kept out of a hidden activity and a role without mod/interactivevideo:view are
+ * refused: cm_info hides the activity from the course page for each of them. So is a viewer who may not open the
+ * activity's section, for whom the page draws no card at all: cm_info answers for the activity alone, so the section is
+ * asked beside it.
  *
  * @param stdClass $course The course object.
  * @param stdClass $cm The course module object.
@@ -713,7 +715,8 @@ function interactivevideo_embedded_captions_file($context, array $args): ?stored
 function interactivevideo_require_poster_access($course, $cm, $context): void {
     require_login($course, true);
     $cminfo = cm_info::create($cm);
-    if (!$cminfo->uservisible && !$cminfo->is_visible_on_course_page()) {
+    $shown = $cminfo->is_visible_on_course_page() && $cminfo->get_section_info()->uservisible;
+    if (!$cminfo->uservisible && !$shown) {
         // Never returns: the activity is neither available nor shown, so this is require_login()'s own refusal.
         require_login($course, true, $cminfo);
     }

@@ -257,7 +257,7 @@ class quicksettings_form extends \core_form\dynamic_form {
      * @return \stdClass
      */
     public function process_dynamic_submission() {
-        global $DB, $OUTPUT;
+        global $DB;
         $fromform = $this->get_data();
 
         // Every id the write touches comes from the course module that was authorised, not from the
@@ -356,7 +356,9 @@ class quicksettings_form extends \core_form\dynamic_form {
             }
         }
         if (empty($data->posterimage)) {
-            $data->posterimage = $OUTPUT->get_generated_image_for_id($cm->id);
+            $data->posterimage = \mod_interactivevideo\local\videosource\dispatch::fallback_poster(
+                get_fast_modinfo($courseid)->get_cm((int) $cm->id)
+            );
         }
         if ($fromform->origin == 'coursepage') {
             $data->courseid = $courseid;

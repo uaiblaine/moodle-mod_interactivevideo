@@ -212,6 +212,21 @@ final class dispatch {
     }
 
     /**
+     * The poster shown for an activity that has none stored or uploaded: the one its video's source gives, else the
+     * generated image.
+     *
+     * For showing only: stored, either would stand for a choice of the teacher, and the first is bound to this module.
+     *
+     * @param \cm_info $cm The activity.
+     * @return string The address, unescaped, or the generated image's data URI.
+     */
+    public static function fallback_poster(\cm_info $cm): string {
+        global $OUTPUT;
+        $address = \mod_interactivevideo\local\external_url::clean($cm->customdata['bunnyposter'] ?? '');
+        return $address !== '' ? $address : $OUTPUT->get_generated_image_for_id($cm->id);
+    }
+
+    /**
      * Whether any source has animated previews.
      *
      * @return bool

@@ -216,15 +216,19 @@ What the plugin enforces on a source:
 - `url_patterns()` and `claim_patterns()` are regular expression sources without delimiters, none empty, matched
   case-insensitively by PHP and by the browser. A URL that matches no claim pattern is played by
   `mod_interactivevideo/player/<type>`.
-- A source that breaks one of these is ignored whole, with a developer debugging message.
+- A source that breaks one of these is ignored whole, with a developer debugging message. So is whatever a hook callback
+  that throws added; the sources of the other plugins stay. An ignored source is asked nothing, `before_save()` and
+  `restored()` included, so a provider decides again when it serves the video.
 
 A provider that needs to know what an activity plays, for a web service of its own, asks
 `\mod_interactivevideo\local\videosource\activity::require_playback($cmid)` or `require_edit($cmid)`. Both enter the
 activity as the current user and answer the stored type and URL; a provider does not read this plugin's tables and
 does not take the URL from the request. `require_playback()` admits the guest account wherever it may watch, so a
 service that mints anything of value asks `isguestuser()` itself. A service that also answers the form of an activity
-that does not exist yet asks `require_add($courseid)`. A source's patterns are sent to every viewer of the pages that
-play videos, so they hold no secret, and they are sent only where the source's `plays_in()` answers true.
+that does not exist yet asks `require_add($courseid)`, which asks both capabilities core asks to add one,
+`moodle/course:manageactivities` and `mod/interactivevideo:addinstance`. A source's patterns are sent to every viewer
+of the pages that play videos, so they hold no secret, and they are sent only where the source's `plays_in()` answers
+true.
 
 A source that implements `activity_source` is also asked:
 
