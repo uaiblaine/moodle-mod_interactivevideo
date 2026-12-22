@@ -21,6 +21,7 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 import $ from 'jquery';
+import * as PlayerLoader from 'mod_interactivevideo/player/loader';
 
 const videoTypeRegexes = [
         {
@@ -198,9 +199,7 @@ const getVideoInfo = async(url) => {
     let info;
     let player;
     await new Promise((resolve) => {
-        require(['mod_interactivevideo/player/' + type], function(VP) {
-            resolve(VP);
-        });
+        PlayerLoader.load(type, url, resolve);
     }).then(async(VP) => {
         player = new VP();
         let id = 'video-info-' + new Date().getTime();
