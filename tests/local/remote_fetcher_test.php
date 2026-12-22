@@ -54,6 +54,9 @@ final class remote_fetcher_test extends \advanced_testcase {
             /** @var array The curl options of each request, in order. */
             public static array $options = [];
 
+            /** @var array The request headers of each request, in order. */
+            public static array $headers = [];
+
             /**
              * A \curl that gives the next scripted answer.
              *
@@ -61,9 +64,10 @@ final class remote_fetcher_test extends \advanced_testcase {
              */
             protected static function new_curl(): \curl {
                 $answer = array_shift(static::$answers);
-                $record = function (string $url, array $options): void {
+                $record = function (string $url, array $options, array $headers): void {
                     static::$requested[] = $url;
                     static::$options[] = $options;
+                    static::$headers[] = $headers;
                 };
                 return new class ($answer, $record) extends \curl {
                     /** @var array The answer. */
@@ -93,7 +97,7 @@ final class remote_fetcher_test extends \advanced_testcase {
                      * @return string
                      */
                     public function get($url, $params = [], $options = []) {
-                        ($this->record)($url, $options);
+                        ($this->record)($url, $options, $this->header);
                         [$code, $location, $body, $downloaded] = $this->answer;
                         $this->errno = 0;
                         $this->info = ['http_code' => $code];
@@ -115,6 +119,7 @@ final class remote_fetcher_test extends \advanced_testcase {
         $class::$answers = $answers;
         $class::$requested = [];
         $class::$options = [];
+        $class::$headers = [];
         return $class;
     }
 
@@ -229,6 +234,25 @@ final class remote_fetcher_test extends \advanced_testcase {
         foreach ($fetcher::$options as $options) {
             $this->assertSame('identity', $options['CURLOPT_ENCODING'] ?? null);
             $this->assertSame(0, $options['CURLOPT_HTTP_CONTENT_DECODING'] ?? null, 'a gzip answer is not inflated');
+        }
+    }
+
+    /**
+     * Every hop names the site as its referrer: a provider that answers only for the sites its owner allowed, as Vimeo does
+     * for a domain-restricted video, refuses a request without one.
+     *
+     * @return void
+     */
+    public function test_every_hop_names_the_site_as_referrer(): void {
+        global $CFG;
+        $fetcher = $this->fetcher([
+            [302, 'https://vimeo.com/api/oembed.json?url=y', '', null],
+            [200, '', '{"title":"ok"}', 10],
+        ]);
+        $this->assertSame('{"title":"ok"}', $fetcher::fetch('https://vimeo.com/api/oembed.json?url=x', ['vimeo.com']));
+        $this->assertCount(2, $fetcher::$headers);
+        foreach ($fetcher::$headers as $headers) {
+            $this->assertContains('Referer: ' . $CFG->wwwroot, $headers);
         }
     }
 

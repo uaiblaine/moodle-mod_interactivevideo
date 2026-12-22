@@ -106,6 +106,20 @@ class installed_contenttypes {
     }
 
     /**
+     * Write the list of every installed content type when nothing was chosen; a written list stays as it is.
+     *
+     * For the install step only: an add-on installed in the same run adds itself to the stored list, and Moodle
+     * applies the settings' defaults after every plugin is in, so an empty list would become that add-on alone.
+     *
+     * @return void
+     */
+    public static function write_default_when_unset(): void {
+        if ((string) get_config('mod_interactivevideo', 'enablecontenttypes') === '') {
+            set_config('enablecontenttypes', self::get_default_enabled(), 'mod_interactivevideo');
+        }
+    }
+
+    /**
      * The classes named `<component>\<classname>` that the enabled content types declare.
      *
      * How the module finds a content type's extensions: its form section (`ivmform`), its completion
