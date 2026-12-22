@@ -3,6 +3,16 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Fixed (version `2026122201`)
+- **Video sources**: a plugin whose `video_sources` callback fails loses its own source only. It used to break every page
+  that asks for the sources: the course page, the activity form and the settings.
+- Adding an activity through a video source (`videosource\activity::require_add()`, and the source's panel in the form of a
+  new activity) also needs `moodle/course:manageactivities`, as core's own form does.
+- The poster of an activity is refused while the activity's section is closed to the viewer, even when the activity's own
+  restriction is one that is displayed.
+- Resetting the appearance of activities, changing it in bulk and saving the quick settings answer the poster the video's
+  source gives, instead of the generated image, and a reset no longer stores the generated image as the activity's poster.
+
 ### Merged from upstream 2.5.3 (version `2026122200`)
 - Vimeo previews start at 360p instead of being locked to it (`initial_quality`).
 - Thumbnail and oEmbed requests name the site in a `Referer` header, on every redirect hop, so a Vimeo video restricted

@@ -17,6 +17,7 @@
 namespace mod_interactivevideo\local\videosource;
 
 use mod_interactivevideo\hook\video_sources;
+use mod_interactivevideo\tests\fixtures\video_sources_callbacks;
 use mod_interactivevideo\tests\fixtures\videosource_fixture;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -26,6 +27,7 @@ defined('MOODLE_INTERNAL') || die();
 global $CFG;
 require_once($CFG->dirroot . '/mod/interactivevideo/lib.php');
 require_once(__DIR__ . '/../../fixtures/videosource_fixture.php');
+require_once(__DIR__ . '/../../fixtures/video_sources_callbacks.php');
 
 /**
  * The registry of the video sources other plugins provide: what it admits, what it offers and what a page is told.
@@ -94,6 +96,51 @@ final class registry_test extends \advanced_testcase {
         $fixture = new videosource_fixture();
         $this->provide($fixture);
         $this->assertSame(['fixturetube' => $fixture], registry::sources());
+    }
+
+    /**
+     * A plugin whose hook callback throws loses its own source only: the ones that run before it and after it are kept.
+     *
+     * So does one whose callback class does not load, and a callback the site turned off stays off.
+     *
+     * The callbacks are registered with core's own hook manager, which ends a dispatch at the callback that throws; a
+     * redirected hook has one callback and would not show it.
+     *
+     * @return void
+     */
+    public function test_a_callback_that_throws_loses_its_own_source_only(): void {
+        global $CFG;
+        $CFG->hooks_callback_overrides = [
+            video_sources::class => [video_sources_callbacks::class . '::disabled' => ['disabled' => true]],
+        ];
+        $loader = function (string $class): void {
+            if ($class === 'mod_interactivevideo\tests\fixtures\video_sources_unloadable') {
+                throw new \Error('The fixture class does not load');
+            }
+        };
+        spl_autoload_register($loader);
+        $manager = \core\hook\manager::phpunit_get_instance([
+            'mod_interactivevideo' => __DIR__ . '/../../fixtures/video_sources_hooks.php',
+        ]);
+        \core\di::set(\core\hook\manager::class, $manager);
+        try {
+            $manager->dispatch(new video_sources());
+            $this->fail('precondition: the callback throws through core');
+        } catch (\Error $e) {
+            $this->assertSame('The fixture plugin is broken', $e->getMessage());
+        }
+
+        try {
+            $this->assertSame(['firsttube', 'lasttube'], array_keys(registry::sources()));
+        } finally {
+            spl_autoload_unregister($loader);
+        }
+        $messages = array_column($this->getDebuggingMessages(), 'message');
+        $this->resetDebugging();
+        $this->assertCount(2, $messages);
+        $this->assertStringContainsString('video_sources_callbacks::broken', $messages[0]);
+        $this->assertStringContainsString('The fixture plugin is broken', $messages[0]);
+        $this->assertStringContainsString('video_sources_unloadable::register', $messages[1]);
     }
 
     /**

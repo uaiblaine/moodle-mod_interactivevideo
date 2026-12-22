@@ -67,12 +67,13 @@ final class activity {
 
     /**
      * Require that the current user may add an interactive video to a course as staff: the door of the form of an
-     * activity that does not exist yet.
+     * activity that does not exist yet. Asks both capabilities core's own form asks to add an activity:
+     * moodle/course:manageactivities and this plugin's.
      *
      * @param int $courseid The course the activity would be added to.
      * @return \context_course The course's context.
      * @throws \require_login_exception When there is no such course, or the user may not enter it as staff.
-     * @throws \required_capability_exception Without mod/interactivevideo:addinstance there.
+     * @throws \required_capability_exception Without mod/interactivevideo:addinstance or moodle/course:manageactivities there.
      */
     public static function require_add(int $courseid): \context_course {
         $context = $courseid > 0 ? \context_course::instance($courseid, IGNORE_MISSING) : false;
@@ -81,6 +82,7 @@ final class activity {
             throw new \require_login_exception('Course is not available');
         }
         coursestaff::require_entry_as_staff($context, 'mod/interactivevideo:addinstance');
+        require_capability('moodle/course:manageactivities', $context);
         return $context;
     }
 
@@ -114,7 +116,7 @@ final class activity {
         if (!$context || !coursestaff::is_staff($context, 'mod/interactivevideo:addinstance')) {
             return null;
         }
-        return $context;
+        return has_capability('moodle/course:manageactivities', $context) ? $context : null;
     }
 
     /**

@@ -586,6 +586,173 @@ final class dispatch_test extends \advanced_testcase {
     }
 
     /**
+     * The poster of an activity shown with a restriction is refused while its section is closed to the learner: the
+     * course page then draws no card, though the activity alone says it is on the page.
+     *
+     * @return void
+     */
+    public function test_require_poster_refuses_an_activity_of_a_closed_section(): void {
+        global $DB;
+        set_config('enableavailability', 1);
+        $this->setAdminUser();
+        $cmid = (int) $this->add(self::MANAGED)->cmid;
+        $sectionid = (int) $DB->get_field('course_modules', 'section', ['id' => $cmid], MUST_EXIST);
+        $restrict = function (string $table, int $id, bool $shown): void {
+            global $DB;
+            $tree = \core_availability\tree::get_root_json(
+                [\availability_date\condition::get_json('>=', time() + DAYSECS)],
+                \core_availability\tree::OP_AND,
+                $shown
+            );
+            $DB->set_field($table, 'availability', json_encode($tree), ['id' => $id]);
+            rebuild_course_cache((int) $this->course->id, true);
+        };
+        $ask = function () use ($cmid): \stdClass|string {
+            global $PAGE;
+            $PAGE = new \moodle_page();
+            try {
+                return activity::require_poster($cmid);
+            } catch (\moodle_exception $e) {
+                return $e->errorcode;
+            }
+        };
+
+        $restrict('course_modules', $cmid, true);
+        $this->setUser($this->student);
+        $this->assertIsObject($ask(), 'control: the card is drawn with its restriction');
+
+        foreach ([true, false] as $shown) {
+            $restrict('course_sections', $sectionid, $shown);
+            $this->setUser($this->student);
+            $cminfo = get_fast_modinfo($this->course)->get_cm($cmid);
+            $this->assertTrue($cminfo->is_visible_on_course_page(), 'precondition: the activity alone says it is shown');
+            $this->assertFalse($cminfo->get_section_info()->uservisible, 'precondition: its section is closed');
+            $this->assertIsString($ask(), 'a learner, the section closed');
+        }
+        $this->setUser($this->teacher);
+        $this->assertIsObject($ask(), 'control: the teacher opens the section');
+    }
+
+    /**
+     * Run a form of the plugin over a submission it is handed whole.
+     *
+     * @param string $class The form's class.
+     * @param array $args What the form is opened with.
+     * @param array $data The submitted values.
+     * @return mixed The form's answer.
+     */
+    private function submit(string $class, array $args, array $data): mixed {
+        $form = $this->getMockBuilder($class)
+            ->setConstructorArgs([null, null, 'post', '', null, true, $args, true])
+            ->onlyMethods(['get_data'])
+            ->getMock();
+        $form->method('get_data')->willReturn((object) $data);
+        return $form->process_dynamic_submission();
+    }
+
+    /**
+     * The stored and the shown poster of an activity after a form was saved.
+     *
+     * @param \stdClass $iv The activity, with cmid.
+     * @param string $shown What the form answered.
+     * @return void
+     */
+    private function assert_source_poster_kept(\stdClass $iv, string $shown): void {
+        global $DB;
+        $address = (new \moodle_url('/fixture/image.php', ['id' => $iv->cmid, 'kind' => 'thumbnail']))->out(false);
+        $this->assertSame($address, $shown);
+        $this->assertSame('', (string) $DB->get_field('interactivevideo', 'posterimage', ['id' => $iv->id]));
+    }
+
+    /**
+     * Resetting or changing the appearance answers the poster of the video's source and stores nothing in its place; a
+     * video no source has an image of is answered with the generated image, as before, and a stored poster stays.
+     *
+     * @return void
+     */
+    public function test_the_bulk_forms_keep_the_poster_of_a_source(): void {
+        global $DB, $OUTPUT;
+        $this->fixture();
+        $this->setAdminUser();
+        $managed = $this->add(self::MANAGED);
+        $plain = $this->add(self::PLAIN);
+        $own = $this->add(self::MANAGED);
+        $DB->set_field('interactivevideo', 'posterimage', 'https://example.com/own.jpg', ['id' => $own->id]);
+        rebuild_course_cache((int) $this->course->id, true);
+        // The defaults a reset applies: enough to see that it was written.
+        set_config('enablecoursesettings', 1, 'mod_interactivevideo');
+        \cache::make('mod_interactivevideo', 'interactivevideo_settings')->set(
+            (int) $this->course->id,
+            (object) ['displayoptions' => json_encode(['theme' => 'fixturetheme', 'usecustomposterimage' => 0])]
+        );
+
+        $submissions = [
+            'reset' => ['resetappearance' => 1, 'resetbehavior' => 0, 'resetintro' => 0, 'resetpasswordprotected' => 0,
+                'showdescription' => 0, 'showdescriptiononheader' => 0, 'displayasstartscreen' => 0],
+            'appearance' => ['theme' => 'othertheme', 'usecustomposterimage' => 0],
+        ];
+        $cmids = implode(',', [$managed->cmid, $plain->cmid, $own->cmid]);
+        foreach ($submissions as $action => $values) {
+            $args = [
+                'contextid' => \context_course::instance($this->course->id)->id,
+                'courseid' => $this->course->id,
+                'cmids' => $cmids,
+                'action' => $action,
+            ];
+            $rows = $this->submit(\mod_interactivevideo\form\reset_form::class, $args, $args + $values);
+            $shown = array_column($rows, 'posterimage', 'id');
+            $this->assertCount(3, $shown);
+            $options = json_decode($DB->get_field('interactivevideo', 'displayoptions', ['id' => $managed->id]), true);
+            $this->assertSame($values['theme'] ?? 'fixturetheme', $options['theme'], 'control: the form was saved');
+
+            $this->assert_source_poster_kept($managed, $shown[$managed->cmid]);
+            $this->assertSame($OUTPUT->get_generated_image_for_id($plain->cmid), $shown[$plain->cmid]);
+            $this->assertSame('https://example.com/own.jpg', $shown[$own->cmid]);
+            $this->assertSame(
+                'https://example.com/own.jpg',
+                $DB->get_field('interactivevideo', 'posterimage', ['id' => $own->id])
+            );
+        }
+    }
+
+    /**
+     * The quick settings answer the poster of the video's source, the generated image for a video without one, and the
+     * posted poster when there is one.
+     *
+     * @return void
+     */
+    public function test_the_quick_settings_answer_the_poster_of_a_source(): void {
+        global $OUTPUT;
+        $this->fixture();
+        $this->setAdminUser();
+        $managed = $this->add(self::MANAGED);
+        $plain = $this->add(self::PLAIN);
+        $save = function (\stdClass $iv, string $poster): string {
+            $args = [
+                'contextid' => \context_module::instance($iv->cmid)->id,
+                'cmid' => $iv->cmid,
+                'courseid' => $this->course->id,
+                'interaction' => $iv->id,
+            ];
+            return $this->submit(\mod_interactivevideo\form\quicksettings_form::class, $args, $args + [
+                'name' => 'Saved',
+                'posterimagefile' => 0,
+                'posterimage' => $poster,
+                'displayinline' => 0,
+                'displayasstartscreen' => 0,
+                'showdescription' => 0,
+                'introeditor' => ['text' => '', 'format' => FORMAT_HTML, 'itemid' => 0],
+                'endscreentext' => ['text' => '', 'format' => FORMAT_HTML, 'itemid' => 0],
+                'origin' => 'view',
+            ])->posterimage;
+        };
+
+        $this->assert_source_poster_kept($managed, $save($managed, ''));
+        $this->assertSame($OUTPUT->get_generated_image_for_id($plain->cmid), $save($plain, ''));
+        $this->assertSame('https://example.com/own.jpg', $save($managed, 'https://example.com/own.jpg'));
+    }
+
+    /**
      * A course module of another type and an id of nothing are refused, and so is a learner without :view.
      *
      * @return void

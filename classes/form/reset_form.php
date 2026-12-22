@@ -106,7 +106,7 @@ class reset_form extends \core_form\dynamic_form {
      * @return \stdClass
      */
     public function process_dynamic_submission() {
-        global $DB, $OUTPUT, $CFG;
+        global $DB, $CFG;
         require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
         $fromform = $this->get_data();
         $courseid = (int) $this->get_context_for_dynamic_submission()->instanceid;
@@ -256,9 +256,6 @@ class reset_form extends \core_form\dynamic_form {
                             $cmdata->posterimage = $posterimage->out();
                         }
                     }
-                    if (empty($cmdata->posterimage)) {
-                        $cmdata->posterimage = $OUTPUT->get_generated_image_for_id($cmid);
-                    }
                 }
                 if ($fromform->resetbehavior) {
                     $changed = true;
@@ -311,6 +308,10 @@ class reset_form extends \core_form\dynamic_form {
                    stays under its own name. */
                 $cmdata->instanceid = (int) $cmdata->id;
                 $cmdata->id = $cmid;
+                // Also after the write: the table shows it, the activity never stores it.
+                if ($fromform->resetappearance && empty($cmdata->posterimage)) {
+                    $cmdata->posterimage = \mod_interactivevideo\local\videosource\dispatch::fallback_poster($cm);
+                }
                 $updated[] = $cmdata;
             }
             return $updated;
@@ -352,7 +353,7 @@ class reset_form extends \core_form\dynamic_form {
                         }
                     }
                     if (empty($data->posterimage)) {
-                        $data->posterimage = $OUTPUT->get_generated_image_for_id($cmid);
+                        $data->posterimage = \mod_interactivevideo\local\videosource\dispatch::fallback_poster($cm);
                     }
                 } else if ($fromform->action == 'behavior') {
                     foreach ($behavior as $setting) {

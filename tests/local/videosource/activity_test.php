@@ -307,6 +307,34 @@ final class activity_test extends \advanced_testcase {
     }
 
     /**
+     * A teacher who may not manage the course's activities may not add one, whatever :addinstance says, as in core's own
+     * form: neither through the door nor in the form being drawn.
+     *
+     * @return void
+     */
+    public function test_add_asks_to_manage_the_courses_activities(): void {
+        global $DB;
+        [$course, $cmid] = $this->make_activity();
+        $courseid = (int) $course->id;
+        $teacher = $this->getDataGenerator()->create_and_enrol($course, 'editingteacher');
+        $roleid = (int) $DB->get_field('role', 'id', ['shortname' => 'editingteacher'], MUST_EXIST);
+        $context = \context_course::instance($courseid);
+        assign_capability('moodle/course:manageactivities', CAP_PROHIBIT, $roleid, $context->id, true);
+        $this->setUser($teacher);
+
+        $this->assertTrue(has_capability('mod/interactivevideo:addinstance', $context), 'precondition');
+        $this->assertSame('allowed', $this->answer(fn() => activity::require_edit($cmid)));
+        $denied = \core\exception\required_capability_exception::class;
+        $this->assertSame($denied, $this->answer(fn() => activity::require_add($courseid)));
+        $this->assertNull(activity::authoring_course($courseid, 0));
+        $this->assertNotNull(activity::authoring_course($courseid, $cmid), 'an activity that exists asks :edit');
+
+        unassign_capability('moodle/course:manageactivities', $roleid, $context->id);
+        $this->assertSame('allowed', $this->answer(fn() => activity::require_add($courseid)));
+        $this->assertSame((int) $context->id, (int) activity::authoring_course($courseid, 0)?->id);
+    }
+
+    /**
      * A teacher whose enrolment lapsed, let into the course as a guest, keeps the capability and may not add.
      *
      * @return void

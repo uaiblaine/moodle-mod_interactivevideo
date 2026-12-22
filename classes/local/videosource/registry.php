@@ -41,11 +41,8 @@ final class registry {
      * @return source[]
      */
     public static function sources(): array {
-        $hook = new video_sources();
-        \core\di::get(\core\hook\manager::class)->dispatch($hook);
-
         $sources = [];
-        foreach ($hook->get_sources() as $source) {
+        foreach (self::collect() as $source) {
             $class = get_class($source);
             try {
                 $problem = self::problem($source);
@@ -61,6 +58,40 @@ final class registry {
                 continue;
             }
             $sources[$type] = $source;
+        }
+        return $sources;
+    }
+
+    /**
+     * The sources the hook's callbacks add, unvalidated.
+     *
+     * A callback that throws loses its own sources only. Core ends a dispatch at that callback, so the ones after it are
+     * reached by asking every callback again, each with a hook of its own; all a callback does is add its sources. Core's
+     * list of definitions is read rather than its listeners, which load each callback's class outside the call.
+     *
+     * @return source[]
+     */
+    private static function collect(): array {
+        $manager = \core\di::get(\core\hook\manager::class);
+        $hook = new video_sources();
+        try {
+            $manager->dispatch($hook);
+            return $hook->get_sources();
+        } catch (\Throwable $e) {
+            $sources = [];
+        }
+        foreach ($manager->get_callbacks_for_hook(video_sources::class) as $definition) {
+            if ($definition['disabled']) {
+                continue;
+            }
+            $callback = $definition['callback'];
+            $hook = new video_sources();
+            try {
+                call_user_func($callback, $hook);
+                $sources = array_merge($sources, $hook->get_sources());
+            } catch (\Throwable $e) {
+                debugging("mod_interactivevideo ignores the video sources of {$callback}: {$e->getMessage()}", DEBUG_DEVELOPER);
+            }
         }
         return $sources;
     }

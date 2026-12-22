@@ -273,6 +273,39 @@ final class pluginfile_signed_areas_test extends \advanced_testcase {
     }
 
     /**
+     * The poster is refused while the activity's section is closed to the learner, for whom the course page then draws
+     * no card, though the activity's own restriction is one that is shown.
+     *
+     * @return void
+     */
+    public function test_the_poster_of_an_activity_in_a_closed_section_is_refused(): void {
+        global $DB;
+        set_config('enableavailability', 1);
+        $instance = $this->create_activity();
+        $this->store($instance, 'posterimage', 0, 'poster.png');
+        $course = get_course($instance->course);
+        $learner = $this->getDataGenerator()->create_and_enrol($course, 'student');
+        $tree = json_encode(\core_availability\tree::get_root_json(
+            [\availability_date\condition::get_json('>=', time() + DAYSECS)],
+            \core_availability\tree::OP_AND,
+            true
+        ));
+        $DB->set_field('course_modules', 'availability', $tree, ['id' => $instance->cmid]);
+        $sectionid = $DB->get_field('course_modules', 'section', ['id' => $instance->cmid], MUST_EXIST);
+        $DB->set_field('course_sections', 'availability', $tree, ['id' => $sectionid]);
+        rebuild_course_cache((int) $course->id, true);
+
+        $this->setUser($learner);
+        $cminfo = get_fast_modinfo($course)->get_cm((int) $instance->cmid);
+        $this->assertTrue($cminfo->is_visible_on_course_page(), 'precondition: the activity alone says it is shown');
+        $this->assert_login_refused($this->serve($instance, 'posterimage', 0, 'poster.png'), 'A closed section\'s poster.');
+
+        $DB->set_field('course_sections', 'availability', null, ['id' => $sectionid]);
+        rebuild_course_cache((int) $course->id, true);
+        $this->assertSame('served', $this->serve($instance, 'posterimage', 0, 'poster.png'), 'control: the section is open');
+    }
+
+    /**
      * Without a signature the public copy needs a session and the view capability like any area.
      *
      * @return void
