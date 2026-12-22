@@ -3088,6 +3088,12 @@ function interactivevideo_extend_navigation_course(\navigation_node $navigation,
  * @return string The type of the video.
  */
 function interactivevideo_get_type_from_url($url) {
+    // The video sources of other plugins come first.
+    $sourcetype = \mod_interactivevideo\local\videosource\registry::type_for_url((string) $url, context_system::instance());
+    if ($sourcetype !== null) {
+        return $sourcetype;
+    }
+
     $patterns = [
         'yt' => '/(?:https?:\/\/)?(?:www\.)?(?:youtube\.com|youtu\.be|youtube-nocookie\.com)\/' .
             '(?:embed\/|watch\?v=|v\/|.+\?v=)?([^&\/\?]+)(?:[&\/\?].*)?/i',

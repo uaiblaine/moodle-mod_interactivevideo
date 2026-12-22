@@ -62,4 +62,20 @@ class hook_callbacks {
 
         $PAGE->requires->js_call_amd('mod_interactivevideo/launch', 'init');
     }
+
+    /**
+     * Tell the pages that load a player of the video sources other plugins provide, for player/loader.
+     *
+     * @param \core\hook\output\before_footer_html_generation $hook
+     */
+    public static function tell_page_of_video_sources(\core\hook\output\before_footer_html_generation $hook): void {
+        $page = $hook->renderer->get_page();
+        if (!preg_match('/^mod-(?:interactivevideo|flexbook)-/', (string) $page->pagetype)) {
+            return;
+        }
+        $sources = local\videosource\registry::page_data($page->context);
+        if ($sources) {
+            $page->requires->data_for_js('mod_interactivevideo_videosources', $sources);
+        }
+    }
 }

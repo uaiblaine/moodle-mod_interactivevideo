@@ -180,7 +180,7 @@ class mod_interactivevideo_mod_form extends moodleform_mod {
             // Video source url string.
             $allowedlinks = array_diff($videotypes, ['html5video']);
             $allowedlinks = array_map(function ($link) {
-                return get_string($link, 'mod_interactivevideo');
+                return s(\mod_interactivevideo\local\videosource\registry::type_name($link));
             }, $allowedlinks);
             $allowedlinks = implode(', ', $allowedlinks);
             $attr = [

@@ -35,4 +35,9 @@ $callbacks = [
         'callback' => \mod_interactivevideo\hook_callbacks::class . '::launch_player_modal',
         'priority' => 0,
     ],
+    [
+        'hook' => \core\hook\output\before_footer_html_generation::class,
+        'callback' => \mod_interactivevideo\hook_callbacks::class . '::tell_page_of_video_sources',
+        'priority' => 0,
+    ],
 ];

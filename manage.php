@@ -189,7 +189,7 @@ if ($tab === 'settings' && get_config('mod_interactivevideo', 'enablecoursesetti
                 'contextid' => $cm->context->id,
                 'title' => format_string($cm->name),
                 'type' => $cm->customdata['type'] == '' ? get_string('html5video', 'mod_interactivevideo')
-                    : get_string($cm->customdata['type'], 'mod_interactivevideo'),
+                    : s(\mod_interactivevideo\local\videosource\registry::type_name($cm->customdata['type'])),
                 'url' => $cm->customdata['videourl'],
                 'sectionnum' => $cm->sectionnum,
                 'sectionname' => $cm->sectionnum . '. ' . $format->get_section_name($cm->sectionnum),
