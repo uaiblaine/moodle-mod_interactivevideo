@@ -66,6 +66,17 @@ const fitPreviews = () => {
     document.addEventListener('load', (e) => fitPreview(e.target), true);
     document.querySelectorAll('.poster.iv-bunnypreview[data-iv-previewfit] > img').forEach(fitPreview);
 };
+
+/**
+ * Whether a clicked icon is one of the management table's (manage.php).
+ *
+ * That page loads this module too, as every page of a course does, and manage.js answers the table's icons.
+ *
+ * @param {HTMLElement} element The clicked element.
+ * @return {Boolean}
+ */
+const inManageTable = (element) => element.closest('#videolist') !== null;
+
 export default {
     init: async function() {
         window.M = window.M || {};
@@ -643,6 +654,9 @@ export default {
 
         // Launch report modal.
         $(document).on('click', '.launch-report', async function(e) {
+            if (inManageTable(this)) {
+                return;
+            }
             e.preventDefault();
             const href = siteHref($(this).attr('data-href'));
             if (!href) {
@@ -684,6 +698,9 @@ export default {
         // Quick form for interactive video settings.
         let ModalForm, addToast;
         $(document).on('click', '.iv_quickform', async function(e) {
+            if (inManageTable(this)) {
+                return;
+            }
             const $this = $(this);
             e.preventDefault();
             if (!e.ctrlKey && !e.metaKey) {
