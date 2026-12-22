@@ -61,6 +61,12 @@ both Mux Player and Gumlet's player.js are loaded from.
 ## Optional content types: ##
 https://buymeacoffee.com/tsmakara
 
+## Video sources from other plugins ##
+
+On Moodle 4.4 or later, another plugin can add a video source with a player of its own. See
+[docs/video-sources.md](docs/video-sources.md) for a complete example, and
+[docs/player-interface.md](docs/player-interface.md) for what a player does.
+
 ## Installing via uploaded ZIP file ##
 
 1. Log in to your Moodle site as an admin and go to _Site administration >

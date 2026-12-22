@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+### Added
+- Other plugins can provide video sources (Moodle 4.4 or later): a hook registers the source, its player and the URLs it plays, and it is offered once ticked under _Video sources_. A source can also take part in the activity form, saving, restoring and the poster. See `docs/video-sources.md`. Nothing changes on a site without such a plugin.
+
 ## [2.5.3] - 2026-12-21
 ### Changed
 - Added Referer header ($CFG->wwwroot) in remote_fetcher::fetch; effectively, fixed thumbnail issue on Vimeo video with restricted domains.
