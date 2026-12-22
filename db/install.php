@@ -36,13 +36,7 @@ function xmldb_interactivevideo_install() {
     // run add themselves to this setting from their own install step, and Moodle applies setting
     // defaults only after all plugins are installed: left empty here, the first add-on would create
     // the list with only itself, and the built-in types would stay off.
-    if ((string) get_config('mod_interactivevideo', 'enablecontenttypes') === '') {
-        set_config(
-            'enablecontenttypes',
-            \mod_interactivevideo\local\installed_contenttypes::get_default_enabled(),
-            'mod_interactivevideo'
-        );
-    }
+    \mod_interactivevideo\local\installed_contenttypes::write_default_when_unset();
 
     require_once($CFG->dirroot . '/mod/interactivevideo/db/upgrade.php');
     interactivevideo_report_unactivated_contenttypes($OUTPUT);
