@@ -26,6 +26,7 @@ import {add as addToast} from 'core/toast';
 import Notification from 'core/notification';
 import {dispatchEvent} from 'core/event_dispatcher';
 import quickform from './quickform';
+import * as PlayerLoader from 'mod_interactivevideo/player/loader';
 import ModalEvents from 'core/modal_events';
 import './libraries/jquery-ui';
 
@@ -1037,7 +1038,7 @@ export default {
         };
 
         // Implement the player
-        require(['mod_interactivevideo/player/' + type], function(VideoPlayer) {
+        PlayerLoader.load(type, url, function(VideoPlayer) {
             if (displayoptions.passwordprotected == 1) {
                 // Remove start screen, set .video-block to d-none, #annotation-canvas remove d-none.
                 $('#video-block').addClass('no-pointer bg-transparent');

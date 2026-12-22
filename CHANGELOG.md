@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Security (version `2026111103`)
+- **A video's stored type can no longer choose which script a page loads.** The player page, the interactions
+  editor, the activity form and the Flexbook content type and form turned the type into a module name themselves.
+  They now ask one module, `mod_interactivevideo/player/loader`, which accepts only lower-case letters, digits and
+  underscores and otherwise loads nothing. Every built-in player works as before. Update as soon as possible.
+
 ### Fixed
 - **A learner's own clear no longer tells which interaction ids exist.** `require_own_clearable_item()` refused an
   id of another activity with `nopermission` but let a missing id surface as a missing-record error; both now get
