@@ -26,6 +26,10 @@ import $ from 'jquery';
 import allowAutoplay from 'mod_interactivevideo/player/checkautoplay';
 import {get_string as getString} from 'core/str';
 import {fetchThumbnail} from 'mod_interactivevideo/player/poster';
+import {iframeFromHtml, aspectRatio} from 'mod_interactivevideo/player/embediframe';
+
+/** The hosts Rutube serves its embeds from (rutube.ru/embed/). */
+const EMBED_HOSTS = ['rutube.ru'];
 
 let player = {};
 
@@ -175,8 +179,11 @@ class Rutube {
             self.totaltime = Number(totaltime.toFixed(2));
             self.duration = self.end - self.start;
             self.currentTime = self.start;
-            let html = $(data.html);
-            self.aspectratio = html.attr('width') / html.attr('height');
+            // Only the size is read from the answer's markup, without building it.
+            const ratio = aspectRatio(iframeFromHtml(data.html, EMBED_HOSTS));
+            if (ratio !== null) {
+                self.aspectratio = ratio;
+            }
             self.title = data.title;
             // Several tracks can share a language (a manual one and an automatic one), so tracks
             // are told apart by Rutube's subtitle id, which player:setCaption also takes.

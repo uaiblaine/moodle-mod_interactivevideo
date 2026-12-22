@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+### Changed
+- Players that embed from an oEmbed answer (Bunny Stream, DynTube, Rumble, Rutube, SoundCloud, SproutVideo) read only the iframe's address and size from it, check that the address is on the provider's own hosts, and build the iframe themselves. New shared module `mod_interactivevideo/player/embediframe`. When an answer holds no usable iframe the player reports an error; SproutVideo falls back to the video's embed page, as it does for private videos, and Rutube, which only reads the size, keeps 16:9.
+
 ## [2.5.3] - 2026-12-21
 ### Changed
 - Added Referer header ($CFG->wwwroot) in remote_fetcher::fetch; effectively, fixed thumbnail issue on Vimeo video with restricted domains.

@@ -25,6 +25,18 @@ import $ from 'jquery';
 import allowAutoplay from 'mod_interactivevideo/player/checkautoplay';
 import fetchOembed from 'mod_interactivevideo/player/oembed';
 import {fetchPage, fetchThumbnail} from 'mod_interactivevideo/player/poster';
+import {iframeFromHtml, buildIframe} from 'mod_interactivevideo/player/embediframe';
+
+/** The hosts SproutVideo serves its embeds from: those of the link pattern (videos.sproutvideo.com, vids.io). */
+const EMBED_HOSTS = ['sproutvideo.com', 'vids.io'];
+
+/** The player iframe's attributes, set by the player rather than taken from the answer. */
+const IFRAME_ATTRIBUTES = {
+    'class': 'sproutvideo-player',
+    frameborder: '0',
+    referrerpolicy: 'no-referrer-when-downgrade',
+    allow: 'autoplay; fullscreen; picture-in-picture; encrypted-media;',
+};
 
 let player = {};
 
@@ -90,7 +102,9 @@ class SproutVideo {
 
         let data = await getData();
         let iframeurl = '';
-        if (data.error) {
+        // The iframe's address is read from the answer without building its markup.
+        const embed = data.error ? null : iframeFromHtml(data.html, EMBED_HOSTS);
+        if (!embed) {
             iframeurl = `https://videos.sproutvideo.com/embed/${videoId}`;
             self.title = 'Private Video';
             self.aspectratio = 16 / 9;
@@ -101,16 +115,12 @@ class SproutVideo {
             self.title = data.title;
             self.aspectratio = data.width / data.height;
             self.posterImage = data.thumbnail_url;
-            // Get iframe url from data.html
-            let iframe = $(data.html);
-            iframeurl = iframe.attr('src');
+            iframeurl = embed.src;
         }
 
         iframeurl += '?fullscreenButton=false&volume=0';
 
-        $(`#${node}`).replaceWith(`<iframe id="${node}" class='sproutvideo-player'
-                 src='${iframeurl}' frameborder='0' referrerpolicy="no-referrer-when-downgrade"
-                  allow="autoplay; fullscreen; picture-in-picture; encrypted-media;"></iframe>`);
+        $(`#${node}`).replaceWith(buildIframe(node, iframeurl, IFRAME_ATTRIBUTES));
 
         return new Promise((resolve, reject) => {
             const executeFunction = (playerInstance) => {
@@ -288,7 +298,9 @@ class SproutVideo {
         };
         let data = await getData();
         let iframeurl = '';
-        if (data.error) {
+        // The iframe's address is read from the answer without building its markup.
+        const embed = data.error ? null : iframeFromHtml(data.html, EMBED_HOSTS);
+        if (!embed) {
             iframeurl = `https://videos.sproutvideo.com/embed/${videoId}`;
             self.title = 'Private Video';
             self.aspectratio = 16 / 9;
@@ -299,9 +311,7 @@ class SproutVideo {
             self.title = data.title;
             self.aspectratio = data.width / data.height;
             self.posterImage = data.thumbnail_url;
-            // Get iframe url from data.html
-            let iframe = $(data.html);
-            iframeurl = iframe.attr('src');
+            iframeurl = embed.src;
         }
 
         iframeurl += '?fullscreenButton=false&volume=0';
@@ -318,9 +328,7 @@ class SproutVideo {
 
         $('.video-block').remove();
         $('#annotation-canvas').removeClass('d-none w-0');
-        $(`#${node}`).replaceWith(`<iframe id="${node}" class='sproutvideo-player'
-                 src='${iframeurl}' frameborder='0' referrerpolicy="no-referrer-when-downgrade"
-                  allow="autoplay; fullscreen; picture-in-picture; encrypted-media;"></iframe>`);
+        $(`#${node}`).replaceWith(buildIframe(node, iframeurl, IFRAME_ATTRIBUTES));
 
         // Create a player instance.
         if (!window.SV) {

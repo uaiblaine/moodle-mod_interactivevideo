@@ -25,6 +25,10 @@ import $ from 'jquery';
 import {dispatchEvent} from 'core/event_dispatcher';
 import allowAutoplay from 'mod_interactivevideo/player/checkautoplay';
 import {fetchThumbnail} from 'mod_interactivevideo/player/poster';
+import {iframeFromHtml} from 'mod_interactivevideo/player/embediframe';
+
+/** The hosts Rumble serves its embeds from (rumble.com/embed/{id}/). */
+const EMBED_HOSTS = ['rumble.com'];
 
 var player = {};
 
@@ -73,10 +77,14 @@ class Rumble {
                 self.title = data.title;
                 self.posterImage = data.thumbnail_url;
                 self.duration = Number(data.duration).toFixed(2);
-                let html = $(data.html);
-                let embedurl = html.attr('src');
                 // Regex to get the video id from the embed url https://rumble.com/embed/{id}/
-                let videoId = embedurl.match(/embed\/([a-zA-Z0-9]+)/)[1];
+                const embed = iframeFromHtml(data.html, EMBED_HOSTS);
+                const found = embed ? embed.src.match(/embed\/([a-zA-Z0-9]+)/) : null;
+                if (!found) {
+                    self.sendEvent('iv:playerError', {error: data}, self.node);
+                    return;
+                }
+                let videoId = found[1];
                 videoId = videoId.split('/')[0]; // This includes the video id and pub id
                 self.videoId = videoId;
                 // Load the Rumble player library.
@@ -167,10 +175,14 @@ class Rumble {
             self.end = end;
             self.totaltime = totaltime;
             self.duration = self.end - self.start;
-            let html = $(data.html);
-            let embedurl = html.attr('src');
             // Regex to get the video id from the embed url https://rumble.com/embed/{id}/
-            let videoId = embedurl.match(/embed\/([a-zA-Z0-9]+)/)[1];
+            const embed = iframeFromHtml(data.html, EMBED_HOSTS);
+            const found = embed ? embed.src.match(/embed\/([a-zA-Z0-9]+)/) : null;
+            if (!found) {
+                self.sendEvent('iv:playerError', {error: data}, self.node);
+                return;
+            }
+            let videoId = found[1];
             videoId = videoId.split('/')[0]; // This includes the video id and pub id
             self.videoId = videoId;
             // Load the Rumble player library.
