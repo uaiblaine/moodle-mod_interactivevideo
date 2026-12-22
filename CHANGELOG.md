@@ -3,6 +3,10 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Fixed (version `2026122202`)
+- **Management table**: the edit icon opens the quick settings form and the report icon opens the report over the table.
+  A click used to leave for the full page instead, and a Ctrl or Cmd click opened the form or the report twice.
+
 ### Fixed (version `2026122201`)
 - **Video sources**: a plugin whose `video_sources` callback fails loses its own source only. It used to break every page
   that asks for the sources: the course page, the activity form and the settings.
