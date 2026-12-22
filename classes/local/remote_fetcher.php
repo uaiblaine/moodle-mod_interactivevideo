@@ -341,6 +341,8 @@ class remote_fetcher {
             // tags, so the request must not insist on JSON: doing so makes the HTML providers
             // content-negotiate down to a short error document instead of the page.
             $curl->setHeader('Accept: application/json, text/html;q=0.9, */*;q=0.8');
+            // A provider may answer only for the sites its owner allowed, Vimeo's domain-restricted videos among them.
+            $curl->setHeader('Referer: ' . $CFG->wwwroot);
             // A write callback would leave \curl with no body to return, so the body is capped by
             // aborting from the progress callback instead.
             // Core asks for any encoding and libcurl inflates it, so the progress callback would count compressed bytes

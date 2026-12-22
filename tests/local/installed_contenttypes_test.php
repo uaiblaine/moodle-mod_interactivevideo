@@ -109,6 +109,32 @@ final class installed_contenttypes_test extends \advanced_testcase {
     }
 
     /**
+     * Installing writes the whole list, so an add-on of the same run adds itself to it; a written list stays as it is.
+     *
+     * @return void
+     */
+    public function test_installing_writes_the_list_only_when_nothing_was_chosen(): void {
+        global $CFG;
+        require_once($CFG->dirroot . '/mod/interactivevideo/db/install.php');
+        $this->resetAfterTest();
+
+        $this->set_list('ivplugin_iframe');
+        ob_start();
+        xmldb_interactivevideo_install();
+        ob_end_clean();
+        $this->assertSame('ivplugin_iframe', get_config('mod_interactivevideo', 'enablecontenttypes'));
+
+        $this->set_list(null);
+        ob_start();
+        xmldb_interactivevideo_install();
+        ob_end_clean();
+        $this->assertSame(
+            installed_contenttypes::get_default_enabled(),
+            get_config('mod_interactivevideo', 'enablecontenttypes')
+        );
+    }
+
+    /**
      * A written list is used as written, trimmed and without blank entries.
      *
      * @return void

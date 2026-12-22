@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Merged from upstream 2.5.3 (version `2026122200`)
+- Vimeo previews start at 360p instead of being locked to it (`initial_quality`).
+- Thumbnail and oEmbed requests name the site in a `Referer` header, on every redirect hop, so a Vimeo video restricted
+  to the site's domain answers.
+- A new installation writes the list of enabled content types itself, before the add-ons of the same run add theirs.
+
 ### Removed (version `2026121900`)
 - **The managed Bunny Stream path moved to `local_bunnystream` for good.** The plugin's own code for the site's Bunny
   Stream library is gone: the player's grant client (`bunnystream_grant`), the `get_bunnystream` and `list_bunnystream`
@@ -1605,6 +1611,10 @@ All notable changes to this project will be documented in this file.
   navbar settings and on an institutional theme's navy alike. The repaint now excludes `.navbar`;
   everything else it colours is unchanged.
 
+## [2.5.3] - 2026-12-21
+### Changed
+- Added Referer header ($CFG->wwwroot) in remote_fetcher::fetch; effectively, fixed thumbnail issue on Vimeo video with restricted domains.
+
 ## [2.5.1] - 2026-12-10
 ### Added
 - Editor: Ctrl/Cmd + click on an interaction in the list selects it, switching bulk editing on if it is off. It no longer opens or plays the interaction.
@@ -1616,6 +1626,7 @@ All notable changes to this project will be documented in this file.
 - Showing an interaction below the video could make the video wider, so it ran under the floating toolbar or past the page edge. The video now only narrows to the interaction's width, and the interaction keeps clear of the toolbar too.
 - Editor: copied interactions stayed stored after Paste, so Paste stayed on and pasted them again. Pasting now clears them and turns Paste off, in other open editor tabs too.
 - Editor: uploading or pasting interactions said they were imported even when every one was skipped, because its type is not enabled on the site or the video already has the one allowed. The editor now says nothing was imported when that happens, and names the skipped interactions and why.
+- On a new site installed together with content type add-ons, the built-in interaction types started out disabled. Installing now enables every installed type, as the setting's default does.
 
 ### Security
 - Editor requests are tied to the activity they were authorised for. Getting, copying, quick-editing and deleting interactions, their logs, the XP override and the report only reach records of that activity, and groups of its course. Copying needs the edit capability; listing another activity's interactions (the Import dialog) needs it in that activity.
