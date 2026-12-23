@@ -26,6 +26,7 @@
         "interactivevideo": {"posterimage": "https://example.com/poster.jpg"},
         "bunnypreview": "https://example.com/local/bunnystream/ivposter.php?id=12&kind=preview",
         "previewfit": true,
+        "previewclip": "https://example.com/local/bunnystream/ivposter.php?id=12&kind=clip",
         "cm": {"id": 12, "instance": 3, "course": 2, "uservisible": true, "context": {"id": 40} },
         "baseurl": "https://example.com",
         "launchinpopup": true,
@@ -44,7 +45,7 @@
 
 {{#cardonly}}
 <div class="image-container card-only {{#hasanalytics}}hasanalytics{{/hasanalytics}}">
-    <div class="poster position-relative {{#posterimagesquare}}square{{/posterimagesquare}}{{#bunnypreview}} iv-bunnypreview{{/bunnypreview}}"{{#previewfit}} data-iv-previewfit{{/previewfit}}{{#bunnypreview}} style="--iv-bunny-preview: url('{{bunnypreview}}');"{{/bunnypreview}}>
+    <div class="poster position-relative {{#posterimagesquare}}square{{/posterimagesquare}}{{#bunnypreview}} iv-bunnypreview{{/bunnypreview}}"{{#previewfit}} data-iv-previewfit{{/previewfit}}{{#previewclip}} data-iv-previewclip="{{previewclip}}"{{/previewclip}}{{#bunnypreview}} style="--iv-bunny-preview: url('{{bunnypreview}}');"{{/bunnypreview}}>
         <img src="{{interactivevideo.posterimage}}" loading="lazy" alt="{{plainname}}">
         {{#new}}
         <span class="badge iv-badge-primary new-badge" aria-label="{{#str}}new,interactivevideo{{/str}}">

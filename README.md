@@ -238,7 +238,9 @@ A source that implements `activity_source` is also asked:
 - `before_save()`, before the activity's row is written on every add and update; an exception refuses the save.
 - `restored()`, for each restored activity, with the target course's context and the restoring user. It cannot change
   the row, and an exception does not end the restore.
-- `image_url()` and `has_previews()`, for the poster and the animated preview of the activity's card. An entry script
+- `image_url()` and `has_previews()`, for the poster and the animated preview of the activity's card: an animated image
+  (`preview`) and, where the source has one, a short silent video in the video's own shape (`clip`), which the card plays
+  instead and falls back from. An entry script
   that serves such an image decides each request with `activity::require_poster($cmid)`, which admits whoever is shown
   the activity's card and answers the stored video.
 

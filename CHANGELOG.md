@@ -3,6 +3,13 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Added (version `2026122302`)
+- **Animated preview on hover** plays a video source's clip where it has one: `activity_source::image_url()` is also asked
+  for the kind `clip`, a short silent video in the video's own shape, and the card plays it over the poster while it is
+  hovered or holds focus. The animated image was the only preview before, and showed a portrait video enlarged from about
+  a hundred pixels. A clip that does not load falls back to the image, except under a portrait poster, which stays still.
+  Nothing is fetched before the first hover, on a touch screen or with reduced motion.
+
 ### Fixed (version `2026122300`)
 - **The grade follows the stored progress when two requests of one learner cross.** The grade was written after the
   completion lock was released, from the XP the request had computed: two saves from two devices, or a save during a
