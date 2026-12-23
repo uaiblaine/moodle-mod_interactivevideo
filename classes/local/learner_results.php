@@ -159,7 +159,9 @@ final class learner_results {
      * @return \stdClass|null
      */
     public static function progress(int $instanceid, int $userid): ?\stdClass {
-        global $DB;
+        global $CFG, $DB;
+        // The interactivevideo_util class is not autoloaded, and a task reaches this with nothing else to load it.
+        require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
         $rows = \interactivevideo_util::read_from_primary(
             fn() => $DB->get_records(
                 'interactivevideo_completion',
