@@ -260,6 +260,7 @@ $string['distractionfreemode'] = 'Use distraction-free mode';
 $string['dnduploadtoomanyrows'] = 'A list of videos may hold at most {$a} rows. Split the file and upload it in parts.';
 $string['download'] = 'Download';
 $string['draftsaved'] = 'Changes saved';
+$string['duplicateprogress'] = 'The progress rows of user {$a->userid} in activity {$a->cmid} could not be merged into one, so the upgrade stopped. Nothing was lost: run the upgrade again, or run mod/interactivevideo/cli/reconcile_completion.php first to see why.';
 $string['duration'] = 'Duration';
 $string['dyntube'] = 'Dyntube';
 $string['edit'] = 'Edit';

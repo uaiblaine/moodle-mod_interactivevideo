@@ -3,6 +3,26 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Fixed (version `2026122300`)
+- **The grade follows the stored progress when two requests of one learner cross.** The grade was written after the
+  completion lock was released, from the XP the request had computed: two saves from two devices, or a save during a
+  teacher's XP override, clear or progress deletion, could leave the older grade, and with it the outcome ratings and the
+  activity completion. Every writer now goes through `\mod_interactivevideo\local\learner_results`, which reads the stored
+  row again under a lock of its own and writes the three from it. The gradebook work of an XP override and the outcome
+  ratings of a clear no longer run while the learner's completion lock is held. A grade that is already wrong is put right
+  by the learner's next save, or by an update of the activity's grades.
+- Updating the grades of a whole activity, and rating its outcomes after a mapping changes, no longer put back what a save
+  made in the meantime had written.
+- **One progress row per learner and activity, held by the database.** `(cmid, userid)` is unique on `interactivevideo_completion`.
+  The upgrade first merges the duplicate rows a site still has, as the nightly task does, and leaves their grades, outcomes
+  and activity completion to an ad hoc task (`settle_merged_progress`). A learner whose rows cannot be merged stops the
+  upgrade with nothing lost, and running it again continues. When two requests create the row at the same moment, even
+  without the lock, the second goes on with the first's row.
+- Restoring a backup that holds two progress rows for one learner keeps the one that shows more progress, with the logs of
+  both, and the progress of a user the restore cannot map is left out instead of being stored for nobody.
+- **Verified viewing**: an activity is completed by any later beat when the one that reached the required percentage failed
+  before core recorded the completion. It stayed incomplete before.
+
 ### Fixed (version `2026122202`)
 - **Management table**: the edit icon opens the quick settings form and the report icon opens the report over the table.
   A click used to leave for the full page instead, and a Ctrl or Cmd click opened the form or the report twice.

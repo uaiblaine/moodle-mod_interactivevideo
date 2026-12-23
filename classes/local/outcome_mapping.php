@@ -1138,9 +1138,22 @@ class outcome_mapping {
         }
         $rs = $source->get_completion_recordset();
         foreach ($rs as $row) {
-            [$details, $completed] = self::decode_progress($row);
-            $ratings = self::compute_ratings($items, $details, $completed);
-            self::write_ratings($outcomeitems, (int) $row->userid, $ratings, 'mod/' . $modname, true);
+            $userid = (int) $row->userid;
+            /* The recordset names the learners; the progress of each is read again under their results lock, because a
+               save made since the pass began has rated them already, and this would put the older rating back. */
+            learner_results::serialise($modname, $instanceid, $userid, function () use (
+                $source,
+                $row,
+                $items,
+                $outcomeitems,
+                $userid,
+                $modname
+            ) {
+                $progress = $source->current_progress($row);
+                [$details, $completed] = $progress ? self::decode_progress($progress) : [[], []];
+                $ratings = self::compute_ratings($items, $details, $completed);
+                self::write_ratings($outcomeitems, $userid, $ratings, 'mod/' . $modname, true);
+            });
         }
         $rs->close();
     }

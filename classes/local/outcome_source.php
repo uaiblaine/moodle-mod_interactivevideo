@@ -66,6 +66,18 @@ class outcome_source extends outcome_source_base {
     }
 
     /**
+     * A learner's completion record as stored now.
+     *
+     * @param \stdClass $row The row of the recordset.
+     * @return \stdClass|null
+     */
+    public function current_progress(\stdClass $row): ?\stdClass {
+        global $CFG;
+        require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
+        return learner_results::progress($this->instanceid, (int) $row->userid);
+    }
+
+    /**
      * Drops the cached interactions.
      */
     public function invalidate_items_cache(): void {

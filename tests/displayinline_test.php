@@ -16,12 +16,14 @@
 
 namespace mod_interactivevideo;
 
+use mod_interactivevideo\tests\fixtures\duplicate_progress;
 use PHPUnit\Framework\Attributes\CoversFunction;
 
 defined('MOODLE_INTERNAL') || die();
 
 global $CFG;
 require_once($CFG->dirroot . '/mod/interactivevideo/lib.php');
+require_once(__DIR__ . '/fixtures/duplicate_progress.php');
 
 /**
  * Tests for the completion read behind the inline activity card.
@@ -35,6 +37,18 @@ require_once($CFG->dirroot . '/mod/interactivevideo/lib.php');
  */
 #[CoversFunction('interactivevideo_card_progress')]
 final class displayinline_test extends \advanced_testcase {
+    use duplicate_progress;
+
+    /**
+     * Make the pair unique again after a test that needed two rows.
+     *
+     * @return void
+     */
+    protected function tearDown(): void {
+        $this->forbid_duplicate_progress();
+        parent::tearDown();
+    }
+
     /**
      * Insert a completion row directly.
      *
@@ -49,7 +63,7 @@ final class displayinline_test extends \advanced_testcase {
     private function insert_completion($instanceid, $userid, array $overrides = []): int {
         global $DB;
 
-        return (int) $DB->insert_record('interactivevideo_completion', (object) array_merge([
+        return $this->insert_progress_row((object) array_merge([
             'cmid' => $instanceid,
             'userid' => $userid,
             'timecreated' => time(),
@@ -117,10 +131,10 @@ final class displayinline_test extends \advanced_testcase {
     }
 
     /**
-     * With duplicate rows the card shows the one the reconciler keeps.
+     * With duplicate rows the card shows the one a merge keeps.
      *
-     * There is no unique index on (cmid, userid), so a pair can have two rows until the reconciler
-     * merges them into the lowest id; ordering by id makes the card show that same row.
+     * A site whose upgrade has not made (cmid, userid) unique yet can hold two rows of a pair; ordering
+     * by id makes the card show the lowest id, which the merge keeps.
      *
      * @return void
      */

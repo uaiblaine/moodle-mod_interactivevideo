@@ -607,7 +607,8 @@ entrega o que promete, e as duas primeiras falham **em silêncio**, que é o mot
 3. `save_log`: completionid server-side + lock + chave alinhada; guard no reconciler para não
    promover rascunho H5P a conclusão — item 1.4 (o guard vem **antes** de agendar o reconciler).
 4. Bug do `lockheld=true` incondicional em `get_progress` — item 1.5.
-5. `grade_update` idempotente (recomputar do banco) — item 1.6.
+5. `grade_update` idempotente (recomputar do banco) — item 1.6. Feito em 2026-12-23 (versão 2026122300), com um lock
+   próprio: `\mod_interactivevideo\local\learner_results`.
 
 ### P1 — Capacidade (baixo risco, alto retorno; ordem por ganho/esforço)
 1. `write_close()` no `ajax.php` (2.1a) — 1 linha por efeito, ataca o enfileiramento direto.

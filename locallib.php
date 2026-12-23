@@ -60,9 +60,10 @@ class interactivevideo_util {
      * which the player renders and rolls back. A browser that gave up first would show a failure for
      * a save that happened, and the learner's retry would write it twice.
      *
-     * Three rather than two because the holder of this lock runs a transaction, core's activity
-     * completion and a gradebook update inside it, so a two-second waiter would give up on a holder
-     * that is merely working.
+     * Three rather than two because the holder runs a transaction inside it, so a shorter wait would give
+     * up on a holder that is merely working. A save waits as long again, at most, for the learner's results
+     * lock ({@see \mod_interactivevideo\local\learner_results}), which another request of the same learner
+     * holds across the gradebook and core's activity completion.
      */
     public const SAVE_LOCK_TIMEOUT = 3;
 
@@ -1705,7 +1706,8 @@ class interactivevideo_util {
      *
      * The grade item is resolved from the activity, never taken from a request. Item number 0 is the
      * activity's own item; outcomes attached to it add sibling items that fetch() would refuse to
-     * choose between. Call it outside the completion lock: the gradebook write can take seconds.
+     * choose between. Only {@see \mod_interactivevideo\local\learner_results::derive()} calls it, with the XP it
+     * read under the learner's results lock: a grade written from an XP read earlier can replace a newer one.
      *
      * @param int $interactivevideo The interactive video instance id.
      * @param int $courseid The activity's course, from its course module.
@@ -2150,10 +2152,9 @@ class interactivevideo_util {
     /**
      * Get the completion record for a user, creating it if it does not exist yet.
      *
-     * The create path is serialised with a short lock per (cmid, userid) so two concurrent first-time
-     * requests cannot insert duplicate rows. There is intentionally no UNIQUE index on (cmid, userid)
-     * to avoid a heavy dedupe migration on large sites; reconcile_completion_from_log() merges any
-     * residual duplicates. The common path (the record already exists) takes no lock and adds no cost.
+     * The create path is serialised with a short lock per (cmid, userid), and the unique index on the pair
+     * holds when the lock does not: see create_completion(). The common path (the record already exists)
+     * takes no lock and adds no cost.
      *
      * @param int $interactivevideo The interactive video instance id (completion.cmid).
      * @param int $userid The user id.
@@ -2181,13 +2182,10 @@ class interactivevideo_util {
         if ($lockheld) {
             return self::create_completion($interactivevideo, $userid);
         }
-        // Serialise concurrent first-time creation per (cmid, userid) to avoid duplicate rows. If the
-        // lock can't be acquired ($lock === false), we degrade to a best-effort create; a rare
-        // duplicate is then merged by the reconciler.
-        //
-        // The full completion budget rather than a learner's shorter one: giving up here does not
-        // refuse anything, it creates the row unserialised, which is how duplicates are made. Every
-        // caller in this plugin already holds the lock and passes $lockheld, so the wait is rarely paid.
+        // Serialise concurrent first-time creation per (cmid, userid). If the lock can't be acquired
+        // ($lock === false) the row is created anyway: the unique index refuses a second one, and
+        // create_completion() then answers with the first. Every caller in this plugin already holds
+        // the lock and passes $lockheld, so the wait is rarely paid.
         $lock = self::get_completion_lock($interactivevideo, $userid);
         try {
             // Re-check inside the lock: another request may have created it meanwhile. From the
@@ -2210,16 +2208,33 @@ class interactivevideo_util {
     }
 
     /**
-     * Insert an empty completion record. Callers must already hold the completion lock.
+     * Insert an empty completion record, or read the one another request inserted first.
+     *
+     * Callers hold the completion lock, except one that waited for it in vain. The unique index on
+     * (cmid, userid) refuses the second row of a pair, whoever holds the lock, and the loser goes on
+     * with the winner's row. Both drivers leave an open transaction usable after a refused insert.
      *
      * @param int $interactivevideo The interactive video instance id.
      * @param int $userid The user id.
-     * @return stdClass The created completion record.
+     * @return stdClass The completion record.
+     * @throws \dml_write_exception When the insert failed for another reason.
      */
     protected static function create_completion($interactivevideo, $userid) {
         global $DB;
         $record = self::transient_completion($interactivevideo, $userid);
-        $record->id = $DB->insert_record('interactivevideo_completion', $record);
+        try {
+            $record->id = $DB->insert_record('interactivevideo_completion', $record);
+        } catch (\dml_write_exception $e) {
+            $record = self::read_from_primary(
+                function () use ($DB, $interactivevideo, $userid) {
+                    return $DB->get_record('interactivevideo_completion', ['cmid' => $interactivevideo, 'userid' => $userid]);
+                },
+                'interactivevideo_completion'
+            );
+            if (!$record) {
+                throw $e;
+            }
+        }
         return $record;
     }
 
@@ -2770,31 +2785,28 @@ class interactivevideo_util {
             'other' => ['itemid' => (int) $completion->id, 'xp' => (float) $record->xp],
         ])->trigger();
 
-        // The gradebook and activity completion updates are deliberately outside the lock. Both derive
-        // from committed state and are idempotent, while both can take seconds on a large course —
-        // holding the lock across them would push concurrent savers into a lock timeout.
+        /* The grade, the outcomes and activity completion are deliberately outside the completion lock: they can take
+           seconds on a large course, and holding it across them would push concurrent savers into a lock timeout.
+           They follow from the row as it is stored by then, read again under the learner's results lock, never from
+           $record: a save, a teacher's override or a deletion can have committed since the release above.
 
-        /* Update grade. The client's grade, grade item and course are never trusted. The numerator is
-           the value actually committed under the lock — after the floor against the stored XP — not
-           the value a pre-lock recompute would have produced. */
-        $graded = self::update_grade_from_xp($interactivevideo, $courseid, $userid, $record->xp, array_sum($completionitems));
+           Marking an interaction done can only move a criterion towards complete — none of this plugin's rules, nor
+           a subplugin's, can regress on a markdone — so update_state can take its early exit instead of deriving the
+           whole state to conclude nothing changed. Un-marking can regress, and says so by passing UNKNOWN. */
+        require_once($CFG->libdir . '/completionlib.php');
+        $updatestate = $updatestate && (int) $cm->completion === COMPLETION_TRACKING_AUTOMATIC;
+        $graded = \mod_interactivevideo\local\learner_results::derive(
+            $cm,
+            (int) $userid,
+            $completioninputs,
+            $updatestate ? ($markdone ? COMPLETION_COMPLETE : COMPLETION_UNKNOWN) : null,
+            self::SAVE_LOCK_TIMEOUT
+        )->graded;
         if ($graded) {
             $record->grade = $graded['grade'];
             $record->gradeiteminstance = $interactivevideo;
             $record->gradeitem = $graded['gradeitem'];
         }
-
-        /* Rate the activity's outcomes from the progress committed above, over the same reachable
-           interactions the percentage and the grade were computed against. Outside the lock for the
-           same reason as the grade: the outcome items are written through the gradebook. */
-        \mod_interactivevideo\local\outcome_mapping::rate_user(
-            'interactivevideo',
-            (int) $interactivevideo,
-            (int) $userid,
-            $completioninputs['rows'],
-            $decodeddetails,
-            $completeditemsarr
-        );
 
         // The screens showing these outcomes were rendered before this attempt, so hand back
         // the fresh standing for them to redraw with.
@@ -2805,31 +2817,11 @@ class interactivevideo_util {
             $modulecontext
         );
 
-        // Update completion state.
-        if ($updatestate && $cm->completion > 1) {
-            require_once($CFG->libdir . '/completionlib.php');
-            /* A real course record, not an id in a bare object: completion_info reads cacherev, and
-               without it get_data fetches the course itself on every save. */
-            $completioninfo = new completion_info(get_course($courseid));
-
-            /* Core is about to re-derive completion from the row committed above. The plugin's own
-               rules route their reads through read_from_primary() in custom_completion::get_state();
-               this restamp is for core's read of course_modules_completion, the stored state
-               update_state() compares against. Re-armed here because grade_update() above can outlast
-               the replica-latency window (1 s by default) on a large course. */
-            if (self::uses_read_replica()) {
-                self::pin_tables_to_primary('interactivevideo_completion', 'course_modules_completion');
-            }
-
-            /* Marking an interaction done can only move a criterion towards complete — none of this
-               plugin's rules, nor a subplugin's, can regress on a markdone — so update_state can take
-               its early exit instead of deriving the whole state to conclude nothing changed.
-               Un-marking can regress, and says so by passing UNKNOWN. */
-            $completioninfo->update_state($cm, $markdone ? COMPLETION_COMPLETE : COMPLETION_UNKNOWN, $userid);
+        if ($updatestate) {
             /* What update_state just settled, rather than a third derivation of it. For the learner
                saving their own work this is the cache it repopulated; core reports this value
                everywhere else, including when the completion was overridden. */
-            $record->overallcomplete = $completioninfo->get_data($cm, false, $userid)->completionstate;
+            $record->overallcomplete = (new completion_info(get_course($courseid)))->get_data($cm, false, $userid)->completionstate;
         }
 
         // The stored row's type, not the posted one: a forged label must not resync another item's score.
@@ -4212,6 +4204,7 @@ class interactivevideo_util {
      */
     public static function delete_progress_by_id($contextid, $recordid, $courseid, $cmid) {
         global $CFG;
+        require_once($CFG->libdir . '/completionlib.php');
 
         // Confirm the record belongs to this activity before anything is removed. Ownership
         // for self-service deletes is asserted by the caller, which knows whose request it is.
@@ -4219,7 +4212,6 @@ class interactivevideo_util {
             $recordid,
             \context::instance_by_id($contextid)
         );
-        $courseid = $cm->course;
 
         /* The row, its logs and the files they own go together, under the learner's own completion
            lock and with every deciding read taken from the primary. */
@@ -4230,31 +4222,12 @@ class interactivevideo_util {
         $userids[] = (int) $record->userid;
         $userids = array_values(array_unique($userids));
 
-        /* With no progress left there is no grade. Before the completion state below, which a grade
-           condition derives from the gradebook. No XP and no maximum write a null raw grade. */
-        self::update_grade_from_xp($cm->instance, $courseid, (int) $record->userid, 0.0, 0.0);
-
-        // Update completion state.
-        require_once($CFG->libdir . '/completionlib.php');
-        if ($cm->completion == COMPLETION_TRACKING_AUTOMATIC) {
-            $course = new stdClass();
-            $course->id = $courseid;
-            $completion = new completion_info($course);
-            foreach ($userids as $userid) {
-                /* Re-armed per user: the plugin's reads defend themselves inside get_state; this is
-                   for core's read of the stored state it compares against. */
-                self::pin_tables_to_primary('interactivevideo_completion', 'course_modules_completion');
-                $completion->update_state($cm, null, $userid);
-            }
+        /* With no progress left there is no grade, no evidence for an outcome, and activity completion is derived
+           again. From the row as stored, so a save that started it again since keeps what it earned. */
+        $inputs = self::get_completion_inputs((int) $cm->instance);
+        foreach ($userids as $userid) {
+            \mod_interactivevideo\local\learner_results::derive($cm, (int) $userid, $inputs, COMPLETION_UNKNOWN);
         }
-
-        // With no progress left there is no evidence for any outcome.
-        \mod_interactivevideo\local\outcome_mapping::clear_user(
-            'interactivevideo',
-            (int) $cm->instance,
-            (int) $record->userid,
-            self::get_reachable_gradable_items($cm->instance, $contextid)
-        );
 
         return 'deleted';
     }
@@ -4270,6 +4243,7 @@ class interactivevideo_util {
      */
     public static function delete_progress_by_ids($contextid, $recordids, $courseid, $cmid) {
         global $CFG;
+        require_once($CFG->libdir . '/completionlib.php');
 
         $recordids = array_values(array_filter(array_map('intval', (array) $recordids)));
         if (empty($recordids)) {
@@ -4285,7 +4259,6 @@ class interactivevideo_util {
             [$record, $cm] = self::get_owned_completion_record($recordid, $context);
             $owners[] = (int) $record->userid;
         }
-        $courseid = $cm->course;
 
         /* One lock per learner rather than one for the batch: the lock is per (instance, user), and
            holding a whole class's worth at once is neither possible nor desirable. A row whose
@@ -4300,28 +4273,10 @@ class interactivevideo_util {
         $userids = array_merge($userids, $owners);
         $userids = array_values(array_unique($userids));
 
-        // As in delete_progress_by_id(): the owners' grades go before their completion state is derived.
-        foreach (array_values(array_unique($owners)) as $userid) {
-            self::update_grade_from_xp($cm->instance, $courseid, $userid, 0.0, 0.0);
-        }
-
-        // Update completion state.
-        require_once($CFG->libdir . '/completionlib.php');
-        if ($cm->completion == COMPLETION_TRACKING_AUTOMATIC) {
-            $course = new stdClass();
-            $course->id = $courseid;
-            $completion = new completion_info($course);
-            foreach ($userids as $userid) {
-                // Re-armed per user, as in delete_progress_by_id above.
-                self::pin_tables_to_primary('interactivevideo_completion', 'course_modules_completion');
-                $completion->update_state($cm, null, $userid);
-            }
-        }
-
-        // With no progress left there is no evidence for any outcome.
-        $items = self::get_reachable_gradable_items($cm->instance, $contextid);
-        foreach (array_values(array_unique($owners)) as $userid) {
-            \mod_interactivevideo\local\outcome_mapping::clear_user('interactivevideo', (int) $cm->instance, (int) $userid, $items);
+        // As in delete_progress_by_id().
+        $inputs = self::get_completion_inputs((int) $cm->instance);
+        foreach ($userids as $userid) {
+            \mod_interactivevideo\local\learner_results::derive($cm, (int) $userid, $inputs, COMPLETION_UNKNOWN);
         }
 
         return 'deleted';
@@ -4672,6 +4627,7 @@ class interactivevideo_util {
      */
     public static function delete_completion_data($id, $itemid, $userid, $contextid) {
         global $CFG, $DB;
+        require_once($CFG->libdir . '/completionlib.php');
         // Confirm the record belongs to this activity before rewriting it. Ownership for
         // self-service calls is asserted by the caller, which knows whose request it is.
         [$completion, $cm] = self::get_owned_completion_record(
@@ -4779,17 +4735,6 @@ class interactivevideo_util {
             ]);
             self::set_userprogress_cache($completion);
 
-            // The interaction no longer counts, so the outcomes it fed are recomputed.
-            [$outcomedetails, $outcomecompleted] = \mod_interactivevideo\local\outcome_mapping::decode_progress($completion);
-            \mod_interactivevideo\local\outcome_mapping::rate_user(
-                'interactivevideo',
-                (int) $completion->cmid,
-                (int) $completion->userid,
-                self::get_reachable_gradable_items($completion->cmid, $contextid),
-                $outcomedetails,
-                $outcomecompleted
-            );
-
             /* Delete associated logs. From the primary, for the same reason as the log read in
                delete_completion_row: an empty answer skips the deletes entirely. */
             $logconditions = ['userid' => $userid, 'cmid' => $completion->cmid, 'annotationid' => $itemid];
@@ -4814,25 +4759,9 @@ class interactivevideo_util {
             $lock->release();
         }
 
-        // Outside the lock, as in save_progress(): the gradebook write can take seconds.
-        self::update_grade_from_xp(
-            (int) $completion->cmid,
-            (int) $cm->course,
-            (int) $completion->userid,
-            (float) $completion->xp,
-            array_sum($inputs['items'])
-        );
-
-        /* After the grade, which a grade condition reads, and the way delete_progress_by_id() does it: core
-           re-derives the activity's completion from the row written above. UNKNOWN, because a clear can
-           only move a criterion away from complete, so the early exit a COMPLETE hint allows is wrong here. */
-        require_once($CFG->libdir . '/completionlib.php');
-        if ($cm->completion == COMPLETION_TRACKING_AUTOMATIC) {
-            $completioninfo = new completion_info(get_course($cm->course));
-            // For core's read of the stored state it compares against; the plugin's rules pin their own reads.
-            self::pin_tables_to_primary('interactivevideo_completion', 'course_modules_completion');
-            $completioninfo->update_state($cm, COMPLETION_UNKNOWN, (int) $completion->userid);
-        }
+        /* Outside the lock, as in save_progress(). UNKNOWN, because a clear can only move a criterion away from
+           complete, so the early exit a COMPLETE hint allows is wrong here. */
+        \mod_interactivevideo\local\learner_results::derive($cm, (int) $completion->userid, $inputs, COMPLETION_UNKNOWN);
         return json_encode(['id' => $id, 'itemid' => $itemid]);
     }
 
@@ -4893,7 +4822,7 @@ class interactivevideo_util {
      * @return string JSON-encoded result.
      */
     public static function override_completion_xp($id, $itemid, $userid, $contextid, $newxp, $courseid = 0, $reportview = null) {
-        global $DB, $CFG;
+        global $DB;
 
         $record = $DB->get_record('interactivevideo_completion', ['id' => $id]);
         if (!$record) {
@@ -4914,7 +4843,6 @@ class interactivevideo_util {
         \mod_interactivevideo\local\coursestaff::require_staff($context, 'mod/interactivevideo:editreport');
         self::require_user_in_visible_group($context, (int) $userid);
         $contextid = $context->id;
-        $courseid = $ownercm->course;
 
         // Serialise against save_progress: this rewrites completiondetails and xp from a copy read moments ago.
         $lock = self::get_completion_lock($cmid, $userid);
@@ -4943,10 +4871,8 @@ class interactivevideo_util {
                This also keeps the read off get_items(), which would set $PAGE->context. */
             $items = self::get_reachable_gradable_items($cmid, $contextid);
             $itemmaxmap = [];
-            $totalmax = 0;
             foreach ($items as $item) {
                 $itemmaxmap[(string) $item->id] = (float) $item->xp;
-                $totalmax += (float) $item->xp;
             }
 
             if (!isset($itemmaxmap[(string)$itemid])) {
@@ -5045,48 +4971,27 @@ class interactivevideo_util {
                     'newxp' => $newxp,
                 ],
             ])->trigger();
-
-            // Recalculate and update the gradebook grade.
-            require_once($CFG->libdir . '/gradelib.php');
-            $grade = null;
-            // Item number 0 is the activity's own grade item; outcomes attached to this
-            // activity add sibling items that fetch() would refuse to choose between.
-            $gradeitem = \grade_item::fetch([
-                'iteminstance' => $cmid,
-                'itemtype' => 'mod',
-                'itemmodule' => 'interactivevideo',
-                'itemnumber' => 0,
-                'courseid' => $courseid,
-            ]);
-            if ($gradeitem) {
-                $grade = \mod_interactivevideo\report_helper::calculate_grade($earned, $totalmax, (float)$gradeitem->grademax);
-                $gradeobj = new stdClass();
-                $gradeobj->userid = $userid;
-                $gradeobj->rawgrade = ($grade === null || $grade <= 0) ? null : $grade;
-                grade_update('mod/interactivevideo', $courseid, 'mod', 'interactivevideo', $cmid, 0, $gradeobj);
-            }
-
-            // The override is the teacher's word on the score, so the outcomes follow it too.
-            \mod_interactivevideo\local\outcome_mapping::rate_user(
-                'interactivevideo',
-                (int) $cmid,
-                (int) $userid,
-                $items,
-                $decodeddetails,
-                $completeditems
-            );
-
-            return json_encode([
-                'id' => $id,
-                'itemid' => $itemid,
-                'xp' => $earned,
-                'itemxp' => $newxp,
-                'completiondetails' => $record->completiondetails,
-                'itemdetail' => $updateditemdetail,
-                'grade' => $grade,
-            ]);
         } finally {
             $lock->release();
         }
+
+        /* Outside the lock, as in save_progress(). The override is the teacher's word on the score, so the grade and
+           the outcomes follow it. */
+        $graded = \mod_interactivevideo\local\learner_results::derive(
+            $ownercm,
+            (int) $userid,
+            ['items' => $itemmaxmap, 'rows' => $items]
+        )->graded;
+        $grade = $graded ? $graded['grade'] : null;
+
+        return json_encode([
+            'id' => $id,
+            'itemid' => $itemid,
+            'xp' => $earned,
+            'itemxp' => $newxp,
+            'completiondetails' => $record->completiondetails,
+            'itemdetail' => $updateditemdetail,
+            'grade' => $grade,
+        ]);
     }
 }

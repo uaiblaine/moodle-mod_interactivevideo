@@ -261,6 +261,7 @@ $string['distractionfreemode'] = 'Usar modo sem distrações';
 $string['dnduploadtoomanyrows'] = 'Uma lista de vídeos pode ter no máximo {$a} linhas. Divida o arquivo e envie-o em partes.';
 $string['download'] = 'Baixar';
 $string['draftsaved'] = 'Alterações salvas';
+$string['duplicateprogress'] = 'As linhas de progresso do usuário {$a->userid} na atividade {$a->cmid} não puderam ser unidas em uma só, por isso a atualização parou. Nada foi perdido: execute a atualização novamente, ou antes execute mod/interactivevideo/cli/reconcile_completion.php para ver o motivo.';
 $string['duration'] = 'Duração';
 $string['dyntube'] = 'Dyntube';
 $string['edit'] = 'Editar';

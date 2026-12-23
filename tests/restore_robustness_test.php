@@ -349,6 +349,75 @@ final class restore_robustness_test extends \advanced_testcase {
     }
 
     /**
+     * A learner's two progress rows in a backup become one, the one that shows more progress, whichever comes first,
+     * and the logs of both belong to it; the row of a user the restore cannot map is left out.
+     *
+     * The backup is one a site took before (cmid, userid) was unique: its second row is given to the first's user.
+     *
+     * @return void
+     */
+    public function test_two_progress_rows_of_one_learner_restore_as_one(): void {
+        global $CFG, $DB;
+        $generator = $this->getDataGenerator();
+        foreach (['the further row second' => [40, 80], 'the further row first' => [80, 40]] as $order => $percentages) {
+            $course = $generator->create_course();
+            $module = $generator->create_module('interactivevideo', ['course' => $course->id]);
+            $item = $generator->get_plugin_generator('mod_interactivevideo')->create_item($module, ['title' => 'One']);
+            $users = [];
+            foreach ([...$percentages, 100] as $percentage) {
+                $user = $generator->create_and_enrol($course, 'student');
+                $users[] = (int) $user->id;
+                $row = $DB->insert_record('interactivevideo_completion', (object) [
+                    'userid' => $user->id,
+                    'cmid' => $module->id,
+                    'completeditems' => json_encode([(string) $item->id]),
+                    'completiondetails' => '[]',
+                    'completionpercentage' => $percentage,
+                    'xp' => $percentage,
+                    'timecreated' => time(),
+                ]);
+                $DB->insert_record('interactivevideo_log', (object) [
+                    'userid' => $user->id,
+                    'cmid' => $module->id,
+                    'annotationid' => $item->id,
+                    'completionid' => $row,
+                    'text1' => "log of {$percentage}",
+                    'timecreated' => time(),
+                    'timemodified' => time(),
+                ]);
+            }
+            $backupid = $this->backup_course_with_users((int) $course->id);
+            $paths = glob($CFG->backuptempdir . '/' . $backupid . '/activities/interactivevideo_*/interactivevideo.xml');
+            $this->assertCount(1, $paths);
+            $xml = str_replace(
+                ["<userid>{$users[1]}</userid>", "<userid>{$users[2]}</userid>"],
+                ["<userid>{$users[0]}</userid>", '<userid>999999999</userid>'],
+                file_get_contents($paths[0]),
+                $count
+            );
+            $this->assertGreaterThanOrEqual(4, $count, 'the backup carries both rows and both logs');
+            file_put_contents($paths[0], $xml);
+
+            $target = $generator->create_course();
+            $restored = $this->restore_into($backupid, (int) $target->id);
+            $rows = $DB->get_records('interactivevideo_completion', ['cmid' => $restored->id]);
+
+            $this->assertCount(1, $rows, $order);
+            $row = reset($rows);
+            $this->assertEquals($users[0], $row->userid, $order);
+            $this->assertEquals(80, $row->completionpercentage, $order);
+            $this->assertEquals(80, $row->xp, $order);
+            $logs = $DB->get_records_menu(
+                'interactivevideo_log',
+                ['cmid' => $restored->id, 'userid' => $users[0]],
+                '',
+                'text1, completionid'
+            );
+            $this->assertEquals(['log of 40' => $row->id, 'log of 80' => $row->id], $logs, $order);
+        }
+    }
+
+    /**
      * A completed item with no detail, an undecodable detail and a NULL column restore cleanly.
      *
      * The learner with an intact row is the control: their detail arrives re-keyed to the restored

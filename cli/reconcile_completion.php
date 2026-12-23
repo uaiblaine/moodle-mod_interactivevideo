@@ -92,9 +92,8 @@ last completed run, less a day (a log row modified, for the repair; a completion
 the merge; a completion row completed, for the state pass). Before the task has ever completed, and
 with --full, it looks at everyone. The command line never moves the task's watermark or cursor.
 
-Note: there is intentionally no UNIQUE index on interactivevideo_completion(cmid, userid) so large
-sites avoid a heavy dedupe migration; concurrent first-time creates are serialised by a lock and this
-script cleans up any residual duplicates.
+Note: (cmid, userid) is unique on interactivevideo_completion since version 2026122300, whose upgrade
+merges the duplicates it finds. The merge has work to do only on a site that has not run it yet.
 
 Options:
   -h, --help                     Print this help.

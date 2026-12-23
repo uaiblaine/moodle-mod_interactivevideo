@@ -16,6 +16,7 @@
 
 namespace mod_interactivevideo\local\watch;
 
+use mod_interactivevideo\local\learner_results;
 use mod_interactivevideo\local\videosource\activity;
 
 /**
@@ -195,7 +196,8 @@ final class recorder {
      * Credit one beat: the ranges played since the last one, within the server's cap.
      *
      * Decided under the row locks before anything is written; a refusal writes nothing. After the commit, the
-     * activity's completion is evaluated again when the user's measured percentage has just reached the rule's.
+     * activity's completion is evaluated again while the user's measured percentage meets the rule's and core does
+     * not have the activity as complete.
      *
      * @param \stdClass $session The caller's session: only one {@see self::require_own_session()} returned.
      * @param array $claimed The ranges claimed: list of arrays with start and end, in seconds.
@@ -255,7 +257,6 @@ final class recorder {
             $allowance = self::allowance($summary, $now);
             [$taken, $credited, $dropped] = ranges::take($claim, self::budget($row, $allowance, $now));
 
-            $before = self::percent(ranges::from_json($summary->ranges, (float) $summary->length), $start, $end);
             $kept = ranges::from_json($row->ranges, $length);
             $row->ranges = ranges::to_json(ranges::merge($kept, $taken, self::MAX_INTERVALS));
             $row->credited = round((float) $row->credited + $credited, 1);
@@ -277,7 +278,7 @@ final class recorder {
         }
 
         $after = self::percent($union, $start, $end);
-        self::update_completion($cm, $userid, $before, $after);
+        self::update_completion($cm, $userid, $after);
         return ['credited' => $credited, 'dropped' => $dropped, 'watched' => $after];
     }
 
@@ -558,23 +559,37 @@ final class recorder {
     }
 
     /**
-     * Evaluate the activity's completion again when the measured percentage has just reached the rule's.
+     * Evaluate the activity's completion again while the measured percentage meets the rule's.
+     *
+     * Every such beat and not only the one that reaches the rule: that one can commit its credit and die before core
+     * writes the state, and no later beat would then complete the activity. A beat only adds to the percentage, so
+     * COMPLETE is the hint, and once core has the activity as complete a beat costs one read of core's completion
+     * cache. A learner who meets this rule and not another of the activity's pays the evaluation at each beat.
      *
      * @param \cm_info $cm The activity.
      * @param int $userid The user.
-     * @param int $before The percentage before the beat.
-     * @param int $after The percentage after it.
+     * @param int $percent The percentage after the beat.
      * @return void
      */
-    private static function update_completion(\cm_info $cm, int $userid, int $before, int $after): void {
+    private static function update_completion(\cm_info $cm, int $userid, int $percent): void {
         global $CFG;
         $required = (int) ($cm->customdata['customcompletionrules']['watchedpercent'] ?? 0);
-        if ($required <= 0 || $before >= $required || $after < $required || $cm->completion != COMPLETION_TRACKING_AUTOMATIC) {
+        if ($required <= 0 || $percent < $required || $cm->completion != COMPLETION_TRACKING_AUTOMATIC) {
             return;
         }
         require_once($CFG->libdir . '/completionlib.php');
-        $completion = new \completion_info($cm->get_course());
-        $completion->update_state($cm, COMPLETION_UNKNOWN, $userid);
+        require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
+        $state = (new \completion_info($cm->get_course()))->get_data($cm, false, $userid)->completionstate;
+        if ((int) $state !== COMPLETION_INCOMPLETE) {
+            return;
+        }
+        learner_results::serialise(
+            'interactivevideo',
+            (int) $cm->instance,
+            $userid,
+            fn() => learner_results::update_state($cm, $userid, COMPLETION_COMPLETE),
+            \interactivevideo_util::SAVE_LOCK_TIMEOUT
+        );
     }
 
     /**

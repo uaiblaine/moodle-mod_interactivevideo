@@ -499,6 +499,30 @@ final class recorder_test extends \advanced_testcase {
         $this->assertEquals(COMPLETION_COMPLETE, $completion->get_data($cm, false, $student->id)->completionstate);
     }
 
+    public function test_a_beat_after_a_lost_completion_completes_the_activity(): void {
+        global $DB;
+        $this->resetAfterTest();
+        $guid = $this->configure_bunny()->add_video(4);
+        $course = $this->getDataGenerator()->create_course(['enablecompletion' => 1]);
+        $context = $this->activity($course, $guid, 50);
+        $student = $this->getDataGenerator()->create_and_enrol($course, 'student');
+        $this->setUser($student);
+        $cm = get_fast_modinfo($course)->get_cm($context->instanceid);
+        $key = $this->open($context, $guid);
+        $this->ago($key, 40);
+        $this->assertGreaterThan(50, $this->beat($key, [[0, 35]])['data']['watched']);
+        $state = ['coursemoduleid' => $cm->id, 'userid' => $student->id];
+        $this->assertEquals(COMPLETION_COMPLETE, $DB->get_field('course_modules_completion', 'completionstate', $state), 'control');
+
+        // As if the request that reached the rule had died between its commit and core's write.
+        $DB->delete_records('course_modules_completion', $state);
+        \cache::make('core', 'completion')->purge();
+        $this->ago($key, 20);
+        $this->assertFalse($this->beat($key, [[35, 50]])['error']);
+
+        $this->assertEquals(COMPLETION_COMPLETE, $DB->get_field('course_modules_completion', 'completionstate', $state));
+    }
+
     public function test_the_form_takes_the_rule_for_a_library_video_only(): void {
         global $CFG, $PAGE;
         require_once($CFG->dirroot . '/course/modlib.php');

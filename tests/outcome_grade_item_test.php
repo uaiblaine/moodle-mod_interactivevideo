@@ -314,7 +314,6 @@ final class outcome_grade_item_test extends \advanced_testcase {
             [
                 'classes/local/grade_sync.php',
                 'locallib.php',
-                'locallib.php',
                 'view.php',
             ],
             $sites,

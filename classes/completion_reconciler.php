@@ -18,7 +18,10 @@ namespace mod_interactivevideo;
 
 use stdClass;
 use completion_info;
+use mod_interactivevideo\local\learner_results;
+use mod_interactivevideo\local\outcome_mapping;
 use mod_interactivevideo\local\reconciler_state;
+use mod_interactivevideo\task\settle_merged_progress;
 
 /**
  * Completion reconciler for interactivevideo module.
@@ -1350,52 +1353,23 @@ class completion_reconciler {
      */
     private static function after_commit(int $interactivevideo, int $userid, bool $updatestate, bool $backdate, array &$summary) {
         global $CFG, $DB;
-
-        $rows = \interactivevideo_util::read_from_primary(
-            function () use ($DB, $interactivevideo, $userid) {
-                return $DB->get_records(
-                    'interactivevideo_completion',
-                    ['cmid' => $interactivevideo, 'userid' => $userid],
-                    'id ASC',
-                    '*',
-                    0,
-                    1
-                );
-            },
-            'interactivevideo_completion'
-        );
-        $cm = get_coursemodule_from_instance('interactivevideo', $interactivevideo, 0, false, IGNORE_MISSING);
-        if (!$rows || !$cm) {
-            return;
-        }
-        $record = reset($rows);
-        $items = json_decode((string) $record->completeditems);
-        $items = is_array($items) ? array_map('strval', $items) : [];
-        $details = json_decode((string) $record->completiondetails);
-        $details = array_map(function ($entry) {
-            return json_decode((string) $entry);
-        }, is_array($details) ? $details : []);
-        $inputs = \interactivevideo_util::get_completion_inputs($interactivevideo);
-
-        $totalmax = array_sum($inputs['items']);
-        \interactivevideo_util::update_grade_from_xp($interactivevideo, $cm->course, $userid, $record->xp, $totalmax);
-        // A repair can earn an outcome the learner's own saves had not.
-        \mod_interactivevideo\local\outcome_mapping::rate_user(
-            'interactivevideo',
-            $interactivevideo,
-            $userid,
-            $inputs['rows'],
-            array_values(array_filter($details, 'is_object')),
-            $items
-        );
-
         require_once($CFG->libdir . '/completionlib.php');
-        if (!$updatestate || (int) $cm->completion !== COMPLETION_TRACKING_AUTOMATIC) {
+
+        $cm = get_coursemodule_from_instance('interactivevideo', $interactivevideo, 0, false, IGNORE_MISSING);
+        if (!$cm || !learner_results::progress($interactivevideo, $userid)) {
             return;
         }
-        // For core's read of course_modules_completion, as in save_progress.
-        \interactivevideo_util::pin_tables_to_primary('interactivevideo_completion', 'course_modules_completion');
-        (new completion_info(get_course($cm->course)))->update_state($cm, COMPLETION_UNKNOWN, $userid);
+        $updatestate = $updatestate && (int) $cm->completion === COMPLETION_TRACKING_AUTOMATIC;
+        // A repair can earn an outcome the learner's own saves had not.
+        $record = learner_results::derive(
+            $cm,
+            $userid,
+            \interactivevideo_util::get_completion_inputs($interactivevideo),
+            $updatestate ? COMPLETION_UNKNOWN : null
+        )->progress;
+        if (!$updatestate || !$record) {
+            return;
+        }
         $summary['stateupdated']++;
 
         if (!$backdate) {
@@ -1403,7 +1377,7 @@ class completion_reconciler {
         }
         $tcomplete = (int) $record->timecompleted;
         if ($tcomplete <= 0) {
-            foreach ($details as $decoded) {
+            foreach (outcome_mapping::decode_progress($record)[0] as $decoded) {
                 if (isset($decoded->timecompleted) && $decoded->timecompleted > 0) {
                     $tcomplete = max($tcomplete, (int) floor($decoded->timecompleted / 1000));
                 }
@@ -1610,6 +1584,88 @@ class completion_reconciler {
             self::after_commit($interactivevideo, $userid, true, false, $summary);
         }
         return $removed;
+    }
+
+    /**
+     * Merge the rows of every learner who has more than one in an activity, for the upgrade that makes the pair unique.
+     *
+     * Only the rows: what follows a merge ({@see self::settle()}) is queued for cron, and before the first merge. A
+     * learner whose lock stays busy, or whose merge fails, stops the upgrade with the pair named, because the index
+     * cannot be built over two rows and choosing one of them would lose what the other holds; the next attempt no
+     * longer finds the learners merged by then, and their work has to be on the queue already.
+     *
+     * @param callable|null $report Called as $report(string $message).
+     * @return array [instance id, user id] of each learner merged.
+     */
+    public static function merge_every_duplicate(?callable $report = null): array {
+        global $DB;
+
+        // Read whole before the first merge: the merges write to the table being read.
+        $pairs = [];
+        $rows = $DB->get_recordset_sql(
+            "SELECT cmid, userid
+               FROM {interactivevideo_completion}
+           GROUP BY cmid, userid
+             HAVING COUNT(1) > 1"
+        );
+        foreach ($rows as $row) {
+            $pairs[] = [(int) $row->cmid, (int) $row->userid];
+        }
+        $rows->close();
+        settle_merged_progress::queue($pairs);
+
+        foreach ($pairs as [$cmid, $userid]) {
+            upgrade_set_timeout();
+            try {
+                $removed = self::merge_rows($cmid, $userid, false, $report);
+            } catch (\Throwable $e) {
+                throw new \moodle_exception(
+                    'duplicateprogress',
+                    'mod_interactivevideo',
+                    '',
+                    (object) ['cmid' => $cmid, 'userid' => $userid],
+                    $e->getMessage()
+                );
+            }
+            if ($removed === null) {
+                throw new \moodle_exception(
+                    'duplicateprogress',
+                    'mod_interactivevideo',
+                    '',
+                    (object) ['cmid' => $cmid, 'userid' => $userid],
+                    'lock busy'
+                );
+            }
+        }
+        return $pairs;
+    }
+
+    /**
+     * Do what follows a merge for the learners merge_every_duplicate() queued, one failing learner not stopping the rest.
+     *
+     * @param array $pairs [instance id, user id] pairs.
+     * @param callable|null $report Called as $report(string $message).
+     * @return void
+     * @throws \Throwable The last failure, once every learner has been tried.
+     */
+    public static function settle(array $pairs, ?callable $report = null): void {
+        $summary = self::empty_summary();
+        $failure = null;
+        foreach ($pairs as [$cmid, $userid]) {
+            if ((int) $userid <= 0) {
+                // A row an old restore stored for a user it could not map: nobody's grade.
+                continue;
+            }
+            try {
+                self::after_commit((int) $cmid, (int) $userid, true, false, $summary);
+            } catch (\Throwable $e) {
+                self::note_failure($summary, $report, (int) $cmid, (int) $userid, $e, true);
+                $failure = $e;
+            }
+        }
+        if ($failure) {
+            throw $failure;
+        }
     }
 
     /**

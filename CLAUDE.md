@@ -174,6 +174,22 @@ nine providers resolve oEmbed metadata through it inside the player's `load()`. 
 content-bank pass/fail feedback on a path that only runs for non-editors. `update_videotime` backfills a
 duration on first view, often by a student. Raising these to an edit capability breaks learners.
 
+**What follows the progress is written by `\mod_interactivevideo\local\learner_results`, never by the writer.** The
+grade, the outcome ratings and core's activity completion come after the completion lock, because they can take seconds,
+so two writers can reach them in the opposite order of their commits. `derive()` takes the learner's results lock, reads
+the row again from the primary and writes the three from it (since 2026122300; `mod_flexbook` has its own `derive()` over
+the same lock, and calls `serialise()`, so its signature is a public one). Take it with no completion lock held. A new
+writer of a completion row calls it after its commit; `learner_results_test::test_the_writers_of_a_grade_are_the_ones_known`
+fails on a `grade_update()` or `rate_user()` elsewhere. `grade_sync::MODE_RESCALE` is outside it: core rescales the stored
+grades itself, so a save during a change of the maximum grade can still be overwritten by the rescaled older one.
+
+**One progress row per (cmid, userid), unique in the database since 2026122300.** `create_completion()` answers a refused
+insert with the row that won, so a new insert into the table goes through it (the restore has its own rule: the row that
+shows more progress). The upgrade step merges first and leaves the gradebook to `settle_merged_progress`, because core
+refuses modinfo and grade writes during an upgrade; `index_exists()` compares columns and not uniqueness, so the step reads
+`$DB->get_indexes()`. The nightly dedupe pass finds nothing on an upgraded site. A test that needs two rows for a learner
+uses `tests/fixtures/duplicate_progress.php`, which puts the old index back for that test.
+
 ## Maintenance rules
 
 - `plugins/iframe/providers.json` is upstream's provider list and is also the allowlist of the iframe plugin's
@@ -1173,7 +1189,8 @@ load: a viewer of an activity's own video passes, anyone else needs `:edit`. The
 viewer's name, email, username, id and address to VdoCipher, and the privacy provider still declares no
 VdoCipher external location; that gap predates the sync and is now wider. Outcome ratings are written
 through the gradebook after the save's lock is released, the same as `grade_update()`, so two overlapping
-saves can leave the older one's ratings last, the race the grade already has; `rate_all()` in the ad hoc
+saves could leave the older one's ratings last, the race the grade had (closed in 2026122300, "What follows
+the progress" below); `rate_all()` in the ad hoc
 task reads every completion row without the lock or a primary pin. Guests get an error from the recording
 upload. `interactivevideo_display_options()` gained an optional parameter; it is a global function, and
 nothing in `mod_flexbook` or the `local_iv*` types calls it. No public `interactivevideo_util` signature

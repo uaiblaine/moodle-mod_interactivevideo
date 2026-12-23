@@ -96,6 +96,18 @@ abstract class outcome_source_base {
     abstract public function get_completion_recordset(): \moodle_recordset;
 
     /**
+     * A learner's completion record as stored now, for a row {@see self::get_completion_recordset()} gave earlier.
+     *
+     * A source that does not override it is rated from the earlier row.
+     *
+     * @param \stdClass $row The earlier row.
+     * @return \stdClass|null With the same fields, or null when the learner has no progress any more.
+     */
+    public function current_progress(\stdClass $row): ?\stdClass {
+        return $row;
+    }
+
+    /**
      * Drops any cached copy of the interactions so a rating pass sees the latest mapping.
      */
     abstract public function invalidate_items_cache(): void;
