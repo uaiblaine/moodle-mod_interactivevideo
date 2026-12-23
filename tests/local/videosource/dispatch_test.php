@@ -490,6 +490,7 @@ final class dispatch_test extends \advanced_testcase {
 
         $this->assertSame($address('thumbnail'), $customdata()['bunnyposter']);
         $this->assertSame($address('preview'), $customdata()['bunnypreview']);
+        $this->assertSame($address('clip'), $customdata()['bunnyclip']);
         $this->assertSame($address('thumbnail'), dispatch::poster_or_thumbnail('', $cmid, self::MANAGED));
         $this->assertSame(
             'https://example.com/own.jpg',
@@ -502,6 +503,45 @@ final class dispatch_test extends \advanced_testcase {
         $DB->update_record('interactivevideo', (object) ['id' => $iv->id, 'videourl' => self::MANAGED, 'source' => 'file']);
         $this->assertArrayNotHasKey('bunnyposter', $customdata(), 'an activity that plays a file');
         $this->assertArrayNotHasKey('bunnypreview', $customdata());
+        $this->assertArrayNotHasKey('bunnyclip', $customdata());
+    }
+
+    /**
+     * The card carries the source's clip, beside its animated image, only where the activity asks for the preview and shows
+     * the source's own poster; the script plays what the card carries, silent, and paints the image when it cannot.
+     *
+     * @return void
+     */
+    public function test_the_card_carries_the_sources_clip_where_the_preview_is_asked_for(): void {
+        global $CFG, $DB;
+        require_once($CFG->dirroot . '/mod/interactivevideo/lib.php');
+        $this->fixture();
+        $this->setAdminUser();
+        $iv = $this->add(self::MANAGED);
+        $card = function (array $options, string $url = self::MANAGED) use ($iv, $DB): string {
+            $options += ['showposterimage' => 1, 'cardsize' => 'large', 'launchinpopup' => 0, 'showcompletion' => 0];
+            $DB->update_record('interactivevideo', (object) ['id' => $iv->id, 'videourl' => $url,
+                'displayoptions' => json_encode($options)]);
+            rebuild_course_cache((int) $this->course->id, true);
+            return interactivevideo_displayinline(get_fast_modinfo($this->course)->get_cm((int) $iv->cmid));
+        };
+        $clip = 'data-iv-previewclip="' . s((new \moodle_url('/fixture/image.php', ['id' => $iv->cmid, 'kind' => 'clip']))
+            ->out(false)) . '"';
+
+        foreach ([['cardonly' => 0], ['cardonly' => 1]] as $layout) {
+            $html = $card($layout + ['animatedposter' => 1]);
+            $this->assertStringContainsString($clip, $html);
+            $this->assertStringContainsString('iv-bunnypreview', $html);
+            $this->assertStringNotContainsString('<video', $html, 'nothing is fetched before the hover');
+            $this->assertStringNotContainsString('previewclip', $card($layout), 'the option off');
+            $this->assertStringNotContainsString('previewclip', $card($layout + ['animatedposter' => 1], self::PLAIN));
+        }
+
+        $styles = file_get_contents($CFG->dirroot . '/mod/interactivevideo/styles.css');
+        $this->assertSame(2, substr_count($styles, '.poster.iv-bunnypreview:not([data-iv-previewclip])::after'));
+        $script = file_get_contents($CFG->dirroot . '/mod/interactivevideo/amd/src/local/preview_clip.js');
+        $this->assertStringContainsString('siteHref(poster.dataset.ivPreviewclip)', $script);
+        $this->assertStringContainsString('clip.muted = true;', $script);
     }
 
     /**

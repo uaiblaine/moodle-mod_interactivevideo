@@ -26,6 +26,7 @@ import Templates from 'core/templates';
 import ModalEvents from 'core/modal_events';
 import {dispatchEvent} from 'core/event_dispatcher';
 import {siteHref} from 'mod_interactivevideo/local/safe_href';
+import {init as followPreviewClips} from 'mod_interactivevideo/local/preview_clip';
 
 let playerModal;
 let ModalFactory;
@@ -82,6 +83,7 @@ export default {
         window.M = window.M || {};
         window.M.version = $('#iv-m-version').data('value');
         fitPreviews();
+        followPreviewClips();
 
         if (!ModalFactory) {
             if (window.M.version >= 403) {

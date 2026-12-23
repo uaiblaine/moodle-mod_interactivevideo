@@ -174,7 +174,7 @@ final class dispatch {
      *
      * @param int $cmid The activity's course module id.
      * @param string $videourl The URL the activity stores.
-     * @param string $kind 'thumbnail' or 'preview'.
+     * @param string $kind 'thumbnail', 'preview' or 'clip' ({@see activity_source::image_url()}).
      * @return string|null The absolute address, unescaped, or null when no source has one.
      */
     public static function image_url(int $cmid, string $videourl, string $kind): ?string {

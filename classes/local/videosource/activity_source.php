@@ -87,7 +87,8 @@ interface activity_source extends source {
      *
      * @param int $cmid The activity's course module id.
      * @param string $videourl The URL the activity stores.
-     * @param string $kind 'thumbnail' for the poster, 'preview' for the animated image of the card.
+     * @param string $kind 'thumbnail' for the poster, 'preview' for the animated image of the card, 'clip' for a short silent
+     *     video the card plays instead of the animated image. A source answers null for a kind it does not know.
      * @return \moodle_url|null
      */
     public function image_url(int $cmid, string $videourl, string $kind): ?\moodle_url;
