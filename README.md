@@ -349,8 +349,8 @@ metadata, one hour), `interactivevideo_settings` (course defaults), `iv_activati
 manifest) and `ffprobestatus` (whether ffprobe is usable, one answer per node).
 
 **Tasks.** _Record whether this node has ffprobe_ (scheduled, hourly) makes the node that runs cron record its own
-ffprobe answer, which keeps the site's record current; _Repair interactive video progress records_ (scheduled, nightly) merges duplicate
-completion rows (which a site can hold only until the upgrade to 2026122300 makes them unique) and puts back a completed interaction whose completion detail survived, reading at most
+ffprobe answer, which keeps the site's record current; _Repair interactive video progress records_ (scheduled, nightly) puts back
+a completed interaction whose completion detail survived, and finishes the grade and completion a save left undone, reading at most
 `reconcilemaxwindows` windows of 1000 rows or 15 minutes a night and keeping its place in
 `interactivevideo_reconcile` (`cli/reconcile_completion.php` runs it by hand, with `--max-windows` for a cap of its own); _Refresh Interactive Video
 content type licensing_ (scheduled, nightly) refreshes the plugins catalog and queues the

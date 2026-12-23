@@ -1685,7 +1685,7 @@ class interactivevideo_util {
      * With a threshold, the stored percentage decides. Without one, completeness is having completed
      * every reachable interaction; the stored list can still name an interaction that has since
      * stopped being reachable, so it is counted against the reachable set rather than by its length.
-     * save_progress() and the reconciler's merge both stamp timecompleted from this answer.
+     * save_progress() and the merge of duplicate rows both stamp timecompleted from this answer.
      *
      * @param array $completeditems The completed item ids.
      * @param array $completionitems Map of reachable item id => xp, as get_completion_inputs() returns it.
@@ -2129,9 +2129,8 @@ class interactivevideo_util {
                 }
             } else {
                 /* Contended, which means a writer is mid-flight. Serve what is stored and create
-                   nothing: inserting without the lock mints the duplicate rows the lock exists to
-                   prevent, and calling get_or_create_completion() would queue again for the key that
-                   just refused us. A learner with no row yet gets one with no id; see
+                   nothing: the writer may be creating the row, and calling get_or_create_completion() would queue
+                   again for the key that just refused us. A learner with no row yet gets one with no id; see
                    transient_completion(). */
                 $record = $DB->get_record(
                     'interactivevideo_completion',
@@ -2168,8 +2167,7 @@ class interactivevideo_util {
         global $DB;
         /* From the primary, because the answer decides whether to insert. The lock above serialises
            the writers, but a replica that is behind by a moment reports no row for a learner who
-           already has one, and the create path then mints the duplicate the lock exists to prevent —
-           while holding it. */
+           already has one, and the insert that follows would be refused. */
         $record = self::read_from_primary(
             function () use ($DB, $interactivevideo, $userid) {
                 return $DB->get_record('interactivevideo_completion', ['cmid' => $interactivevideo, 'userid' => $userid]);
@@ -2932,7 +2930,7 @@ class interactivevideo_util {
      *             backdated; course-level aggregation and events still use the current time.
      * @param bool $promotefromlogs When true, also treat a log row with no completion detail as a
      *             completed interaction, inventing the detail and crediting the configured XP.
-     * @return array Summary keys: scanned, changed, created, addeditems, deduped, stateupdated, backdated.
+     * @return array Summary keys: scanned, changed, created, addeditems, stateupdated, backdated.
      */
     public static function reconcile_completion_from_log(
         $cmidfilter = 0,
@@ -3382,7 +3380,7 @@ class interactivevideo_util {
            excluded rather than merely validated: which attempt the row belongs to is resolved
            server-side under the lock below, so a client value could never be stored anyway, and
            rejecting one would refuse the benign case of a stale id left over after a teacher
-           deleted that progress or the reconciler merged duplicate rows. */
+           deleted that progress. */
         $writable = array_diff(
             array_keys($DB->get_columns('interactivevideo_log')),
             ['id', 'userid', 'cmid', 'annotationid', 'completionid', 'timecreated', 'timemodified']
@@ -3415,10 +3413,10 @@ class interactivevideo_util {
         try {
             /* Which attempt the row belongs to is decided here rather than accepted. The client
                sends the completion id it was handed when the page loaded: zero when the page loaded
-               before the row existed, and stale once a teacher has deleted that progress or the
-               reconciler has merged duplicates. It is also what save_progress looks the row up by,
-               so a wrong value there makes it insert a second row beside this one. Resolved inside
-               the lock, with lockheld set, because the lock factory may not be reentrant. */
+               before the row existed, and stale once a teacher has deleted that progress. It is also what
+               save_progress looks the row up by, so a wrong value there makes it insert a second row beside
+               this one. Resolved inside the lock, with lockheld set, because the lock factory may not be
+               reentrant. */
             if ($lock) {
                 $record->completionid = (int) self::get_or_create_completion($cmid, $userid, true)->id;
             } else {
@@ -4614,7 +4612,7 @@ class interactivevideo_util {
      * completion instant are derived again as save_progress() derives them, and the grade and core's
      * activity completion follow. Both the teacher's clear and the learner's own go through here.
      * The interaction's detail becomes a tombstone, {id, deleted: true, timedeleted: milliseconds},
-     * which the reconciler's merge of duplicate rows weighs against the other rows' details.
+     * which the merge of duplicate rows weighs against the other rows' details.
      *
      * @param int $id The completion id.
      * @param int $itemid The item id.

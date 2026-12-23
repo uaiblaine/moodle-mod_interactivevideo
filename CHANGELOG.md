@@ -3,6 +3,14 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Removed (version `2026122303`)
+- **The nightly task no longer searches for duplicate progress rows.** Version `2026122300` made one row per learner and
+  activity a rule of the database, so there is nothing left to find. The upgrade to it still merges what a site has, from
+  any older version. The task keeps its repair and its completion pass, and so does `cli/reconcile_completion.php`; both
+  lose the duplicates line of their summary. The upgrade drops the index on `(timecreated, id)` of
+  `interactivevideo_completion`, which only that search used.
+- An upgrade that stops because a learner's rows cannot be merged now says why.
+
 ### Added (version `2026122302`)
 - **Animated preview on hover** plays a video source's clip where it has one: `activity_source::image_url()` is also asked
   for the kind `clip`, a short silent video in the video's own shape, and the card plays it over the poster while it is

@@ -152,7 +152,7 @@ final class learner_results {
      * A learner's completion row as stored now, or null.
      *
      * From the primary, since what is written follows from it. The oldest, where a learner has two until the
-     * reconciler merges them.
+     * upgrade merges them.
      *
      * @param int $instanceid The interactive video instance id.
      * @param int $userid The learner.

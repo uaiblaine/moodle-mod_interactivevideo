@@ -745,12 +745,13 @@ final class save_progress_test extends \advanced_testcase {
     }
 
     /**
-     * The reconciler merges duplicate completion rows for the same (cmid, userid).
+     * The upgrade's merge makes one row of a learner's duplicates for the same (cmid, userid).
      *
      * @return void
      */
-    public function test_reconciler_merges_duplicate_completions(): void {
-        global $DB;
+    public function test_the_upgrade_merges_duplicate_completions(): void {
+        global $CFG, $DB;
+        require_once($CFG->libdir . '/upgradelib.php');
         $this->resetAfterTest();
 
         $video = $this->create_video();
@@ -792,8 +793,10 @@ final class save_progress_test extends \advanced_testcase {
             'timemodified' => 2400,
         ]);
 
-        $summary = \interactivevideo_util::reconcile_completion_from_log(0, false);
-        $this->assertEquals(1, $summary['deduped']);
+        $this->assertSame(
+            [[(int) $video->id, (int) $user->id]],
+            \mod_interactivevideo\completion_reconciler::merge_every_duplicate()
+        );
 
         $rows = $DB->get_records('interactivevideo_completion', ['cmid' => $video->id, 'userid' => $user->id]);
         $this->assertCount(1, $rows);

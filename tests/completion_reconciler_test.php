@@ -27,7 +27,6 @@ require_once(__DIR__ . '/fixtures/throwing_lock_factory.php');
 require_once(__DIR__ . '/fixtures/tracking_lock_factory.php');
 require_once(__DIR__ . '/fixtures/completion_lock_probe.php');
 require_once(__DIR__ . '/fixtures/dying_observer.php');
-require_once(__DIR__ . '/fixtures/racing_lock_factory.php');
 require_once(__DIR__ . '/fixtures/duplicate_progress.php');
 
 use mod_interactivevideo\local\reconciler_state;
@@ -35,7 +34,6 @@ use mod_interactivevideo\local\learner_results;
 use mod_interactivevideo\tests\fixtures\completion_lock_probe;
 use mod_interactivevideo\tests\fixtures\dying_observer;
 use mod_interactivevideo\tests\fixtures\duplicate_progress;
-use mod_interactivevideo\tests\fixtures\racing_lock_factory;
 use mod_interactivevideo\tests\fixtures\recording_lock_factory;
 use mod_interactivevideo\tests\fixtures\throwing_lock_factory;
 use mod_interactivevideo\tests\fixtures\tracking_lock_factory;
@@ -44,7 +42,7 @@ use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\Attributes\CoversMethod;
 
 /**
- * The reconciler's merge of duplicate completion rows, and the readers of the logs it leaves.
+ * The reconciler's passes, its merge of duplicate completion rows, and the readers of the logs that leaves.
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine
@@ -167,6 +165,20 @@ final class completion_reconciler_test extends \advanced_testcase {
     }
 
     /**
+     * Merge every duplicate as the upgrade does, then do what the task it queues does on cron.
+     *
+     * @return void
+     */
+    private function merge_duplicates(): void {
+        global $CFG;
+        require_once($CFG->libdir . '/upgradelib.php');
+        $pairs = completion_reconciler::merge_every_duplicate();
+        // The merge extends the upgrade's time limit, which marks the site as upgrading; core clears it at the end.
+        unset_config('upgraderunning');
+        completion_reconciler::settle($pairs);
+    }
+
+    /**
      * Point the completion locks at the throwing factory, failing for the named learners.
      *
      * @param int $instanceid The interactive video instance id.
@@ -179,42 +191,6 @@ final class completion_reconciler_test extends \advanced_testcase {
         throwing_lock_factory::$failon = array_map(function ($userid) use ($instanceid) {
             return "completion_{$instanceid}_{$userid}";
         }, $userids);
-    }
-
-    /**
-     * A pair whose merge throws is reported and counted, and the pairs after it are still merged.
-     *
-     * @return void
-     */
-    public function test_a_failing_duplicate_pair_does_not_stop_the_next(): void {
-        global $DB;
-        $this->resetAfterTest();
-        [, $instance] = $this->activity([], 1);
-        $first = (int) $this->getDataGenerator()->create_user()->id;
-        $second = (int) $this->getDataGenerator()->create_user()->id;
-        foreach ([$first, $first, $second, $second] as $userid) {
-            $this->insert_completion((int) $instance->id, $userid);
-        }
-
-        $this->fail_locks_for((int) $instance->id, [$first]);
-        $said = [];
-        try {
-            $summary = completion_reconciler::run(0, false, function ($message) use (&$said) {
-                $said[] = $message;
-            });
-        } finally {
-            throwing_lock_factory::$failon = [];
-        }
-
-        $this->assertSame(1, $summary['failed']);
-        $this->assertSame(1, $summary['deduped']);
-        $this->assertSame(2, $DB->count_records('interactivevideo_completion', ['cmid' => $instance->id, 'userid' => $first]));
-        $this->assertSame(1, $DB->count_records('interactivevideo_completion', ['cmid' => $instance->id, 'userid' => $second]));
-        $failures = array_values(array_filter($said, function ($message) {
-            return strpos($message, '[FAIL]') === 0;
-        }));
-        $this->assertCount(1, $failures);
-        $this->assertStringContainsString("userid={$first}", $failures[0]);
     }
 
     /**
@@ -277,7 +253,7 @@ final class completion_reconciler_test extends \advanced_testcase {
             $this->insert_completion($id, $users[$name], [], [], $extra);
         }
 
-        completion_reconciler::run();
+        $this->merge_duplicates();
 
         foreach ($cases as $name => [, , $timeended, $lastviewed]) {
             [$row] = $this->merged($id, $users[$name]);
@@ -304,7 +280,7 @@ final class completion_reconciler_test extends \advanced_testcase {
         }
 
         $before = time();
-        completion_reconciler::run();
+        $this->merge_duplicates();
 
         [$row] = $this->merged($id, $reached);
         $this->assertEquals(100, (int) $row->completionpercentage);
@@ -346,7 +322,7 @@ final class completion_reconciler_test extends \advanced_testcase {
         $this->insert_completion($id, $userid, $items, $survivor);
         $this->insert_completion($id, $userid, $items, $extra);
 
-        completion_reconciler::run();
+        $this->merge_duplicates();
 
         [$row, $details] = $this->merged($id, $userid);
         $this->assertEquals(2000000, $details[$quiz]->timecompleted, 'the later attempt lost to the earlier one');
@@ -391,7 +367,7 @@ final class completion_reconciler_test extends \advanced_testcase {
         $this->assertEmpty(grade_get_grades($course->id, 'mod', 'interactivevideo', $instance->id, $student->id)
             ->items[0]->grades[$student->id]->grade);
 
-        completion_reconciler::run();
+        $this->merge_duplicates();
 
         $grades = grade_get_grades($course->id, 'mod', 'interactivevideo', $instance->id, $student->id);
         $this->assertEquals(100, (float) $grades->items[0]->grades[$student->id]->grade, 'the merged XP was not graded');
@@ -457,7 +433,7 @@ final class completion_reconciler_test extends \advanced_testcase {
         };
         $this->assertFalse($rating(), 'the learner was rated before the merge');
 
-        completion_reconciler::run();
+        $this->merge_duplicates();
 
         $this->assertEquals(3, (int) $rating(), 'the merged row was not rated');
     }
@@ -492,7 +468,7 @@ final class completion_reconciler_test extends \advanced_testcase {
             ['xp' => 10, 'completionpercentage' => 50]
         );
 
-        completion_reconciler::run();
+        $this->merge_duplicates();
 
         [$row, $details] = $this->merged($id, $userid);
         $this->assertCount(2, $details, 'control: the rows were merged');
@@ -552,7 +528,7 @@ final class completion_reconciler_test extends \advanced_testcase {
         $old = $this->insert_log($id, (int) $user->id, $item, $keep, 100, 'old');
         $new = $this->insert_log($id, (int) $user->id, $item, $extra, 200, 'new');
 
-        completion_reconciler::run();
+        $this->merge_duplicates();
 
         $logs = $DB->get_records('interactivevideo_log', ['annotationid' => $item], 'id ASC');
         $this->assertSame([$old, $new], array_map('intval', array_keys($logs)), 'a duplicate log was deleted');
@@ -684,24 +660,14 @@ final class completion_reconciler_test extends \advanced_testcase {
      * @return void
      */
     public function test_an_untouched_old_pair_is_skipped_incrementally_but_not_by_a_full_run(): void {
-        global $DB;
         $this->resetAfterTest();
         [, $instance, , [$item]] = $this->activity([], 1);
         $id = (int) $instance->id;
         $now = time();
         [, $oldrepair] = $this->drifted_learner($id, $item, $now - 30 * DAYSECS);
         [, $newrepair] = $this->drifted_learner($id, $item, $now);
-        $olddupe = (int) $this->getDataGenerator()->create_user()->id;
-        $newdupe = (int) $this->getDataGenerator()->create_user()->id;
-        foreach ([[$olddupe, $now - 30 * DAYSECS], [$newdupe, $now]] as [$userid, $created]) {
-            $this->insert_completion($id, $userid, [], [], ['timecreated' => $created]);
-            $this->insert_completion($id, $userid, [], [], ['timecreated' => $created]);
-        }
         reconciler_state::load()->set(reconciler_state::LAST_RUN, (string) ($now - 3 * DAYSECS));
         reconciler_state::load()->set(reconciler_state::LAST_FULL, (string) ($now - DAYSECS));
-        $count = function (int $userid) use ($DB, $id) {
-            return $DB->count_records('interactivevideo_completion', ['cmid' => $id, 'userid' => $userid]);
-        };
 
         $summary = completion_reconciler::run_scheduled(null, function () use ($now) {
             return $now;
@@ -710,15 +676,12 @@ final class completion_reconciler_test extends \advanced_testcase {
         $this->assertFalse($summary['full']);
         $this->assertSame($now - 4 * DAYSECS, $summary['since']);
         $this->assertTrue($this->repaired($newrepair), 'the control: the recent pair was repaired');
-        $this->assertSame(1, $count($newdupe), 'the control: the recent duplicate was merged');
         $this->assertFalse($this->repaired($oldrepair), 'an incremental run read a pair with no new activity');
-        $this->assertSame(2, $count($olddupe), 'an incremental run merged rows created before the window');
         $this->assertEquals($now, reconciler_state::read(reconciler_state::LAST_RUN));
 
         // The command line's --full looks at everyone.
         completion_reconciler::reconcile(completion_reconciler::options_from_cli(['full' => true]));
         $this->assertTrue($this->repaired($oldrepair));
-        $this->assertSame(1, $count($olddupe));
 
         // And the scheduled run makes a full sweep of its own once the last one is a week old.
         reconciler_state::load()->set(
@@ -755,17 +718,17 @@ final class completion_reconciler_test extends \advanced_testcase {
             return $tick;
         }]);
         $this->assertTrue($late['stopped']);
-        $this->assertSame(['pass' => 'dedupe', 't' => 0, 'id' => 0], $late['cursor']);
+        $this->assertSame(['pass' => 'repair', 't' => 0, 'id' => 0], $late['cursor']);
         $this->assertSame([false, false, false], array_map([$this, 'repaired'], $learners));
 
-        // One row per window: three windows of completion rows, then the cap stops the log pass after one.
+        // One row per window: the cap stops the log pass after the first.
         $fixed = function () {
             return 1000;
         };
-        $first = completion_reconciler::run_scheduled(null, $fixed, 0, 4, 1);
+        $first = completion_reconciler::run_scheduled(null, $fixed, 0, 1, 1);
 
         $this->assertTrue($first['stopped']);
-        $this->assertSame(4, $first['windows']);
+        $this->assertSame(1, $first['windows']);
         $this->assertSame('repair', $first['cursor']['pass']);
         $this->assertSame([true, false, false], array_map([$this, 'repaired'], $learners));
         $this->assertNull(reconciler_state::read(reconciler_state::LAST_RUN), 'a stopped run moved the watermark');
@@ -855,7 +818,7 @@ final class completion_reconciler_test extends \advanced_testcase {
             $queries[$count] = $DB->perf_get_queries() - $before;
             $this->assertSame($count, $summary['scanned']);
             $this->assertSame(0, $summary['changed']);
-            $this->assertSame(2, $summary['windows']);
+            $this->assertSame(1, $summary['windows']);
         }
         $this->assertSame($queries[20], $queries[40], 'a window costs statements per learner');
     }
@@ -907,7 +870,6 @@ final class completion_reconciler_test extends \advanced_testcase {
         $dbman = $DB->get_manager();
         $indexes = [
             'interactivevideo_log' => ['timemodified', 'timemodifiedid'],
-            'interactivevideo_completion' => ['timecreated', 'timecreatedid'],
         ];
         foreach ($indexes as $tablename => [$column, $name]) {
             $table = new \xmldb_table($tablename);
@@ -1054,7 +1016,7 @@ final class completion_reconciler_test extends \advanced_testcase {
         $summary = completion_reconciler::reconcile(['timelimit' => 100, 'clock' => $clock]);
 
         $this->assertTrue($summary['stopped'], 'one window ran past its deadline');
-        $this->assertSame(2, $summary['windows'], 'one window of each table');
+        $this->assertSame(1, $summary['windows']);
         $this->assertSame([true, false, false], array_map([$this, 'repaired'], $learners));
         $this->assertSame('repair', $summary['cursor']['pass']);
 
@@ -1110,29 +1072,30 @@ final class completion_reconciler_test extends \advanced_testcase {
     }
 
     /**
-     * A merge whose grade, outcome or completion work failed after the commit is finished by the next run.
+     * A repair whose grade, outcome or completion work failed after the commit is finished by the next run.
      *
      * @return void
      */
-    public function test_a_merge_whose_post_commit_work_failed_is_finished_by_the_next_run(): void {
+    public function test_a_repair_whose_post_commit_work_failed_is_finished_by_the_next_run(): void {
         global $DB;
         $this->resetAfterTest();
-        [$course, $instance, $cm, [$one, $two]] = $this->activity(
+        [$course, $instance, $cm, [$item]] = $this->activity(
             ['grade' => 100, 'completion' => COMPLETION_TRACKING_AUTOMATIC, 'completionpercentage' => 100],
-            2,
+            1,
             ['enablecompletion' => 1]
         );
         $student = $this->getDataGenerator()->create_and_enrol($course, 'student');
-        foreach ([$one, $two] as $item) {
-            $this->insert_completion((int) $instance->id, (int) $student->id, [$item], [['id' => $item, 'xp' => 10]], ['xp' => 10]);
-        }
-        // Core's completion work reads the course record; without it, it fails after the merge committed.
+        $completionid = $this->insert_completion((int) $instance->id, (int) $student->id, [], [
+            ['id' => $item, 'hasDetails' => true, 'xp' => 10, 'timecompleted' => 1700000000000],
+        ], ['xp' => 10]);
+        $this->insert_log((int) $instance->id, (int) $student->id, $item, $completionid, time(), '');
+        // Core's completion work reads the course record; without it, it fails after the repair committed.
         $courserecord = $DB->get_record('course', ['id' => $course->id], '*', MUST_EXIST);
         $DB->delete_records('course', ['id' => $course->id]);
 
         $first = completion_reconciler::run_scheduled();
 
-        $this->assertSame(1, $first['deduped']);
+        $this->assertSame(1, $first['changed']);
         $this->assertSame(1, $first['failed']);
         $retry = reconciler_state::load()->retry_list();
         $this->assertSame(['n' => 0, 'post' => true], $retry["{$instance->id}:{$student->id}"]);
@@ -1573,6 +1536,8 @@ final class completion_reconciler_test extends \advanced_testcase {
         foreach ([1, 2, 3] as $unused) {
             $learners[] = $this->completed_learner($course, $id, $items);
         }
+        // Something for the pass before this one to read, so walking it again costs a window.
+        $this->insert_log($id, $learners[0], $items[0], 0, time(), '');
         $healed = function () use ($cm, $learners) {
             return array_map(fn($userid) => (bool) $this->core_state((int) $cm->id, $userid), $learners);
         };
@@ -1623,6 +1588,72 @@ final class completion_reconciler_test extends \advanced_testcase {
         $this->assertEquals(COMPLETION_COMPLETE, $this->core_state((int) $cm->id, $stale)->completionstate);
         $this->assertNull(reconciler_state::read(reconciler_state::CURSOR));
         $this->assertEquals(1000, reconciler_state::read(reconciler_state::LAST_RUN));
+    }
+
+    /**
+     * A cursor stored in the pass earlier versions ran first, which is gone, runs the period's passes from the start.
+     *
+     * Its position belongs to another table's walk, so nothing of it but the period is used.
+     * Change that must make it fail: take a pass that is not known for the last one finished.
+     *
+     * @return void
+     */
+    public function test_a_cursor_of_the_removed_pass_runs_the_whole_period(): void {
+        $this->resetAfterTest();
+        [, $instance, , [$item]] = $this->activity([], 1);
+        [, $completionid] = $this->drifted_learner((int) $instance->id, $item, time());
+        reconciler_state::load()->set(reconciler_state::CURSOR, json_encode([
+            'start' => 1000,
+            'since' => 0,
+            'full' => true,
+            'statesince' => 0,
+            'pass' => 'dedupe',
+            't' => 0,
+            'id' => PHP_INT_MAX,
+        ]));
+
+        $summary = completion_reconciler::run_scheduled(null, fn() => 2000);
+
+        $this->assertFalse($summary['stopped']);
+        $this->assertTrue($this->repaired($completionid), 'the rows were passed over');
+        $this->assertNull(reconciler_state::read(reconciler_state::CURSOR));
+        $this->assertEquals(1000, reconciler_state::read(reconciler_state::LAST_RUN));
+    }
+
+    /**
+     * The upgrade drops the index only the removed search walked, in either shape a site can have it, and a new site
+     * is not given it.
+     *
+     * @return void
+     */
+    public function test_the_upgrade_drops_the_index_of_the_removed_search(): void {
+        global $CFG, $DB;
+        $this->resetAfterTest();
+        require_once($CFG->libdir . '/upgradelib.php');
+        require_once($CFG->dirroot . '/mod/interactivevideo/db/upgrade.php');
+        $dbman = $DB->get_manager();
+        $table = new \xmldb_table('interactivevideo_completion');
+        $xmldb = new \xmldb_file($CFG->dirroot . '/mod/interactivevideo/db/install.xml');
+        $this->assertTrue($xmldb->loadXMLStructure());
+        $this->assertNull($xmldb->getStructure()->getTable('interactivevideo_completion')->getIndex('timecreatedid'));
+
+        // The last round is a site that has neither, as a second attempt of the step finds it.
+        foreach ([['timecreated', 'id'], ['timecreated'], null] as $fields) {
+            if ($fields) {
+                $dbman->add_index($table, new \xmldb_index('timecreatedid', XMLDB_INDEX_NOTUNIQUE, $fields));
+            }
+            set_config('version', 2026122300, 'mod_interactivevideo');
+            ob_start();
+            try {
+                xmldb_interactivevideo_upgrade(2026122300);
+            } finally {
+                ob_end_clean();
+            }
+            foreach ($DB->get_indexes('interactivevideo_completion') as $index) {
+                $this->assertNotContains('timecreated', $index['columns']);
+            }
+            $this->assertGreaterThanOrEqual(2026122303, (int) get_config('mod_interactivevideo', 'version'));
+        }
     }
 
     /**
@@ -1726,43 +1757,6 @@ final class completion_reconciler_test extends \advanced_testcase {
     }
 
     /**
-     * A learner whose second row appears while the repair waits for the lock is skipped and kept for retry, not
-     * repaired on whichever row came first.
-     *
-     * Change that must make it fail: read one row under the lock again.
-     *
-     * @return void
-     */
-    public function test_the_repair_skips_a_learner_with_two_rows_under_the_lock(): void {
-        global $CFG, $DB;
-        $this->resetAfterTest();
-        [, $instance, , [$item]] = $this->activity([], 1);
-        $id = (int) $instance->id;
-        [$userid, $completionid] = $this->drifted_learner($id, $item, time());
-        $CFG->lock_factory = '\\' . racing_lock_factory::class;
-        // The dedupe pass takes no lock here: only the repair does, and the duplicate lands as it waits.
-        racing_lock_factory::while_waiting(function () use ($id, $userid) {
-            $this->insert_completion($id, $userid);
-        });
-
-        $said = [];
-        try {
-            $summary = completion_reconciler::reconcile([], function ($message) use (&$said) {
-                $said[] = $message;
-            });
-        } finally {
-            racing_lock_factory::while_waiting(null);
-        }
-
-        $this->assertSame(2, $DB->count_records('interactivevideo_completion', ['cmid' => $id, 'userid' => $userid]));
-        $this->assertSame(1, $summary['skipped']);
-        $this->assertSame(['post' => false], $summary['retry']["{$id}:{$userid}"]);
-        $this->assertFalse($this->repaired($completionid), 'the first of two rows was repaired');
-        $this->assertContains("[SKIP] cmid={$id} userid={$userid}  duplicate completion rows left unmerged", $said);
-        $this->assertDebuggingNotCalled();
-    }
-
-    /**
      * Two rows of one learner, each completing both interactions, as a lost lock leaves them.
      *
      * @param int $instanceid The interactive video instance id.
@@ -1802,7 +1796,7 @@ final class completion_reconciler_test extends \advanced_testcase {
         [$userid, $keep] = $this->duplicate_rows($id, [$cleared, $kept], $details, $details);
         \interactivevideo_util::delete_completion_data($keep, $cleared, $userid, \context_module::instance($cm->id)->id);
 
-        completion_reconciler::run();
+        $this->merge_duplicates();
 
         [$row, $merged] = $this->merged($id, $userid);
         $this->assertSame([(string) $kept], json_decode($row->completeditems), 'the cleared interaction came back');
@@ -1844,7 +1838,7 @@ final class completion_reconciler_test extends \advanced_testcase {
         }, json_decode($DB->get_field('interactivevideo_completion', 'completiondetails', ['id' => $keep])));
         $DB->set_field('interactivevideo_completion', 'completiondetails', json_encode($tombstoned), ['id' => $keep]);
 
-        completion_reconciler::run();
+        $this->merge_duplicates();
 
         [$row, $merged] = $this->merged($id, $redone);
         $this->assertContains((string) $item, json_decode($row->completeditems), 'a completion after the clear was lost');
@@ -1874,7 +1868,7 @@ final class completion_reconciler_test extends \advanced_testcase {
         $this->insert_completion($id, $userid, [$kept], $survivor, ['xp' => 10, 'completionpercentage' => 50]);
         $this->insert_completion($id, $userid, [$cleared, $kept], $legacy, ['xp' => 20, 'completionpercentage' => 100]);
 
-        completion_reconciler::run();
+        $this->merge_duplicates();
 
         [$row] = $this->merged($id, $userid);
         $this->assertSame([(string) $kept], json_decode($row->completeditems));
@@ -1883,7 +1877,7 @@ final class completion_reconciler_test extends \advanced_testcase {
 
     /**
      * The scheduled full sweep's state pass reads only the rows completed since the previous full sweep began; the
-     * first sweep reads every row, the command line's --full reads every row, and dedupe and repair keep walking
+     * first sweep reads every row, the command line's --full reads every row, and the repair keeps walking
      * every row on a full sweep.
      *
      * A learner complete in the row with core incomplete stands for one owed without a save: core's row is taken
@@ -2166,46 +2160,6 @@ final class completion_reconciler_test extends \advanced_testcase {
             array_column(recording_lock_factory::requests(), 'resource')
         );
         $this->assertGreaterThan($writes, $DB->perf_get_writes());
-    }
-
-    /**
-     * A learner with two completion rows is left for the merge, on the retry list, without a lock; the next
-     * learner of the same run is repaired.
-     *
-     * Change that must make it fail: let the window's probe send a learner with two rows to the locked repair.
-     *
-     * @return void
-     */
-    public function test_the_details_pass_skips_a_learner_with_two_rows(): void {
-        global $CFG, $DB;
-        $this->resetAfterTest();
-        [, $instance, , $items] = $this->activity([], 2);
-        $id = (int) $instance->id;
-        [$twice, $first] = $this->detail_drifted_learner($id, $items);
-        $details = array_map(fn($item) => $this->done_detail($item), $items);
-        $second = $this->insert_completion($id, $twice, [reset($items)], $details, ['xp' => 10]);
-        [, $control] = $this->detail_drifted_learner($id, $items);
-        $CFG->lock_factory = '\\' . recording_lock_factory::class;
-        recording_lock_factory::reset();
-
-        // Resumed at the details pass, so the merge does not run first.
-        $said = [];
-        $summary = completion_reconciler::reconcile(
-            ['details' => true, 'resume' => ['pass' => 'details', 't' => 0, 'id' => 0]],
-            function ($message) use (&$said) {
-                $said[] = $message;
-            }
-        );
-
-        $this->assertSame(1, $summary['skipped']);
-        $this->assertSame(["{$id}:{$twice}" => ['post' => false]], $summary['retry']);
-        $this->assertContains("[SKIP] cmid={$id} userid={$twice}  duplicate completion rows left unmerged", $said);
-        $this->assertSame([reset($items)], $this->listed($first));
-        $this->assertSame([reset($items)], $this->listed($second));
-        $this->assertSame(2, $DB->count_records('interactivevideo_completion', ['cmid' => $id, 'userid' => $twice]));
-        $locked = array_column(recording_lock_factory::requests(), 'resource');
-        $this->assertNotContains("completion_{$id}_{$twice}", $locked, 'the learner with two rows took the lock');
-        $this->assertSame($items, $this->listed($control), 'the control was not repaired');
     }
 
     /**

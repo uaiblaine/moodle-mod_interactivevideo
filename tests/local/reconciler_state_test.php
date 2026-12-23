@@ -22,10 +22,8 @@ global $CFG;
 require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
 require_once($CFG->dirroot . '/mod/interactivevideo/tests/fixtures/recording_lock_factory.php');
 require_once($CFG->dirroot . '/mod/interactivevideo/tests/fixtures/throwing_lock_factory.php');
-require_once(dirname(__DIR__) . '/fixtures/duplicate_progress.php');
 
 use mod_interactivevideo\completion_reconciler;
-use mod_interactivevideo\tests\fixtures\duplicate_progress;
 use mod_interactivevideo\tests\fixtures\throwing_lock_factory;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\CoversMethod;
@@ -43,18 +41,6 @@ use PHPUnit\Framework\Attributes\CoversMethod;
 #[CoversMethod(completion_reconciler::class, 'options_from_cli')]
 #[CoversClass(\mod_interactivevideo\task\reconcile_completion::class)]
 final class reconciler_state_test extends \advanced_testcase {
-    use duplicate_progress;
-
-    /**
-     * Make the pair unique again after a test that needed two rows.
-     *
-     * @return void
-     */
-    protected function tearDown(): void {
-        $this->forbid_duplicate_progress();
-        parent::tearDown();
-    }
-
     /**
      * An activity with one interaction worth 10 XP.
      *
@@ -69,26 +55,34 @@ final class reconciler_state_test extends \advanced_testcase {
     }
 
     /**
-     * Give a new learner two completion rows in the activity, the evidence the dedupe pass merges.
+     * A new learner whose row lost an interaction it holds the detail of, which the repair pass puts back.
      *
      * @param int $instanceid The interactive video instance id.
      * @return int The learner.
      */
-    private function duplicated_learner(int $instanceid): int {
+    private function drifted_learner(int $instanceid): int {
         global $DB;
         $userid = (int) $this->getDataGenerator()->create_user()->id;
-        foreach ([1, 2] as $unused) {
-            $this->insert_progress_row((object) [
-                'cmid' => $instanceid,
-                'userid' => $userid,
-                'timecreated' => time(),
-                'timecompleted' => 0,
-                'xp' => 0,
-                'completeditems' => '[]',
-                'completionpercentage' => 0,
-                'completiondetails' => '[]',
-            ]);
-        }
+        $itemid = (int) $DB->get_field('interactivevideo_items', 'id', ['annotationid' => $instanceid], MUST_EXIST);
+        $detail = ['id' => $itemid, 'hasDetails' => true, 'xp' => 10, 'timecompleted' => 1700000000000];
+        $completionid = $DB->insert_record('interactivevideo_completion', (object) [
+            'cmid' => $instanceid,
+            'userid' => $userid,
+            'timecreated' => time(),
+            'timecompleted' => 0,
+            'xp' => 0,
+            'completeditems' => '[]',
+            'completionpercentage' => 0,
+            'completiondetails' => json_encode([json_encode($detail)]),
+        ]);
+        $DB->insert_record('interactivevideo_log', (object) [
+            'cmid' => $instanceid,
+            'userid' => $userid,
+            'annotationid' => $itemid,
+            'completionid' => $completionid,
+            'timecreated' => time(),
+            'timemodified' => time(),
+        ]);
         return $userid;
     }
 
@@ -118,9 +112,9 @@ final class reconciler_state_test extends \advanced_testcase {
         global $CFG;
         $this->resetAfterTest();
         $instanceid = (int) $this->activity()->id;
-        $failing = $this->duplicated_learner($instanceid);
+        $failing = $this->drifted_learner($instanceid);
         foreach ([1, 2, 3] as $unused) {
-            $this->duplicated_learner($instanceid);
+            $this->drifted_learner($instanceid);
         }
         $CFG->lock_factory = '\\' . throwing_lock_factory::class;
         throwing_lock_factory::$failon = ["completion_{$instanceid}_{$failing}"];
@@ -137,7 +131,7 @@ final class reconciler_state_test extends \advanced_testcase {
         }
 
         $this->assertTrue($first['stopped']);
-        $this->assertSame(['pass' => 'dedupe'], array_intersect_key($first['cursor'], ['pass' => 1]));
+        $this->assertSame(['pass' => 'repair'], array_intersect_key($first['cursor'], ['pass' => 1]));
         $cursor = json_decode((string) reconciler_state::read(reconciler_state::CURSOR), true);
         $this->assertSame(1000, $cursor['start'], 'the stopped run left no cursor in the table');
         $this->assertSame($first['cursor']['id'], $cursor['id']);
@@ -152,7 +146,7 @@ final class reconciler_state_test extends \advanced_testcase {
         // The period the first run began, not a new one: the second run resumed the stored cursor.
         $this->assertSame('1000', reconciler_state::read(reconciler_state::LAST_RUN));
         $this->assertSame([], reconciler_state::load()->retry_list(), 'the retry was not taken off the list');
-        $this->assertSame(4, $first['deduped'] + $second['deduped'] + $second['retried']);
+        $this->assertSame(4, $first['changed'] + $second['changed'] + $second['retried']);
         $this->assertSame([], $this->legacy_config_rows());
         $this->assertNotFalse($cache->get('mod_interactivevideo'));
     }
@@ -214,8 +208,8 @@ final class reconciler_state_test extends \advanced_testcase {
         global $DB;
         $this->resetAfterTest();
         $instanceid = (int) $this->activity()->id;
-        $learner = $this->duplicated_learner($instanceid);
-        $cursor = ['start' => 1000, 'since' => 0, 'full' => true, 'statesince' => 0, 'pass' => 'repair', 't' => 0, 'id' => 0];
+        $learner = $this->drifted_learner($instanceid);
+        $cursor = ['start' => 1000, 'since' => 0, 'full' => true, 'statesince' => 0, 'pass' => 'state', 't' => 0, 'id' => 0];
         $retry = [
             "{$instanceid}:{$learner}" => ['n' => 2, 'post' => false],
             "{$instanceid}:99" => ['n' => 0, 'post' => true],
@@ -241,13 +235,13 @@ final class reconciler_state_test extends \advanced_testcase {
         $this->assertSame('900', reconciler_state::read(reconciler_state::LAST_RUN));
 
         // The period the config held is resumed, not restarted: its start becomes the watermark. Its cursor is past
-        // the dedupe pass, so only the migrated retry entry can merge the learner's two rows.
+        // the repair pass, so only the migrated retry entry can repair the learner.
         $summary = completion_reconciler::run_scheduled(null, fn() => 5000);
         $this->assertFalse($summary['stopped']);
         $this->assertSame('1000', reconciler_state::read(reconciler_state::LAST_RUN));
-        $this->assertSame(
-            1,
-            $DB->count_records('interactivevideo_completion', ['cmid' => $instanceid, 'userid' => $learner]),
+        $this->assertNotSame(
+            '[]',
+            $DB->get_field('interactivevideo_completion', 'completeditems', ['cmid' => $instanceid, 'userid' => $learner]),
             'the migrated retry entry was not retried'
         );
         $this->assertArrayNotHasKey("{$instanceid}:{$learner}", reconciler_state::load()->retry_list());
@@ -261,7 +255,7 @@ final class reconciler_state_test extends \advanced_testcase {
     public function test_the_window_cap_setting_bounds_a_scheduled_run(): void {
         $this->resetAfterTest();
         $instanceid = (int) $this->activity()->id;
-        $this->duplicated_learner($instanceid);
+        $this->drifted_learner($instanceid);
         set_config('reconcilemaxwindows', 1, 'mod_interactivevideo');
 
         ob_start();
@@ -307,7 +301,7 @@ final class reconciler_state_test extends \advanced_testcase {
     public function test_the_command_line_flag_sets_the_cap(): void {
         $this->resetAfterTest();
         $instanceid = (int) $this->activity()->id;
-        $this->duplicated_learner($instanceid);
+        $this->drifted_learner($instanceid);
         set_config('reconcilemaxwindows', 1, 'mod_interactivevideo');
 
         $this->assertSame(0, completion_reconciler::options_from_cli([])['maxwindows'], 'the setting capped the command line');

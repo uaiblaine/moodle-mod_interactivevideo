@@ -246,6 +246,7 @@ final class unique_progress_test extends \advanced_testcase {
         } catch (\moodle_exception $e) {
             $this->assertSame('duplicateprogress', $e->errorcode);
             $this->assertStringContainsString((string) $data->student->id, $e->getMessage());
+            $this->assertStringContainsString(get_string('duplicateprogressbusy', 'mod_interactivevideo'), $e->getMessage());
         }
         $this->assertSame(2, $DB->count_records('interactivevideo_completion', ['cmid' => $data->key]));
         $this->assertFalse($this->pair_is_unique());
@@ -273,6 +274,7 @@ final class unique_progress_test extends \advanced_testcase {
             $this->fail('the upgrade went on over two rows');
         } catch (\moodle_exception $e) {
             $this->assertSame('duplicateprogress', $e->errorcode);
+            $this->assertStringContainsString('lock failure for', $e->getMessage(), 'the administrator is not told the cause');
         }
         $this->assertSame(2, $DB->count_records('interactivevideo_completion', ['cmid' => $stuck->key]));
 

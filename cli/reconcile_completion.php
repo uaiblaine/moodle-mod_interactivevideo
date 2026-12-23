@@ -18,11 +18,11 @@
  * Reconcile interactivevideo_completion against interactivevideo_log.
  *
  * Puts back into completeditems every interaction the record still holds a completion detail for,
- * recomputes completionpercentage and merges duplicate completion rows of one (instance, user), then
- * finishes the grade and completion work of learners whose row is complete while core is not; it is
- * idempotent. The scheduled task {@see \mod_interactivevideo\task\reconcile_completion} runs the same
- * repair unattended; this script adds the operator options (--promote-from-logs, --backdate-completion,
- * --repair-from-details), which --help describes.
+ * recomputes completionpercentage, then finishes the grade and completion work of learners whose row is
+ * complete while core is not; it is idempotent. The scheduled task
+ * {@see \mod_interactivevideo\task\reconcile_completion} runs the same repair unattended; this script
+ * adds the operator options (--promote-from-logs, --backdate-completion, --repair-from-details), which
+ * --help describes.
  *
  * Usage:
  *   php cli/reconcile_completion.php --dry-run
@@ -73,8 +73,7 @@ if ($options['help']) {
     echo "Reconcile interactivevideo_completion against interactivevideo_log.
 
 Repairs completion records whose completeditems lost an interaction the record still holds a
-completion detail for, recomputes completionpercentage, and merges any duplicate completion rows for
-the same (instance, user). Then, unless --skip-state, finishes what a save does after its commit for
+completion detail for and recomputes completionpercentage. Then, unless --skip-state, finishes what a save does after its commit for
 learners whose completion row is complete while core's activity completion is not (no state, or
 incomplete without a teacher's override): the grade, the outcomes and core's completion, which raises
 completion events as the save would have. Safe to run repeatedly.
@@ -88,12 +87,9 @@ analytics watch percentage, a video track in progress). A completed analytics in
 detail too, so one that lost its id is not put back. See --promote-from-logs.
 
 By default a run is incremental: it looks only at learners with activity since the scheduled task's
-last completed run, less a day (a log row modified, for the repair; a completion row created, for
-the merge; a completion row completed, for the state pass). Before the task has ever completed, and
+last completed run, less a day (a log row modified, for the repair; a completion row completed, for
+the state pass). Before the task has ever completed, and
 with --full, it looks at everyone. The command line never moves the task's watermark or cursor.
-
-Note: (cmid, userid) is unique on interactivevideo_completion since version 2026122300, whose upgrade
-merges the duplicates it finds. The merge has work to do only on a site that has not run it yet.
 
 Options:
   -h, --help                     Print this help.
@@ -115,8 +111,7 @@ Options:
                                  the scheduled task only; this flag sets the cap of this run instead.
       --update-completion-state  Also refresh core activity completion (course_modules_completion) for
                                  affected users with automatic completion. May raise completion
-                                 events/notifications, so it is off by default. A merge of duplicate
-                                 rows always refreshes it, as a learner's save would.
+                                 events/notifications, so it is off by default.
       --backdate-completion      With --update-completion-state, backdate the activity completion date
                                  the repair and the state pass refresh
                                  (course_modules_completion.timemodified) to the historical completion
@@ -191,7 +186,6 @@ $summary = \mod_interactivevideo\completion_reconciler::reconcile(
 
 cli_heading('Summary');
 cli_writeln("  Pairs scanned:        {$summary['scanned']}");
-cli_writeln("  Duplicates merged:    {$summary['deduped']}");
 cli_writeln("  Records changed:      {$summary['changed']}");
 cli_writeln("  Completions created:  {$summary['created']}");
 cli_writeln("  Items re-added:       {$summary['addeditems']}");

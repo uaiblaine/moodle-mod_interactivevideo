@@ -587,7 +587,7 @@ entrega o que promete, e as duas primeiras falham **em silêncio**, que é o mot
    `write_close()` que já está em `ca92f61` funciona em qualquer handler, sem opt-in.
 7. **O reconciler agora roda de madrugada por conta própria** (`db/tasks.php`, hora 3, minuto
    aleatório por site). A task passa `promotefromlogs = false`, então ela faz **o dedupe e a
-   reparação baseada em evidência** — o id que voltou a `completeditems` porque o detalhe dele
+   reparação baseada em evidência** (o dedupe saiu em 2026122303: com o índice único não há mais o que unir) — o id que voltou a `completeditems` porque o detalhe dele
    sobreviveu — e **não** promove linha de log sem detalhe, que é onde os content types guardam
    rascunho. Backdating de timestamp também fica de fora. Quem quiser qualquer um dos dois usa o CLI,
    que continua existindo com as flags. Se o site preferir não reparar sozinho, é só desabilitar a

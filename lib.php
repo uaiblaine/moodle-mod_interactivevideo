@@ -1142,9 +1142,9 @@ function interactivevideo_cm_info_view(cm_info $cm) {
  *
  * Runs once per inline activity on every course page render, so it reads only the columns the card uses.
  *
- * get_records() with a limit rather than get_record(): (cmid, userid) has no unique index, and on a
- * duplicate get_record() raises a debugging notice and returns an arbitrary row. Ordering by id picks the
- * row the completion reconciler keeps when it merges duplicates.
+ * get_records() with a limit rather than get_record(), for a site whose upgrade has not made (cmid, userid) unique
+ * yet: on a duplicate get_record() raises a debugging notice and returns an arbitrary row, while ordering by id
+ * picks the row the upgrade keeps.
  *
  * Not interactivevideo_util::get_progress(): on a cache miss it creates the completion row, so a course
  * page would create one for every learner who loads it, and it never returns false, which is what tells
