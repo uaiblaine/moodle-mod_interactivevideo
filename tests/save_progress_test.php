@@ -16,6 +16,7 @@
 
 namespace mod_interactivevideo;
 
+use mod_interactivevideo\tests\fixtures\duplicate_progress;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\CoversMethod;
 
@@ -25,6 +26,7 @@ global $CFG;
 require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
 require_once($CFG->dirroot . '/course/lib.php');
 require_once($CFG->libdir . '/gradelib.php');
+require_once(__DIR__ . '/fixtures/duplicate_progress.php');
 
 /**
  * Tests for save_progress() and the completion reconciler.
@@ -56,6 +58,18 @@ require_once($CFG->libdir . '/gradelib.php');
 #[CoversClass(\mod_interactivevideo\task\reconcile_completion::class)]
 #[CoversClass(\mod_interactivevideo\event\progress_updated::class)]
 final class save_progress_test extends \advanced_testcase {
+    use duplicate_progress;
+
+    /**
+     * Make the pair unique again after a test that needed two rows.
+     *
+     * @return void
+     */
+    protected function tearDown(): void {
+        $this->forbid_duplicate_progress();
+        parent::tearDown();
+    }
+
     /**
      * Create a real interactivevideo activity with its course module.
      *
@@ -766,7 +780,7 @@ final class save_progress_test extends \advanced_testcase {
             'completionpercentage' => 50,
             'completiondetails' => json_encode([json_encode(['id' => $two, 'hasDetails' => true, 'xp' => 7])]),
         ];
-        $rowtwo->id = $DB->insert_record('interactivevideo_completion', $rowtwo);
+        $rowtwo->id = $this->insert_progress_row($rowtwo);
 
         // A log pointing at the row that is about to disappear must be repointed.
         $DB->insert_record('interactivevideo_log', (object) [
@@ -2072,20 +2086,20 @@ final class save_progress_test extends \advanced_testcase {
      * so with replicas a request can hold the lock and still decide from a copy that predates the
      * previous holder's commit.
      *
-     * Twenty reads in locallib.php qualify, on four grounds. Some choose between updating a row
-     * and creating a second one. Some are published: get_cached_items and get_course_settings fill
-     * shared caches that have no TTL at all, get_completion_inputs and the reachability read under
-     * it supply the numbers a stored percentage is computed from, and the two teacher-side
-     * read-modify-writes rewrite the row from the copy they read and then cache it. The rest gate
-     * deletions: a stale-empty list of log ids silently skips removing rows and files that look
-     * unconditionally removed, which on the erasure paths is personal data surviving an approved
-     * deletion, and an interaction's settings and the learner's completed list decide whether the
-     * learner may clear it. And import_annotations() reads its source rows again, which become the insert
-     * payload and decide which context the files are copied from.
+     * Twenty-one reads in locallib.php qualify, on four grounds. Some choose between updating a row and
+     * creating a second one, or read the row that won when the second was refused. Some are published:
+     * get_cached_items and get_course_settings fill shared caches that have no TTL at all,
+     * get_completion_inputs and the reachability read under it supply the numbers a stored percentage is
+     * computed from, and the two teacher-side read-modify-writes rewrite the row from the copy they read
+     * and then cache it. The rest gate deletions: a stale-empty list of log ids silently skips removing
+     * rows and files that look unconditionally removed, which on the erasure paths is personal data
+     * surviving an approved deletion, and an interaction's settings and the learner's completed list
+     * decide whether the learner may clear it. And import_annotations() reads its source rows again, which
+     * become the insert payload and decide which context the files are copied from.
      *
      * Counted rather than described, because the behaviour needs a replica to be visible and this
      * suite has one connection. An exact count is the point: it goes red when one is unwrapped, and
-     * equally when a twentieth is added, which is the moment to decide whether it belongs here.
+     * equally when another is added, which is the moment to decide whether it belongs here.
      *
      * Routed reads outside this file are guarded separately: custom_completion::get_state() by
      * tests/completion/custom_completion_test.php; ajax.php, the privacy provider, the reconciler,
@@ -2098,7 +2112,7 @@ final class save_progress_test extends \advanced_testcase {
         $this->assertNotEmpty($source);
 
         $this->assertSame(
-            20,
+            21,
             substr_count($source, 'self::read_from_primary('),
             'a read that decides a write is no longer routed to the primary, or a new one was added'
         );
@@ -2107,6 +2121,7 @@ final class save_progress_test extends \advanced_testcase {
         foreach (
             [
                 'get_or_create_completion',
+                'create_completion',
                 'set_userprogress_cache',
                 'save_log',
                 'get_cached_items',
@@ -2163,15 +2178,24 @@ final class save_progress_test extends \advanced_testcase {
             'a deciding read in the privacy provider is no longer routed to the primary, or a new one was added'
         );
 
-        // The reconciler's five: the dupe-merge source rows, the per-pair log rows, the
-        // create-or-update completion read, the committed row the post-commit work reads, and the
-        // backdate gate.
+        // The reconciler's four: the dupe-merge source rows, the per-pair log rows, the
+        // create-or-update completion read and the backdate gate.
         $reconciler = file_get_contents(__DIR__ . '/../classes/completion_reconciler.php');
         $this->assertNotEmpty($reconciler);
         $this->assertSame(
-            5,
+            4,
             substr_count($reconciler, '\interactivevideo_util::read_from_primary('),
             'a deciding read in the reconciler is no longer routed to the primary, or a new one was added'
+        );
+
+        // The stored progress a grade, an outcome rating and activity completion are written from.
+        $this->assertSame(
+            1,
+            substr_count(
+                file_get_contents(__DIR__ . '/../classes/local/learner_results.php'),
+                '\interactivevideo_util::read_from_primary('
+            ),
+            'the progress a grade is written from is no longer read from the primary, or another read was added'
         );
 
         // The reconciler's state: the snapshot a run decides from, and the single value the command line reads.

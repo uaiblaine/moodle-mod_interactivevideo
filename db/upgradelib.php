@@ -101,3 +101,37 @@ function interactivevideo_delete_orphaned_course_configuration(): int {
     }
     return $deleted;
 }
+
+/**
+ * Make (cmid, userid) unique on interactivevideo_completion: one progress row per learner and activity.
+ *
+ * The rows two requests once made for one learner are merged first, by the merge the reconciler runs. What follows a
+ * merge (the grade, the outcomes, activity completion and its events) is left to an ad hoc task, since an upgrade
+ * raises no events.
+ *
+ * The non-unique index on the same columns has to go before the unique one is added: index_exists() compares columns
+ * and not uniqueness, so add_index() would refuse. Safe to run again after a failure at any point.
+ *
+ * @return int How many learners' rows were merged.
+ */
+function interactivevideo_make_progress_unique(): int {
+    global $DB;
+
+    foreach ($DB->get_indexes('interactivevideo_completion') as $index) {
+        if ($index['unique'] && $index['columns'] === ['cmid', 'userid']) {
+            return 0;
+        }
+    }
+
+    $merged = \mod_interactivevideo\completion_reconciler::merge_every_duplicate();
+
+    $dbman = $DB->get_manager();
+    $table = new xmldb_table('interactivevideo_completion');
+    $index = new xmldb_index('cmiduserid', XMLDB_INDEX_UNIQUE, ['cmid', 'userid']);
+    if ($dbman->index_exists($table, $index)) {
+        $dbman->drop_index($table, $index);
+    }
+    $dbman->add_index($table, $index);
+
+    return count($merged);
+}

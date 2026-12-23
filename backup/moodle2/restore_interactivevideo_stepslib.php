@@ -22,6 +22,9 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 class restore_interactivevideo_activity_structure_step extends restore_activity_structure_step {
+    /** @var array The progress row restored for each learner: user id => [row id, [completion percentage, XP]]. */
+    private $restoredprogress = [];
+
     /**
      * Structure step to restore one interactivevideo activity
      *
@@ -221,20 +224,50 @@ class restore_interactivevideo_activity_structure_step extends restore_activity_
     }
 
     /**
+     * Store one learner's progress row, one per learner.
+     *
+     * A backup taken before (cmid, userid) was unique can hold two rows for a learner, and two users of a backup can be
+     * the same user here. The row that shows more progress is the one kept, and the logs of both follow it.
+     *
+     * @param \stdClass $data The row, with this site's ids.
+     * @return int The id of the learner's row.
+     */
+    private function store_progress(\stdClass $data): int {
+        global $DB;
+        $userid = (int) $data->userid;
+        $progress = [(int) ($data->completionpercentage ?? 0), (float) ($data->xp ?? 0)];
+        if (!isset($this->restoredprogress[$userid])) {
+            $id = (int) $DB->insert_record('interactivevideo_completion', $data);
+        } else {
+            [$id, $stored] = $this->restoredprogress[$userid];
+            if ($progress <= $stored) {
+                return $id;
+            }
+            $data->id = $id;
+            $DB->update_record('interactivevideo_completion', $data);
+        }
+        $this->restoredprogress[$userid] = [$id, $progress];
+        return $id;
+    }
+
+    /**
      * Process a completion data restore
      *
      * @param array $data
      * @return void
      */
     protected function process_completiondata($data) {
-        global $DB;
         $data = (object)$data;
         $oldid = $data->id;
         $data->cmid = $this->get_new_parentid('interactivevideo');
         $data->userid = $this->get_mappingid('user', $data->userid);
+        if (!$data->userid) {
+            // A user this restore could not map: nobody's progress, and a second one would be refused as a duplicate.
+            return;
+        }
         $data->completeditems = json_encode($this->restore_completed_items($data->completeditems));
         $data->completiondetails = json_encode($this->restore_completion_details($data->completiondetails));
-        $newitemid = $DB->insert_record('interactivevideo_completion', $data);
+        $newitemid = $this->store_progress($data);
         $this->set_mapping('completiondata', $oldid, $newitemid);
     }
 

@@ -348,7 +348,7 @@ manifest) and `ffprobestatus` (whether ffprobe is usable, one answer per node).
 
 **Tasks.** _Record whether this node has ffprobe_ (scheduled, hourly) makes the node that runs cron record its own
 ffprobe answer, which keeps the site's record current; _Repair interactive video progress records_ (scheduled, nightly) merges duplicate
-completion rows and puts back a completed interaction whose completion detail survived, reading at most
+completion rows (which a site can hold only until the upgrade to 2026122300 makes them unique) and puts back a completed interaction whose completion detail survived, reading at most
 `reconcilemaxwindows` windows of 1000 rows or 15 minutes a night and keeping its place in
 `interactivevideo_reconcile` (`cli/reconcile_completion.php` runs it by hand, with `--max-windows` for a cap of its own); _Refresh Interactive Video
 content type licensing_ (scheduled, nightly) refreshes the plugins catalog and queues the
@@ -361,7 +361,8 @@ any more, queues a re-evaluation when measurements of older rules are left, and 
 videos no activity plays any more; _Measure activity videos that have no measurement_
 (scheduled, every two hours, **disabled by default**) measures one batch of 20 activity videos that have no
 measurement yet (videos from before the upload pipeline, restores, copies and imports). Ad hoc tasks rate outcomes after an interaction's
-outcome mapping changes, bring the gradebook into step after an activity's grade setting changes,
+outcome mapping changes, write the grades, outcomes and completion owed for the duplicate progress rows an upgrade merged
+(`settle_merged_progress`), bring the gradebook into step after an activity's grade setting changes,
 re-confirm an activation with the licence server, and finalise an uploaded video (`finalise_upload`:
 ffprobe, the video rules, the measurements row, the draft area), queued once by the request that
 writes the video's last chunk; re-evaluate every stored measurement under the rules in force

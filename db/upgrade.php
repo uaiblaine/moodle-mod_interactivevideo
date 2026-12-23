@@ -702,6 +702,14 @@ function xmldb_interactivevideo_upgrade($oldversion) {
         upgrade_mod_savepoint(true, 2026121400, 'interactivevideo');
     }
 
+    if ($oldversion < 2026122300) {
+        // One progress row per learner and activity, held by the database rather than by the lock alone.
+        require_once(__DIR__ . '/upgradelib.php');
+        interactivevideo_make_progress_unique();
+
+        upgrade_mod_savepoint(true, 2026122300, 'interactivevideo');
+    }
+
     // Enforcement is otherwise silent: an unactivated content type simply stops appearing. Say so
     // while the administrator is looking at the upgrade output.
     interactivevideo_report_unactivated_contenttypes($OUTPUT);

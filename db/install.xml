@@ -93,7 +93,7 @@
         <KEY NAME="cmid" TYPE="foreign" FIELDS="cmid" REFTABLE="interactivevideo" REFFIELDS="id" COMMENT="Despite the name, this holds the interactivevideo instance id, not course_modules.id"/>
       </KEYS>
       <INDEXES>
-        <INDEX NAME="cmiduserid" UNIQUE="false" FIELDS="cmid, userid" COMMENT="Hot lookup: one user's progress in one activity"/>
+        <INDEX NAME="cmiduserid" UNIQUE="true" FIELDS="cmid, userid" COMMENT="One row per learner and activity, and the hot lookup of it"/>
         <INDEX NAME="timecreatedid" UNIQUE="false" FIELDS="timecreated, id" COMMENT="Incremental reconciler: keyset walk of rows created since the watermark"/>
         <INDEX NAME="timecompletedid" UNIQUE="false" FIELDS="timecompleted, id" COMMENT="Reconciler state pass: keyset walk of rows completed since its watermark"/>
       </INDEXES>

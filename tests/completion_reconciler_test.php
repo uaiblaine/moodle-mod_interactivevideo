@@ -28,10 +28,13 @@ require_once(__DIR__ . '/fixtures/tracking_lock_factory.php');
 require_once(__DIR__ . '/fixtures/completion_lock_probe.php');
 require_once(__DIR__ . '/fixtures/dying_observer.php');
 require_once(__DIR__ . '/fixtures/racing_lock_factory.php');
+require_once(__DIR__ . '/fixtures/duplicate_progress.php');
 
 use mod_interactivevideo\local\reconciler_state;
+use mod_interactivevideo\local\learner_results;
 use mod_interactivevideo\tests\fixtures\completion_lock_probe;
 use mod_interactivevideo\tests\fixtures\dying_observer;
+use mod_interactivevideo\tests\fixtures\duplicate_progress;
 use mod_interactivevideo\tests\fixtures\racing_lock_factory;
 use mod_interactivevideo\tests\fixtures\recording_lock_factory;
 use mod_interactivevideo\tests\fixtures\throwing_lock_factory;
@@ -59,6 +62,18 @@ use PHPUnit\Framework\Attributes\CoversMethod;
 #[CoversMethod(\interactivevideo_util::class, 'save_progress')]
 #[CoversMethod(\interactivevideo_util::class, 'delete_completion_data')]
 final class completion_reconciler_test extends \advanced_testcase {
+    use duplicate_progress;
+
+    /**
+     * Make the pair unique again after a test that needed two rows.
+     *
+     * @return void
+     */
+    protected function tearDown(): void {
+        $this->forbid_duplicate_progress();
+        parent::tearDown();
+    }
+
     /**
      * An activity from the module generator, so it has a grade item, with its interactions.
      *
@@ -97,7 +112,7 @@ final class completion_reconciler_test extends \advanced_testcase {
         array $fields = []
     ): int {
         global $DB;
-        return (int) $DB->insert_record('interactivevideo_completion', (object) ($fields + [
+        return $this->insert_progress_row((object) ($fields + [
             'cmid' => $instanceid,
             'userid' => $userid,
             'timecreated' => time(),
@@ -2114,7 +2129,7 @@ final class completion_reconciler_test extends \advanced_testcase {
 
     /**
      * A learner whose row is missing nothing takes no lock and costs no write; one learner who is missing
-     * something takes exactly one.
+     * something takes one for the repair and one for the grade and the completion that follow it.
      *
      * Change that must make it fail: send every learner of a window to the locked repair.
      *
@@ -2140,13 +2155,16 @@ final class completion_reconciler_test extends \advanced_testcase {
         $this->assertSame([], recording_lock_factory::requests(), 'a learner with nothing missing took the lock');
         $this->assertSame($writes, $DB->perf_get_writes(), 'a learner with nothing missing cost a write');
 
-        // The control: a learner who is missing something takes the lock once and is written.
+        // The control: a learner who is missing something takes each lock once and is written.
         [, $two, , $items] = $this->activity([], 2);
         [$userid] = $this->detail_drifted_learner((int) $two->id, $items);
         recording_lock_factory::reset();
         $writes = $DB->perf_get_writes();
         completion_reconciler::reconcile(['instanceids' => [(int) $two->id], 'details' => true]);
-        $this->assertSame(["completion_{$two->id}_{$userid}"], array_column(recording_lock_factory::requests(), 'resource'));
+        $this->assertSame(
+            ["completion_{$two->id}_{$userid}", learner_results::lock_key('interactivevideo', (int) $two->id, $userid)],
+            array_column(recording_lock_factory::requests(), 'resource')
+        );
         $this->assertGreaterThan($writes, $DB->perf_get_writes());
     }
 

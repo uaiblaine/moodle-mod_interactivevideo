@@ -1633,8 +1633,39 @@ function interactivevideo_update_grades($moduleinstance, $userid = 0) {
         interactivevideo_grade_item_update($moduleinstance);
     } else if ($grades = interactivevideo_get_user_grades($moduleinstance, $userid)) {
         interactivevideo_grade_item_update($moduleinstance, $grades);
+        interactivevideo_settle_grades($moduleinstance, $grades, $userid);
     } else {
         interactivevideo_grade_item_update($moduleinstance);
+    }
+}
+
+/**
+ * Write again the grades whose progress changed while a set of them was being written.
+ *
+ * A whole activity's grades are read at once and written one learner at a time, too long to hold every learner's
+ * results lock. A save in between writes a newer grade, which the set can then replace. Read again after the write,
+ * the progress tells which learners those are; a save that commits later still writes its own grade after this.
+ *
+ * @param stdClass $moduleinstance The module instance object.
+ * @param array $written The grades just written, keyed by user id, as interactivevideo_get_user_grades() gave them.
+ * @param int $userid The one learner asked for, 0 for all.
+ * @return void
+ */
+function interactivevideo_settle_grades($moduleinstance, array $written, $userid = 0) {
+    $stored = interactivevideo_get_user_grades($moduleinstance, $userid);
+    $changed = array_filter(array_keys($written), function ($id) use ($written, $stored) {
+        return !isset($stored[$id]) || $stored[$id]->rawgrade !== $written[$id]->rawgrade;
+    });
+    if (!$changed) {
+        return;
+    }
+    $cm = get_coursemodule_from_instance('interactivevideo', $moduleinstance->id, 0, false, IGNORE_MISSING);
+    if (!$cm) {
+        return;
+    }
+    $inputs = interactivevideo_util::get_completion_inputs((int) $moduleinstance->id);
+    foreach ($changed as $id) {
+        \mod_interactivevideo\local\learner_results::derive($cm, (int) $id, $inputs);
     }
 }
 

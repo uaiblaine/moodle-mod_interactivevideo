@@ -22,8 +22,10 @@ global $CFG;
 require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
 require_once($CFG->dirroot . '/mod/interactivevideo/tests/fixtures/recording_lock_factory.php');
 require_once($CFG->dirroot . '/mod/interactivevideo/tests/fixtures/throwing_lock_factory.php');
+require_once(dirname(__DIR__) . '/fixtures/duplicate_progress.php');
 
 use mod_interactivevideo\completion_reconciler;
+use mod_interactivevideo\tests\fixtures\duplicate_progress;
 use mod_interactivevideo\tests\fixtures\throwing_lock_factory;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\CoversMethod;
@@ -41,6 +43,18 @@ use PHPUnit\Framework\Attributes\CoversMethod;
 #[CoversMethod(completion_reconciler::class, 'options_from_cli')]
 #[CoversClass(\mod_interactivevideo\task\reconcile_completion::class)]
 final class reconciler_state_test extends \advanced_testcase {
+    use duplicate_progress;
+
+    /**
+     * Make the pair unique again after a test that needed two rows.
+     *
+     * @return void
+     */
+    protected function tearDown(): void {
+        $this->forbid_duplicate_progress();
+        parent::tearDown();
+    }
+
     /**
      * An activity with one interaction worth 10 XP.
      *
@@ -64,7 +78,7 @@ final class reconciler_state_test extends \advanced_testcase {
         global $DB;
         $userid = (int) $this->getDataGenerator()->create_user()->id;
         foreach ([1, 2] as $unused) {
-            $DB->insert_record('interactivevideo_completion', (object) [
+            $this->insert_progress_row((object) [
                 'cmid' => $instanceid,
                 'userid' => $userid,
                 'timecreated' => time(),
