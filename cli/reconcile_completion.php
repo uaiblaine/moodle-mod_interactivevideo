@@ -19,10 +19,10 @@
  *
  * Puts back into completeditems every interaction the record still holds a completion detail for,
  * recomputes completionpercentage, then finishes the grade and completion work of learners whose row is
- * complete while core is not; it is idempotent. The scheduled task {@see
- * \mod_interactivevideo\task\reconcile_completion} runs the same repair unattended; this script adds the
- * operator options (--promote-from-logs, --backdate-completion, --repair-from-details), which --help
- * describes.
+ * complete while core is not; it is idempotent. The scheduled task
+ * {@see \mod_interactivevideo\task\reconcile_completion} runs the same repair unattended; this script
+ * adds the operator options (--promote-from-logs, --backdate-completion, --repair-from-details), which
+ * --help describes.
  *
  * Usage:
  *   php cli/reconcile_completion.php --dry-run
