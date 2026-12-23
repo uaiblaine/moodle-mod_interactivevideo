@@ -407,22 +407,16 @@ function xmldb_interactivevideo_upgrade($oldversion) {
     }
 
     if ($oldversion < 2026101401) {
-        // The scheduled reconciler walks rows changed since its last run by (time, id). A site that
-        // ran a development build of this step has the single-column indexes; they are replaced.
-        $indexes = [
-            'interactivevideo_log' => ['timemodified', 'timemodifiedid'],
-            'interactivevideo_completion' => ['timecreated', 'timecreatedid'],
-        ];
-        foreach ($indexes as $tablename => [$column, $name]) {
-            $table = new xmldb_table($tablename);
-            $single = new xmldb_index($column, XMLDB_INDEX_NOTUNIQUE, [$column]);
-            if ($dbman->index_exists($table, $single)) {
-                $dbman->drop_index($table, $single);
-            }
-            $index = new xmldb_index($name, XMLDB_INDEX_NOTUNIQUE, [$column, 'id']);
-            if (!$dbman->index_exists($table, $index)) {
-                $dbman->add_index($table, $index);
-            }
+        // The scheduled reconciler walks the log rows changed since its last run by (time, id). A site that
+        // ran a development build of this step has the single-column index; it is replaced.
+        $table = new xmldb_table('interactivevideo_log');
+        $single = new xmldb_index('timemodified', XMLDB_INDEX_NOTUNIQUE, ['timemodified']);
+        if ($dbman->index_exists($table, $single)) {
+            $dbman->drop_index($table, $single);
+        }
+        $index = new xmldb_index('timemodifiedid', XMLDB_INDEX_NOTUNIQUE, ['timemodified', 'id']);
+        if (!$dbman->index_exists($table, $index)) {
+            $dbman->add_index($table, $index);
         }
 
         upgrade_mod_savepoint(true, 2026101401, 'interactivevideo');
@@ -708,6 +702,20 @@ function xmldb_interactivevideo_upgrade($oldversion) {
         interactivevideo_make_progress_unique();
 
         upgrade_mod_savepoint(true, 2026122300, 'interactivevideo');
+    }
+
+    if ($oldversion < 2026122301) {
+        // Only the nightly search for duplicate progress rows walked the table by creation time, and it is gone. The
+        // single-column index is the one a development build of the 2026101401 step made.
+        $table = new xmldb_table('interactivevideo_completion');
+        foreach ([['timecreated', 'id'], ['timecreated']] as $fields) {
+            $index = new xmldb_index('timecreatedid', XMLDB_INDEX_NOTUNIQUE, $fields);
+            if ($dbman->index_exists($table, $index)) {
+                $dbman->drop_index($table, $index);
+            }
+        }
+
+        upgrade_mod_savepoint(true, 2026122301, 'interactivevideo');
     }
 
     // Enforcement is otherwise silent: an unactivated content type simply stops appearing. Say so

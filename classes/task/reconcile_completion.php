@@ -21,13 +21,11 @@ use mod_interactivevideo\completion_reconciler;
 /**
  * Repair completion records that drifted away from the evidence in the log.
  *
- * Two drifts neither repair themselves nor show anywhere. Duplicate completion rows for one (instance,
- * user) are created when the lock that prevents them cannot be had under contention; while they exist a
- * learner's progress alternates between two rows depending on which one a query reaches first. And an
- * interaction whose completion detail survived while completeditems lost its id is repaired by putting
- * the id back. A third drift is in what a save derives after its commit: a request that died between the
- * commit and the grade or core's activity completion leaves a learner complete in the row and not in the
- * gradebook or the course, and the state pass finishes that work for them.
+ * Two drifts neither repair themselves nor show anywhere. An interaction whose completion detail survived
+ * while completeditems lost its id is repaired by putting the id back. The other is in what a save derives
+ * after its commit: a request that died between the commit and the grade or core's activity completion
+ * leaves a learner complete in the row and not in the gradebook or the course, and the state pass finishes
+ * that work for them.
  *
  * It does not promote a log row that carries no completion detail: content types keep per-user state
  * there (the H5P resume snapshot, the last page read, the analytics watch log), and crediting it would
@@ -73,13 +71,12 @@ class reconcile_completion extends \core\task\scheduled_task {
         );
 
         mtrace(sprintf(
-            'mod_interactivevideo: %s run since %d; scanned %d, changed %d, deduped %d, re-added %d items, '
+            'mod_interactivevideo: %s run since %d; scanned %d, changed %d, re-added %d items, '
                 . 'created %d, found %d stale completion states, refreshed %d completion states, skipped %d, failed %d.',
             $summary['full'] ? 'full' : 'incremental',
             $summary['since'],
             $summary['scanned'],
             $summary['changed'],
-            $summary['deduped'],
             $summary['addeditems'],
             $summary['created'],
             $summary['stalestate'],

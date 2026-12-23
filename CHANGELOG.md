@@ -3,6 +3,14 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Removed (version `2026122301`)
+- **The nightly task no longer searches for duplicate progress rows.** Version `2026122300` made one row per learner and
+  activity a rule of the database, so there is nothing left to find. The upgrade to it still merges what a site has, from
+  any older version. The task keeps its repair and its completion pass, and so does `cli/reconcile_completion.php`; both
+  lose the duplicates line of their summary. The upgrade drops the index on `(timecreated, id)` of
+  `interactivevideo_completion`, which only that search used.
+- An upgrade that stops because a learner's rows cannot be merged now says why.
+
 ### Fixed (version `2026122300`)
 - **The grade follows the stored progress when two requests of one learner cross.** The grade was written after the
   completion lock was released, from the XP the request had computed: two saves from two devices, or a save during a
