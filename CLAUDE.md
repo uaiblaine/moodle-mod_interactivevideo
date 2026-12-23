@@ -187,7 +187,7 @@ grades itself, so a save during a change of the maximum grade can still be overw
 insert with the row that won, so a new insert into the table goes through it (the restore has its own rule: the row that
 shows more progress). The upgrade step merges first and leaves the gradebook to `settle_merged_progress`, because core
 refuses modinfo and grade writes during an upgrade; `index_exists()` compares columns and not uniqueness, so the step reads
-`$DB->get_indexes()`. The merge has no other caller: the nightly search for duplicates went in 2026122301. A test that needs
+`$DB->get_indexes()`. The merge has no other caller: the nightly search for duplicates went in 2026122303. A test that needs
 two rows for a learner uses `tests/fixtures/duplicate_progress.php`, which puts the old index back for that test.
 
 ## Maintenance rules

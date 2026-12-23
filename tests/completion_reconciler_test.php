@@ -1652,7 +1652,7 @@ final class completion_reconciler_test extends \advanced_testcase {
             foreach ($DB->get_indexes('interactivevideo_completion') as $index) {
                 $this->assertNotContains('timecreated', $index['columns']);
             }
-            $this->assertGreaterThanOrEqual(2026122301, (int) get_config('mod_interactivevideo', 'version'));
+            $this->assertGreaterThanOrEqual(2026122303, (int) get_config('mod_interactivevideo', 'version'));
         }
     }
 

@@ -704,7 +704,7 @@ function xmldb_interactivevideo_upgrade($oldversion) {
         upgrade_mod_savepoint(true, 2026122300, 'interactivevideo');
     }
 
-    if ($oldversion < 2026122301) {
+    if ($oldversion < 2026122303) {
         // Only the nightly search for duplicate progress rows walked the table by creation time, and it is gone. The
         // single-column index is the one a development build of the 2026101401 step made.
         $table = new xmldb_table('interactivevideo_completion');
@@ -715,7 +715,7 @@ function xmldb_interactivevideo_upgrade($oldversion) {
             }
         }
 
-        upgrade_mod_savepoint(true, 2026122301, 'interactivevideo');
+        upgrade_mod_savepoint(true, 2026122303, 'interactivevideo');
     }
 
     // Enforcement is otherwise silent: an unactivated content type simply stops appearing. Say so

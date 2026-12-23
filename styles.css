@@ -3688,11 +3688,29 @@ body:has(.modtype_interactivevideo) .toast-wrapper {
 }
 
 @media (hover: hover) and (prefers-reduced-motion: no-preference) {
-    .interactivevideo-card:hover .poster.iv-bunnypreview::after,
-    .interactivevideo-card:focus-within .poster.iv-bunnypreview::after {
+    .interactivevideo-card:hover .poster.iv-bunnypreview:not([data-iv-previewclip])::after,
+    .interactivevideo-card:focus-within .poster.iv-bunnypreview:not([data-iv-previewclip])::after {
         background-image: var(--iv-bunny-preview);
         opacity: 1;
     }
+}
+
+/* The clip that stands for the preview where the source has one: a video in its own shape, so it covers the card as the
+   poster does, with no bars to enlarge away. mod_interactivevideo/local/preview_clip puts it over the poster on the first
+   hover, plays it while the card is hovered or holds focus, and takes the attribute away when it cannot play. */
+.interactivevideo-card .poster .iv-previewclip {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 150ms ease-in-out;
+}
+
+.interactivevideo-card .poster .iv-previewclip.iv-previewclip-playing {
+    opacity: 1;
 }
 
 .activity.modtype_interactivevideo .image-container:hover,

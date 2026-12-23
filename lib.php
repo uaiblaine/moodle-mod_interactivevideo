@@ -935,7 +935,7 @@ function interactivevideo_get_coursemodule_info($coursemodule) {
     // without one. The thumbnail address is what a page draws while there is no stored poster; it is kept apart from
     // posterimage. The keys keep the names they had when Bunny Stream was the only such source.
     if ($interactive->source === 'url') {
-        foreach (['bunnyposter' => 'thumbnail', 'bunnypreview' => 'preview'] as $key => $kind) {
+        foreach (['bunnyposter' => 'thumbnail', 'bunnypreview' => 'preview', 'bunnyclip' => 'clip'] as $key => $kind) {
             $address = \mod_interactivevideo\local\videosource\dispatch::image_url(
                 (int) $coursemodule->id,
                 (string) $interactive->videourl,
@@ -1248,8 +1248,11 @@ function interactivevideo_displayinline(cm_info $cm) {
 
     // The animated preview a video source has for the activity's video, painted over the poster on hover by styles.css;
     // an uploaded poster is the teacher's choice and keeps the card still.
+    // A source may have a clip too, which launch.js plays instead, over the preview only when the clip fails.
     $bunnypreview = '';
+    $previewclip = '';
     if (!empty($displayoptions->animatedposter) && !$customposter) {
+        $previewclip = \mod_interactivevideo\local\external_url::clean($customdata['bunnyclip'] ?? '');
         $bunnypreview = \mod_interactivevideo\local\sink_text::css_url(
             \mod_interactivevideo\local\external_url::clean($customdata['bunnypreview'] ?? '')
         );
@@ -1297,6 +1300,7 @@ function interactivevideo_displayinline(cm_info $cm) {
         'posterimagesquare' => isset($displayoptions->squareposterimage) && $displayoptions->squareposterimage,
         'aligncenter' => isset($displayoptions->aligncenter) && $displayoptions->aligncenter,
         'bunnypreview' => $bunnypreview,
+        'previewclip' => $previewclip,
         'previewfit' => $previewfit,
     ];
 
