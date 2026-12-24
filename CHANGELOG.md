@@ -3,6 +3,13 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Fixed (version `2026122403`)
+- Opening the plugins catalog no longer holds the administrator's other pages while GitHub or the license server answers.
+- **A paid content type's activation changes one request at a time.** The email and the activation were read and written
+  around a call to the license server with nothing held, so an activation being repaired or confirmed in the background
+  could come back after an administrator had removed its email, and two pages opened together registered the site twice.
+  A change that finds another one under way waits up to fifteen seconds, then asks to save again.
+
 ### Fixed (version `2026122402`)
 - A slow provider no longer holds the editor's other pages. Listing or importing a video's caption tracks kept the
   person's session locked until the provider answered, on every site without `$CFG->enable_read_only_sessions`, so the

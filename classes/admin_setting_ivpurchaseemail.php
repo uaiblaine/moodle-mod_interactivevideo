@@ -159,19 +159,24 @@ class admin_setting_ivpurchaseemail extends \admin_setting_configtext {
     /**
      * Save the email and deactivate when cleared.
      *
+     * The email and the activation it stands for change under one lock, so a repair or a confirmation of the activation
+     * finds both as they were or both as they are.
+     *
      * @param string $data Submitted email.
      * @return string Empty string on success, error message otherwise.
      */
     public function write_setting($data) {
         $data = trim((string) $data);
 
-        if ($data === '') {
-            $result = contenttype_activation::deactivate($this->component);
-            if (!$result['success']) {
-                return $result['error'] ?? contenttype_activation::error_message('upstream_error');
+        return contenttype_activation::exclusively($this->component, function () use ($data): string {
+            if ($data === '') {
+                $result = contenttype_activation::deactivate($this->component);
+                if (!$result['success']) {
+                    return $result['error'] ?? contenttype_activation::error_message('upstream_error');
+                }
             }
-        }
 
-        return parent::write_setting($data);
+            return parent::write_setting($data);
+        }) ?? contenttype_activation::error_message('busy');
     }
 }
