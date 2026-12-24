@@ -3,6 +3,11 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Fixed (version `2026122402`)
+- A slow provider no longer holds the editor's other pages. Listing or importing a video's caption tracks kept the
+  person's session locked until the provider answered, on every site without `$CFG->enable_read_only_sessions`, so the
+  next page they opened waited too.
+
 ### Security (version `2026122401`)
 - **Importing a package no longer installs H5P libraries for a teacher who may not install them.** The files of an imported
   package belonged to nobody, which core reads as the site's own, so a content bank item in it could bring any library. They

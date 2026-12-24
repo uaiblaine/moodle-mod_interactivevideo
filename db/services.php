@@ -33,7 +33,8 @@ $functions = [
         'ajax' => true,
         'capabilities' => 'mod/interactivevideo:edit',
         /* Nothing on its path writes the session: the activity is entered with preventredirect, and a source reads its
-           service. Not offered to any service: an editor's page is the only caller. */
+           service, before which execute() closes the session for sites without read-only sessions. Not offered to any
+           service: an editor's page is the only caller. */
         'readonlysession' => true,
     ],
     'mod_interactivevideo_get_interaction_content' => [

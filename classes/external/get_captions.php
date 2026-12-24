@@ -69,7 +69,13 @@ final class get_captions extends external_api {
         return captions::read(
             (int) $params['cmid'],
             (string) $params['code'],
-            fn(\context $context) => self::validate_context($context)
+            static function (\context $context): void {
+                self::validate_context($context);
+                // The source reads its service next, which may be slow to answer: the editor's other requests must not
+                // wait for it. readonlysession alone releases the session only where the site set
+                // enable_read_only_sessions.
+                \core\session\manager::write_close();
+            }
         );
     }
 
