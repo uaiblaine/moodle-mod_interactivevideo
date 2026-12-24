@@ -135,8 +135,8 @@ $functions = [
         'capabilities' => 'moodle/site:config',
         /* A cold or refreshed catalog is fetched from GitHub, for up to fifteen seconds; declared so
            that, on a site with $CFG->enable_read_only_sessions, the admin's other pages do not queue
-           behind that fetch, and execute() closes the session for the other sites. Nothing on its path
-           writes the session: the catalog lives in an application cache. */
+           behind that fetch. Nothing on its path writes the session: the catalog lives in an
+           application cache. */
         'readonlysession' => true,
     ],
     'mod_interactivevideo_watch_beat' => [

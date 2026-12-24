@@ -86,9 +86,6 @@ class get_plugins_catalog extends external_api {
             throw new \invalid_parameter_exception('mod_flexbook is not installed');
         }
 
-        // The catalog, and the activation of a paid plugin, may be read from another server, which may be slow to answer:
-        // the admin's other requests must not wait for it, on a site without enable_read_only_sessions either.
-        \core\session\manager::write_close();
         $installedrows = self::get_installed_rows($params['target']);
         $catalog = plugins_catalog::get_enriched_catalog(
             $params['target'],

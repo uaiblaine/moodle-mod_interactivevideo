@@ -4,9 +4,9 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Fixed (version `2026122402`)
-- A slow provider no longer holds the editor's other pages. Listing or importing a video's caption tracks, and opening the
-  plugins catalog, kept the person's session locked until the other server answered, on every site without
-  `$CFG->enable_read_only_sessions`, so the next page they opened waited too.
+- A slow provider no longer holds the editor's other pages. Listing or importing a video's caption tracks kept the
+  person's session locked until the provider answered, on every site without `$CFG->enable_read_only_sessions`, so the
+  next page they opened waited too.
 
 ### Security and privacy (version `2026122400`)
 - **A locked activity no longer gives its video away.** Core's course contents service, which the Moodle App uses, answers

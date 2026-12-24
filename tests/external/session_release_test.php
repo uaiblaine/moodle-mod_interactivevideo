@@ -33,8 +33,6 @@ use PHPUnit\Framework\Attributes\CoversClass;
  * keeps the lock until the answer, and a slow provider holds every other page of the same editor. PHPUnit has no session,
  * so the test tells core's manager that one is open, and the source records what the manager says when it is asked.
  *
- * The services that ask another server themselves are held by outbound_test, which reads their code.
- *
  * @package    mod_interactivevideo
  * @category   test
  * @copyright  2026 Anderson Blaine

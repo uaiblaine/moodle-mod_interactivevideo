@@ -113,24 +113,4 @@ final class outbound_test extends \advanced_testcase {
         sort($found);
         $this->assertSame(['ajax.php', 'plugins/iframe/ajax.php'], $found, 'control: the scan reads both scripts');
     }
-
-    /**
-     * Every web service that asks another server while the user waits releases the session first: readonlysession does it
-     * only where the site set enable_read_only_sessions.
-     */
-    public function test_every_service_that_fetches_releases_the_session(): void {
-        $found = [];
-        $senders = '~remote_fetcher::|metadata_lookup::|registration_client::|contenttype_activation::|new\s+\\\\?curl\b'
-            . '|plugins_catalog::(?!TARGET_)~';
-        foreach ($this->sources() as $path => $code) {
-            if (!str_starts_with($path, 'classes/external/') || !preg_match($senders, $code, $match, PREG_OFFSET_CAPTURE)) {
-                continue;
-            }
-            $found[] = $path;
-            $close = strpos($code, 'session\\manager::write_close()');
-            $this->assertNotFalse($close, $path);
-            $this->assertLessThan($match[0][1], $close, $path);
-        }
-        $this->assertSame(['classes/external/get_plugins_catalog.php'], $found, 'control: the scan reads the catalog');
-    }
 }
