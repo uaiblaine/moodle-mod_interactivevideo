@@ -518,7 +518,8 @@ html:has(.path-mod-interactivevideo) {
     z-index: 1030 !important;
 }
 
-.path-mod-interactivevideo.darkmode .navbar .dropdown-toggle::after {
+/* The header of a dark appearance. The editor (page-interactions) draws a light one, in a book with a dark stage too. */
+.path-mod-interactivevideo:not(.page-interactions).darkmode .navbar .dropdown-toggle::after {
     color: #fff;
 }
 
@@ -527,12 +528,12 @@ html:has(.path-mod-interactivevideo) {
     border: 1px solid #fff;
 }
 
-.path-mod-interactivevideo.darkmode #user-action-menu {
+.path-mod-interactivevideo:not(.page-interactions).darkmode #user-action-menu {
     filter: invert(1);
     border: 0;
 }
 
-.path-mod-interactivevideo.darkmode :where([role="main"], .modal) .usertext {
+.path-mod-interactivevideo:not(.page-interactions).darkmode :where([role="main"], .modal) .usertext {
     color: #fff;
 }
 
@@ -2958,8 +2959,8 @@ body:has(.modtype_interactivevideo) .toast-wrapper {
     padding-inline-end: 0;
 }
 
-.path-mod-interactivevideo.darkmode .viewingas,
-.path-mod-interactivevideo.darkmode #user-menu-toggle {
+.path-mod-interactivevideo:not(.page-interactions).darkmode .viewingas,
+.path-mod-interactivevideo:not(.page-interactions).darkmode #user-menu-toggle {
     color: #fff;
 }
 

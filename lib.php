@@ -1753,10 +1753,8 @@ function interactivevideo_get_user_grades($moduleinstance, $userid = 0) {
         'interactivevideo'
     );
 
-    $totalmax = 0;
-    foreach ($items as $item) {
-        $totalmax += (float) $item->xp;
-    }
+    $worth = array_map(fn($item) => (float) $item->xp, $items);
+    $totalmax = array_sum($worth);
     if ($totalmax <= 0) {
         $records->close();
         return [];
@@ -1779,7 +1777,7 @@ function interactivevideo_get_user_grades($moduleinstance, $userid = 0) {
         /* Never below the committed value: save_progress() floors the stored xp against details that
            carry none (reconciler-written and legacy rows), and a recompute from the details alone
            would silently lower those learners' grades on every core-triggered gradebook update. */
-        $earned = \mod_interactivevideo\report_helper::gradable_xp((float) $record->xp, $details, $completeditems, $items);
+        $earned = \mod_interactivevideo\report_helper::gradable_xp((float) $record->xp, $details, $completeditems, $worth);
         $grade = \mod_interactivevideo\report_helper::calculate_grade(
             $earned,
             $totalmax,

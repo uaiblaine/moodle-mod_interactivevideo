@@ -956,6 +956,8 @@ define([
                         const completionitem = completiondetails.find(x => JSON.parse(x).id == annotation.id);
                         if (completionitem) {
                             let thisitem = JSON.parse(completionitem);
+                            // Completed without them, by view or by hand, it still saves the answers of this visit.
+                            annotation.answerslogged = thisitem.hasDetails;
                             annotation.earned = Number(thisitem.xp); // Earned from previous attempt.
                             if (thisitem.percent) { // IV1.4.1 introduce percent to handle when teacher updates XP afterward.
                                 annotation.earned = annotation.xp * thisitem.percent;
@@ -1150,7 +1152,8 @@ define([
                 $messages.each(function() {
                     const id = $(this).data('id');
                     $(this).removeClass('active');
-                    if (releventAnnotations.find(x => x.id == id)?.completed) {
+                    const annotation = releventAnnotations.find(x => x.id == id);
+                    if (annotation?.completed && annotation.answerslogged !== false) {
                         (everyplace ? $(this) : $(this).not('[data-placement=bottom]').not('.sticky')).remove();
                     }
                     if (id) {
@@ -2164,7 +2167,7 @@ define([
                 const annotation = releventAnnotations.find(x => x.id == id);
                 // The listeners read the message, so they are told before it goes, or after it as in announceClosing().
                 const $message = $(this).closest('#message');
-                if (annotation.completed) {
+                if (annotation.completed && annotation.answerslogged !== false) {
                     $message.remove();
                 }
                 dispatchEvent('interactionrefresh', {'annotation': annotation});
@@ -2524,14 +2527,16 @@ define([
                 e.preventDefault();
                 dispatchEvent('iv:playerRestart');
                 announceClosing($('#message.active'), true);
-                $('#message').remove();
+                // By attribute, since $('#message') is the first one alone.
+                $('[id="message"]').remove();
                 // Remove sidebar/drawer.
                 if ($body.hasClass('hassidebar')) {
                     $('#annotation-toggle').trigger('click');
-                    $('#annotation-sidebar, #annotation-toggle').remove();
                     $body.removeClass('hassidebar');
                     $('.iv-sidebar').addClass('hide');
                 }
+                // Also when it is closed: a strip left in it would stand for a message that is gone.
+                $('#annotation-sidebar, #annotation-toggle').remove();
 
                 viewedAnno = [];
                 lastrun = null;

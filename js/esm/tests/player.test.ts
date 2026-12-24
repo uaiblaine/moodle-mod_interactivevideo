@@ -104,7 +104,7 @@ const press = (key: string, code = key, target: Element = document.activeElement
 const wait = () => settle(250);
 
 /** The player page, ready, with these interactions. */
-const start = async(items: any[], {missing = [] as string[], display = {} as any} = {}): Promise<Started> => {
+const start = async(items: any[], {missing = [] as string[], display = {} as any, progress = {} as any} = {}): Promise<Started> => {
     const page = openPage(BODY);
     document.body.id = 'page-mod-interactivevideo-view';
     const global = window as any;
@@ -129,8 +129,8 @@ const start = async(items: any[], {missing = [] as string[], display = {} as any
     const Base = page.load('mod_interactivevideo/type/base').default;
     page.modules[FIXTURE] = {default: class extends Base {}};
     page.modules['local_other/main'] = {default: class extends Base {}};
-    const progress = {id: 7, completeditems: '[]', completiondetails: '[]', timeended: 0, lastviewed: 0};
-    [['ivinititems', items], ['ivinitprogress', progress], ['ivinitcontenttypes', TYPES]].forEach(([id, data]) => {
+    const stored = {id: 7, completeditems: '[]', completiondetails: '[]', timeended: 0, lastviewed: 0, ...progress};
+    [['ivinititems', items], ['ivinitprogress', stored], ['ivinitcontenttypes', TYPES]].forEach(([id, data]) => {
         const holder = document.createElement('textarea');
         holder.id = id as string;
         holder.textContent = JSON.stringify(data);
@@ -251,14 +251,16 @@ describe('the message a listener finds when its interaction is closed or refresh
 
     describe.each(ways)('by %s', (_way, event, leave) => {
         test.each([
-            ['is there with unfinished work', false],
-            ['is gone with completed work', true],
-        ])('%s', async(_what, completed) => {
+            ['is there with unfinished work', false, undefined, true],
+            ['is gone with completed work', true, undefined, false],
+            ['is gone with work a result completed', true, true, false],
+            ['is there with work completed by view or by hand', true, false, true],
+        ])('%s', async(_what, completed, answerslogged, there) => {
             await start([item(11, 20), item(12, 30)]);
             click(document.querySelector('#interactions-nav li[data-id="11"] a'));
             await wait();
             expect(document.querySelector('#message[data-id="11"] .modal-body')?.textContent).toBe('Content');
-            (window as any).ANNOS.find((x: any) => x.id === '11').completed = completed;
+            Object.assign((window as any).ANNOS.find((x: any) => x.id === '11'), {completed, answerslogged});
             const found: boolean[] = [];
             document.addEventListener(event, (e) => {
                 if ((e as CustomEvent).detail.annotation.id == 11) {
@@ -267,29 +269,59 @@ describe('the message a listener finds when its interaction is closed or refresh
             });
             leave();
             await wait();
-            expect(found).toEqual([!completed]);
+            expect(found).toEqual([there]);
         });
     });
+});
+
+test.each([
+    ['by hand', {}, false],
+    ['with its answers', {details: {state: 1}}, true],
+])('an interaction completed %s says whether its log holds the answers', async(_what, details, logged) => {
+    const {page} = await start([item(11, 20)]);
+    page.$.ajax = jest.fn(() => ({always: () => undefined}));
+    const annotation = (window as any).ANNOS.find((x: any) => x.id === '11');
+    const type = new page.modules[FIXTURE].default();
+    type.annotations = [annotation];
+    type.isEditMode = type.isPreviewMode = () => false;
+    void type.toggleCompletion('11', 'mark-done', 'manual', details);
+    await settle();
+    expect(page.$.ajax).toHaveBeenCalledTimes(1);
+    expect(annotation.answerslogged).toBe(logged);
+});
+
+test('an interaction completed in an earlier visit says whether its log holds the answers', async() => {
+    await start([11, 12, 13, 14].map((id) => item(id, id)), {progress: {
+        completeditems: '["11","12","13"]',
+        completiondetails: JSON.stringify([
+            {id: '11', xp: 1, hasDetails: false}, {id: '12', xp: 1, hasDetails: true}, {id: '13', xp: 1},
+        ].map((detail) => JSON.stringify(detail))),
+    }});
+    const said = ['11', '12', '13', '14'].map((id) => (window as any).ANNOS.find((x: any) => x.id === id))
+        .map((x: any) => [x.completed, x.answerslogged]);
+    expect(said).toEqual([[true, false], [true, true], [true, undefined], [false, undefined]]);
 });
 
 describe('the message a listener finds at a restart', () => {
     describe.each(['popup', 'side', 'bottom'])('shown as %s', (displayoptions) => {
         test.each([
-            ['is there with unfinished work', false],
-            ['is gone with completed work', true],
-        ])('%s', async(_what, completed) => {
+            ['is there with unfinished work', false, undefined, true],
+            ['is gone with completed work', true, undefined, false],
+            ['is gone with work a result completed', true, true, false],
+            ['is there with work completed by view or by hand', true, false, true],
+        ])('%s', async(_what, completed, answerslogged, there) => {
             await start([item(11, 20, {displayoptions})]);
             click(document.querySelector('#interactions-nav li[data-id="11"] a'));
             await wait();
             expect(document.querySelector('#message[data-id="11"]')?.getAttribute('data-placement')).toBe(displayoptions);
-            (window as any).ANNOS.find((x: any) => x.id === '11').completed = completed;
+            Object.assign((window as any).ANNOS.find((x: any) => x.id === '11'), {completed, answerslogged});
             const found: boolean[] = [];
             document.addEventListener('interactionclose', () => {
                 found.push(document.querySelector('#message[data-id="11"] .modal-body') !== null);
             });
             click(document.getElementById('restart'));
             await wait();
-            expect(found).toEqual([!completed]);
+            expect(found).toEqual([there]);
             expect(document.getElementById('message')).toBeNull();
         });
     });
@@ -316,6 +348,47 @@ describe('interactions at the side', () => {
         });
         document.dispatchEvent(new CustomEvent('completionupdated', {detail: {response: '{}', target: done, action: 'mark-done'}}));
         expect(strip(11).getAttribute('aria-label')).toBe('Item 11, [completioncompleted, mod_interactivevideo]');
+    });
+});
+
+describe('interactions at the side after a restart', () => {
+    const open = async(id: number) => {
+        click(document.querySelector(`#interactions-nav li[data-id="${id}"] a`));
+        await wait();
+    };
+    const restart = async() => {
+        click(document.getElementById('restart'));
+        await wait();
+    };
+
+    test('open again with their content, also when the panel was closed', async() => {
+        const side = {displayoptions: 'side'};
+        await start([item(11, 20, side), item(12, 30, side)]);
+        await open(11);
+        await open(12);
+        click(document.getElementById('close-12'));
+        await wait();
+        expect(document.body.classList.contains('hassidebar')).toBe(false);
+        await restart();
+        expect(document.querySelectorAll('[id="message"], .sidebar-nav-item')).toHaveLength(0);
+        for (const id of [12, 11]) {
+            await open(id);
+            expect(document.querySelector(`#message[data-id="${id}"].active .modal-body`)?.textContent).toBe('Content');
+        }
+    });
+
+    test('are told once that another one took their place', async() => {
+        const side = {displayoptions: 'side'};
+        await start([item(11, 20, side), item(12, 30, side)]);
+        await open(11);
+        await restart();
+        await open(11);
+        await open(12);
+        const closed: string[] = [];
+        document.addEventListener('interactionclose', (e) => closed.push(String((e as CustomEvent).detail.annotation.id)));
+        click(document.querySelector('.sidebar-nav-item[data-id="11"]'));
+        await wait();
+        expect(closed).toEqual(['12']);
     });
 });
 

@@ -137,7 +137,8 @@ export default class Chapter extends Base {
                 ? `<span class="chapter-progressbar" aria-hidden="true"><span style="width: ${progress}%"></span></span>`
                 : '';
             let chapteritemshtml = '';
-            chapteritems.forEach((item) => {
+            // A page removed after its completion counts above, but there is nothing left to open.
+            chapteritems.filter((item) => state.config.iseditor || state.sequence.includes(String(item.id))).forEach((item) => {
                 chapteritemshtml += state.ctRenderer[item.type].renderChapterItem(item);
             });
             $chapterlists.append(`<li class="p-0 flex-column border-${self.isBS5 ? 'start' : 'left'}-0
@@ -259,48 +260,55 @@ export default class Chapter extends Base {
             return;
         }
 
+        // Not shown, so it leads on: every way out of here opens a page or the end screen.
         const index = state.sequence.indexOf(annotation.id.toString());
         const advanced = JSON.parse(annotation.advanced || '{}');
-        if (state.direction == 'next') {
-            if (!advanced.jumpto || advanced.jumpto == '') {
-                const nextid = state.sequence[index + 1];
-                if (nextid) {
-                    await state.navigateToInteraction(nextid, false, 'next');
-                    return;
-                } else {
-                    // Show endscreen.
-                }
-            } else {
-                const jumpto = advanced.jumpto;
-                const nextid = state.sequence.find(id => id == jumpto);
-                if (nextid) {
-                    await state.navigateToInteraction(nextid, false, 'next');
-                    return;
-                } else {
-                    // Show endscreen.
-                }
-            }
-        } else if (state.direction == 'prev') {
-            if (!advanced.backto || advanced.backto == '') {
-                const backto = state.sequence[index - 1];
-                if (backto) {
-                    await state.navigateToInteraction(backto, false, 'prev');
-                    return;
-                } else { // No previous annotation.
-                    await state.navigateToInteraction(state.sequence[index + 1], false, 'prev');
-                    return;
-                }
-            } else {
-                const backto = advanced.backto;
-                const nextid = state.sequence.find(id => id == backto);
-                if (nextid) {
-                    await state.navigateToInteraction(nextid, false, 'prev');
-                    return;
-                } else {
-                    // Show endscreen.
-                }
-            }
+        const after = state.sequence[index + 1] ?? 'endscreen';
+        // The player forgets the direction before it opens the page a chapter leads to, which may be a chapter too.
+        const led = this.led?.to == annotation.id && this.led.from == state.currentanno?.id;
+        const direction = led ? this.led.direction : state.direction;
+        if (direction == 'prev') {
+            // "Previously viewed" is the page the learner is leaving, so it is no page to go back to from here.
+            const before = this.findTarget(advanced.backto, annotation) ?? state.sequence[index - 1];
+            await this.leadTo(before ?? after, before ? 'prev' : 'next', annotation);
+            return;
         }
+        await this.leadTo(this.findTarget(advanced.jumpto, annotation) ?? after, 'next', annotation);
+    }
+
+    /**
+     * Open the page a chapter leads to, in the chapter's own place in the browser's history.
+     *
+     * A chapter left there would lead the learner on again each time the browser's Back button reached it.
+     *
+     * @param {string} to The page's id or 'endscreen'.
+     * @param {string} direction 'next' or 'prev'.
+     * @param {object} annotation The chapter.
+     * @returns {Promise<void>}
+     */
+    async leadTo(to, direction, annotation) {
+        this.led = {from: annotation.id, to, direction};
+        const url = new URL(window.location);
+        if (url.searchParams.get('aid') == annotation.id) {
+            url.searchParams.set('aid', to);
+            window.history.replaceState({aid: to}, '', url);
+        }
+        await state.navigateToInteraction(to, false, direction);
+    }
+
+    /**
+     * The page a chapter's "Jump to" or "Back to" names, as the form stores it.
+     *
+     * @param {string} target '@@ANNOID#' and the page's id, 'firstpage', 'endscreen', 'previouslyviewed' or nothing.
+     * @param {object} annotation The chapter.
+     * @returns {string|null} The page's id or 'endscreen'; null when it names no page of the book but the chapter itself.
+     */
+    findTarget(target, annotation) {
+        if (target == 'endscreen') {
+            return target;
+        }
+        const id = target == 'firstpage' ? state.sequence[0] : String(target ?? '').replace('@@ANNOID#', '');
+        return id != annotation.id && state.sequence.includes(id) ? id : null;
     }
 
     async previewInteraction() {

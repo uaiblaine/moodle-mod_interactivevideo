@@ -2334,7 +2334,7 @@ class interactivevideo_util {
            detail without a completion time reads as in progress, so none is added where the browser sent none. */
         unset($detail->deleted, $detail->timedeleted);
         // The mark of a teacher's override, and what a withdrawn interaction keeps of it: written by the override alone.
-        unset($detail->xpOverridden, $detail->overriddenXp);
+        unset($detail->xpOverridden, $detail->overriddenXp, $detail->overriddenPercent);
         // A percentage is read back into a style attribute and a progress bar: a number from 0 to 100, or none.
         if (property_exists($detail, 'percentage')) {
             if (is_numeric($detail->percentage)) {
@@ -2360,13 +2360,14 @@ class interactivevideo_util {
      * @param stdClass $detail The completion detail.
      * @param float $max The XP the interaction is configured to be worth.
      * @param float|null $forced The XP to award whatever the detail says, or null to clamp the detail's own.
+     * @param float|null $share The most the percent may say, for XP kept from when the interaction was worth more.
      * @return stdClass The constrained detail.
      */
-    private static function clamp_completion_detail($detail, float $max, ?float $forced = null) {
+    private static function clamp_completion_detail($detail, float $max, ?float $forced = null, ?float $share = null) {
         $originalxp = isset($detail->xp) ? (float) $detail->xp : 0.0;
 
         $detail->xp = $forced ?? min(max($originalxp, 0.0), $max);
-        $detail->percent = $max > 0 ? ($detail->xp / $max) : 0;
+        $detail->percent = min($max > 0 ? ($detail->xp / $max) : 0, $share ?? INF);
 
         // The report view embeds the XP as display text, so keep it in step.
         if ((float) $detail->xp !== $originalxp && isset($detail->reportView)) {
@@ -2640,10 +2641,12 @@ class interactivevideo_util {
             $previousxp = 0.0;
             $livexp = null;
             $overriddenxp = null;
+            $keptshare = null;
             foreach ($cdetails as $entry) {
                 $entry = json_decode($entry);
                 if (is_object($entry) && isset($entry->id) && $entry->id == $completion->id) {
                     $overriddenxp = self::xp_set_by_teacher($entry, (float) $completionitems[$toggledid]) ?? $overriddenxp;
+                    $keptshare = self::share_of_worth($entry) ?? $keptshare;
                 }
                 if (is_object($entry) && isset($entry->id, $entry->xp) && $entry->id == $completion->id) {
                     $previousxp = (float) $entry->xp;
@@ -2655,16 +2658,28 @@ class interactivevideo_util {
             /* The floor below keeps the row's total when a later save of a completed interaction carries less, so
                the detail keeps the higher XP too: a clear takes off what the detail says
                ({@see self::xp_of_cleared_interaction()}), and a lower one would leave the difference in the total
-               and the grade. A replacing write is the grader lowering the score on purpose. */
+               and the grade. A replacing write is the grader lowering the score on purpose.
+               XP kept from before a teacher lowered the interaction's keeps the share it was of the worth then, or
+               the share this save reached where that is more: half the answers never read as all of them. */
             if (!$replace && $markdone && $overriddenxp !== null) {
                 /* The teacher's XP stands whatever the save carries, higher or lower, and after the learner withdrew
                    the interaction and did it again. Only a grader's replacing write or the teacher changes it. */
-                $completion = self::clamp_completion_detail($completion, (float) $completionitems[$toggledid], $overriddenxp);
+                $completion = self::clamp_completion_detail(
+                    $completion,
+                    (float) $completionitems[$toggledid],
+                    $overriddenxp,
+                    $keptshare
+                );
                 $completion->xpOverridden = true;
             } else if (
                 !$replace && $markdone && $wascompleted && $livexp !== null && $livexp > (float) ($completion->xp ?? 0)
             ) {
-                $completion = self::clamp_completion_detail($completion, (float) $completionitems[$toggledid], $livexp);
+                $completion = self::clamp_completion_detail(
+                    $completion,
+                    (float) $completionitems[$toggledid],
+                    $livexp,
+                    $keptshare === null ? null : max($keptshare, self::share_of_worth($completion) ?? 0.0)
+                );
             }
             $completiondetails = json_encode($completion);
             // Remove the detail item with the same id. A stored entry that no longer decodes is dropped
@@ -2686,6 +2701,7 @@ class interactivevideo_util {
                     'deleted' => true,
                     'timedeleted' => time() * 1000,
                     'overriddenXp' => $overriddenxp,
+                    'overriddenPercent' => $keptshare,
                 ]);
             }
             $cdetails = array_values($cdetails);
@@ -4763,6 +4779,7 @@ class interactivevideo_util {
                     $overriddenxp = $keepoverride ? self::xp_set_by_teacher($decoded, $itemmax) : null;
                     if ($overriddenxp !== null) {
                         $new['overriddenXp'] = $overriddenxp;
+                        $new['overriddenPercent'] = self::share_of_worth($decoded);
                     }
                     return json_encode($new);
                 }
@@ -4892,6 +4909,19 @@ class interactivevideo_util {
                 : null;
         }
         return !empty($detail->xpOverridden) && isset($detail->xp) && is_numeric($detail->xp) ? (float) $detail->xp : null;
+    }
+
+    /**
+     * The share of an interaction's worth that a stored detail's XP was when it was given.
+     *
+     * The tombstone of an interaction whose XP a teacher set carries it as overriddenPercent, beside that XP.
+     *
+     * @param stdClass $detail The detail.
+     * @return float|null Null when the detail does not say.
+     */
+    private static function share_of_worth(stdClass $detail): ?float {
+        $share = empty($detail->deleted) ? ($detail->percent ?? null) : ($detail->overriddenPercent ?? null);
+        return is_numeric($share) ? (float) $share : null;
     }
 
     /**
