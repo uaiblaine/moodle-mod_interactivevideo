@@ -2040,6 +2040,13 @@ body:has(.modtype_interactivevideo) .toast-wrapper {
     text-align: start;
 }
 
+/* Inside the edge: these stand in boxes that cut what overflows. */
+.path-mod-interactivevideo .iv-plain-button:focus-visible,
+.path-mod-interactivevideo #annotation-sidebar .sidebar-nav-item:focus-visible {
+    outline: 2px solid currentcolor;
+    outline-offset: -2px;
+}
+
 .path-mod-interactivevideo #iv-player-error {
     position: absolute;
     z-index: 105;

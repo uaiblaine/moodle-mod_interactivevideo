@@ -77,10 +77,10 @@ export default class Chapter extends Base {
             list-group-item bg-transparent d-flex justify-content-between align-items-center cursor-pointer"
             data-id="${chapter.id}" data-start="${chapter.start}" data-end="${chapter.end}">
             <div class="w-100 d-flex align-items-center justify-content-between p-2">
-            <span class="flex-grow-1 text-truncate iv-font-weight-bold">
+            <span class="flex-grow-1 text-truncate d-flex align-items-center iv-font-weight-bold">
             <button type="button" class="iv-plain-button chapter-toggle iv-mr-2" aria-expanded="true">
             <i class="bi bi-chevron-down toggle" aria-hidden="true"></i></button>
-            <button type="button" class="iv-plain-button chapter-title">${chapter.formattedtitle}</button></span>
+            <button type="button" class="iv-plain-button text-truncate chapter-title">${chapter.formattedtitle}</button></span>
             <span class="small iv-badge-primary iv-badge-pill">
             ${convertSecondsToHMS(chapter.start - this.start)}</span></div>
             <ul class="annolistinchapter w-100 p-0"></ul></li>`);

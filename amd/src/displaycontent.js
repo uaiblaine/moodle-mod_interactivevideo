@@ -277,7 +277,6 @@ const defaultDisplayContent = async function(annotation, player) {
                     'data-id': annotation.id,
                 });
 
-                // eslint-disable-next-line promise/always-return
                 if ($body.hasClass('iframe')) {
                     root.addClass('modal-fullscreen iv-rounded-0');
                     root.find('.modal-dialog, .modal-content').addClass('iv-rounded-0');
@@ -315,6 +314,7 @@ const defaultDisplayContent = async function(annotation, player) {
                         </div>
                     </div>`);
                 // The title core's dialog was labelled by went with its content.
+                // eslint-disable-next-line promise/always-return
                 if (root.find(`#modal-title-${annotation.id}`).length > 0) {
                     root.attr('aria-labelledby', `modal-title-${annotation.id}`);
                 } else {

@@ -1475,12 +1475,13 @@ export default class ReportBase {
         tabledata.on('draw.completionDetailNav', makeDetailsReachable);
         makeDetailsReachable();
 
+        // The mark's own click, or the keys that press a button.
+        const opens = (e) => !$(e.target).closest('.delete-cell').length
+            && (e.type !== 'keydown' || e.key === 'Enter' || e.key === ' ');
+
         $(document).off(events, 'td .completion-detail')
             .on(events, 'td .completion-detail', async function(e) {
-                if ($(e.target).closest('.delete-cell').length) {
-                    return;
-                }
-                if (e.type === 'keydown' && e.key !== 'Enter' && e.key !== ' ') {
+                if (!opens(e)) {
                     return;
                 }
                 e.preventDefault();

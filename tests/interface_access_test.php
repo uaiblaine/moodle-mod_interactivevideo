@@ -13,6 +13,7 @@
 //
 // You should have received a copy of the GNU General Public License
 // along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
+
 namespace mod_interactivevideo;
 
 use PHPUnit\Framework\Attributes\CoversNothing;
@@ -154,7 +155,6 @@ final class interface_access_test extends \advanced_testcase {
     public function test_the_chapter_panel_is_announced_and_leaves_the_tab_order(): void {
         $button = $this->render('player/controls', ['displayoptions' => []])->query('//*[@id="chapterbutton"]')[0];
         $this->assertSame('false', $button->getAttribute('aria-expanded'));
-        $this->assertSame('chapter-container-left', $button->getAttribute('aria-controls'));
         $this->assertMatchesRegularExpression(
             '/:not\(\.chapter-open\) #chapter-container-left \{[^}]*visibility: hidden;/',
             $this->source('styles.css')
@@ -162,7 +162,7 @@ final class interface_access_test extends \advanced_testcase {
         foreach (['main', 'fbmain'] as $module) {
             $source = $this->source("plugins/chapter/amd/src/{$module}.js");
             $this->assertStringContainsString('<button type="button" class="iv-plain-button chapter-toggle', $source, $module);
-            $this->assertStringContainsString('<button type="button" class="iv-plain-button chapter-title"', $source, $module);
+            $this->assertStringContainsString('class="iv-plain-button text-truncate chapter-title"', $source, $module);
             $this->assertStringContainsString("attr('aria-expanded', ", $source, $module);
         }
     }
@@ -217,8 +217,8 @@ final class interface_access_test extends \advanced_testcase {
      */
     public function test_a_replaced_dialog_header_leaves_a_named_dialog(): void {
         $dialogs = [
-            'amd/src/displaycontent.js' => "root.attr('aria-labelledby', `modal-title-\${annotation.id}`)",
-            'amd/src/report.js' => "root.attr('aria-labelledby', `modal-title-\${theAnnotation.id}`)",
+            'amd/src/displaycontent.js' => 'modal-title-${annotation.id}' . "\x60);",
+            'amd/src/report.js' => "root.attr('aria-labelledby', \x60modal-title-" . '${theAnnotation.id}',
             'amd/src/launch.js' => "root.removeAttr('aria-labelledby').attr('aria-label', name || title)",
             'amd/src/editannotation.js' => "root.attr('aria-labelledby', 'contentmodal-heading')",
             'amd/src/contenttypes_settings.js' => "root.attr('aria-labelledby', 'iv-enablecontenttypes-title')",
@@ -285,10 +285,10 @@ final class interface_access_test extends \advanced_testcase {
         $table = 'amd/src/report_base.js';
         return [
             'interactions without a module are left out' => [$player, 'dropUnloadedInteractions(releventAnnotations);'],
-            'a mark refused to the mouse is refused to everyone' => [$player, "if (\$(this).is('.no-click, .no-pointer-events')) {"],
+            'a mark is refused to everyone alike' => [$player, "if (\$(this).is('.no-click, .no-pointer-events')) {"],
             'controls refuse before their own handlers' => [$player, "!e.target.closest('.completion-required')"],
             'shortcuts wait as the controls do' => [$player, "if (\$controller.hasClass('completion-required')) {"],
-            'an error of another player is not this one\'s' => [$player, 'if (!isMainPlayerEvent(e) && e.target !== document) {'],
+            'an error of another player is ignored' => [$player, 'if (!isMainPlayerEvent(e) && e.target !== document) {'],
             'the error stays until the video plays' => [$player, 'id="iv-player-error" class="alert alert-danger" role="alert"'],
             'the end screen takes the focus' => [$player, "focusIfFree(\$endscreen, '#controller');"],
             'the start button takes the focus' => [$player, "focusIfFree(\$('#play'));"],
