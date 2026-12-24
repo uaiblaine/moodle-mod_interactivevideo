@@ -408,7 +408,7 @@ final class grade_sync_test extends \advanced_testcase {
     }
 
     /**
-     * Two changes of the maximum before cron runs leave each grade at its own percentage.
+     * Two changes of the maximum before cron runs leave each grade at its own percentage, one earned between them too.
      */
     public function test_two_changes_before_the_rescale_runs_keep_the_percentage(): void {
         global $DB;
@@ -418,6 +418,7 @@ final class grade_sync_test extends \advanced_testcase {
         $instance = $gen->create_instance(['course' => $course->id, 'grade' => 100]);
         $item = $gen->create_item($instance, ['xp' => 10, 'completiontracking' => 'completepass']);
         $student = $this->getDataGenerator()->create_and_enrol($course, 'student');
+        $between = $this->getDataGenerator()->create_and_enrol($course, 'student');
         $this->earn($instance, $student->id, $item, 8);
 
         $this->setAdminUser();
@@ -425,10 +426,16 @@ final class grade_sync_test extends \advanced_testcase {
             $DB->set_field('interactivevideo', 'grade', $newmax, ['id' => $instance->id]);
             $instance->grade = $newmax;
             interactivevideo_grade_item_update($instance);
+            if ($newmax === 10) {
+                $this->earn($instance, $between->id, $item, 10);
+                $this->setAdminUser();
+            }
         }
         grade_sync::run($instance->id, grade_sync::MODE_RESCALE, 100, 10);
         $this->assertEqualsWithDelta(160.0, $this->grade($instance, $student->id), 0.01);
+        $this->assertEqualsWithDelta(200.0, $this->grade($instance, $between->id), 0.01);
         grade_sync::run($instance->id, grade_sync::MODE_RESCALE, 10, 200);
         $this->assertEqualsWithDelta(160.0, $this->grade($instance, $student->id), 0.01);
+        $this->assertEqualsWithDelta(200.0, $this->grade($instance, $between->id), 0.01);
     }
 }
