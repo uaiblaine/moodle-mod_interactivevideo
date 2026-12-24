@@ -109,4 +109,45 @@ final class styles_tokens_test extends \basic_testcase {
         $this->assertSame(2, $read['warning']);
         $this->assertCount(6, $read);
     }
+
+    /**
+     * The colours a dark appearance gives the header stay off the editor, whose header is light.
+     *
+     * The editor's page is marked page-interactions. A book's editor carries the body class darkmode for its stage
+     * too, while the header is drawn without it.
+     *
+     * @return void
+     */
+    public function test_the_editors_light_header_keeps_its_own_colours(): void {
+        global $CFG;
+        $root = $CFG->dirroot . '/mod/interactivevideo';
+        $editor = file_get_contents($root . '/interactions.php');
+        $this->assertMatchesRegularExpression('/add_body_class\(\'page-interactions /', $editor);
+        $this->assertStringNotContainsString('darkmode', $editor);
+
+        $css = preg_replace('~/\*.*?\*/~s', '', file_get_contents($root . '/styles.css'));
+        preg_match_all('/([^{}]+)\{[^{}]*\}/', $css, $rules);
+        // The parts of the header that the editor shows too.
+        $parts = ['.dropdown-toggle::after', '.btn-outline-secondary', '#user-action-menu', '.usertext', '.viewingas',
+            '#user-menu-toggle'];
+        foreach ($parts as $part) {
+            $found = 0;
+            foreach ($rules[1] as $list) {
+                // A comma inside :where(...) or :not(...) separates no selectors.
+                foreach (preg_split('/,(?![^()]*\))/', $list) as $selector) {
+                    $selector = trim($selector);
+                    // The rules of a dark theme only take the dark appearance's own back.
+                    if (
+                        !str_contains($selector, '.darkmode') || !str_ends_with($selector, $part)
+                            || str_starts_with($selector, '[data-bs-theme="dark"]')
+                    ) {
+                        continue;
+                    }
+                    $found++;
+                    $this->assertStringContainsString(':not(.page-interactions)', $selector);
+                }
+            }
+            $this->assertSame(1, $found, $part);
+        }
+    }
 }

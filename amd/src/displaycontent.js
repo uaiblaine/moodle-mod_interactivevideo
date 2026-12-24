@@ -247,7 +247,7 @@ const defaultDisplayContent = async function(annotation, player) {
             return;
         }
         const targetMessage = $(this).closest("#message");
-        if (annotation.completed) {
+        if (annotation.completed && annotation.answerslogged !== false) {
             // First, so that no listener writes what is on the screen now over the work the completion was given for.
             targetMessage.remove();
         }
@@ -464,8 +464,8 @@ const defaultDisplayContent = async function(annotation, player) {
                     $(this).removeClass('no-pointer-event');
                 }
             });
-            // Switch between messages.
-            $(document).on('click', '#sidebar-nav .sidebar-nav-item', async function() {
+            // Switch between messages. Bound once: a restart takes the panel away, and the next one comes here again.
+            $(document).off('click.ivsidebar').on('click.ivsidebar', '#sidebar-nav .sidebar-nav-item', async function() {
                 const current = $(`#sidebar-nav .sidebar-nav-item.active`).data('id');
                 const $sidebarcontent = $('#sidebar-content');
                 if (current) {

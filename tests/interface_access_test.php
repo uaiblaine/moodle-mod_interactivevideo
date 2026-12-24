@@ -310,16 +310,80 @@ final class interface_access_test extends \advanced_testcase {
             'the filter button says whether they are shown' => [$table, 'aria-expanded="false" aria-controls="filterregion"'],
             'a completed interaction keeps its work' => [
                 'plugins/contentbank/amd/src/main.js',
-                'e.detail.annotation.id == annotation.id && !annotation.completed',
+                'e.detail.annotation.id == annotation.id && !(annotation.completed && annotation.answerslogged)',
             ],
             'a completed interaction of a flexbook keeps its work' => [
                 'plugins/contentbank/amd/src/fbmain.js',
-                'e.detail.annotation.id == annotation.id && !annotation.completed',
+                'e.detail.annotation.id == annotation.id && !(annotation.completed && annotation.answerslogged)',
             ],
-            'completed work leaves before its closing is told' => [$card, "if (annotation.completed) {\n            // First"],
-            'and before the next interaction opens' => [$player, 'releventAnnotations.find(x => x.id == id)?.completed'],
+            'whose log the result wrote' => [
+                'plugins/contentbank/amd/src/main.js',
+                'annotation.answerslogged = Boolean(details.details);',
+            ],
+            'and the result of a flexbook' => [
+                'plugins/contentbank/amd/src/fbmain.js',
+                'annotation.answerslogged = Boolean(details.details);',
+            ],
+            'one completed before without its answers saves them too' => [
+                'plugins/contentbank/amd/src/main.js',
+                'if ((!annotation.completed || annotation.answerslogged === false) && firstview && saveState == 1) {',
+            ],
+            'in a flexbook as well' => [
+                'plugins/contentbank/amd/src/fbmain.js',
+                'if ((!annotation.completed || annotation.answerslogged === false) && saveState == 1) {',
+            ],
+            'as the stored completion says' => [$player, 'annotation.answerslogged = thisitem.hasDetails;'],
+            'any completion says whether it carried answers' => [
+                'amd/src/type/base.js',
+                'thisItem.answerslogged = completionDetails.hasDetails === true;',
+            ],
+            'completed work leaves before its closing is told' => [
+                $card,
+                "if (annotation.completed && annotation.answerslogged !== false) {\n            // First",
+            ],
+            'and before the next interaction opens' => [
+                $player,
+                'if (annotation?.completed && annotation.answerslogged !== false) {',
+            ],
             'and before a restart, wherever it is shown' => [$player, "announceClosing(\$('#message.active'), true);"],
-            'and before its refresh is told' => [$player, "if (annotation.completed) {\n                    \$message.remove();"],
+            'and before its refresh is told' => [
+                $player,
+                "if (annotation.completed && annotation.answerslogged !== false) {\n                    \$message.remove();",
+            ],
+            'a restart takes every message away' => [$player, "\$('[id=\"message\"]').remove();"],
+            'and the side panel, open or closed' => [
+                $player,
+                "}\n                // Also when it is closed: a strip left in it would stand for a message that is gone.\n"
+                    . "                \$('#annotation-sidebar, #annotation-toggle').remove();",
+            ],
+            'the next side panel is switched once' => [$card, "\$(document).off('click.ivsidebar').on('click.ivsidebar',"],
+            'an export leaves the entities of the author alone' => ['amd/src/package_rows.js', ".replace(/</g, '\\\\u003c')"],
+            'an export says how it was written' => ['amd/src/package_rows.js', 'packversion: 2'],
+            'the editor exports through it' => ['amd/src/editannotation.js', 'annotations: packRows('],
+            'a chapter of a flexbook reads where it leads as it is stored' => [
+                'plugins/chapter/amd/src/fbmain.js',
+                ".replace('@@ANNOID#', '')",
+            ],
+            'and leads to the end screen as the last page' => [
+                'plugins/chapter/amd/src/fbmain.js',
+                "state.sequence[index + 1] ?? 'endscreen'",
+            ],
+            'a chapter goes on the way the one before it went' => [
+                'plugins/chapter/amd/src/fbmain.js',
+                'const direction = led ? this.led.direction : state.direction;',
+            ],
+            'only when that one led to it' => [
+                'plugins/chapter/amd/src/fbmain.js',
+                '&& this.led.from == state.currentanno?.id',
+            ],
+            'a chapter leaves no place of its own in the history' => [
+                'plugins/chapter/amd/src/fbmain.js',
+                "window.history.replaceState({aid: to}, '', url);",
+            ],
+            'a page removed from a flexbook is not listed' => [
+                'plugins/chapter/amd/src/fbmain.js',
+                'state.config.iseditor || state.sequence.includes(String(item.id))',
+            ],
         ];
     }
 

@@ -198,13 +198,21 @@ its write is visible to others: after the commit, for a write inside a transacti
 **The XP on the row and the XP in the grade are two numbers since 2026122400.** The row keeps everything the learner
 earned; `report_helper::gradable_xp()` takes out what details explain of interactions out of reach, for `derive()` and
 `interactivevideo_get_user_grades()` alike (a difference between the two makes every whole-activity update derive everybody
-again). Never lower the stored XP for reach: a disabled type or a widened window brings the interaction back. No upgrade
+again). Since 2026122401 it also takes out the part of a detail's XP above its `percent` of what the interaction is worth now, so a
+save that keeps older XP keeps its share too (`share_of_worth()`, `overriddenPercent` in a tombstone); its last argument is
+a map of id to XP. XP that equals the rounded share counts whole: `local_ivquiz` stored whole XP beside an exact percent before
+2.0.0, and nothing on the row tells that from a small lowering, so the learner gets the half point of doubt. Never lower the stored XP for either: a disabled type, a widened window or a raised XP brings it back. No upgrade
 computed the old grades again; they follow at the learner's next save.
 
 **A teacher's XP outlives the learner's saves.** A detail with `xpOverridden` keeps its xp in `commit_item_completion()`, and
 the tombstone of an un-mark or an own clear carries it as `overriddenXp`. Only a grader's `$replace` write, a grader's
 withdrawal of a scored interaction (a failed retake), a teacher's clear or the deletion of the whole progress ends it. A
-withdrawal under manual or view tracking is the learner's own un-mark. Both keys are dropped from what the browser posts.
+withdrawal under manual or view tracking is the learner's own un-mark. These keys are dropped from what the browser posts.
+
+**An `.ivz` package is read by the version its rows carry.** `amd/src/package_rows.js` stamps `packversion` 2 and writes `<` and
+`>` as JSON escapes, because `ajax.php` cleans the post as `PARAM_TEXT`. Packages without it have both as entities, which
+`bulk_upload_form::decode_annotations()` undoes. A change of the escaping needs a new number on both sides. The import unpacks
+into a draft item of the importer, with their id as the files' owner: core lets an H5P file of nobody install any library.
 
 **The course cache is public to learners an activity is locked for.** `core_course_get_contents` publishes `customdata` of
 every activity shown on the course page. Nothing a restriction protects goes into it: the video's address and the end
@@ -230,7 +238,12 @@ two rows for a learner uses `tests/fixtures/duplicate_progress.php`, which puts 
   saves what was deleted. Completed work goes first because a listener of another plugin may ask only when it is bound whether
   the interaction is completed. A card at the side or below the video stays when the video plays on, so a type that saves
   checks it in the listener; Restart removes every message, so there a completed card goes first wherever it is
-  (`announceClosing(..., true)`).
+  (`announceClosing(..., true)`). Completed work here means work whose log a result wrote: `toggleCompletion()` sets
+  `answerslogged` on the interaction, false for a completion by view or by hand, whose answers only the closing saves. On a later
+  page load the player sets it from the stored detail's `hasDetails`; undefined (no detail, or an old one) counts as logged, so
+  an H5P type listens to a completed interaction only where it is exactly `false`. The H5P types set it with a result as well.
+- **A flexbook chapter that is no cover hands its direction on and leaves no history entry** (`leadTo()`): the player resets
+  `state.direction` before it opens a queued page, and its `popstate` handler never sets it.
 - **The AMD modules can be run in a test**: `js/esm/tests/amd_page.ts` reads `amd/src` and puts stand-ins in core's place, and
   the `jest` gate of `mdl ci` runs `player.test.ts` and `report.test.ts` on it. A mutation sweep runs PHPUnit alone, so a guard
   of a script also has its line in `tests/interface_access_test.php`. The sections below that say there is no JavaScript
