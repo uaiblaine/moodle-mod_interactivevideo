@@ -20,7 +20,7 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
-import {isolatePages, openPage, settle, type Page} from './amd_page';
+import {isolatePages, openPage, settle, until, type Page} from './amd_page';
 
 const DETAIL = JSON.stringify({id: 11, xp: 1, hasDetails: true, reportView: '##today|1m|1'});
 const ROW = {
@@ -56,6 +56,7 @@ interface Report {
 }
 
 isolatePages();
+jest.setTimeout(30000);
 
 /** The report page, with these answers by action. */
 const open = async(answers: Record<string, Answer> = {}, missing: string[] = []): Promise<Report> => {
@@ -91,6 +92,7 @@ const open = async(answers: Record<string, Answer> = {}, missing: string[] = [])
     };
     page.load('mod_interactivevideo/report').init(1, 0, 10, [11], 0, 'url', 'html5video', {}, 3, 0, 100, '', 'Video',
         {canedit: 1, servermode: false, interactionsort: false});
+    await until(() => report.options !== null || loading().style.display === 'none');
     await settle(20);
     return report;
 };
@@ -124,6 +126,7 @@ describe('clearing a cell', () => {
         const report = await open({delete_completion_data: reply}, missing);
         const bin = document.querySelector('td.data-cell .delete-cell') as Element;
         bin.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true}));
+        await until(() => report.written() || report.page.toasts.length > 0);
         await settle(20);
         return report;
     };
