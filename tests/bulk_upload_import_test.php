@@ -18,6 +18,7 @@ namespace mod_interactivevideo;
 
 use core_contentbank\content;
 use mod_interactivevideo\form\bulk_upload_form;
+use mod_interactivevideo\form\interrupted_upload_form;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\CoversMethod;
 
@@ -48,6 +49,9 @@ final class bulk_upload_import_test extends \advanced_testcase {
     /** @var \stdClass */
     private $teacher;
 
+    /** @var int The role that lets the teacher install H5P libraries. */
+    private $h5proleid;
+
     /** @var array Ids of the rows the activity had before any import. */
     private $existing;
 
@@ -64,6 +68,10 @@ final class bulk_upload_import_test extends \advanced_testcase {
         $this->instance = $generator->get_plugin_generator('mod_interactivevideo')
             ->create_instance(['course' => $this->course->id]);
         $this->teacher = $generator->create_and_enrol($this->course, 'editingteacher');
+        // The fixtures' H5P libraries are not installed, and only who may install them can add such a package.
+        $this->h5proleid = $generator->create_role(['shortname' => 'h5plibraries']);
+        assign_capability('moodle/h5p:updatelibraries', CAP_ALLOW, $this->h5proleid, \context_system::instance());
+        role_assign($this->h5proleid, $this->teacher->id, \context_system::instance());
         $this->setUser($this->teacher);
         // Content types installed beside this plugin may give a new activity rows of their own.
         $this->existing = $DB->get_fieldset_select(
@@ -99,15 +107,16 @@ final class bulk_upload_import_test extends \advanced_testcase {
      * Submit the upload form with a package.
      *
      * @param int $draftitemid The draft holding the package.
+     * @param string $class The form's class.
      * @return \stdClass What the form returns.
      */
-    private function submit(int $draftitemid): \stdClass {
-        $submitted = bulk_upload_form::mock_ajax_submit([
+    private function submit(int $draftitemid, string $class = bulk_upload_form::class): \stdClass {
+        $submitted = $class::mock_ajax_submit([
             'id' => $this->instance->cmid,
             'annotations' => $draftitemid,
             'prevent' => '',
         ]);
-        $form = new bulk_upload_form(null, null, 'post', '', null, true, $submitted, true);
+        $form = new $class(null, null, 'post', '', null, true, $submitted, true);
         $form->set_data_for_dynamic_submission();
         $this->assertTrue($form->is_validated());
         return $form->process_dynamic_submission();
@@ -160,19 +169,14 @@ final class bulk_upload_import_test extends \advanced_testcase {
      * @return void
      */
     public function test_a_package_without_annotations_is_refused_and_cleaned_up(): void {
-        $context = \context_module::instance($this->instance->cmid);
+        $upload = $this->package(['readme.txt' => 'not a package']);
         try {
-            $this->submit($this->package(['readme.txt' => 'not a package']));
+            $this->submit($upload);
             $this->fail('A file without annotations.json was imported.');
         } catch (\moodle_exception $e) {
             $this->assertSame('importnotapackage', $e->errorcode);
         }
-        $this->assertTrue(get_file_storage()->is_area_empty(
-            $context->id,
-            'mod_interactivevideo',
-            'unpacked',
-            $this->instance->cmid
-        ));
+        $this->assertSame([$upload], $this->draft_items());
     }
 
     /**
@@ -248,6 +252,38 @@ final class bulk_upload_import_test extends \advanced_testcase {
         \cache::make('core', 'contentbank_context_extensions')->purge();
         $this->submit($this->package($package));
         $this->assertSame(1, $DB->count_records('contentbank_content', ['contextid' => $coursecontext->id]));
+    }
+
+    /**
+     * A bundled H5P package whose libraries the site lacks is refused to a teacher who may not install libraries.
+     *
+     * Core asks the owner of the file, and takes a file of nobody for one of the site's own. The control imports the
+     * same package as a teacher who may.
+     *
+     * @return void
+     */
+    public function test_a_bundled_h5p_package_installs_no_library_for_a_teacher_who_may_not(): void {
+        global $CFG, $DB;
+        $package = [
+            'annotations.json' => json_encode([$this->contentbank_row(null, [
+                (object) ['formattedfilename' => '1_filltheblanks.h5p', 'filename' => 'filltheblanks.h5p'],
+            ])]),
+            '1_filltheblanks.h5p' => file_get_contents($CFG->dirroot . '/h5p/tests/fixtures/filltheblanks.h5p'),
+        ];
+        $this->submit($this->package($package));
+        $this->assertSame(1, $DB->count_records('contentbank_content'), 'control');
+
+        role_unassign($this->h5proleid, $this->teacher->id, \context_system::instance()->id);
+        $this->preventResetByRollback();
+        try {
+            $this->submit($this->package($package));
+            $this->fail('A teacher who may not install H5P libraries imported a package that brings some.');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('notvalidpackage', $e->errorcode);
+        }
+        \core\notification::fetch();
+        $this->assertCount(1, $this->imported_rows());
+        $this->assertSame(1, $DB->count_records('contentbank_content'));
     }
 
     /**
@@ -483,24 +519,19 @@ final class bulk_upload_import_test extends \advanced_testcase {
      * @return void
      */
     public function test_a_package_with_too_many_entries_is_refused_before_unpacking(): void {
-        $context = \context_module::instance($this->instance->cmid);
         $files = ['annotations.json' => '[]'];
         for ($i = 0; $i < 500; $i++) {
             $files["f{$i}.txt"] = 'x';
         }
         // 501 entries.
+        $upload = $this->package($files);
         try {
-            $this->submit($this->package($files));
+            $this->submit($upload);
             $this->fail('A package of 501 entries was imported.');
         } catch (\moodle_exception $e) {
             $this->assertSame('importpackagetoolarge', $e->errorcode);
         }
-        $this->assertTrue(get_file_storage()->is_area_empty(
-            $context->id,
-            'mod_interactivevideo',
-            'unpacked',
-            $this->instance->cmid
-        ), 'something was unpacked before the refusal');
+        $this->assertSame([$upload], $this->draft_items());
 
         // Control: 500 entries pass the cap and fail only on what they hold, which is nothing readable.
         array_pop($files);
@@ -597,5 +628,91 @@ final class bulk_upload_import_test extends \advanced_testcase {
         $imported = array_keys($this->imported_rows());
         $this->assertCount(1, $imported);
         $this->assertArrayHasKey($imported[0], \interactivevideo_util::get_cached_items($this->instance->id));
+    }
+
+    /**
+     * The author's own entities survive an export and an import, and the packages of older versions are read as before.
+     *
+     * The rows go through the parameter type the editor posts them as, the export and the import form.
+     *
+     * @return void
+     */
+    public function test_a_package_keeps_the_entities_the_author_wrote(): void {
+        global $CFG;
+        require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
+        $content = '<p>Write &lt;h1&gt;Title&lt;/h1&gt; &amp; close it</p>';
+        $context = \context_module::instance($this->instance->cmid);
+        $import = function (string $posted) use ($context): \stdClass {
+            $before = array_keys($this->imported_rows());
+            $url = \interactivevideo_util::download_annotations(
+                clean_param($posted, PARAM_TEXT),
+                $this->instance->cmid,
+                $this->course->id,
+                $context->id
+            );
+            $this->assertSame(1, preg_match('~/user/draft/(\d+)/~', $url, $matches), $url);
+            $this->submit((int) $matches[1]);
+            $new = array_diff_key($this->imported_rows(), array_flip($before));
+            $this->assertCount(1, $new);
+            return reset($new);
+        };
+        $row = ['id' => 0, 'type' => 'richtext', 'title' => 'Text', 'timestamp' => 1, 'xp' => 0, 'content' => $content];
+
+        // What amd/src/package_rows.js posts: js/esm/tests/package_rows.test.ts.
+        $this->assertSame($content, $import(json_encode([$row + ['packversion' => 2]], JSON_HEX_TAG))->content);
+        // A text whose only tags are the ones it writes about has no < to tell the two kinds of package apart.
+        $plain = ['content' => '&lt;br&gt;', 'packversion' => 2] + $row;
+        $this->assertSame('&lt;br&gt;', $import(json_encode([$plain], JSON_HEX_TAG))->content);
+
+        // What the editor posted before: every < and > as an entity, the author's own ones alike.
+        $old = str_replace(['<', '>'], ['&lt;', '&gt;'], json_encode([['content' => '<p>Fish &amp; <b>chips</b></p>'] + $row]));
+        $this->assertSame('<p>Fish &amp; <b>chips</b></p>', $import($old)->content, 'control: an older package');
+
+        // Made by hand: neither the version nor the escaping of the older ones, so it is read as written too.
+        $before = array_keys($this->imported_rows());
+        $this->submit($this->package(['annotations.json' => json_encode([$row + ['files' => []]])]));
+        $this->assertSame([$content], array_column(array_diff_key($this->imported_rows(), array_flip($before)), 'content'));
+    }
+
+    /**
+     * Two imports into one activity at the same time read their own files.
+     *
+     * The second import runs from its first step to its last between the unpacking and the reading of the first.
+     *
+     * @return void
+     */
+    public function test_an_import_does_not_touch_the_files_of_another(): void {
+        $package = fn(string $name) => $this->package([
+            'annotations.json' => json_encode([[
+                'type' => 'richtext', 'title' => $name, 'timestamp' => 1, 'xp' => 0, 'content' => 'x',
+                'files' => [['formattedfilename' => '$$1$$a.txt', 'filename' => 'a.txt', 'area' => 'content']],
+            ]]),
+            '$$1$$a.txt' => "file of {$name}",
+        ]);
+        $second = $package('second');
+        require_once(__DIR__ . '/fixtures/interrupted_upload_form.php');
+        interrupted_upload_form::$meanwhile = fn() => $this->submit($second);
+        $this->submit($package('first'), interrupted_upload_form::class);
+
+        $context = \context_module::instance($this->instance->cmid);
+        $fs = get_file_storage();
+        $found = [];
+        foreach ($this->imported_rows() as $row) {
+            $file = $fs->get_file($context->id, 'mod_interactivevideo', 'content', $row->id, '/', 'a.txt');
+            $found[$row->title] = $file ? $file->get_content() : null;
+        }
+        $this->assertEquals(['first' => 'file of first', 'second' => 'file of second'], $found);
+        $this->assertCount(2, $this->draft_items(), 'the two uploads are left, and nothing that was unpacked');
+    }
+
+    /**
+     * The draft items the teacher has.
+     *
+     * @return array
+     */
+    private function draft_items(): array {
+        $contextid = \context_user::instance($this->teacher->id)->id;
+        $files = get_file_storage()->get_area_files($contextid, 'user', 'draft', false, 'id', false);
+        return array_unique(array_map(fn($file) => (int) $file->get_itemid(), array_values($files)));
     }
 }

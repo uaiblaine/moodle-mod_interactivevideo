@@ -320,6 +320,28 @@ final class interface_access_test extends \advanced_testcase {
             'and before the next interaction opens' => [$player, 'releventAnnotations.find(x => x.id == id)?.completed'],
             'and before a restart, wherever it is shown' => [$player, "announceClosing(\$('#message.active'), true);"],
             'and before its refresh is told' => [$player, "if (annotation.completed) {\n                    \$message.remove();"],
+            'a restart takes every message away' => [$player, "\$('[id=\"message\"]').remove();"],
+            'and the side panel, open or closed' => [
+                $player,
+                "}\n                // Also when it is closed: a strip left in it would stand for a message that is gone.\n"
+                    . "                \$('#annotation-sidebar, #annotation-toggle').remove();",
+            ],
+            'the next side panel is switched once' => [$card, "\$(document).off('click.ivsidebar').on('click.ivsidebar',"],
+            'an export leaves the entities of the author alone' => ['amd/src/package_rows.js', ".replace(/</g, '\\\\u003c')"],
+            'an export says how it was written' => ['amd/src/package_rows.js', 'packversion: 2'],
+            'the editor exports through it' => ['amd/src/editannotation.js', 'annotations: packRows('],
+            'a chapter of a flexbook reads where it leads as it is stored' => [
+                'plugins/chapter/amd/src/fbmain.js',
+                ".replace('@@ANNOID#', '')",
+            ],
+            'and leads to the end screen as the last page' => [
+                'plugins/chapter/amd/src/fbmain.js',
+                "state.sequence[index + 1] ?? 'endscreen'",
+            ],
+            'a page removed from a flexbook is not listed' => [
+                'plugins/chapter/amd/src/fbmain.js',
+                'state.config.iseditor || state.sequence.includes(String(item.id))',
+            ],
         ];
     }
 

@@ -3,6 +3,28 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Security (version `2026122401`)
+- **Importing a package no longer installs H5P libraries for a teacher who may not install them.** The files of an imported
+  package belonged to nobody, which core reads as the site's own, so a content bank item in it could bring any library. They
+  belong to the teacher who imports them now, and such a package is refused, as an upload to the content bank is.
+
+### Fixed (version `2026122401`)
+- **Lowering the XP of an interaction no longer raises grades.** What learners had earned on it before still counted in
+  full against the smaller maximum. It counts for what the interaction is worth now, as the player showed. The stored XP is
+  not changed, so raising the XP again gives it back. A grade already written follows at the learner's next save, or when
+  the activity's grades are updated as a whole, and can then be lower.
+- **Exporting and importing interactions keeps `&lt;` and `&gt;` in their text.** An interaction that explains HTML came out
+  of the import with its samples turned into real tags. New packages say how they were written; the ones made before are
+  read as they were, and an older version of the plugin still reads the new ones.
+- Two packages imported into one activity at the same time no longer mix or delete each other's files.
+- **An interaction at the side opens again after a restart.** With the side panel closed at that moment, its strips stayed
+  without their cards, and an interaction opened as an empty panel until the page was reloaded.
+- **In a flexbook, a chapter that is not shown as a cover leads on.** "Jump to" and "Back to" left an empty stage, and so did
+  a chapter that is the last page, where the end screen opens now. "Previously viewed" goes back to the page before the
+  chapter, because the page last viewed is the one being left.
+- In a flexbook, the chapter list no longer offers a page that was removed after its completion. It opened another page. The
+  chapter's progress still counts it.
+
 ### Security and privacy (version `2026122400`)
 - **A locked activity no longer gives its video away.** Core's course contents service, which the Moodle App uses, answers
   what the course cache holds of every activity a learner sees on the course page, one still closed by an access

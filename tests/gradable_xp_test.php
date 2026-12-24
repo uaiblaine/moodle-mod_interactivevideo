@@ -28,7 +28,7 @@ require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
 require_once($CFG->libdir . '/gradelib.php');
 
 /**
- * XP earned on an interaction that left the learner's reach does not count in the grade.
+ * What of a learner's XP counts in the grade once an interaction left their reach or is worth less than it was.
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine
@@ -118,11 +118,64 @@ final class gradable_xp_test extends \advanced_testcase {
     }
 
     /**
+     * An interaction whose XP was lowered after a learner completed it counts in the grade for what it is worth now.
+     *
+     * The learner's next save of either interaction, and an update of the whole activity's grades, say the same; the
+     * stored XP keeps what was earned, so that raising the XP again gives it back.
+     */
+    public function test_the_grade_counts_lowered_xp_at_its_present_worth(): void {
+        global $DB;
+        $this->resetAfterTest();
+        $generator = $this->getDataGenerator();
+        $plugingenerator = $generator->get_plugin_generator('mod_interactivevideo');
+        $course = $generator->create_course();
+        $instance = $plugingenerator->create_instance(['course' => $course->id, 'grade' => 100, 'endtime' => 60]);
+        $first = $plugingenerator->create_item($instance, ['timestamp' => 5, 'xp' => 10]);
+        $second = $plugingenerator->create_item($instance, ['timestamp' => 20, 'xp' => 10]);
+        $third = $plugingenerator->create_item($instance, ['timestamp' => 30, 'xp' => 8]);
+        $student = $generator->create_and_enrol($course, 'student');
+        $this->setUser($student);
+        $save = fn(\stdClass $item) => \interactivevideo_util::save_progress(
+            $instance->id,
+            $student->id,
+            '[]',
+            json_encode(['id' => (string) $item->id]),
+            true,
+            'richtext'
+        );
+        $grade = function () use ($instance, $student): float {
+            $grades = grade_get_grades($instance->course, 'mod', 'interactivevideo', $instance->id, $student->id);
+            return (float) $grades->items[0]->grades[$student->id]->grade;
+        };
+        $worth = function (float $xp) use ($DB, $first, $instance): void {
+            $DB->set_field('interactivevideo_items', 'xp', $xp, ['id' => $first->id]);
+            \interactivevideo_util::invalidate_items_cache($instance->id);
+        };
+        $save($first);
+        $this->assertEqualsWithDelta(35.71, $grade(), 0.01, 'control: 10 of 28');
+
+        $worth(2);
+        interactivevideo_update_grades($DB->get_record('interactivevideo', ['id' => $instance->id]));
+        $this->assertEqualsWithDelta(10.0, $grade(), 0.01, 'the whole activity: 2 of 20');
+        $save($third);
+        $this->assertEqualsWithDelta(50.0, $grade(), 0.01, 'another interaction saved: 2 and 8 of 20');
+        $record = $save($first);
+        $this->assertEqualsWithDelta(50.0, $grade(), 0.01, 'the same interaction saved again');
+        $this->assertEquals(18, (float) $record->xp, 'the stored XP keeps what the learner earned');
+
+        $worth(12);
+        $save($third);
+        $this->assertEqualsWithDelta(60.0, $grade(), 0.01, 'raised again: 10 and 8 of 30');
+    }
+
+    /**
      * XP no detail explains stays: legacy details carry none, and nothing says which interaction it came from.
      */
     public function test_xp_no_detail_explains_stays(): void {
         $details = [(object) ['id' => 1, 'xp' => 10], (object) ['id' => 2], (object) ['id' => 3, 'xp' => 5, 'deleted' => true]];
         $this->assertSame(20.0, report_helper::gradable_xp(30.0, $details, ['1', '2'], [2 => 10.0]));
         $this->assertSame(30.0, report_helper::gradable_xp(30.0, $details, ['1', '2'], [1 => 10.0, 2 => 0.0]), 'control');
+        $this->assertSame(22.0, report_helper::gradable_xp(30.0, $details, ['1', '2'], [1 => 2.0, 2 => 10.0]), 'only what 1 says');
+        $this->assertSame(30.0, report_helper::gradable_xp(30.0, $details, ['2'], [1 => 2.0, 2 => 10.0]), 'not completed');
     }
 }

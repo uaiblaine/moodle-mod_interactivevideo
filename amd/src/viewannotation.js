@@ -2524,14 +2524,16 @@ define([
                 e.preventDefault();
                 dispatchEvent('iv:playerRestart');
                 announceClosing($('#message.active'), true);
-                $('#message').remove();
+                // By attribute, since $('#message') is the first one alone.
+                $('[id="message"]').remove();
                 // Remove sidebar/drawer.
                 if ($body.hasClass('hassidebar')) {
                     $('#annotation-toggle').trigger('click');
-                    $('#annotation-sidebar, #annotation-toggle').remove();
                     $body.removeClass('hassidebar');
                     $('.iv-sidebar').addClass('hide');
                 }
+                // Also when it is closed: a strip left in it would stand for a message that is gone.
+                $('#annotation-sidebar, #annotation-toggle').remove();
 
                 viewedAnno = [];
                 lastrun = null;

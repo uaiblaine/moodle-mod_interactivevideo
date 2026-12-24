@@ -30,6 +30,7 @@ import * as PlayerLoader from 'mod_interactivevideo/player/loader';
 import ModalEvents from 'core/modal_events';
 import './libraries/jquery-ui';
 import * as BsPlugin from 'mod_interactivevideo/bsplugin';
+import {packRows} from 'mod_interactivevideo/package_rows';
 
 let ModalFactory;
 /**
@@ -2855,12 +2856,6 @@ export default {
                 return;
             }
 
-            let copiedAnnotations = annotations.filter(x => downloadIds.includes(x.id));
-            copiedAnnotations = copiedAnnotations.map(function(item) {
-                item.wwwroot = M.cfg.wwwroot;
-                return item;
-            });
-
             const downloadTask = await $.ajax({
                 url: M.cfg.wwwroot + '/mod/interactivevideo/ajax.php',
                 method: "POST",
@@ -2870,7 +2865,7 @@ export default {
                     sesskey: M.cfg.sesskey,
                     contextid: M.cfg.contextid,
                     courseid: course,
-                    annotations: JSON.stringify(copiedAnnotations).replace(/</g, '&lt;').replace(/>/g, '&gt;'),
+                    annotations: packRows(annotations.filter(x => downloadIds.includes(x.id))),
                     cmid: coursemodule
                 }
             });

@@ -319,6 +319,47 @@ describe('interactions at the side', () => {
     });
 });
 
+describe('interactions at the side after a restart', () => {
+    const open = async(id: number) => {
+        click(document.querySelector(`#interactions-nav li[data-id="${id}"] a`));
+        await wait();
+    };
+    const restart = async() => {
+        click(document.getElementById('restart'));
+        await wait();
+    };
+
+    test('open again with their content, also when the panel was closed', async() => {
+        const side = {displayoptions: 'side'};
+        await start([item(11, 20, side), item(12, 30, side)]);
+        await open(11);
+        await open(12);
+        click(document.getElementById('close-12'));
+        await wait();
+        expect(document.body.classList.contains('hassidebar')).toBe(false);
+        await restart();
+        expect(document.querySelectorAll('[id="message"], .sidebar-nav-item')).toHaveLength(0);
+        for (const id of [12, 11]) {
+            await open(id);
+            expect(document.querySelector(`#message[data-id="${id}"].active .modal-body`)?.textContent).toBe('Content');
+        }
+    });
+
+    test('are told once that another one took their place', async() => {
+        const side = {displayoptions: 'side'};
+        await start([item(11, 20, side), item(12, 30, side)]);
+        await open(11);
+        await restart();
+        await open(11);
+        await open(12);
+        const closed: string[] = [];
+        document.addEventListener('interactionclose', (e) => closed.push(String((e as CustomEvent).detail.annotation.id)));
+        click(document.querySelector('.sidebar-nav-item[data-id="11"]'));
+        await wait();
+        expect(closed).toEqual(['12']);
+    });
+});
+
 describe('content that cannot be fetched', () => {
     test('says so, lets the card be closed, and comes on a second try', async() => {
         const {page} = await start([item(11, 20, {advanced: {advdismissible: 0}})]);

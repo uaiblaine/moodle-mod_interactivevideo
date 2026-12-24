@@ -446,18 +446,26 @@ class report_helper {
      *
      * The grade is measured against the reachable interactions only, so the XP of a completed one that was since
      * deleted, trimmed away, skipped or disabled comes out of the total. It stays on the learner's row, because an
-     * interaction can come back within reach. A completed interaction whose detail carries no xp cannot be told
-     * from the rest of the total, so what it earned stays in.
+     * interaction can come back within reach. So does the part of a reachable one's XP above what it is worth now,
+     * after a teacher lowered it. A completed interaction whose detail carries no xp cannot be told from the rest of
+     * the total, so what it earned stays in.
      *
      * @param float $storedxp The XP on the learner's row, never less than what the details explain.
      * @param array $completiondetails Array of decoded per-item detail objects.
      * @param array $completeditems Array of completed item ids.
-     * @param array $reachable The reachable gradable interactions, keyed by item id.
+     * @param array $reachable The XP each reachable gradable interaction is worth, keyed by item id.
      * @return float
      */
     public static function gradable_xp(float $storedxp, array $completiondetails, array $completeditems, array $reachable): float {
         $gone = array_values(array_filter($completeditems, fn($id) => !array_key_exists((string) $id, $reachable)));
         $total = max($storedxp, (float) self::sum_earned_xp($completiondetails, $completeditems));
+        foreach ($completiondetails as $detail) {
+            $id = (string) ($detail->id ?? '');
+            if (array_key_exists($id, $reachable)) {
+                // Nothing for a detail that is not in the total: a cleared interaction's, or one not completed.
+                $total -= max(0.0, (float) self::sum_earned_xp([$detail], $completeditems) - (float) $reachable[$id]);
+            }
+        }
         return max(0.0, $total - (float) self::sum_earned_xp($completiondetails, $gone));
     }
 

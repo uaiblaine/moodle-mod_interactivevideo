@@ -198,13 +198,19 @@ its write is visible to others: after the commit, for a write inside a transacti
 **The XP on the row and the XP in the grade are two numbers since 2026122400.** The row keeps everything the learner
 earned; `report_helper::gradable_xp()` takes out what details explain of interactions out of reach, for `derive()` and
 `interactivevideo_get_user_grades()` alike (a difference between the two makes every whole-activity update derive everybody
-again). Never lower the stored XP for reach: a disabled type or a widened window brings the interaction back. No upgrade
+again). Since 2026122401 it also takes out the part of a detail's XP above what the interaction is worth now; its last argument is
+a map of id to XP. Never lower the stored XP for either: a disabled type, a widened window or a raised XP brings it back. No upgrade
 computed the old grades again; they follow at the learner's next save.
 
 **A teacher's XP outlives the learner's saves.** A detail with `xpOverridden` keeps its xp in `commit_item_completion()`, and
 the tombstone of an un-mark or an own clear carries it as `overriddenXp`. Only a grader's `$replace` write, a grader's
 withdrawal of a scored interaction (a failed retake), a teacher's clear or the deletion of the whole progress ends it. A
 withdrawal under manual or view tracking is the learner's own un-mark. Both keys are dropped from what the browser posts.
+
+**An `.ivz` package is read by the version its rows carry.** `amd/src/package_rows.js` stamps `packversion` 2 and writes `<` and
+`>` as JSON escapes, because `ajax.php` cleans the post as `PARAM_TEXT`. Packages without it have both as entities, which
+`bulk_upload_form::decode_annotations()` undoes. A change of the escaping needs a new number on both sides. The import unpacks
+into a draft item of the importer, with their id as the files' owner: core lets an H5P file of nobody install any library.
 
 **The course cache is public to learners an activity is locked for.** `core_course_get_contents` publishes `customdata` of
 every activity shown on the course page. Nothing a restriction protects goes into it: the video's address and the end
