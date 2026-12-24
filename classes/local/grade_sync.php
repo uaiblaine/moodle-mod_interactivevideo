@@ -27,10 +27,13 @@ namespace mod_interactivevideo\local;
  * - The grade maximum changes. Existing grades are rescaled to keep each learner's
  *   percentage, rather than recomputed from XP. Recomputing would fold in any interaction
  *   added since the grade was awarded, which must not affect a learner until they next
- *   attempt the activity. Core's rescale_grades_keep_percentage() rescales the raw grade but
- *   leaves a teacher's manual override at its absolute value, because update_raw_grade() does
- *   not recompute an overridden final grade; a recomputation would have discarded such an
- *   override altogether.
+ *   attempt the activity. The raw grade is rescaled and a teacher's manual override stays at
+ *   its absolute value, because update_raw_grade() does not recompute an overridden final
+ *   grade; a recomputation would have discarded such an override altogether.
+ *   The activity's own form changes the maximum only while nobody has a grade: core locks the
+ *   field after that, since the module offers no rescale of its own. So a rescale from the
+ *   form meets learners with progress and no grade, who keep none, and those who earned one
+ *   between the save and this task, on the new maximum already.
  *
  * A change to the interactions themselves is deliberately not handled here at all: those
  * take effect when the learner next saves progress.
@@ -75,8 +78,9 @@ class grade_sync {
      *
      * @param int $instanceid The interactivevideo instance id.
      * @param string $mode One of the MODE_* constants.
-     * @param float $oldmax Previous grade maximum.
-     * @param float $newmax New grade maximum.
+     * @param float $oldmax Previous grade maximum. A rescale reads the bounds each grade was written with instead,
+     *      because the maximum can move more than once before the task runs.
+     * @param float $newmax New grade maximum. A rescale reads the grade item's instead.
      */
     public static function run(int $instanceid, string $mode, float $oldmax = 0, float $newmax = 0): void {
         global $CFG, $DB;
@@ -113,9 +117,69 @@ class grade_sync {
             if (!$gradeitem) {
                 return;
             }
-            // The item already carries the new maximum by this point; core rescales each
-            // grade_grades row from the old bounds to the new ones, overrides included.
-            $gradeitem->rescale_grades_keep_percentage(0, $oldmax, 0, $newmax, 'mod/interactivevideo');
+            self::rescale($gradeitem, $instanceid);
         }
+    }
+
+    /**
+     * Bring the raw grades of an item that already carries its new maximum to that maximum.
+     *
+     * Core's rescale_grades_keep_percentage() multiplies every row by one factor: "no grade" becomes 0, and a grade
+     * earned on the new maximum is scaled a second time. Each row records the bounds it was written with, so each is
+     * scaled from its own, under its learner's results lock, and one already on the item's bounds is left alone.
+     *
+     * @param \grade_item $gradeitem The activity's grade item.
+     * @param int $instanceid The interactivevideo instance id.
+     */
+    private static function rescale(\grade_item $gradeitem, int $instanceid): void {
+        global $DB;
+        // Core's own limit: over a range this small the scaled grade loses too much precision.
+        if ($gradeitem->grademax - $gradeitem->grademin <= 1) {
+            return;
+        }
+        $rows = $DB->get_recordset_select(
+            'grade_grades',
+            'itemid = :itemid AND rawgrade IS NOT NULL',
+            ['itemid' => $gradeitem->id],
+            'id',
+            'id, userid'
+        );
+        foreach ($rows as $row) {
+            learner_results::serialise('interactivevideo', $instanceid, (int) $row->userid, function () use ($gradeitem, $row) {
+                $grade = \interactivevideo_util::read_from_primary(
+                    fn() => \grade_grade::fetch(['id' => $row->id]),
+                    'grade_grades'
+                );
+                if (!$grade || $grade->rawgrade === null || $grade->rawgrademax <= $grade->rawgrademin) {
+                    return;
+                }
+                if (
+                    abs($grade->rawgrademax - $gradeitem->grademax) < 0.00001
+                    && abs($grade->rawgrademin - $gradeitem->grademin) < 0.00001
+                ) {
+                    return;
+                }
+                $rawgrade = \grade_grade::standardise_score(
+                    (float) $grade->rawgrade,
+                    (float) $grade->rawgrademin,
+                    (float) $grade->rawgrademax,
+                    (float) $gradeitem->grademin,
+                    (float) $gradeitem->grademax
+                );
+                $gradeitem->update_raw_grade(
+                    false,
+                    $rawgrade,
+                    'mod/interactivevideo',
+                    false,
+                    FORMAT_MOODLE,
+                    null,
+                    null,
+                    null,
+                    $grade
+                );
+            });
+        }
+        $rows->close();
+        $gradeitem->force_regrading();
     }
 }

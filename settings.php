@@ -401,11 +401,11 @@ $providerapis->add(new admin_setting_configcheckbox(
     0,
 ));
 
-$providerapis->add(new admin_setting_configpasswordunmask(
+// Stored encrypted, and read by \mod_interactivevideo\local\vdocipher_credential alone.
+$providerapis->add(new admin_setting_encryptedpassword(
     'mod_interactivevideo/auth_vdocipher',
     get_string('auth_tool', 'mod_interactivevideo', 'VdoCipher'),
-    get_string('auth_tool_desc', 'mod_interactivevideo', 'VdoCipher'),
-    ''
+    get_string('auth_tool_desc', 'mod_interactivevideo', 'VdoCipher')
 ));
 
 $providerapis->add(new admin_setting_configtextarea(

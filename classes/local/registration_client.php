@@ -279,10 +279,10 @@ class registration_client {
         $curl = new \curl();
         $curl->setHeader('Content-Type: application/json');
         $curl->setHeader('Accept: application/json');
-        $body = $curl->post($url, json_encode($payload), [
+        $body = $curl->post($url, json_encode($payload), outbound::options([
             'CURLOPT_CONNECTTIMEOUT' => self::CONNECT_TIMEOUT,
             'CURLOPT_TIMEOUT' => self::TIMEOUT,
-        ]);
+        ]));
 
         if ($curl->get_errno() || $body === false || trim((string) $body) === '') {
             return self::failure('upstream_error');

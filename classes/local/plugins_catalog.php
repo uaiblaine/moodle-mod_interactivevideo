@@ -306,11 +306,11 @@ class plugins_catalog {
         require_once($CFG->libdir . '/filelib.php');
 
         $curl = new \curl();
-        $curl->setopt([
+        $curl->setopt(outbound::options([
             'CURLOPT_TIMEOUT' => 15,
             'CURLOPT_CONNECTTIMEOUT' => 10,
             'CURLOPT_USERAGENT' => 'Moodle mod_interactivevideo plugins catalog',
-        ]);
+        ]));
         $response = $curl->get(self::REMOTE_URL);
 
         if ($response === false || $response === '') {

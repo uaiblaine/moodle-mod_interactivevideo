@@ -86,12 +86,16 @@ class recording_store {
      * Store a recording, replacing the learner's earlier one for the same log. Other files
      * of the area are left alone.
      *
+     * The site's antivirus scans it first, as core scans the uploads it takes; storing a file from a string scans
+     * nothing. The earlier recording goes only once the new one is stored.
+     *
      * @param \context $context The module context
      * @param string $component mod_interactivevideo or mod_flexbook
      * @param int $logid The learner's log for the interaction
      * @param string $extension webm, ogg, m4a, mp4, mp3 or wav
      * @param string $base64 The recording, base64 encoded
      * @return string The address of the stored file, for the content to play it now
+     * @throws \core\antivirus\scanner_exception When a scanner found a threat, or could not scan and the site refuses then
      */
     public static function save(\context $context, string $component, int $logid, string $extension, string $base64): string {
         global $USER;
@@ -111,16 +115,13 @@ class recording_store {
             throw new \invalid_parameter_exception('Not a recording');
         }
 
-        $fs = get_file_storage();
-        foreach ($fs->get_area_files($context->id, $component, self::FILEAREA, $logid, 'id', false) as $file) {
-            if (strpos($file->get_filename(), self::PREFIX) === 0) {
-                $file->delete();
-            }
-        }
         // A name of its own for every recording: two saves in one second would otherwise reuse the address
         // a player may still hold for the earlier one, or collide when both create it.
         $filename = self::PREFIX . time() . '-' . random_string(8) . '.' . $extension;
-        $fs->create_file_from_string([
+        self::scan($content, $filename);
+
+        $fs = get_file_storage();
+        $stored = $fs->create_file_from_string([
             'contextid' => $context->id,
             'component' => $component,
             'filearea' => self::FILEAREA,
@@ -129,8 +130,30 @@ class recording_store {
             'filename' => $filename,
             'userid' => $USER->id,
         ], $content);
+        foreach ($fs->get_area_files($context->id, $component, self::FILEAREA, $logid, 'id', false) as $file) {
+            if ($file->get_id() != $stored->get_id() && strpos($file->get_filename(), self::PREFIX) === 0) {
+                $file->delete();
+            }
+        }
 
         return \moodle_url::make_pluginfile_url($context->id, $component, self::FILEAREA, $logid, '/', $filename)->out(false);
+    }
+
+    /**
+     * Have the site's antivirus scan a recording.
+     *
+     * A copy is scanned, because a scanner may delete the file it is given, a failed scan included.
+     *
+     * @param string $content The recording
+     * @param string $filename The name core reports with an incident
+     * @return void
+     */
+    private static function scan(string $content, string $filename): void {
+        $path = make_request_directory() . '/' . $filename;
+        if (file_put_contents($path, $content) !== strlen($content)) {
+            throw new \moodle_exception('cannotwritefile', 'error', '', $filename);
+        }
+        \core\antivirus\manager::scan_file($path, $filename, true);
     }
 
     /**

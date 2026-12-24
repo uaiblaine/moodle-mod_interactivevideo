@@ -344,7 +344,14 @@ final class recorder {
     public static function user_percent(\cm_info $cm, int $userid): int {
         global $DB;
         $summary = $DB->get_record(self::SUMMARIES, ['cmid' => $cm->id, 'userid' => $userid]);
-        if (!$summary || !activity::stores_video((string) ($cm->customdata['videourl'] ?? ''), (string) $summary->guid)) {
+        if (!$summary) {
+            return 0;
+        }
+        // From the table: the course cache is published to learners the activity is locked for, and does not hold it.
+        $videourl = \mod_interactivevideo\local\external_url::clean(
+            (string) $DB->get_field('interactivevideo', 'videourl', ['id' => $cm->instance])
+        );
+        if (!activity::stores_video($videourl, (string) $summary->guid)) {
             return 0;
         }
         [$start, $end] = self::segment($cm, (int) $summary->length);

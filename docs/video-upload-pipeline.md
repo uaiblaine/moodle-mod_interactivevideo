@@ -884,7 +884,7 @@ Two questions have two answers:
 
 ### 4.14 Antivirus and the chunk ceiling (versions 2026112013 and 2026112014)
 
-**Antivirus.** Core scans every other upload before the file reaches the pool (`repository/upload`,
+**Antivirus.** Core scans its own uploads before the file reaches the pool (`repository/upload`,
 `webservice/upload.php`, `h5p/ajax.php` call `\core\antivirus\manager::scan_file()`); a resumable upload assembles its
 file outside them, so until this version it was the one way onto the site that no antivirus saw. The finaliser now scans
 the part file right after hashing it and before ffprobe reads it (`local\video\upload_antivirus`), since ffprobe parsing a

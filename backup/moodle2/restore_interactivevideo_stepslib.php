@@ -373,6 +373,10 @@ class restore_interactivevideo_activity_structure_step extends restore_activity_
         $oldid = $data->id;
         $data->cmid = $this->get_new_parentid('interactivevideo');
         $data->userid = $this->get_mappingid('user', $data->userid);
+        if (!$data->userid) {
+            // As their progress: what they wrote, stored for nobody with its files, is beyond any request to erase it.
+            return;
+        }
         $data->annotationid = $this->get_mappingid('annotationitems', $data->annotationid);
         $oldcompletionid = $data->completionid;
         $data->completionid = $this->get_mappingid('completiondata', $oldcompletionid);

@@ -40,6 +40,8 @@ require_login();
    entered, and the authoring capability is asked through the staff rule, the way the main ajax.php does
    for get_from_url. Both actions are called only from the edit form (utils.js setupEditForm()). */
 \mod_interactivevideo\local\coursestaff::require_entry_as_staff($context, 'mod/interactivevideo:edit');
+// Neither action writes the session, and a provider that is slow to answer would keep the author's other requests waiting.
+\core\session\manager::write_close();
 
 switch ($action) {
     case 'getoembedinfo':

@@ -21,6 +21,7 @@ use core\output\local\properties\text_align;
 use core_courseformat\local\overview\overviewitem;
 use core\url;
 use mod_interactivevideo\local\coursestaff;
+use mod_interactivevideo\local\progress_counts;
 
 /**
  * Interactive Video overview integration (for Moodle 5.1+)
@@ -56,7 +57,7 @@ class overview extends \core_courseformat\activityoverviewbase {
         require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
         parent::__construct($cm);
 
-        $this->groupids = $this->narrowed_groups();
+        $this->groupids = progress_counts::viewer_groups($cm);
         if ($this->groupids === null) {
             $this->allstudents = count_enrolled_users($cm->context);
         } else {
@@ -75,25 +76,6 @@ class overview extends \core_courseformat\activityoverviewbase {
             $cm->context->id,
             (object) ['starttime' => $starttime, 'endtime' => $endtime]
         );
-    }
-
-    /**
-     * The groups a viewer holding viewreport may count, or null when they may count everyone.
-     *
-     * Under separate groups a viewer without moodle/site:accessallgroups sees only the learners of the
-     * groups they may use in the activity, as the report does ({@see \interactivevideo_util::resolve_report_group()}),
-     * and a viewer in no group sees nobody. Visible groups and no groups restrict nothing.
-     *
-     * @return int[]|null Group ids, possibly none; null for no restriction.
-     */
-    private function narrowed_groups(): ?array {
-        if (
-            groups_get_activity_groupmode($this->cm) != SEPARATEGROUPS
-            || has_capability('moodle/site:accessallgroups', $this->cm->context)
-        ) {
-            return null;
-        }
-        return array_map('intval', array_keys(groups_get_activity_allowed_groups($this->cm)));
     }
 
     /**

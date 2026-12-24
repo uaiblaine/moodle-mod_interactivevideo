@@ -349,7 +349,7 @@ class remote_fetcher {
             // while the inflated body grew past the cap. 'identity' only stops this request offering an encoding: a
             // server may still answer gzip, which libcurl inflates in memory unless content decoding is off, so both
             // are set and the bytes counted are the bytes kept.
-            $response = $curl->get($url, [], [
+            $response = $curl->get($url, [], outbound::options([
                 'CURLOPT_TIMEOUT' => self::TIMEOUT,
                 'CURLOPT_CONNECTTIMEOUT' => self::TIMEOUT,
                 'CURLOPT_FOLLOWLOCATION' => 0,
@@ -357,7 +357,7 @@ class remote_fetcher {
                 'CURLOPT_HTTP_CONTENT_DECODING' => 0,
                 'CURLOPT_NOPROGRESS' => false,
                 'CURLOPT_PROGRESSFUNCTION' => [self::class, 'progress'],
-            ]);
+            ]));
 
             // A URL rejected by the security helper returns the block message as the body with
             // an empty info array, so require a real 200 before relaying anything to the browser.

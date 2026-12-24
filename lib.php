@@ -906,6 +906,9 @@ function interactivevideo_get_coursemodule_info($coursemodule) {
 
     $result = new cached_cm_info();
     $result->name = $interactive->name;
+    // Published to everybody who sees the activity on the course page, a learner it is still locked for included:
+    // core_course_get_contents returns all of it. The video's address and the end screen therefore stay in the table,
+    // and the description is emptied for that learner in interactivevideo_cm_info_dynamic().
     $result->customdata['displayoptions'] = $interactive->displayoptions;
     $result->customdata['intro'] = $interactive->intro;
     $result->customdata['displayasstartscreen'] = $interactive->displayasstartscreen;
@@ -925,12 +928,11 @@ function interactivevideo_get_coursemodule_info($coursemodule) {
     // Pass startendtime to be used in the completion tracking.
     $result->customdata['startendtime'] = $interactive->starttime . "-" . $interactive->endtime;
     $result->customdata['type'] = $interactive->type;
-    // Both are printed into attributes on the course page and the manage page, so a stored value that is not an
+    // Printed into attributes on the course page and the manage page, so a stored value that is not an
     // external http(s) address (a row written before the check, or restored from a backup) never leaves here.
     // The stored poster only: the forms that read this key save it back to the column, so it never carries an address
     // bound to this course module.
     $result->customdata['posterimage'] = \mod_interactivevideo\local\external_url::clean((string) $interactive->posterimage);
-    $result->customdata['videourl'] = \mod_interactivevideo\local\external_url::clean($interactive->videourl);
     // Only for a video whose source has images: core_course_get_contents publishes customdata, which stays as it was
     // without one. The thumbnail address is what a page draws while there is no stored poster; it is kept apart from
     // posterimage. The keys keep the names they had when Bunny Stream was the only such source.
@@ -946,16 +948,6 @@ function interactivevideo_get_coursemodule_info($coursemodule) {
             }
         }
     }
-    $context = context_module::instance($coursemodule->id);
-    $endcontent = file_rewrite_pluginfile_urls(
-        $interactive->endscreentext,
-        'pluginfile.php',
-        $context->id,
-        'mod_interactivevideo',
-        'endscreentext',
-        0
-    );
-    $result->customdata['endscreentext'] = $endcontent;
     return $result;
 }
 
@@ -1095,6 +1087,13 @@ function interactivevideo_page_has_instances() {
  * @param cm_info $cm The course module information object.
  */
 function interactivevideo_cm_info_dynamic(cm_info $cm) {
+    // Before the page test: a web service lists no activities, and core_course_get_contents publishes the custom data of
+    // an activity whose restriction is only displayed. The key stays, because course formats read it. The method and
+    // not the property, which core refuses while dynamic data is being built.
+    if (!$cm->get_user_visible()) {
+        $cm->override_customdata('intro', '');
+    }
+
     if (!interactivevideo_page_lists_activities()) {
         return;
     }
@@ -1742,10 +1741,7 @@ function interactivevideo_get_user_grades($moduleinstance, $userid = 0) {
         /* Never below the committed value: save_progress() floors the stored xp against details that
            carry none (reconciler-written and legacy rows), and a recompute from the details alone
            would silently lower those learners' grades on every core-triggered gradebook update. */
-        $earned = max(
-            (float) $record->xp,
-            \mod_interactivevideo\report_helper::sum_earned_xp($details, $completeditems)
-        );
+        $earned = \mod_interactivevideo\report_helper::gradable_xp((float) $record->xp, $details, $completeditems, $items);
         $grade = \mod_interactivevideo\report_helper::calculate_grade(
             $earned,
             $totalmax,
@@ -1862,7 +1858,7 @@ function interactivevideo_reset_userdata($data) {
         ];
     }
 
-    if ($data->reset_gradebook_grades) {
+    if (!empty($data->reset_gradebook_grades)) {
         $interactivevideos = $DB->get_records('interactivevideo', ['course' => $courseid]);
         foreach ($interactivevideos as $interactivevideo) {
             interactivevideo_grade_item_update($interactivevideo, 'reset');
@@ -2427,7 +2423,7 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
         $vdocipherregex = '/(?:https?:\/\/)?(?:www\.)?vdocipher\.com\/dashboard\/video\/(?:embed\/|)([a-zA-Z0-9_-]+)/i';
         if (preg_match($vdocipherregex, $video->videourl, $matches) && in_array('vdocipher', $videotypes)) {
             $video->type = 'vdocipher';
-            $key = get_config('mod_interactivevideo', 'auth_vdocipher');
+            $key = \mod_interactivevideo\local\vdocipher_credential::read();
             $videoid = explode('/', $matches[1])[0];
             require_once($CFG->libdir . '/filelib.php');
             // The VdoCipher host is fixed, so the security helper must stay enabled.
@@ -2440,7 +2436,7 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
             $response = $curl->get(
                 "https://www.vdocipher.com/api/videos/$videoid",
                 [],
-                ['CURLOPT_TIMEOUT' => 15, 'CURLOPT_CONNECTTIMEOUT' => 10]
+                \mod_interactivevideo\local\outbound::options(['CURLOPT_TIMEOUT' => 15, 'CURLOPT_CONNECTTIMEOUT' => 10])
             );
             $response = json_decode($response, true);
             $video->posterimage = $response['posters'][0] ? $response['posters'][0]['url'] : $response['poster'];

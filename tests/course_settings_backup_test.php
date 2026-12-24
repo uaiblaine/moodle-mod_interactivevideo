@@ -369,4 +369,127 @@ final class course_settings_backup_test extends \advanced_testcase {
         );
         $this->assertEquals(71, \interactivevideo_util::get_course_settings((int) $target->id)->completionpercentage ?? null);
     }
+
+    /**
+     * Restore a package into a course.
+     *
+     * @param string $backupid The extracted package.
+     * @param int $courseid The target course.
+     * @return void
+     */
+    private function restore_into(string $backupid, int $courseid): void {
+        global $USER;
+        $rc = new \restore_controller(
+            $backupid,
+            $courseid,
+            \backup::INTERACTIVE_NO,
+            \backup::MODE_GENERAL,
+            $USER->id,
+            \backup::TARGET_CURRENT_ADDING
+        );
+        $this->assertTrue($rc->execute_precheck());
+        $rc->execute_plan();
+        $rc->destroy();
+    }
+
+    /**
+     * The files of the course defaults travel with them, and only where the restore writes the defaults.
+     *
+     * @return void
+     */
+    public function test_the_files_of_the_course_defaults_travel_with_them(): void {
+        global $CFG, $DB;
+        $CFG->keeptempdirectoriesonbackup = true;
+        $source = $this->create_course_with_settings(63);
+        $fs = get_file_storage();
+        foreach (['endscreentext' => 'end.png', 'posterimage' => 'poster.png'] as $area => $name) {
+            $fs->create_file_from_string([
+                'contextid' => \context_course::instance($source->id)->id,
+                'component' => 'mod_interactivevideo',
+                'filearea' => $area,
+                'itemid' => 0,
+                'filepath' => '/',
+                'filename' => $name,
+            ], $name);
+        }
+        [$backupid] = $this->run_backup((int) $source->id, \backup::TYPE_1COURSE, (int) $source->id);
+
+        $fresh = $this->getDataGenerator()->create_course();
+        $settled = $this->getDataGenerator()->create_course();
+        $DB->insert_record('interactivevideo_settings', (object) [
+            'courseid' => $settled->id,
+            'completionpercentage' => 12,
+            'timecreated' => time(),
+            'timemodified' => time(),
+        ]);
+        foreach ([$fresh, $settled] as $course) {
+            $this->restore_into($backupid, (int) $course->id);
+        }
+
+        foreach (['endscreentext' => 'end.png', 'posterimage' => 'poster.png'] as $area => $name) {
+            $context = \context_course::instance($fresh->id)->id;
+            $file = $fs->get_file($context, 'mod_interactivevideo', $area, 0, '/', $name);
+            $this->assertNotFalse($file, $area);
+            $this->assertSame($name, $file->get_content());
+            $this->assertTrue(
+                $fs->is_area_empty(\context_course::instance($settled->id)->id, 'mod_interactivevideo', $area),
+                'a course that keeps its own defaults got the files of others: ' . $area
+            );
+        }
+        $this->assertEquals(
+            12,
+            $DB->get_field('interactivevideo_settings', 'completionpercentage', ['courseid' => $settled->id]),
+            'control: that course kept its defaults'
+        );
+    }
+
+    /**
+     * Links to the site in an interaction's address and short fields, and in the course defaults, work after a restore.
+     *
+     * @return void
+     */
+    public function test_links_in_short_fields_and_defaults_are_decoded(): void {
+        global $CFG, $DB;
+        $source = $this->create_course_with_settings(63);
+        $page = $this->getDataGenerator()->create_module('page', ['course' => $source->id]);
+        $link = $CFG->wwwroot . '/mod/page/view.php?id=' . $page->cmid;
+        $this->getDataGenerator()->get_plugin_generator('mod_interactivevideo')->create_item(
+            $DB->get_record('interactivevideo', ['id' => $source->instanceid]),
+            ['iframeurl' => $link, 'char1' => $link, 'char2' => $link, 'char3' => null, 'content' => $link]
+        );
+        $DB->set_field('interactivevideo_settings', 'endscreentext', "See $link", ['courseid' => $source->id]);
+        foreach (['content', 'text1', 'char1'] as $field) {
+            $DB->set_field('interactivevideo_defaults', $field, $link, ['courseid' => $source->id, 'type' => 'richtext']);
+        }
+        [$backupid, $basepath] = $this->run_backup((int) $source->id, \backup::TYPE_1COURSE, (int) $source->id);
+        // A package from a site with a longer address: what this one decodes to no longer fits the column.
+        $path = "{$basepath}/activities/interactivevideo_{$source->cmid}/interactivevideo.xml";
+        $token = '$@PAGEVIEWBYID*' . $page->cmid . '@$';
+        $xml = str_replace(
+            "<char2>{$token}</char2>",
+            '<char2>' . str_repeat('x', 220) . "{$token}</char2>",
+            file_get_contents($path),
+            $count
+        );
+        $this->assertSame(1, $count, 'precondition: the package holds the address as a token');
+        file_put_contents($path, $xml);
+
+        $target = $this->getDataGenerator()->create_course();
+        $this->restore_into($backupid, (int) $target->id);
+
+        $newpage = get_fast_modinfo($target)->get_instances_of('page');
+        $expected = $CFG->wwwroot . '/mod/page/view.php?id=' . reset($newpage)->id;
+        $restored = $DB->get_record('interactivevideo_items', ['courseid' => $target->id], '*', MUST_EXIST);
+        $this->assertSame($expected, $restored->content, 'control');
+        $this->assertSame($expected, $restored->iframeurl);
+        $this->assertSame($expected, $restored->char1);
+        $this->assertSame(str_repeat('x', 220) . $token, $restored->char2, 'too long decoded: kept, and the restore goes on');
+        $this->assertNull($restored->char3);
+        $settings = \interactivevideo_util::get_course_settings((int) $target->id);
+        $this->assertSame("See $expected", $settings->endscreentext);
+        $default = $DB->get_record('interactivevideo_defaults', ['courseid' => $target->id, 'type' => 'richtext']);
+        foreach (['content', 'text1', 'char1'] as $field) {
+            $this->assertSame($expected, $default->$field, $field);
+        }
+    }
 }

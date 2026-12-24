@@ -25,6 +25,9 @@ class restore_interactivevideo_course_settings extends restore_activity_structur
     /** @var bool Whether the one course-settings row in this restore has been processed. */
     private $settingdone = false;
 
+    /** @var int|null The course whose settings row this restore wrote, null when it wrote none. */
+    private $settingscourse = null;
+
     /** @var array The content types whose defaults this restore has already processed. */
     private $defaultsdone = [];
 
@@ -115,11 +118,14 @@ class restore_interactivevideo_course_settings extends restore_activity_structur
         }
 
         $data = (object)$data;
+        $oldrowid = $data->id;
         $oldid = $data->courseid;
         $data->courseid = $this->get_courseid();
         $data->timecreated = time();
         $data->timemodified = time();
-        $DB->insert_record('interactivevideo_settings', $data);
+        // The row's own mapping, which the link decoder joins on; the one below is keyed by course and only a guard.
+        $this->set_mapping('interactivevideosettingrow', $oldrowid, $DB->insert_record('interactivevideo_settings', $data));
+        $this->settingscourse = (int) $data->courseid;
         // A read of the course before the restore cached that it had no settings; that answer is now wrong.
         global $CFG;
         require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
@@ -161,9 +167,35 @@ class restore_interactivevideo_course_settings extends restore_activity_structur
         }
 
         $data = (object)$data;
+        $oldrowid = $data->id;
         $data->courseid = $this->get_courseid();
         $data->timecreated = time();
         $data->timemodified = time();
-        $DB->insert_record('interactivevideo_defaults', $data);
+        $this->set_mapping('interactivevideodefaultrow', $oldrowid, $DB->insert_record('interactivevideo_defaults', $data));
+    }
+
+    /**
+     * Bring the files of the settings along, only when this restore wrote the settings they belong to.
+     *
+     * @return void
+     */
+    protected function after_execute() {
+        if ($this->settingscourse === null) {
+            return;
+        }
+        $oldcontextid = $this->task->get_info()->original_course_contextid;
+        $this->add_related_files('mod_interactivevideo', 'endscreentext', null, $oldcontextid);
+        $this->add_related_files('mod_interactivevideo', 'posterimage', null, $oldcontextid);
+    }
+
+    /**
+     * Forget the settings cached before the links in them were decoded.
+     *
+     * @return void
+     */
+    protected function after_restore() {
+        if ($this->settingscourse !== null) {
+            \interactivevideo_util::invalidate_course_settings($this->settingscourse);
+        }
     }
 }

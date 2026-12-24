@@ -75,9 +75,10 @@ final class course_settings_reset_test extends \advanced_testcase {
     /**
      * Submit the bulk reset of the appearance and behaviour settings for the activity.
      *
+     * @param array|null $answer What the form answered, set here.
      * @return array The stored display options afterwards.
      */
-    private function bulk_reset(): array {
+    private function bulk_reset(?array &$answer = null): array {
         global $DB;
         $submitted = reset_form::mock_ajax_submit([
             'courseid' => $this->course->id,
@@ -96,7 +97,7 @@ final class course_settings_reset_test extends \advanced_testcase {
         $this->assertTrue($form->is_validated());
         // The form definition reads the settings too and warms the cache; the submission must not need that.
         \cache::make('mod_interactivevideo', 'interactivevideo_settings')->purge();
-        $form->process_dynamic_submission();
+        $answer = $form->process_dynamic_submission();
         return json_decode($DB->get_field('interactivevideo', 'displayoptions', ['id' => $this->cm->instance]), true);
     }
 
@@ -138,5 +139,35 @@ final class course_settings_reset_test extends \advanced_testcase {
         $form->set_data_for_dynamic_submission();
         $mform = (new \ReflectionProperty($form, '_form'))->getValue($form);
         $this->assertEquals(1, $mform->_defaultValues['aligncenter']);
+    }
+
+    /**
+     * The bulk reset shows an uploaded poster and leaves the video's own poster address in the activity.
+     *
+     * @return void
+     */
+    public function test_the_bulk_reset_stores_no_address_of_the_uploaded_poster(): void {
+        global $DB;
+        $poster = 'https://example.com/thumbnail.jpg';
+        $DB->update_record('interactivevideo', (object) [
+            'id' => $this->cm->instance,
+            'posterimage' => $poster,
+            'displayoptions' => json_encode(['usecustomposterimage' => 1]),
+        ]);
+        rebuild_course_cache($this->course->id, true);
+        get_file_storage()->create_file_from_string([
+            'contextid' => \context_module::instance($this->cm->id)->id,
+            'component' => 'mod_interactivevideo',
+            'filearea' => 'posterimage',
+            'itemid' => 0,
+            'filepath' => '/',
+            'filename' => 'own.png',
+        ], 'an image');
+        $answer = null;
+        $options = $this->bulk_reset($answer);
+
+        $this->assertSame(1, (int) $options['usecustomposterimage'], 'control: the poster is still the uploaded one');
+        $this->assertStringContainsString('/posterimage/0/own.png', $answer[0]->posterimage, 'control: the table shows it');
+        $this->assertSame($poster, $DB->get_field('interactivevideo', 'posterimage', ['id' => $this->cm->instance]));
     }
 }

@@ -718,6 +718,13 @@ function xmldb_interactivevideo_upgrade($oldversion) {
         upgrade_mod_savepoint(true, 2026122303, 'interactivevideo');
     }
 
+    if ($oldversion < 2026122400) {
+        // The VdoCipher API secret was stored in clear; the setting encrypts it from here on.
+        \mod_interactivevideo\local\vdocipher_credential::encrypt_stored();
+
+        upgrade_mod_savepoint(true, 2026122400, 'interactivevideo');
+    }
+
     // Enforcement is otherwise silent: an unactivated content type simply stops appearing. Say so
     // while the administrator is looking at the upgrade output.
     interactivevideo_report_unactivated_contenttypes($OUTPUT);

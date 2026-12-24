@@ -254,4 +254,119 @@ final class rate_outcomes_task_test extends \advanced_testcase {
         $task->execute();
         $this->assertFalse($task->retry_until_success());
     }
+
+    /**
+     * Run the queued rating passes.
+     *
+     * @return void
+     */
+    private function run_passes(): void {
+        global $DB;
+        foreach ($DB->get_records('task_adhoc', ['classname' => self::TASK], 'id') as $row) {
+            $task = \core\task\manager::adhoc_task_from_record($row);
+            $task->execute();
+        }
+        $DB->delete_records('task_adhoc', ['classname' => self::TASK]);
+    }
+
+    /**
+     * Unlinking the last interaction that feeds an outcome removes the ratings it left, and a teacher's own stays.
+     *
+     * @param bool $history Whether the site keeps a grade history, which names the source of each rating.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('history_provider')]
+    public function test_the_last_link_takes_its_ratings_with_it(bool $history): void {
+        global $CFG, $DB;
+        $CFG->disablegradehistory = $history ? 0 : 1;
+        $generator = $this->getDataGenerator();
+        $teacher = $generator->create_and_enrol($this->course, 'editingteacher');
+        $learner = $generator->create_and_enrol($this->course, 'student');
+        $regraded = $generator->create_and_enrol($this->course, 'student');
+        $fixed = ['mode' => 'fixed', 'level' => 3];
+        $item = $generator->get_plugin_generator('mod_interactivevideo')
+            ->create_item($this->instance, ['advanced' => $this->advanced($fixed)]);
+        foreach ([$learner, $regraded] as $user) {
+            $this->setUser($user);
+            \interactivevideo_util::save_progress(
+                $this->instance->id,
+                $user->id,
+                '[]',
+                json_encode(['id' => (string) $item->id]),
+                true,
+                'richtext'
+            );
+            $this->assertSame(3, $this->rating($user), 'precondition: the interaction rated them');
+        }
+
+        // The link goes, and a teacher rates one learner by hand before the pass runs.
+        $this->setUser($teacher);
+        outcome_mapping::queue_backfill_if_changed('interactivevideo', $this->instance->id, $item->advanced, []);
+        $DB->set_field('interactivevideo_items', 'advanced', '{}', ['id' => $item->id]);
+        $outcome = \grade_item::fetch(['id' => $this->outcomeitem->id]);
+        $outcome->update_final_grade($regraded->id, 2, 'gradebook', false, FORMAT_MOODLE, $teacher->id);
+        $this->setAdminUser();
+        $this->run_passes();
+
+        $this->assertNull($this->rating($learner));
+        $this->assertSame(2, $this->rating($regraded), 'control: the teacher rated this one');
+    }
+
+    /**
+     * Sites with and without a grade history.
+     *
+     * @return array
+     */
+    public static function history_provider(): array {
+        return ['with a history' => [true], 'without one' => [false]];
+    }
+
+    /**
+     * An outcome another interaction still names keeps its ratings, even when learners do not reach that interaction.
+     */
+    public function test_an_outcome_still_linked_keeps_its_ratings(): void {
+        global $DB;
+        $generator = $this->getDataGenerator();
+        $learner = $generator->create_and_enrol($this->course, 'student');
+        $plugingenerator = $generator->get_plugin_generator('mod_interactivevideo');
+        $advanced = $this->advanced(['mode' => 'fixed', 'level' => 3]);
+        $gone = $plugingenerator->create_item($this->instance, ['advanced' => $advanced]);
+        // Outside the video's window, so no learner reaches it.
+        $kept = $plugingenerator->create_item($this->instance, ['advanced' => $advanced, 'timestamp' => 5000]);
+        $this->setUser($learner);
+        \interactivevideo_util::save_progress(
+            $this->instance->id,
+            $learner->id,
+            '[]',
+            json_encode(['id' => (string) $gone->id]),
+            true,
+            'richtext'
+        );
+        $this->assertSame(3, $this->rating($learner), 'precondition');
+
+        $this->setAdminUser();
+        $DB->delete_records('interactivevideo_items', ['id' => $gone->id]);
+        outcome_mapping::queue_backfill('interactivevideo', $this->instance->id, [$this->outcomeid]);
+        $this->run_passes();
+        $this->assertSame(3, $this->rating($learner));
+
+        // Control: with the other link gone as well, the rating goes.
+        $DB->delete_records('interactivevideo_items', ['id' => $kept->id]);
+        outcome_mapping::queue_backfill('interactivevideo', $this->instance->id, [$this->outcomeid]);
+        $this->run_passes();
+        $this->assertNull($this->rating($learner));
+    }
+
+    /**
+     * Deleting an interaction hands the pass the outcomes it fed.
+     */
+    public function test_the_deletion_names_the_outcomes_it_unlinks(): void {
+        global $CFG;
+        $ajax = file_get_contents($CFG->dirroot . '/mod/interactivevideo/ajax.php');
+        $start = strpos($ajax, "case 'delete_item':");
+        $body = substr($ajax, $start, strpos($ajax, 'break;', $start) - $start);
+        $this->assertMatchesRegularExpression(
+            '~\$unlinked = array_keys\([^;]*parse_mapping\(\$deleteditem\)\);.*queue_backfill\([^;]*\$unlinked~s',
+            $body
+        );
+    }
 }

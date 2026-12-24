@@ -180,8 +180,24 @@ so two writers can reach them in the opposite order of their commits. `derive()`
 the row again from the primary and writes the three from it (since 2026122300; `mod_flexbook` has its own `derive()` over
 the same lock, and calls `serialise()`, so its signature is a public one). Take it with no completion lock held. A new
 writer of a completion row calls it after its commit; `learner_results_test::test_the_writers_of_a_grade_are_the_ones_known`
-fails on a `grade_update()` or `rate_user()` elsewhere. `grade_sync::MODE_RESCALE` is outside it: core rescales the stored
-grades itself, so a save during a change of the maximum grade can still be overwritten by the rescaled older one.
+fails on a `grade_update()` or `rate_user()` elsewhere. `grade_sync::MODE_RESCALE` takes the same lock and scales each raw
+grade from the bounds its own row records, never by one factor for all (core's helper turned "no grade" into 0). The form
+reaches it only while nobody has a grade: core locks the maximum after that, and offering
+`interactivevideo_rescale_activity_grades()` would stop core standardising the raw grades that callback did not touch.
+
+**The XP on the row and the XP in the grade are two numbers since 2026122400.** The row keeps everything the learner
+earned; `report_helper::gradable_xp()` takes out what details explain of interactions out of reach, for `derive()` and
+`interactivevideo_get_user_grades()` alike (a difference between the two makes every whole-activity update derive everybody
+again). Never lower the stored XP for reach: a disabled type or a widened window brings the interaction back. No upgrade
+computed the old grades again; they follow at the learner's next save.
+
+**A teacher's XP outlives the learner's saves.** A detail with `xpOverridden` keeps its xp in `commit_item_completion()`, and
+the tombstone of an un-mark or an own clear carries it as `overriddenXp`. Only a grader's `$replace` write, a teacher's clear
+or the deletion of the whole progress ends it. Both keys are dropped from what the browser posts.
+
+**The course cache is public to learners an activity is locked for.** `core_course_get_contents` publishes `customdata` of
+every activity shown on the course page. Nothing a restriction protects goes into it: the video's address and the end
+screen are read from the table, and `intro` (a key `format_mtube` reads) is emptied in `interactivevideo_cm_info_dynamic()`.
 
 **One progress row per (cmid, userid), unique in the database since 2026122300.** `create_completion()` answers a refused
 insert with the row that won, so a new insert into the table goes through it (the restore has its own rule: the row that
@@ -191,6 +207,11 @@ refuses modinfo and grade writes during an upgrade; `index_exists()` compares co
 two rows for a learner uses `tests/fixtures/duplicate_progress.php`, which puts the old index back for that test.
 
 ## Maintenance rules
+
+- Every `\curl` request passes `\mod_interactivevideo\local\outbound::options()`, which turns certificate verification on
+  (core's default is off), and the VdoCipher secret is read by `\mod_interactivevideo\local\vdocipher_credential` alone.
+  An upstream sync can bring back a bare `$curl->get()` or `get_config('mod_interactivevideo', 'auth_vdocipher')`:
+  `outbound_test` and `vdocipher_credential_test` fail on either.
 
 - `plugins/iframe/providers.json` is upstream's provider list and is also the allowlist of the iframe plugin's
   outbound fetch: prune the providers whose domain has lapsed from time to time, since a re-registered domain would

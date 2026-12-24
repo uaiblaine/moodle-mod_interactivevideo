@@ -253,4 +253,85 @@ final class grade_sync_test extends \advanced_testcase {
         $this->assertEquals(100, $data->oldmax);
         $this->assertEquals(50, $data->newmax);
     }
+
+    /**
+     * A change of the maximum gives no grade to a learner who has none.
+     */
+    public function test_a_rescale_leaves_no_grade_as_no_grade(): void {
+        global $DB;
+        $this->resetAfterTest();
+        $course = $this->getDataGenerator()->create_course();
+        $gen = $this->getDataGenerator()->get_plugin_generator('mod_interactivevideo');
+        $instance = $gen->create_instance(['course' => $course->id, 'grade' => 100]);
+        $item = $gen->create_item($instance, ['xp' => 10, 'completiontracking' => 'completepass']);
+        $student = $this->getDataGenerator()->create_and_enrol($course, 'student');
+        $graded = $this->getDataGenerator()->create_and_enrol($course, 'student');
+        $this->earn($instance, $student->id, $item, 0);
+        $this->earn($instance, $graded->id, $item, 5);
+        $params = ['userid' => $student->id, 'itemid' => $DB->get_field('grade_items', 'id', [
+            'itemmodule' => 'interactivevideo',
+            'iteminstance' => $instance->id,
+            'itemnumber' => 0,
+        ])];
+        $this->assertTrue($DB->record_exists('grade_grades', $params), 'precondition: the row is there, without a grade');
+
+        $this->setAdminUser();
+        $this->set_grademax($instance, 50);
+
+        $row = $DB->get_record('grade_grades', $params);
+        $this->assertNull($row->rawgrade);
+        $this->assertNull($row->finalgrade);
+        $this->assertEqualsWithDelta(25.0, $this->grade($instance, $graded->id), 0.01, 'control: a grade is rescaled');
+    }
+
+    /**
+     * A grade earned on the new maximum, before the queued rescale runs, is not scaled again.
+     */
+    public function test_a_rescale_leaves_a_grade_earned_on_the_new_maximum(): void {
+        global $DB;
+        $this->resetAfterTest();
+        $course = $this->getDataGenerator()->create_course();
+        $gen = $this->getDataGenerator()->get_plugin_generator('mod_interactivevideo');
+        $instance = $gen->create_instance(['course' => $course->id, 'grade' => 100]);
+        $item = $gen->create_item($instance, ['xp' => 10, 'completiontracking' => 'completepass']);
+        $before = $this->getDataGenerator()->create_and_enrol($course, 'student');
+        $after = $this->getDataGenerator()->create_and_enrol($course, 'student');
+        $this->earn($instance, $before->id, $item, 8);
+
+        $this->setAdminUser();
+        $DB->set_field('interactivevideo', 'grade', 10, ['id' => $instance->id]);
+        $instance->grade = 10;
+        interactivevideo_grade_item_update($instance);
+        $this->earn($instance, $after->id, $item, 10);
+        $this->setAdminUser();
+        grade_sync::run($instance->id, grade_sync::MODE_RESCALE, 100, 10);
+
+        $this->assertEqualsWithDelta(10.0, $this->grade($instance, $after->id), 0.01);
+        $this->assertEqualsWithDelta(8.0, $this->grade($instance, $before->id), 0.01, 'control: the older grade is rescaled');
+    }
+
+    /**
+     * Two changes of the maximum before cron runs leave each grade at its own percentage.
+     */
+    public function test_two_changes_before_the_rescale_runs_keep_the_percentage(): void {
+        global $DB;
+        $this->resetAfterTest();
+        $course = $this->getDataGenerator()->create_course();
+        $gen = $this->getDataGenerator()->get_plugin_generator('mod_interactivevideo');
+        $instance = $gen->create_instance(['course' => $course->id, 'grade' => 100]);
+        $item = $gen->create_item($instance, ['xp' => 10, 'completiontracking' => 'completepass']);
+        $student = $this->getDataGenerator()->create_and_enrol($course, 'student');
+        $this->earn($instance, $student->id, $item, 8);
+
+        $this->setAdminUser();
+        foreach ([10, 200] as $newmax) {
+            $DB->set_field('interactivevideo', 'grade', $newmax, ['id' => $instance->id]);
+            $instance->grade = $newmax;
+            interactivevideo_grade_item_update($instance);
+        }
+        grade_sync::run($instance->id, grade_sync::MODE_RESCALE, 100, 10);
+        $this->assertEqualsWithDelta(160.0, $this->grade($instance, $student->id), 0.01);
+        grade_sync::run($instance->id, grade_sync::MODE_RESCALE, 10, 200);
+        $this->assertEqualsWithDelta(160.0, $this->grade($instance, $student->id), 0.01);
+    }
 }

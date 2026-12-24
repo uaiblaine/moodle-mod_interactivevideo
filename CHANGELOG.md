@@ -3,6 +3,53 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Security and privacy (version `2026122400`)
+- **A locked activity no longer gives its video away.** Core's course contents service, which the Moodle App uses, answers
+  what the course cache holds of every activity a learner sees on the course page, one still closed by an access
+  restriction included. The video's address (with a PeerTube password in it) and the end screen left the cache, and the
+  description is empty for a learner the activity is closed for, unless the restriction shows it on the course page. Code
+  outside this plugin that read `customdata['videourl']` or `customdata['endscreentext']` has to read the activity's row.
+- **A teacher's XP stands.** After a teacher changed the XP of an interaction, the learner's next save of it put their own
+  score back. It is kept now, also when the learner takes the completion back or clears it and does the interaction again.
+  A server-graded retake that replaces the score still replaces it, and a teacher's own clear removes it. The mark that
+  shows an override in the report can no longer be sent by the browser.
+- Every request the server sends verifies the certificate of the server it talks to. Core accepts any certificate unless
+  asked. A provider with a self-signed or incomplete chain gives no title, poster or duration from now on.
+- The VdoCipher API secret is stored encrypted, and the upgrade encrypts the one a site has. A database restored on a site
+  without the original's key file needs the secret typed again.
+- A learner's recording is scanned by the site's antivirus before it is stored, and the earlier recording is deleted only
+  once the new one is. A scanner that is down, on a site set to refuse files then, now refuses recordings too.
+- Restoring a backup leaves out the log rows and files of a user it cannot map, as it already did their progress.
+- The privacy registry names every video provider the viewer's browser loads a player from. It named Bunny Stream alone.
+
+### Fixed (version `2026122400`)
+- **The grade counts only the XP of interactions still within reach.** The XP of an interaction a learner completed before
+  it was deleted, trimmed away, skipped or disabled counted against a maximum without it, so a grade could reach 100 %
+  with work still undone. The learner's stored XP is not changed, and an interaction that comes back counts again. A grade
+  already written stays as it is until it is computed again: at the learner's next save, or when an activity is renamed
+  on the course page or its grades are updated as a whole. It can then be lower.
+- **The quick settings form keeps the files of the end screen.** Saving it deleted them and stored addresses of the
+  deleted files. An image lost this way has to be uploaded again. The course defaults form no longer deletes a file its
+  text does not name.
+- Renaming an activity in the quick settings form also renames its grade item and its calendar events, and the form
+  raises the event of an updated activity.
+- Changing the XP of one interaction in the report no longer removes the XP of interactions whose details carry none.
+- When the maximum grade of an activity changes, a learner without a grade keeps none (they got 0), and a grade earned
+  after the change is not scaled a second time. The form changes the maximum only while nobody has a grade: core locks
+  the field after that.
+- Deleting or unlinking the last interaction that feeds an outcome removes the ratings it left. A rating a teacher gave
+  since, and an outcome another interaction still feeds, are left alone. Ratings left behind before this version stay.
+- Resetting the appearance of activities no longer stores the address of the uploaded poster over the video's own. An
+  activity it already happened to gets the video's poster back when its full form is saved.
+- A course backup carries the files of the course defaults (end screen and poster), and a restore brings them along when
+  it writes the defaults. Older backups do not have them.
+- Links to pages of the site in an interaction's address and short fields, and in the course defaults, work after a
+  duplicate or a restore. A copy made before keeps the unreadable address until it is edited.
+- The management page counts the learners of each activity in the database instead of loading every progress row, and
+  under separate groups counts only those of the viewer's groups.
+- Looking up an address in the external content form no longer holds up the author's other requests.
+- Resetting a course without "Delete all grades" no longer raises a PHP warning.
+
 ### Removed (version `2026122303`)
 - **The nightly task no longer searches for duplicate progress rows.** Version `2026122300` made one row per learner and
   activity a rule of the database, so there is nothing left to find. The upgrade to it still merges what a site has, from

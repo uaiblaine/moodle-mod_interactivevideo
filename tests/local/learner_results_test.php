@@ -464,16 +464,19 @@ final class learner_results_test extends \advanced_testcase {
             foreach (\PhpToken::tokenize(file_get_contents($file->getPathname())) as $token) {
                 $code .= $token->is([T_COMMENT, T_DOC_COMMENT]) ? '' : $token->text;
             }
-            $writers = '/(?<!function )(?<![\w])(grade_update|update_grade_from_xp|rate_user|clear_user|write_ratings)\s*\(/';
+            $names = 'grade_update|update_raw_grade|update_grade_from_xp|rate_user|clear_user|write_ratings';
+            $writers = '/(?<!function )(?<![\w])(' . $names . ')\s*\(/';
             if ($count = preg_match_all($writers, $code, $matches)) {
                 $found[$path] = array_count_values($matches[1]);
             }
         }
         ksort($found);
         $this->assertSame([
-            // Rate_user() and clear_user() are the helpers; rate_all() writes under the lock.
+            // The rescale reads and writes each grade under the lock.
+            'classes/local/grade_sync.php' => ['update_raw_grade' => 1],
+            // Rate_user() and clear_user() are the helpers; rate_all() and clear_unlinked() write under the lock.
             'classes/local/learner_results.php' => ['update_grade_from_xp' => 1, 'rate_user' => 1],
-            'classes/local/outcome_mapping.php' => ['write_ratings' => 2, 'rate_user' => 1],
+            'classes/local/outcome_mapping.php' => ['write_ratings' => 3, 'rate_user' => 1],
             // The grade item, its deletion and the whole activity's grades, which are checked again after the write.
             'lib.php' => ['grade_update' => 2],
             // The body of update_grade_from_xp().

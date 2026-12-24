@@ -2211,8 +2211,8 @@ final class save_progress_test extends \advanced_testcase {
         );
 
         // The two in lib.php: the completion rows the gradebook is written from, and the previous
-        // grade maximum that decides whether existing grades are rescaled. The one in grade_sync:
-        // the instance whose maximum the rescale factor is computed against.
+        // grade maximum that decides whether existing grades are rescaled. The two in grade_sync:
+        // the instance, and each grade read again before it is rescaled.
         $lib = file_get_contents(__DIR__ . '/../lib.php');
         $this->assertNotEmpty($lib);
         $this->assertSame(
@@ -2223,9 +2223,9 @@ final class save_progress_test extends \advanced_testcase {
         $gradesync = file_get_contents(__DIR__ . '/../classes/local/grade_sync.php');
         $this->assertNotEmpty($gradesync);
         $this->assertSame(
-            1,
+            2,
             substr_count($gradesync, '\interactivevideo_util::read_from_primary('),
-            'the grade sync instance read is no longer routed to the primary, or a new one was added'
+            'a read of the grade sync is no longer routed to the primary, or a new one was added'
         );
     }
 

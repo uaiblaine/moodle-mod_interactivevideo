@@ -248,8 +248,13 @@ switch ($action) {
         }
         interactivevideo_util::invalidate_items_cache($item->annotationid);
         // An interaction that fed outcomes leaves ratings behind that no longer add up.
-        if (\mod_interactivevideo\local\outcome_mapping::parse_mapping($deleteditem)) {
-            \mod_interactivevideo\local\outcome_mapping::queue_backfill('interactivevideo', (int) $item->annotationid);
+        $unlinked = array_keys(\mod_interactivevideo\local\outcome_mapping::parse_mapping($deleteditem));
+        if ($unlinked) {
+            \mod_interactivevideo\local\outcome_mapping::queue_backfill(
+                'interactivevideo',
+                (int) $item->annotationid,
+                $unlinked
+            );
         }
         \mod_interactivevideo\event\interaction_deleted::create([
             'objectid' => $id,
@@ -773,7 +778,7 @@ switch ($action) {
         } else {
             throw new moodle_exception('invalidcontext');
         }
-        $key = get_config('mod_interactivevideo', 'auth_vdocipher');
+        $key = \mod_interactivevideo\local\vdocipher_credential::read();
         $info = required_param('info', PARAM_ALPHA);
         require_once($CFG->libdir . '/filelib.php');
         // The VdoCipher host is fixed, so the security helper must stay enabled.
@@ -781,6 +786,10 @@ switch ($action) {
         $curl->setHeader('Accept: application/json');
         $curl->setHeader('Authorization: Apisecret ' . $key);
         $curl->setHeader('Content-Type: application/json');
+        $curloptions = \mod_interactivevideo\local\outbound::options([
+            'CURLOPT_TIMEOUT' => 15,
+            'CURLOPT_CONNECTTIMEOUT' => 10,
+        ]);
 
         if ($info == 'otp') {
             // Minted per viewer on every load: the watermark rides on the OTP and names $USER.
@@ -790,10 +799,10 @@ switch ($action) {
                 (string) get_config('mod_interactivevideo', 'vdocipher_annotate'),
                 getremoteaddr()
             ));
-            $response = $curl->post($url, $payload, ['CURLOPT_TIMEOUT' => 15, 'CURLOPT_CONNECTTIMEOUT' => 10]);
+            $response = $curl->post($url, $payload, $curloptions);
         } else {
             $url = "https://www.vdocipher.com/api/videos/$videoid";
-            $response = $curl->get($url, [], ['CURLOPT_TIMEOUT' => 15, 'CURLOPT_CONNECTTIMEOUT' => 10]);
+            $response = $curl->get($url, [], $curloptions);
         }
 
         echo $response;

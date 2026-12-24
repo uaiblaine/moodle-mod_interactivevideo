@@ -165,6 +165,9 @@ Behaviour inherited from `save_progress` that a grader should know:
   percentage, grade and completion are recomputed as usual. Flexbook has no floor: every write there
   replaces the detail and recomputes, so `$replace` is accepted for the shared signature and changes
   nothing.
+- In IV an XP the teacher set in the report (`xpOverridden`) stands against every later write but one with
+  `$replace = true`: a retake that is not "the last attempt counts" keeps the teacher's XP, higher or lower,
+  also after the learner withdrew the interaction.
 - Flexbook without a completion threshold: the graded path counts the activity complete when every
   reachable interaction is completed (the client path still takes the client's flag).
 

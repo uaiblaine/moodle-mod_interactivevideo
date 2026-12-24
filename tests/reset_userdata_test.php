@@ -86,4 +86,27 @@ final class reset_userdata_test extends \advanced_testcase {
 
         $this->assertFalse($status[0]['error']);
     }
+
+    /**
+     * A reset submitted with the boxes unticked, which the form then leaves out, raises no warning and touches nothing.
+     *
+     * @return void
+     */
+    public function test_a_reset_without_the_unticked_boxes_raises_no_warning(): void {
+        $this->resetAfterTest();
+        $course = $this->getDataGenerator()->create_course();
+        $this->getDataGenerator()->get_plugin_generator('mod_interactivevideo')->create_instance(['course' => $course->id]);
+        $warnings = [];
+        set_error_handler(function (int $number, string $message) use (&$warnings): bool {
+            $warnings[] = $message;
+            return true;
+        });
+        try {
+            $status = interactivevideo_reset_userdata((object) ['courseid' => (int) $course->id]);
+        } finally {
+            restore_error_handler();
+        }
+        $this->assertSame([], $warnings);
+        $this->assertSame([], $status);
+    }
 }

@@ -222,4 +222,58 @@ final class recording_upload_test extends \advanced_testcase {
         $this->assertCount(1, $files, 'control: the second recording replaced the first');
         $this->assertStringEndsWith('/' . reset($files)->get_filename(), $second);
     }
+
+    /**
+     * A recording a scanner refuses, or could not scan, is not stored, and the earlier one stays.
+     *
+     * @return void
+     */
+    public function test_a_refused_recording_leaves_the_earlier_one(): void {
+        global $CFG;
+        require_once(__DIR__ . '/fixtures/failing_antivirus.php');
+        [$instance, , $context, $item, $student] = $this->setup_activity();
+        $this->setUser($student);
+        $logid = \interactivevideo_util::get_recording_log_id($instance->id, $student->id, $item->id);
+        $webm = base64_encode("\x1A\x45\xDF\xA3" . 'recorded audio');
+        $save = fn() => \mod_interactivevideo\local\recording_store::save($context, 'mod_interactivevideo', $logid, 'webm', $webm);
+        $names = fn() => array_values(array_map(
+            fn($file) => $file->get_filename(),
+            get_file_storage()->get_area_files($context->id, 'mod_interactivevideo', 'text1', $logid, 'id', false)
+        ));
+        $save();
+        $before = $names();
+        $this->assertCount(1, $before, 'precondition');
+
+        $CFG->antiviruses = 'ivfailing';
+        try {
+            $save();
+            $this->fail('a recording nobody could scan was stored');
+        } catch (\core\antivirus\scanner_exception $e) {
+            $this->assertSame('antivirusfailed', $e->errorcode);
+        }
+        $this->assertSame($before, $names());
+
+        // Control: without a scanner the next one replaces it.
+        $CFG->antiviruses = '';
+        $save();
+        $this->assertCount(1, $names());
+        $this->assertNotSame($before, $names());
+    }
+
+    /**
+     * The scan comes before the file is stored, and the deletion after.
+     *
+     * A file pool that refuses the new file cannot be staged here, so the order is read in the source.
+     *
+     * @return void
+     */
+    public function test_the_new_recording_is_stored_before_the_earlier_one_goes(): void {
+        global $CFG;
+        $source = file_get_contents($CFG->dirroot . '/mod/interactivevideo/classes/local/recording_store.php');
+        $save = substr($source, strpos($source, 'function save('));
+        $scan = strpos($save, 'self::scan(');
+        $create = strpos($save, 'create_file_from_string(');
+        $delete = strpos($save, '->delete()');
+        $this->assertTrue(0 < $scan && $scan < $create && $create < $delete);
+    }
 }

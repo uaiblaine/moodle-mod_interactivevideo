@@ -232,30 +232,6 @@ class reset_form extends \core_form\dynamic_form {
                     foreach ($appearance as $setting) {
                         $displayoptions[$setting] = $defaultdisplayoptions[$setting] ?? 0;
                     }
-
-                    if ($displayoptions['usecustomposterimage']) {
-                        // Each course module keeps its poster image in its own module context.
-                        $fs = get_file_storage();
-                        $file = $fs->get_area_files(
-                            $cm->context->id,
-                            'mod_interactivevideo',
-                            'posterimage',
-                            0,
-                            'filesize DESC',
-                        );
-                        $file = reset($file);
-                        if ($file) {
-                            $posterimage = moodle_url::make_pluginfile_url(
-                                $file->get_contextid(),
-                                $file->get_component(),
-                                $file->get_filearea(),
-                                $file->get_itemid(),
-                                $file->get_filepath(),
-                                $file->get_filename()
-                            );
-                            $cmdata->posterimage = $posterimage->out();
-                        }
-                    }
                 }
                 if ($fromform->resetbehavior) {
                     $changed = true;
@@ -308,7 +284,31 @@ class reset_form extends \core_form\dynamic_form {
                    stays under its own name. */
                 $cmdata->instanceid = (int) $cmdata->id;
                 $cmdata->id = $cmid;
-                // Also after the write: the table shows it, the activity never stores it.
+                // Also after the write: the table shows either poster, the activity stores neither. An uploaded file's
+                // address belongs to this course module.
+                if ($fromform->resetappearance && !empty($displayoptions['usecustomposterimage'])) {
+                    // Each course module keeps its poster image in its own module context.
+                    $fs = get_file_storage();
+                    $file = $fs->get_area_files(
+                        $cm->context->id,
+                        'mod_interactivevideo',
+                        'posterimage',
+                        0,
+                        'filesize DESC',
+                    );
+                    $file = reset($file);
+                    if ($file) {
+                        $posterimage = moodle_url::make_pluginfile_url(
+                            $file->get_contextid(),
+                            $file->get_component(),
+                            $file->get_filearea(),
+                            $file->get_itemid(),
+                            $file->get_filepath(),
+                            $file->get_filename()
+                        );
+                        $cmdata->posterimage = $posterimage->out();
+                    }
+                }
                 if ($fromform->resetappearance && empty($cmdata->posterimage)) {
                     $cmdata->posterimage = \mod_interactivevideo\local\videosource\dispatch::fallback_poster($cm);
                 }

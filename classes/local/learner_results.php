@@ -16,6 +16,8 @@
 
 namespace mod_interactivevideo\local;
 
+use mod_interactivevideo\report_helper;
+
 /**
  * What follows a learner's progress in an activity: the grade, the outcome ratings and core's activity completion.
  *
@@ -111,14 +113,16 @@ final class learner_results {
             $possiblestate
         ) {
             $progress = self::progress($instanceid, $userid);
+            [$details, $completed] = $progress ? outcome_mapping::decode_progress($progress) : [[], []];
             $graded = \interactivevideo_util::update_grade_from_xp(
                 $instanceid,
                 (int) $cm->course,
                 $userid,
-                $progress ? (float) $progress->xp : 0.0,
+                $progress
+                    ? report_helper::gradable_xp((float) $progress->xp, $details, $completed, $inputs['items'])
+                    : 0.0,
                 $progress ? (float) array_sum($inputs['items']) : 0.0
             );
-            [$details, $completed] = $progress ? outcome_mapping::decode_progress($progress) : [[], []];
             outcome_mapping::rate_user('interactivevideo', $instanceid, $userid, $inputs['rows'], $details, $completed);
             if ($possiblestate !== null) {
                 self::update_state($cm, $userid, $possiblestate);
