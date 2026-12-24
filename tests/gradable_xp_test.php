@@ -236,6 +236,37 @@ final class gradable_xp_test extends \advanced_testcase {
     }
 
     /**
+     * XP that an older quiz rounded to a whole number beside an exact percent is the learner's, while the worth stands.
+     *
+     * @param int $xp The stored XP.
+     * @param float $percent The stored percent.
+     * @param int $worth What the interaction is worth now.
+     * @param float $counted The XP that counts.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('rounded_xp_provider')]
+    public function test_xp_rounded_beside_its_percent_loses_nothing(int $xp, float $percent, int $worth, float $counted): void {
+        $detail = (object) ['id' => 1, 'xp' => $xp, 'percent' => $percent];
+        $this->assertEqualsWithDelta($counted, report_helper::gradable_xp($xp, [$detail], ['1'], [1 => $worth]), 0.0001);
+    }
+
+    /**
+     * Quizzes of older versions, untouched and lowered afterwards.
+     *
+     * @return array
+     */
+    public static function rounded_xp_provider(): array {
+        return [
+            'rounded up, 2 of 3 on 10' => [7, 2 / 3, 10, 7.0],
+            'rounded up, 2 of 3 on 1' => [1, 2 / 3, 1, 1.0],
+            'rounded up, 3 of 4 on 2' => [2, 3 / 4, 2, 2.0],
+            'rounded up from a half' => [1, 1 / 2, 1, 1.0],
+            'rounded down, 1 of 3 on 10' => [3, 1 / 3, 10, 3.0],
+            'control: lowered since' => [7, 2 / 3, 6, 4.0],
+            'control: lowered to a worth it exceeds' => [7, 2 / 3, 4, 8 / 3],
+        ];
+    }
+
+    /**
      * XP no detail explains stays: legacy details carry none, and nothing says which interaction it came from.
      */
     public function test_xp_no_detail_explains_stays(): void {

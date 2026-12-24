@@ -280,8 +280,8 @@ export default class ContentBank extends Base {
                 return;
             }
 
-            // If annotation is incomplete, we want to save the state when the interaction is closed.
-            if (!annotation.completed && saveState == 1) {
+            // Saved when the interaction is closed, unless it was completed with its answers, or nothing says without.
+            if ((!annotation.completed || annotation.answerslogged === false) && saveState == 1) {
                 let namespace = annotation.id;
                 let eventName = `interactionclose.${namespace} interactionrefresh.${namespace}`; // Use a unique namespace.
                 $(document).off(eventName).on(eventName, async function(e) {

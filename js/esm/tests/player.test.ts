@@ -104,7 +104,7 @@ const press = (key: string, code = key, target: Element = document.activeElement
 const wait = () => settle(250);
 
 /** The player page, ready, with these interactions. */
-const start = async(items: any[], {missing = [] as string[], display = {} as any} = {}): Promise<Started> => {
+const start = async(items: any[], {missing = [] as string[], display = {} as any, progress = {} as any} = {}): Promise<Started> => {
     const page = openPage(BODY);
     document.body.id = 'page-mod-interactivevideo-view';
     const global = window as any;
@@ -129,8 +129,8 @@ const start = async(items: any[], {missing = [] as string[], display = {} as any
     const Base = page.load('mod_interactivevideo/type/base').default;
     page.modules[FIXTURE] = {default: class extends Base {}};
     page.modules['local_other/main'] = {default: class extends Base {}};
-    const progress = {id: 7, completeditems: '[]', completiondetails: '[]', timeended: 0, lastviewed: 0};
-    [['ivinititems', items], ['ivinitprogress', progress], ['ivinitcontenttypes', TYPES]].forEach(([id, data]) => {
+    const stored = {id: 7, completeditems: '[]', completiondetails: '[]', timeended: 0, lastviewed: 0, ...progress};
+    [['ivinititems', items], ['ivinitprogress', stored], ['ivinitcontenttypes', TYPES]].forEach(([id, data]) => {
         const holder = document.createElement('textarea');
         holder.id = id as string;
         holder.textContent = JSON.stringify(data);
@@ -288,6 +288,18 @@ test.each([
     await settle();
     expect(page.$.ajax).toHaveBeenCalledTimes(1);
     expect(annotation.answerslogged).toBe(logged);
+});
+
+test('an interaction completed in an earlier visit says whether its log holds the answers', async() => {
+    await start([11, 12, 13, 14].map((id) => item(id, id)), {progress: {
+        completeditems: '["11","12","13"]',
+        completiondetails: JSON.stringify([
+            {id: '11', xp: 1, hasDetails: false}, {id: '12', xp: 1, hasDetails: true}, {id: '13', xp: 1},
+        ].map((detail) => JSON.stringify(detail))),
+    }});
+    const said = ['11', '12', '13', '14'].map((id) => (window as any).ANNOS.find((x: any) => x.id === id))
+        .map((x: any) => [x.completed, x.answerslogged]);
+    expect(said).toEqual([[true, false], [true, true], [true, undefined], [false, undefined]]);
 });
 
 describe('the message a listener finds at a restart', () => {

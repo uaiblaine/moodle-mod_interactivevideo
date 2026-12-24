@@ -324,6 +324,15 @@ final class interface_access_test extends \advanced_testcase {
                 'plugins/contentbank/amd/src/fbmain.js',
                 'annotation.answerslogged = Boolean(details.details);',
             ],
+            'one completed before without its answers saves them too' => [
+                'plugins/contentbank/amd/src/main.js',
+                'if ((!annotation.completed || annotation.answerslogged === false) && firstview && saveState == 1) {',
+            ],
+            'in a flexbook as well' => [
+                'plugins/contentbank/amd/src/fbmain.js',
+                'if ((!annotation.completed || annotation.answerslogged === false) && saveState == 1) {',
+            ],
+            'as the stored completion says' => [$player, 'annotation.answerslogged = thisitem.hasDetails;'],
             'any completion says whether it carried answers' => [
                 'amd/src/type/base.js',
                 'thisItem.answerslogged = completionDetails.hasDetails === true;',

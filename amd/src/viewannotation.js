@@ -956,6 +956,8 @@ define([
                         const completionitem = completiondetails.find(x => JSON.parse(x).id == annotation.id);
                         if (completionitem) {
                             let thisitem = JSON.parse(completionitem);
+                            // Completed without them, by view or by hand, it still saves the answers of this visit.
+                            annotation.answerslogged = thisitem.hasDetails;
                             annotation.earned = Number(thisitem.xp); // Earned from previous attempt.
                             if (thisitem.percent) { // IV1.4.1 introduce percent to handle when teacher updates XP afterward.
                                 annotation.earned = annotation.xp * thisitem.percent;

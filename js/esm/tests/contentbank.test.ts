@@ -45,8 +45,8 @@ describe.each([
     ['a flexbook', 'ivplugin_contentbank/fbmain', (type: any, annotation: any, $: any) =>
         type.applyContent(annotation, $('#message'))],
 ])('in %s', (_where, id, open) => {
-    /** The interaction open, with an H5P in its frame. */
-    const openH5p = async(completiontracking: string) => {
+    /** The interaction open, with an H5P in its frame; what an earlier visit left on it goes in the last argument. */
+    const openH5p = async(completiontracking: string, earlier: any = {}) => {
         const page = openPage(BODY);
         page.modules['mod_interactivevideo/type/base'] = page.modules['mod_flexbook/type/base'] = {__esModule: true, default: Base};
         page.modules['mod_flexbook/state'] = {__esModule: true, default: {}};
@@ -55,7 +55,7 @@ describe.each([
         const type = new (page.load(id).default)([], {});
         const annotation: any = {
             id: 11, type: 'contentbank', completed: false, hascompletion: '1', completiontracking, xp: 2,
-            advanced: JSON.stringify({savecurrentstate: '1'}), text1: '', char1: '',
+            advanced: JSON.stringify({savecurrentstate: '1'}), text1: '', char1: '', ...earlier,
         };
         // As both base classes do it: the completion is on the interaction before the request is sent.
         type.completiononview = jest.fn(() => {
@@ -116,6 +116,18 @@ describe.each([
         expect(annotation.completed).toBe(true);
         answer('answers');
         expect(await leave()).toEqual(['"answers"']);
+    });
+
+    test.each([
+        ['saved, when it was by view', 'view', false, ['"the rest"']],
+        ['saved, when it was by hand', 'manual', false, ['"the rest"']],
+        ['left alone, when it brought its own', 'completepass', true, []],
+        ['left alone, when nothing says what it brought', 'view', undefined, []],
+    ])('answers given in a visit after the completion are %s', async(_what, tracking, answerslogged, saved) => {
+        const {type, answer, leave} = await openH5p(tracking, {completed: true, answerslogged});
+        expect(type.completiononview).not.toHaveBeenCalled();
+        answer('the rest');
+        expect(await leave()).toEqual(saved);
     });
 
     test('work a teacher grades is not written over, whatever the tracking is', async() => {

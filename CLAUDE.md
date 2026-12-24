@@ -200,7 +200,8 @@ earned; `report_helper::gradable_xp()` takes out what details explain of interac
 `interactivevideo_get_user_grades()` alike (a difference between the two makes every whole-activity update derive everybody
 again). Since 2026122401 it also takes out the part of a detail's XP above its `percent` of what the interaction is worth now, so a
 save that keeps older XP keeps its share too (`share_of_worth()`, `overriddenPercent` in a tombstone); its last argument is
-a map of id to XP. Never lower the stored XP for either: a disabled type, a widened window or a raised XP brings it back. No upgrade
+a map of id to XP. XP that equals the rounded share counts whole: `local_ivquiz` stored whole XP beside an exact percent before
+2.0.0, and nothing on the row tells that from a small lowering, so the learner gets the half point of doubt. Never lower the stored XP for either: a disabled type, a widened window or a raised XP brings it back. No upgrade
 computed the old grades again; they follow at the learner's next save.
 
 **A teacher's XP outlives the learner's saves.** A detail with `xpOverridden` keeps its xp in `commit_item_completion()`, and
@@ -238,8 +239,9 @@ two rows for a learner uses `tests/fixtures/duplicate_progress.php`, which puts 
   the interaction is completed. A card at the side or below the video stays when the video plays on, so a type that saves
   checks it in the listener; Restart removes every message, so there a completed card goes first wherever it is
   (`announceClosing(..., true)`). Completed work here means work whose log a result wrote: `toggleCompletion()` sets
-  `answerslogged` on the interaction, false for a completion by view or by hand, whose answers only the closing saves. The H5P
-  types set it as well, since a flexbook's base class does not.
+  `answerslogged` on the interaction, false for a completion by view or by hand, whose answers only the closing saves. On a later
+  page load the player sets it from the stored detail's `hasDetails`; undefined (no detail, or an old one) counts as logged, so
+  an H5P type listens to a completed interaction only where it is exactly `false`. The H5P types set it with a result as well.
 - **A flexbook chapter that is no cover hands its direction on and leaves no history entry** (`leadTo()`): the player resets
   `state.direction` before it opens a queued page, and its `popstate` handler never sets it.
 - **The AMD modules can be run in a test**: `js/esm/tests/amd_page.ts` reads `amd/src` and puts stand-ins in core's place, and

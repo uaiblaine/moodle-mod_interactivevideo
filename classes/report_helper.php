@@ -448,8 +448,9 @@ class report_helper {
      * deleted, trimmed away, skipped or disabled comes out of the total. It stays on the learner's row, because an
      * interaction can come back within reach. So does the part of a reachable one's XP above the learner's share of what
      * it is worth now, after a teacher lowered it: half the answers stay half. The share is the detail's percent, as in
-     * the player, and all of it where the detail has none. A completed interaction whose detail carries no xp cannot be
-     * told from the rest of the total, so what it earned stays in.
+     * the player, and all of it where the detail has none. Before 2.0.0 a quiz stored its XP rounded to a whole number
+     * beside the exact percent, so XP that is only that rounding away from the share counts in full. A completed
+     * interaction whose detail carries no xp cannot be told from the rest of the total, so what it earned stays in.
      *
      * @param float $storedxp The XP on the learner's row, never less than what the details explain.
      * @param array $completiondetails Array of decoded per-item detail objects.
@@ -466,7 +467,9 @@ class report_helper {
                 // Nothing for a detail that is not in the total: a cleared interaction's, or one not completed.
                 $percent = $detail->percent ?? null;
                 $share = is_numeric($percent) && $percent > 0 ? min(1.0, (float) $percent) : 1.0;
-                $total -= max(0.0, (float) self::sum_earned_xp([$detail], $completeditems) - $share * (float) $reachable[$id]);
+                $xp = (float) self::sum_earned_xp([$detail], $completeditems);
+                $counted = $share * (float) $reachable[$id];
+                $total -= round($counted) === $xp ? 0.0 : max(0.0, $xp - $counted);
             }
         }
         return max(0.0, $total - (float) self::sum_earned_xp($completiondetails, $gone));

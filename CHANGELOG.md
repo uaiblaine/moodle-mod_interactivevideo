@@ -13,7 +13,8 @@ All notable changes to this project will be documented in this file.
   full against the smaller maximum. It counts for the learner's share of what the interaction is worth now, as the player
   showed: half the answers stay half, also after the learner's next save. The stored XP is
   not changed, so raising the XP again gives it back. A grade already written follows at the learner's next save, or when
-  the activity's grades are updated as a whole, and can then be lower.
+  the activity's grades are updated as a whole, and can then be lower. XP that a quiz rounded to a whole number, as quizzes
+  did before version 2.0.0, keeps its rounding.
 - **Exporting and importing interactions keeps `&lt;` and `&gt;` in their text.** An interaction that explains HTML came out
   of the import with its samples turned into real tags. New packages say how they were written; the ones made before are
   read as they were, and an older version of the plugin still reads the new ones.
@@ -25,8 +26,9 @@ All notable changes to this project will be documented in this file.
   chapter, because the page last viewed is the one being left. Back passes two such chapters in a row, and none of them stays
   in the browser's history, where its Back button would only be sent forward again.
 - **An H5P completed by view or by hand saves the answers given after that.** Such a completion carries no answers, so they
-  are saved when the learner leaves the H5P, in a popup too. Answers a result brought with it are still not written over.
-  `local_ivh5pupload` does the same from its version `2026122400`.
+  are saved when the learner leaves the H5P, in a popup too, and in later visits. Answers a result brought with it are still
+  not written over. `local_ivh5pupload` does the same from its version `2026122400`. In a flexbook, later visits also need a
+  Flexbook that tells which stored completions brought no answers.
 - In a flexbook, the chapter list no longer offers a page that was removed after its completion. It opened another page. The
   chapter's progress still counts it.
 
