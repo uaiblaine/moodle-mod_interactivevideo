@@ -111,7 +111,7 @@ column is the event's `detail`.
 | `iv:playerQualityChange` | `{quality}` | The quality changed. |
 | `iv:playerVolumeChange` | `{volume}` | The volume changed, 0 to 1. |
 | `iv:playerBuffering` | none | Playback waits for data. |
-| `iv:playerError` | `{error}` | The video cannot be played; the view shows its error state. |
+| `iv:playerError` | `{error}` | The video cannot be played; the view says so over the video until the next `iv:playerPlay` or `iv:playerPlaying`. |
 | `iv:playerDestroyed` | none | `destroy()` ran. |
 | `iv:autoplayBlocked` | none, or `{requireVideoBlock}` | The browser refused to start playback by itself. |
 

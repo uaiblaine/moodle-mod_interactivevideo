@@ -218,6 +218,18 @@ two rows for a learner uses `tests/fixtures/duplicate_progress.php`, which puts 
 
 ## Maintenance rules
 
+- **No module calls Bootstrap's jQuery interface** (`.tooltip(`, `.modal(`, `.dropdown(`...): on 5.3 it is registered only
+  when `window.jQuery` exists as Bootstrap evaluates, so on some page loads the call throws. Use
+  `mod_interactivevideo/bsplugin`, which also registers the missing interface for the content types that still call it
+  (five ship no source). An upstream sync brings such calls back; `bootstrap_plugin_calls_test` fails on them.
+  `#annotation-modal` is a core modal: `closeInteractionPopup()` closes it, `.modal('hide')` never did.
+- **`interactionclose` and `interactionrefresh` are sent before the message leaves the page.** Their listeners read it (the
+  content bank saves the answers of the H5P frame), so a new path that removes a message sends the event first, once, and
+  a deletion of a learner's data empties the body before it refreshes, or the refresh saves what was deleted.
+- **The AMD modules can be run in a test**: `js/esm/tests/amd_page.ts` reads `amd/src` and puts stand-ins in core's place, and
+  the `jest` gate of `mdl ci` runs `player.test.ts` and `report.test.ts` on it. A mutation sweep runs PHPUnit alone, so a guard
+  of a script also has its line in `tests/interface_access_test.php`. The sections below that say there is no JavaScript
+  harness are older.
 - Every `\curl` request passes `\mod_interactivevideo\local\outbound::options()`, which turns certificate verification on
   (core's default is off), and the VdoCipher secret is read by `\mod_interactivevideo\local\vdocipher_credential` alone.
   An upstream sync can bring back a bare `$curl->get()` or `get_config('mod_interactivevideo', 'auth_vdocipher')`:

@@ -54,7 +54,7 @@
                   data{{bs}}-title="{{#str}}playtooltip, mod_interactivevideo{{/str}}"
                     type="button"
                     class="btn border-0 btn-sm btn-control text-white bg-transparent py-0 px-0"
-                    aria-label="{{#str}}playpause, mod_interactivevideo{{/str}}"
+                    aria-label="{{#str}}playtooltip, mod_interactivevideo{{/str}}"
                     title="{{#str}}playtooltip, mod_interactivevideo{{/str}}">
                 <i class="bi bi-play-fill fs-25px" aria-hidden="true"></i>
             </button>
@@ -90,6 +90,8 @@
                         type="button"
                         class="btn border-0 btn-sm btn-control text-white bg-transparent py-0 px-1"
                         aria-label="{{#str}}togglechapter, mod_interactivevideo{{/str}}"
+                        aria-expanded="false"
+                        aria-controls="chapter-container-left"
                         title="{{#str}}togglechapter, mod_interactivevideo{{/str}}">
                     <i class="bi bi-collection" aria-hidden="true"></i>
                 </button>
@@ -155,6 +157,7 @@
                     type="button"
                     class="btn border-0 btn-sm btn-control text-white py-0 px-1 mx-1 {{^displayoptions.fullscreen}}d-none{{/displayoptions.fullscreen}}"
                     aria-label="{{#str}}togglefullscreen, mod_interactivevideo{{/str}}"
+                    aria-pressed="false"
                     title="{{#str}}togglefullscreen, mod_interactivevideo{{/str}}">
                 <i class="bi bi-fullscreen" aria-hidden="true"></i>
             </button>

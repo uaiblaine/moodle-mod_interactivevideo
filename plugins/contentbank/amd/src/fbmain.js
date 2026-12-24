@@ -27,6 +27,7 @@ import contentbankutil from 'ivplugin_contentbank/util';
 import Base from 'mod_flexbook/type/base';
 import Notification from 'core/notification';
 import {get_string as getString} from 'core/str';
+import {createTooltips, hideTooltips, showTooltips} from 'mod_interactivevideo/bsplugin';
 import state from 'mod_flexbook/state';
 import {safeParse} from 'mod_flexbook/utils';
 
@@ -76,16 +77,15 @@ export default class ContentBank extends Base {
 
             if (!annotation.completed) {
                 const $tooltip = $message.find('#title .info');
-                $tooltip.tooltip('dispose');
                 setTimeout(function() {
-                    $tooltip.tooltip({
-                        container: $message,
+                    createTooltips($tooltip, {
+                        container: $message[0],
                         html: true,
                         trigger: 'hover',
                         placement: 'auto'
                     });
-                    $tooltip.tooltip('show');
-                    setTimeout(() => $tooltip.tooltip('hide'), 3000);
+                    showTooltips($tooltip);
+                    setTimeout(() => hideTooltips($tooltip), 3000);
                 }, 1000);
             }
         }

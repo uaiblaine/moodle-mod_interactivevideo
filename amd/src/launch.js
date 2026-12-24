@@ -134,6 +134,9 @@ export default {
             root.find('#background-loading').show();
             root.addClass(fullscreen ? 'modal-fullscreen iv-rounded-0' : 'modal-resized');
             root.attr('id', 'playermodal');
+            // The header that named the dialog was emptied above, so it is named after the activity.
+            const name = $card ? $card.attr('data-title') : $('li[data-id="' + id + '"] .activityname').text();
+            root.removeAttr('aria-labelledby').attr('aria-label', name || title);
             root.find('.modal-dialog').addClass('modal-xl ' + (fullscreen ? 'iv-rounded-0' : ''))
                 .removeClass('modal-lg');
             root.find('.modal-content').addClass('border-0 show-control '

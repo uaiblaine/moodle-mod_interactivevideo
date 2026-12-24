@@ -30,6 +30,8 @@ import 'mod_interactivevideo/libraries/jquery-ui';
 import {get_string as getString} from 'core/str';
 import {patchReportViewXp, escapeHtml, sanitiseReportHtml} from 'mod_interactivevideo/report_view';
 import Notification from 'core/notification';
+import {plainText} from 'mod_interactivevideo/sink_text';
+import {hideTooltips, showTooltips} from 'mod_interactivevideo/bsplugin';
 
 /** @type {boolean} Whether this page has already said why the answers of a list were refused. */
 let logsRefusalShown = false;
@@ -919,6 +921,13 @@ class Base {
             if (annotation.hascompletion == 0) {
                 classes += 'no-completion ';
             }
+            // The mark is a dot whose tooltip is markup: its name is the title's text and, by more than colour, its state.
+            const state = annotation.hascompletion == 0 ? ''
+                : M.util.get_string(annotation.completed ? 'completioncompleted' : 'completionincomplete', 'mod_interactivevideo');
+            const name = escapeHtml([plainText(annotation.formattedtitle), state].filter(part => part).join(', '));
+            // A mark that cannot be opened is no link, so the keyboard does not stop at it.
+            const [element, link] = this.isClickable(annotation)
+                ? ['a', 'href="javascript:void()" tabindex="0"'] : ['span', 'role="img"'];
             let title = annotation.formattedtitle;
             // The title is already HTML; this escapes it once for the single-quoted attribute, ampersands first.
             title = title.replace(/&/g, '&amp;')
@@ -936,13 +945,13 @@ class Base {
             } else {
                 $("#interactions-nav ul").append(`<li class="${classes}" data-timestamp="${annotation.timestamp}"
                     data-id="${annotation.id}" style="left: calc(${percentage}% - 5px)">
-                    <a href="javascript:void()" class="item" tabindex="0" data${self.isBS5 ? '-bs' : ''}-toggle="tooltip"
+                    <${element} ${link} class="item" aria-label="${name}" data${self.isBS5 ? '-bs' : ''}-toggle="tooltip"
                      data${self.isBS5 ? '-bs' : ''}-container="#wrapper"
                       data${self.isBS5 ? '-bs' : ''}-trigger="hover" data${self.isBS5 ? '-bs' : ''}-placement="top"
                        data${self.isBS5 ? '-bs' : ''}-html="true"
                       title='<div class="d-flex align-items-center">
                         <i class="${this.prop.icon} iv-mr-2"></i>
-                        <span>${title}</span></div>'></a></li>`);
+                        <span>${title}</span></div>'></${element}></li>`);
             }
         }
     }
@@ -996,8 +1005,8 @@ class Base {
 
             // Show and hide tooltip
             const $tooltip = $message.find('#title .info');
-            setTimeout(() => $tooltip.tooltip('show'), 1000);
-            setTimeout(() => $tooltip.tooltip('hide'), 3000);
+            setTimeout(() => showTooltips($tooltip), 1000);
+            setTimeout(() => hideTooltips($tooltip), 3000);
         }
     }
 
@@ -1133,7 +1142,8 @@ class Base {
      * @param {string} type The type of completion (manual, automatic)
      * @param {{}} [details={}] Completion details
      * @param {boolean} [callback=true] Whether to trigger the completion callback
-     * @returns {Promise}
+     * @returns {Promise<boolean|undefined>} Whether the server saved it; nothing in edit and preview mode, where
+     *     nothing is sent.
      */
     // eslint-disable-next-line complexity
     async toggleCompletion(id, action, type = 'manual', details = {}, callback = true) {
@@ -1284,16 +1294,16 @@ class Base {
                     const errormessage = this.getAjaxErrorMessage(res);
                     if (errormessage !== null) {
                         rollbackProgress(errormessage);
-                        resolve();
+                        resolve(false);
                         return;
                     }
                     applyProgressSuccess(res);
-                    resolve();
+                    resolve(true);
                 },
                 error: () => {
                     // Roll back the optimistic update on failure/timeout.
                     rollbackProgress();
-                    resolve();
+                    resolve(false);
                 }
             }).always(() => {
                 // Only manual tracking uses the toggle as a control; renderContainer keeps it disabled
@@ -1407,6 +1417,7 @@ class Base {
         const self = this;
         // We don't need to run the render method every time the content is applied. We can cache the content.
         if (!self.cache[annotation.id] || self.isEditMode()) {
+            self.showContentLoader(annotation);
             self.cache[annotation.id] = await self.render(annotation);
         }
         const data = self.cache[annotation.id];
@@ -1418,6 +1429,65 @@ class Base {
             return;
         }
         this.completiononview(annotation);
+    }
+
+    /**
+     * Show in the card that its content is on its way. What replaces the body's content takes it away.
+     *
+     * @param {Object} annotation The annotation object
+     * @returns {void}
+     */
+    showContentLoader(annotation) {
+        $(`#message[data-id='${annotation.id}'] .modal-body`).html('<div class="loader w-100 mt-5" aria-hidden="true"></div>');
+    }
+
+    /**
+     * Fill the card, or say in it that the content could not be fetched.
+     *
+     * Every applyContent() ends here, a content type's own included, as long as its promise rejects.
+     *
+     * @param {Object} annotation The annotation object
+     * @param {...*} args What else the type's applyContent() takes.
+     * @returns {Promise<void>}
+     */
+    async presentContent(annotation, ...args) {
+        try {
+            await this.applyContent(annotation, ...args);
+        } catch (error) {
+            window.console.error(error);
+            await this.showContentError(annotation, () => this.presentContent(annotation, ...args));
+        }
+    }
+
+    /**
+     * Say in an empty card that its content could not be fetched, and offer to try again.
+     *
+     * @param {Object} annotation The annotation object
+     * @param {Function} retry What the button runs.
+     * @returns {Promise<void>}
+     */
+    async showContentError(annotation, retry) {
+        const [message, label] = await Promise.all([
+            getString('contentnotloaded', 'mod_interactivevideo'),
+            getString('retry', 'core'),
+        ]);
+        const $message = $(`#message[data-id='${annotation.id}']`);
+        const $body = $message.find('.modal-body');
+        // An error after the content arrived leaves the content.
+        if ($body.text().trim() !== '' || $body.children().not('.loader').length > 0) {
+            return;
+        }
+        // Nothing can be completed here, so the card closes whatever its dismiss setting says.
+        const $dismiss = $message.find('.interaction-dismiss').addClass('force-dismiss');
+        const $retry = $('<button type="button" class="btn btn-sm btn-danger"></button>').text(label);
+        $retry.on('click', () => {
+            $dismiss.removeClass('force-dismiss');
+            $body.empty();
+            $message.trigger('focus');
+            retry();
+        });
+        $body.empty().append($('<div class="alert alert-danger m-3" role="alert"></div>')
+            .append($('<p class="mb-2"></p>').text(message), $retry));
     }
 
     /**
@@ -1489,7 +1559,7 @@ class Base {
 
         await this.renderViewer(annotation);
         this.renderContainer(annotation);
-        self.applyContent(annotation);
+        self.presentContent(annotation);
 
         // Set focus on the #message element
         document.querySelector(`#message[data-id='${annotation.id}']`).focus();
@@ -1590,38 +1660,50 @@ class Base {
     }
 
     /**
-     * Delete the completion data for an item for a user
-     * @param {number} recordid The record id
-     * @param {number} itemid The item id
-     * @param {number} userid The user id
-     * @returns
+     * Send a deletion of one item's completion data to ajax.php and read the answer.
+     *
+     * @param {Object} data What to post.
+     * @returns {Promise<void>} Rejects with an Error carrying the server's message, or none, when nothing was deleted.
      */
-    async deleteCompletionData(recordid, itemid, userid) {
-        let self = this;
-        let deleted = await new Promise((resolve) => {
-            $.ajax({
+    async postCompletionDeletion(data) {
+        let response;
+        try {
+            response = await $.ajax({
                 url: M.cfg.wwwroot + '/mod/interactivevideo/ajax.php',
                 method: "POST",
                 dataType: "text",
                 data: {
-                    action: 'delete_completion_data',
-                    id: recordid,
-                    itemid: itemid,
-                    userid: userid,
+                    ...data,
                     sesskey: M.cfg.sesskey,
-                    cmid: self.cm,
                     contextid: M.cfg.contextid,
                 },
-                success: (data) => {
-                    if (data.id) {
-                        resolve(true);
-                    }
-                    resolve(false);
-                }
             });
+        } catch (jqXHR) {
+            throw new Error('');
         }
-        );
-        return deleted;
+        // A refusal arrives with HTTP status 200.
+        const errormessage = this.getAjaxErrorMessage(response);
+        if (errormessage !== null) {
+            throw new Error(errormessage);
+        }
+    }
+
+    /**
+     * Delete the completion data for an item for a user
+     * @param {number} recordid The record id
+     * @param {number} itemid The item id
+     * @param {number} userid The user id
+     * @returns {Promise<boolean>} True once it is deleted. Rejects when the server refuses or does not answer.
+     */
+    async deleteCompletionData(recordid, itemid, userid) {
+        await this.postCompletionDeletion({
+            action: 'delete_completion_data',
+            id: recordid,
+            itemid: itemid,
+            userid: userid,
+            cmid: this.cm,
+        });
+        return true;
     }
 
     /**
@@ -1771,7 +1853,9 @@ class Base {
                         res = {};
                     }
                     resolve(res);
-                }
+                },
+                // A caller may wait for this before it reads the log again.
+                error: () => resolve({}),
             });
         });
     }
@@ -1814,7 +1898,9 @@ class Base {
                  title='<span class="d-flex flex-column align-items-start"><span><i class="bi bi-calendar iv-mr-2"></i>
                  ${escapeHtml(rdata[0]?.trim())}</span><span><i class="bi bi-stopwatch iv-mr-2"></i>`
                 + `${escapeHtml(rdata[1]?.trim())}</span></span>'>
-                 <i class="fa fa-check text-success"></i><br><span>${escapeHtml(rdata[2]?.trim())}</span></span></span>`;
+                 <i class="fa fa-check text-success" role="img"
+                 aria-label="${escapeHtml(M.util.get_string('completed', 'mod_interactivevideo'))}"></i><br>`
+                + `<span>${escapeHtml(rdata[2]?.trim())}</span></span></span>`;
         }
         if (data.access.canedit == 1) {
             // A link, so keyboard users can reach and activate it; the report's click handler prevents the jump.
@@ -1837,23 +1923,24 @@ class Base {
                 await teardownScormPlayer(annotation.id);
             }
 
-            await self.toggleCompletion(annotation.id, 'mark-undone', 'automatic', {}, false);
+            // A refused un-mark has said why, and there is nothing to delete after it.
+            if (await self.toggleCompletion(annotation.id, 'mark-undone', 'automatic', {}, false) === false) {
+                return;
+            }
 
-            await $.ajax({
-                url: M.cfg.wwwroot + '/mod/interactivevideo/ajax.php',
-                method: 'POST',
-                dataType: 'text',
-                data: {
+            try {
+                await self.postCompletionDeletion({
                     action: 'delete_own_completion_data',
                     id: self.completionid,
                     itemid: annotation.id,
                     userid: self.userid,
-                    sesskey: M.cfg.sesskey,
-                    contextid: M.cfg.contextid,
-                },
-            });
-
-            self.addNotification(await getString('completiondatadeleted', 'mod_interactivevideo'), 'success');
+                });
+                self.addNotification(await getString('completiondatadeleted', 'mod_interactivevideo'), 'success');
+            } catch (error) {
+                self.addNotification(error.message || await getString('servererror', 'core'), 'danger');
+            }
+            // The refresh saves what the content holds, which is what was just deleted.
+            $message.find('.modal-body').empty();
             $message.find('#refresh').trigger('click');
         } catch (error) {
             window.console.error(error);

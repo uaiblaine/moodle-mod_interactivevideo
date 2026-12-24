@@ -62,6 +62,40 @@ All notable changes to this project will be documented in this file.
 - Writing the grades of a whole activity reads the learners in groups of 100, so a large activity no longer needs all of
   their progress in memory.
 - The card of a video of exactly one hour shows 01:00:00 instead of 00:00.
+- **Play, mute, refresh and the interactions work on every page load.** They called Bootstrap's jQuery interface, which
+  Moodle 5.3 does not always register: on such a load the video paused at an interaction that never opened. Every module
+  now uses Bootstrap directly (`mod_interactivevideo/bsplugin`), and the interface is registered for the content types
+  of other plugins that still call it.
+- **Escape closes a popup interaction as its close button does.** It skipped the rule that an interaction may not be
+  dismissed before completion, left the controls locked and let the time on it run on. Closing or refreshing a content
+  bank interaction also saves its unfinished answers now: the content was gone before they were read. The answers of a
+  completed one are not written over.
+- An interaction whose content type does not load is left out, with a notice, instead of holding the player on its
+  spinner. The report says so when its data does not come, and is shown without a content type that does not load.
+- Clearing the completion of an interaction is reported as done only when the server did it, in the report and in the
+  player.
+- An interaction whose content cannot be fetched says so and offers to try again, and can be closed. It shows a loader
+  until then.
+- A video that cannot be played says so until it plays, with a button to reload the page. It was a picture with the word
+  "Error" in English, or a message that went away.
+- An interaction that is not available yet no longer leaves the loading overlay over the video.
+- "Not clickable" and "not dismissible before completion" hold for the keyboard, the shortcuts and the chapter list as
+  they do for the mouse. An interaction that is not clickable no longer opens from the chapter list.
+
+### Accessibility (version `2026122400`)
+- The chapter panel, the switcher of the side panel, the report's titles and completion marks, the editor's list of
+  content types and its speed, quality and controls menus work from the keyboard. Opening the chapter panel moves the
+  focus into it.
+- The marks on the progress bar, the strips of the side panel, the player's play, mute, completion and menu buttons, the
+  progress bar and the report's boxes, paging and export buttons say what they are and what state they are in.
+- Popup interactions, the player popup, an interaction's report, the editor's list of types and the content type manager
+  open as dialogs with a name.
+- Controls that hide themselves come back while the keyboard is in them. The start button and the end screen take the
+  focus when nothing else has it.
+- On a touch screen the marks, the bar and the position handle have a target of 24 pixels, and the handle can be dragged.
+- The XP badge in dark mode and the "warning" badges can be read.
+- The upload panel keeps the focus when its stage changes, and announces an upload running elsewhere once instead of at
+  every step.
 
 ### Removed (version `2026122303`)
 - **The nightly task no longer searches for duplicate progress rows.** Version `2026122300` made one row per learner and

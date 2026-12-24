@@ -30,15 +30,14 @@
     class="btn-rounded btn btn-flex text-truncate mark-{{#iscompleted}}undone btn-success{{/iscompleted}}{{^iscompleted}}done btn-secondary{{/iscompleted}} btn-sm border-0"
     data-id="{{id}}"
     title="{{#str}}togglecompletion, mod_interactivevideo{{/str}}"
-    aria-label="{{#str}}togglecompletion, mod_interactivevideo{{/str}}"
-    aria-pressed="{{#iscompleted}}true{{/iscompleted}}{{^iscompleted}}false{{/iscompleted}}"
     type="button"
 >
     <i
         class="bi bi-{{#iscompleted}}check2{{/iscompleted}}{{^iscompleted}}circle{{/iscompleted}}"
         aria-hidden="true"
     ></i>
-    <span class="iv-ml-2 d-none d-sm-block">
+    {{! The button's name, on a narrow screen too, where it is hidden from view alone; script keeps it current. }}
+    <span class="iv-ml-2 iv-toggle-text">
         {{#iscompleted}}
             {{#str}}completionmarkincomplete, mod_interactivevideo{{/str}}
         {{/iscompleted}}

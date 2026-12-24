@@ -27,7 +27,8 @@ define([
     'mod_interactivevideo/spreadsheet_export',
     'mod_interactivevideo/sink_text',
     'mod_interactivevideo/local/safe_href',
-], function($, Templates, SpreadsheetExport, SinkText, SafeHref) {
+    'mod_interactivevideo/bsplugin',
+], function($, Templates, SpreadsheetExport, SinkText, SafeHref, BsPlugin) {
     const {escapeHtml, plainText} = SinkText;
     const {siteHref, externalHref, imageSrc} = SafeHref;
     const bsAffix = $('body').hasClass('bs-5') ? '-bs' : '';
@@ -333,6 +334,7 @@ define([
                     {
                         extend: "copyHtml5",
                         text: '<i class="bi bi-copy fa-fw fs-unset"></i>',
+                        titleAttr: M.util.get_string('copy', "mod_interactivevideo"),
                         className: "btn btn-sm border-0",
                         messageTop: null,
                         title: null,
@@ -350,6 +352,7 @@ define([
                     {
                         extend: "csvHtml5",
                         text: '<i class="bi bi-filetype-csv fa-fw fs-unset"></i>',
+                        titleAttr: "CSV",
                         className: "btn btn-sm border-0",
                         exportOptions: SpreadsheetExport.spreadsheetSafe({
                             columns: ['.exportable'],
@@ -365,6 +368,7 @@ define([
                     {
                         extend: "excelHtml5",
                         text: '<i class="bi bi-file-earmark-excel fa-fw fs-unset"></i>',
+                        titleAttr: "Excel",
                         className: "btn btn-sm border-0",
                         exportOptions: SpreadsheetExport.spreadsheetSafe({
                             columns: ['.exportable'],
@@ -379,7 +383,7 @@ define([
                     }
                 ],
                 "initComplete": function() {
-                    $(`[data${bsAffix}-toggle="tooltip"]`).tooltip();
+                    BsPlugin.createTooltips($(`[data${bsAffix}-toggle="tooltip"]`));
                     $("table#videolist").wrap("<div style='overflow:auto;position:relative' class='tablewrapper'></div>");
                     $("#list .dataTables_length").addClass("d-inline iv-ml-1");
                     $("#list .dataTables_filter").addClass("d-inline iv-float-right");
@@ -408,6 +412,15 @@ define([
                         "last": '<i class="bi bi-chevron-double-right fs-unset"></i>',
                         "next": '<i class="bi bi-chevron-right fs-unset"></i>',
                         "previous": '<i class="bi bi-chevron-left fs-unset"></i>'
+                    },
+                    // The names of the paging buttons, which show an icon alone.
+                    "aria": {
+                        "paginate": {
+                            "first": M.util.get_string('first', "mod_interactivevideo"),
+                            "last": M.util.get_string('last', "mod_interactivevideo"),
+                            "next": M.util.get_string('next', "mod_interactivevideo"),
+                            "previous": M.util.get_string('previous', "mod_interactivevideo")
+                        }
                     },
                     "select": {
                         rows: {

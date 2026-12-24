@@ -24,6 +24,7 @@
 import $ from 'jquery';
 import Base from 'mod_flexbook/type/base';
 import {get_string as getString} from 'core/str';
+import {nameChapterToggles, showChapterExpanded} from 'ivplugin_chapter/panel';
 import state from 'mod_flexbook/state';
 import {isGlobalInteraction} from 'mod_flexbook/interaction-utils';
 
@@ -64,6 +65,7 @@ export default class Chapter extends Base {
             e.preventDefault();
             $('#interactivevideo-container').toggleClass('chapter-open');
             $(this).find('i').toggleClass('bi-collection bi-collection-fill');
+            $(this).attr('aria-expanded', $('#interactivevideo-container').hasClass('chapter-open') ? 'true' : 'false');
         });
 
         $(document).on('click', '#closechapter', function(e) {
@@ -72,17 +74,19 @@ export default class Chapter extends Base {
         });
 
         // Collapse/Expand the chapters on click of the chevron.
-        $(document).on('click', '.chapter i.toggle.bi', function(e) {
+        $(document).on('click', '.chapter .chapter-toggle', function(e) {
             e.preventDefault();
-            $(this).closest('.chapter').find('.annolistinchapter').slideToggle(300);
-            $(this).toggleClass('bi-chevron-down bi-chevron-right');
+            const $chapter = $(this).closest('.chapter');
+            const expand = $(this).attr('aria-expanded') !== 'true';
+            $chapter.find('.annolistinchapter')[expand ? 'slideDown' : 'slideUp'](300);
+            showChapterExpanded($chapter, expand);
         });
 
         $(document).on('annotationsrendered', function(e) {
             self.renderChapters(e.detail.annotations);
         });
 
-        $chapterlists.on('click', 'li.anno, span.chapter-title', function(e) {
+        $chapterlists.on('click', 'li.anno, .chapter .chapter-title', function(e) {
             e.preventDefault();
             const annotationid = $(this).data('id');
             state.navigateToAnnotation(annotationid);
@@ -142,8 +146,10 @@ export default class Chapter extends Base {
             data-id="${chapter.id}" data-completed="${completeditems.length}" data-total="${gradableitems.length}">
             <div class="chapter-heading w-100 d-flex align-items-center justify-content-between p-2">
             <span class="chapter-heading-title flex-grow-1 text-truncate iv-font-weight-bold">
-            <i class="bi bi-chevron-down iv-mr-2 toggle"></i>
-            <span class="chapter-title" data-id="${chapter.id}">${chapter.formattedtitle}</span></span>
+            <button type="button" class="iv-plain-button chapter-toggle iv-mr-2" aria-expanded="true">
+            <i class="bi bi-chevron-down toggle" aria-hidden="true"></i></button>
+            <button type="button" class="iv-plain-button chapter-title" data-id="${chapter.id}">${chapter.formattedtitle}</button>
+            </span>
             ${chapterprogress ? '<span class="chapter-progress small iv-badge-primary iv-badge-pill">' +
                 chapterprogress + '</span>' : ''}
             ${chapterprogressbar}</div>
@@ -151,6 +157,7 @@ export default class Chapter extends Base {
             ${!chapter.locked || state.config.iseditor ? chapteritemshtml : ''}
             </ul></li>`);
         });
+        nameChapterToggles($chapterlists);
 
         if (state.currentanno) {
             setTimeout(() => {

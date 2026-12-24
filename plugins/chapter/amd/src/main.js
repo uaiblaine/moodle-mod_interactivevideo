@@ -24,6 +24,8 @@
 import $ from 'jquery';
 import Base from 'mod_interactivevideo/type/base';
 import {get_string as getString} from 'core/str';
+import {hideTooltips, showTooltips} from 'mod_interactivevideo/bsplugin';
+import {nameChapterToggles, showChapterExpanded} from 'ivplugin_chapter/panel';
 
 export default class Chapter extends Base {
     /**
@@ -75,11 +77,15 @@ export default class Chapter extends Base {
             list-group-item bg-transparent d-flex justify-content-between align-items-center cursor-pointer"
             data-id="${chapter.id}" data-start="${chapter.start}" data-end="${chapter.end}">
             <div class="w-100 d-flex align-items-center justify-content-between p-2">
-            <span class="flex-grow-1 text-truncate iv-font-weight-bold"><i class="bi bi-chevron-down iv-mr-2 toggle"></i>
-            <span class="chapter-title">${chapter.formattedtitle}</span></span><span class="small iv-badge-primary iv-badge-pill">
+            <span class="flex-grow-1 text-truncate iv-font-weight-bold">
+            <button type="button" class="iv-plain-button chapter-toggle iv-mr-2" aria-expanded="true">
+            <i class="bi bi-chevron-down toggle" aria-hidden="true"></i></button>
+            <button type="button" class="iv-plain-button chapter-title">${chapter.formattedtitle}</button></span>
+            <span class="small iv-badge-primary iv-badge-pill">
             ${convertSecondsToHMS(chapter.start - this.start)}</span></div>
             <ul class="annolistinchapter w-100 p-0"></ul></li>`);
         });
+        nameChapterToggles($chapterlists);
 
         $(document).off('timeupdate.chapter').on('timeupdate.chapter', async function(e) {
             if (!self.main) { // Record main video progress only.
@@ -205,6 +211,7 @@ export default class Chapter extends Base {
                     if (locked) {
                         $chapterlists.find(`.chapter[data-id=${chapter.id}]`).addClass('locked');
                         $chapterlists.find(`.chapter[data-id=${chapter.id}] .annolistinchapter`).hide();
+                        showChapterExpanded($chapterlists.find(`.chapter[data-id=${chapter.id}]`), false);
                         $(`#video-nav ul li[data-id=${chapter.id}]`).html(`<div class="item locked"
                              data${self.isBS5 ? '-bs' : ''}-toggle="tooltip"
                     data${self.isBS5 ? '-bs' : ''}-container="#wrapper"
@@ -223,6 +230,7 @@ export default class Chapter extends Base {
                     } else {
                         $chapterlists.find(`.chapter[data-id=${chapter.id}]`).removeClass('locked');
                         $chapterlists.find(`.chapter[data-id=${chapter.id}] .annolistinchapter`).show();
+                        showChapterExpanded($chapterlists.find(`.chapter[data-id=${chapter.id}]`), true);
                         $(`#video-nav ul li[data-id=${chapter.id}] .item i`).remove();
                     }
                 });
@@ -245,11 +253,28 @@ export default class Chapter extends Base {
             }
         });
 
+        // What had the focus when the panel opened.
+        let opener = null;
+
         // Chapter toggle.
         $(document).on('click', '#chaptertoggle .btn', function(e) {
             e.preventDefault();
-            $('#interactivevideo-container').toggleClass('chapter-open');
-            $(this).find('i').toggleClass('bi-collection bi-collection-fill');
+            const open = $('#interactivevideo-container').toggleClass('chapter-open').hasClass('chapter-open');
+            $(this).find('i').toggleClass('bi-collection', !open).toggleClass('bi-collection-fill', open);
+            $(this).attr('aria-expanded', open ? 'true' : 'false');
+            const active = document.activeElement;
+            if (open) {
+                opener = active;
+                $('#closechapter').trigger('focus');
+            } else if (active && active.closest('#chapter-container-left')) {
+                // The focus returns to where the keyboard left it. After a press of the mouse, or the C key on the page,
+                // it goes to the page itself, where the player's shortcuts work.
+                const bykeyboard = active.matches(':focus-visible');
+                active.blur();
+                if (opener && bykeyboard) {
+                    opener.focus();
+                }
+            }
         });
 
         $(document).on('click', '#closechapter', function(e) {
@@ -258,10 +283,12 @@ export default class Chapter extends Base {
         });
 
         // Collapse/Expand the chapters on click of the chevron.
-        $(document).on('click', '.chapter i.toggle.bi', function(e) {
+        $(document).on('click', '.chapter .chapter-toggle', function(e) {
             e.preventDefault();
-            $(this).closest('.chapter').find('.annolistinchapter').slideToggle(300);
-            $(this).toggleClass('bi-chevron-down bi-chevron-right');
+            const $chapter = $(this).closest('.chapter');
+            const expand = $(this).attr('aria-expanded') !== 'true';
+            $chapter.find('.annolistinchapter')[expand ? 'slideDown' : 'slideUp'](300);
+            showChapterExpanded($chapter, expand);
         });
     }
 
@@ -349,9 +376,9 @@ export default class Chapter extends Base {
         if (annotation.char1 != '1') {
             this.player.play();
             // Show the tooltip for 2 seconds.
-            $('#video-nav ul li[data-id=' + annotation.id + '] .item').tooltip('show');
+            showTooltips($('#video-nav ul li[data-id=' + annotation.id + '] .item'));
             setTimeout(() => {
-                $('#video-nav ul li[data-id=' + annotation.id + '] .item').tooltip('hide');
+                hideTooltips($('#video-nav ul li[data-id=' + annotation.id + '] .item'));
             }, 2000);
             return;
         }
