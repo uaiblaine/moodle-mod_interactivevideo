@@ -398,7 +398,8 @@ export const renderReportView = (annotation, details, data, superMethod) => {
                     <span><i class="bi bi-stopwatch iv-mr-2"></i>${escapeHtml(rdata[1])}</span>
                     <span><i class="bi bi-list-check iv-mr-2"></i>${escapeHtml(rdata[2])}</span>
                     </span>'>
-                    <i class="${escapeHtml(safeReportClass(rdata[3]))}"></i>
+                    <i class="${escapeHtml(safeReportClass(rdata[3]))}" role="img"
+                    aria-label="${escapeHtml(M.util.get_string('completed', 'mod_interactivevideo'))}"></i>
                     <br><span>${escapeHtml(rdata[4])}</span>
                     </span>`;
     if (details.pending) {

@@ -18,6 +18,7 @@ defined('MOODLE_INTERNAL') || die();
 
 require_once($CFG->dirroot . '/mod/interactivevideo/backup/moodle2/restore_interactivevideo_stepslib.php');
 require_once($CFG->dirroot . '/mod/interactivevideo/backup/moodle2/restore_interactivevideo_course_settings.php');
+require_once($CFG->dirroot . '/mod/interactivevideo/backup/moodle2/restore_interactivevideo_decode_content.class.php');
 
 /**
  * Testore task that provides all the settings and steps to perform one complete restore of the activity
@@ -82,10 +83,20 @@ class restore_interactivevideo_activity_task extends restore_activity_task {
             ['intro', 'endscreentext'],
             'interactivevideo'
         );
-        $contents[] = new restore_decode_content(
+        $contents[] = new restore_interactivevideo_decode_content(
             'interactivevideo_items',
-            ['content', 'text1', 'text2', 'text3'],
+            ['content', 'text1', 'text2', 'text3', 'iframeurl', 'char1', 'char2', 'char3'],
             'annotationitems'
+        );
+        $contents[] = new restore_decode_content(
+            'interactivevideo_settings',
+            ['endscreentext'],
+            'interactivevideosettingrow'
+        );
+        $contents[] = new restore_interactivevideo_decode_content(
+            'interactivevideo_defaults',
+            ['content', 'text1', 'text2', 'text3', 'char1', 'char2', 'char3'],
+            'interactivevideodefaultrow'
         );
         $contents[] = new restore_decode_content(
             'interactivevideo_log',

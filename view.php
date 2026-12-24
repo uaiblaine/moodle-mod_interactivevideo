@@ -203,6 +203,14 @@ if (count($preloadsubplugins) > 0) {
     }
 }
 
+// What the player says while it draws, and what it says when the connection fails, come with the page.
+$PAGE->requires->strings_for_js([
+    'completioncompleted', 'completionincomplete', 'contentnotloaded', 'interactionsnotloaded', 'mutetooltip',
+    'pausetooltip', 'playtooltip', 'thereisanissueloadingvideo', 'unmutetooltip', 'youcannotviewthisannotationyet',
+    'youmustcompletethistaskfirst',
+], 'mod_interactivevideo');
+$PAGE->requires->strings_for_js(['reload', 'retry'], 'core');
+
 // Enable jQuery UI.
 $PAGE->requires->jquery_plugin('ui-css');
 

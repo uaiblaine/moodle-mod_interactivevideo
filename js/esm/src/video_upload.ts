@@ -421,6 +421,9 @@ export class Panel {
         if (this.stage === 'converted' && stage !== 'converted') {
             this.releasePreview();
         }
+        // Read before the stage is hidden: the browser drops the focus with it.
+        const left = document.activeElement?.closest<HTMLElement>('[data-stage]');
+        const focuswaslost = Boolean(left) && this.root.contains(left as HTMLElement) && left?.dataset.stage !== stage;
         this.stage = stage;
         this.placeAbout(stage);
         this.root.querySelectorAll<HTMLElement>('[data-stage]').forEach((el) => {
@@ -431,6 +434,30 @@ export class Panel {
         status.className = `interactivevideo-upload-status interactivevideo-upload-status--${tone ?? 'neutral'}`;
         status.textContent = label;
         this.region('panel').hidden = false;
+        if (focuswaslost) {
+            this.focusStage(stage, label);
+        }
+    }
+
+    /**
+     * Move the focus into a stage that replaced the one holding it, so that the keyboard goes on from there and a
+     * screen reader says which stage it is.
+     *
+     * @param stage The stage shown.
+     * @param label The status label's text, empty for none.
+     */
+    private focusStage(stage: Stage, label: string): void {
+        if (stage === 'choose') {
+            this.region('file').focus();
+            return;
+        }
+        const target = this.root.querySelector<HTMLElement>(`[data-stage="${stage}"]`);
+        if (target) {
+            target.tabIndex = -1;
+            target.setAttribute('role', 'group');
+            target.setAttribute('aria-label', label);
+            target.focus();
+        }
     }
 
     /**
@@ -469,11 +496,26 @@ export class Panel {
      * @param tone The label's tone.
      * @param label The label.
      * @param canTakeOver Whether to offer "continue here".
+     * @param detail What keeps changing while the message stands. It goes in a line of its own, since the message is
+     *     an alert, which a screen reader reads out over anything else each time it is written.
      */
-    private message(text: string, tone: Tone, label: string, canTakeOver = false): void {
-        this.region('message').textContent = text;
+    private message(text: string, tone: Tone, label: string, canTakeOver = false, detail = ''): void {
+        if (this.stage !== 'message' || this.region('message').textContent !== text) {
+            this.region('message').textContent = text;
+        }
+        this.showMessageDetail(detail);
         this.action('continuehere').hidden = !canTakeOver;
         this.show('message', tone, label);
+    }
+
+    /**
+     * Write the line under a message.
+     *
+     * @param detail The line, empty for none.
+     */
+    private showMessageDetail(detail: string): void {
+        this.region('messagedetail').textContent = detail;
+        this.region('messagedetail').hidden = detail === '';
     }
 
     /**
@@ -1921,18 +1963,19 @@ export class Panel {
         this.uploadid = session.uploadid;
         if (await heldInAnotherTab(session.uploadid)) {
             this.following = session.uploadid;
-            this.message(str('uploadpanel_othertab', str('uploadpanel_progress', {
-                sent: formatBytes(session.receivedbytes, this.lang),
-                total: formatBytes(session.filesize, this.lang),
-            })), 'info', str('uploadpanel_status_elsewhere'));
+            this.message(str('uploadpanel_othertabnow'), 'info', str('uploadpanel_status_elsewhere'), false,
+                str('uploadpanel_progress', {
+                    sent: formatBytes(session.receivedbytes, this.lang),
+                    total: formatBytes(session.filesize, this.lang),
+                }));
             this.pollElsewhere(session.uploadid);
             return;
         }
         this.following = 0;
         const ago = Math.max(0, Math.floor(Date.now() / 1000) - session.leaserenewed);
         if (session.leaseheld) {
-            this.message(str('uploadpanel_otherbrowser', formatDuration(ago, this.lang)), 'info',
-                str('uploadpanel_status_elsewhere'));
+            this.message(str('uploadpanel_otherbrowser'), 'info', str('uploadpanel_status_elsewhere'), false,
+                str('uploadpanel_lastactivity', formatDuration(ago, this.lang)));
             this.pollElsewhere(session.uploadid);
         } else {
             this.message(str('uploadpanel_otherbrowserexpired', formatDuration(ago, this.lang)), 'warning',
@@ -1982,7 +2025,7 @@ export class Panel {
         if (this.following !== progress.uploadid || this.stage !== 'message') {
             return;
         }
-        this.region('message').textContent = str('uploadpanel_othertab', str('uploadpanel_progress', {
+        this.showMessageDetail(str('uploadpanel_progress', {
             sent: formatBytes(progress.received, this.lang),
             total: formatBytes(progress.total, this.lang),
         }));

@@ -298,6 +298,8 @@ class Panel {
     if (this.stage === "converted" && stage !== "converted") {
       this.releasePreview();
     }
+    const left = document.activeElement?.closest("[data-stage]");
+    const focuswaslost = Boolean(left) && this.root.contains(left) && left?.dataset.stage !== stage;
     this.stage = stage;
     this.placeAbout(stage);
     this.root.querySelectorAll("[data-stage]").forEach((el) => {
@@ -308,6 +310,29 @@ class Panel {
     status.className = `interactivevideo-upload-status interactivevideo-upload-status--${tone ?? "neutral"}`;
     status.textContent = label;
     this.region("panel").hidden = false;
+    if (focuswaslost) {
+      this.focusStage(stage, label);
+    }
+  }
+  /**
+   * Move the focus into a stage that replaced the one holding it, so that the keyboard goes on from there and a
+   * screen reader says which stage it is.
+   *
+   * @param stage The stage shown.
+   * @param label The status label's text, empty for none.
+   */
+  focusStage(stage, label) {
+    if (stage === "choose") {
+      this.region("file").focus();
+      return;
+    }
+    const target = this.root.querySelector(`[data-stage="${stage}"]`);
+    if (target) {
+      target.tabIndex = -1;
+      target.setAttribute("role", "group");
+      target.setAttribute("aria-label", label);
+      target.focus();
+    }
   }
   /**
    * Tell the caller whether saving must wait.
@@ -342,11 +367,25 @@ class Panel {
    * @param tone The label's tone.
    * @param label The label.
    * @param canTakeOver Whether to offer "continue here".
+   * @param detail What keeps changing while the message stands. It goes in a line of its own, since the message is
+   *     an alert, which a screen reader reads out over anything else each time it is written.
    */
-  message(text, tone, label, canTakeOver = false) {
-    this.region("message").textContent = text;
+  message(text, tone, label, canTakeOver = false, detail = "") {
+    if (this.stage !== "message" || this.region("message").textContent !== text) {
+      this.region("message").textContent = text;
+    }
+    this.showMessageDetail(detail);
     this.action("continuehere").hidden = !canTakeOver;
     this.show("message", tone, label);
+  }
+  /**
+   * Write the line under a message.
+   *
+   * @param detail The line, empty for none.
+   */
+  showMessageDetail(detail) {
+    this.region("messagedetail").textContent = detail;
+    this.region("messagedetail").hidden = detail === "";
   }
   /**
    * A file was chosen: refuse another file for a resume, then check it.
@@ -1703,10 +1742,16 @@ class Panel {
     this.uploadid = session.uploadid;
     if (await heldInAnotherTab(session.uploadid)) {
       this.following = session.uploadid;
-      this.message(str("uploadpanel_othertab", str("uploadpanel_progress", {
-        sent: formatBytes(session.receivedbytes, this.lang),
-        total: formatBytes(session.filesize, this.lang)
-      })), "info", str("uploadpanel_status_elsewhere"));
+      this.message(
+        str("uploadpanel_othertabnow"),
+        "info",
+        str("uploadpanel_status_elsewhere"),
+        false,
+        str("uploadpanel_progress", {
+          sent: formatBytes(session.receivedbytes, this.lang),
+          total: formatBytes(session.filesize, this.lang)
+        })
+      );
       this.pollElsewhere(session.uploadid);
       return;
     }
@@ -1714,9 +1759,11 @@ class Panel {
     const ago = Math.max(0, Math.floor(Date.now() / 1e3) - session.leaserenewed);
     if (session.leaseheld) {
       this.message(
-        str("uploadpanel_otherbrowser", formatDuration(ago, this.lang)),
+        str("uploadpanel_otherbrowser"),
         "info",
-        str("uploadpanel_status_elsewhere")
+        str("uploadpanel_status_elsewhere"),
+        false,
+        str("uploadpanel_lastactivity", formatDuration(ago, this.lang))
       );
       this.pollElsewhere(session.uploadid);
     } else {
@@ -1767,7 +1814,7 @@ class Panel {
     if (this.following !== progress.uploadid || this.stage !== "message") {
       return;
     }
-    this.region("message").textContent = str("uploadpanel_othertab", str("uploadpanel_progress", {
+    this.showMessageDetail(str("uploadpanel_progress", {
       sent: formatBytes(progress.received, this.lang),
       total: formatBytes(progress.total, this.lang)
     }));

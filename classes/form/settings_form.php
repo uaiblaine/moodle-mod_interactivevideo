@@ -108,6 +108,9 @@ class settings_form extends \core_form\dynamic_form {
                 ['subdirs' => 0],
                 $data->endscreentext
             ),
+            'format' => FORMAT_HTML,
+            // Without it the editor posts an empty draft area of its own, and the save drops the files it lacks.
+            'itemid' => $draftitemid,
         ];
 
         $defaultvalues = (array) $data;
@@ -274,7 +277,7 @@ class settings_form extends \core_form\dynamic_form {
         $displayoptions['completionview'] = $fromform->completionview;
         $displayoptions['grade'] = $fromform->grade;
         $displayoptions['gradepass'] = $fromform->gradepass;
-        $displayoptions['gradecat'] = $fromform->gradecat;
+        $displayoptions['gradecat'] = $fromform->gradecat ?? null;
         $displayoptions['completionusegrade'] = $fromform->completionusegrade;
         $fromform->displayoptions = json_encode($displayoptions);
         $data = new \stdClass();
@@ -295,7 +298,7 @@ class settings_form extends \core_form\dynamic_form {
         $data->completionpercentage = $fromform->completionpercentage;
         $data->displayoptions = $fromform->displayoptions;
         $extendedcompletion = '';
-        if ($fromform->watchtillend) {
+        if (!empty($fromform->watchtillend)) {
             $extendedcompletion = json_encode([
                 'watchtillend' => $fromform->watchtillend,
             ]);

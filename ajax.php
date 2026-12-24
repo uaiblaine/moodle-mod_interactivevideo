@@ -248,8 +248,13 @@ switch ($action) {
         }
         interactivevideo_util::invalidate_items_cache($item->annotationid);
         // An interaction that fed outcomes leaves ratings behind that no longer add up.
-        if (\mod_interactivevideo\local\outcome_mapping::parse_mapping($deleteditem)) {
-            \mod_interactivevideo\local\outcome_mapping::queue_backfill('interactivevideo', (int) $item->annotationid);
+        $unlinked = array_keys(\mod_interactivevideo\local\outcome_mapping::parse_mapping($deleteditem));
+        if ($unlinked) {
+            \mod_interactivevideo\local\outcome_mapping::queue_backfill(
+                'interactivevideo',
+                (int) $item->annotationid,
+                $unlinked
+            );
         }
         \mod_interactivevideo\event\interaction_deleted::create([
             'objectid' => $id,
@@ -447,7 +452,7 @@ switch ($action) {
         }
         // Every record must belong to the activity the first one identifies, otherwise a single request
         // could reach across activities and courses.
-        [$firstrec, $cm, $modulecontext] = interactivevideo_util::resolve_completion_context(reset($ids));
+        [$firstrec, $cm, $modulecontext] = interactivevideo_util::resolve_completion_batch_context($ids);
         require_login($cm->course, false, $cm);
         \mod_interactivevideo\local\coursestaff::require_staff($modulecontext, 'mod/interactivevideo:editreport');
         /* From the primary: this filter decides which requested ids survive into the delete, and a
@@ -465,17 +470,8 @@ switch ($action) {
             'interactivevideo_completion'
         );
         $ids = array_values(array_intersect($ids, array_map('intval', $owned)));
-        // Owners read before the delete, so the log can name whose data each record held.
-        $ownerbyid = $DB->get_records_list('interactivevideo_completion', 'id', $ids, '', 'id, userid');
-        $result = interactivevideo_util::delete_progress_by_ids($modulecontext->id, $ids, $cm->course, $firstrec->cmid);
-        foreach ($ownerbyid as $deleted) {
-            \mod_interactivevideo\event\progress_deleted::create([
-                'objectid' => (int) $deleted->id,
-                'context' => $modulecontext,
-                'relateduserid' => (int) $deleted->userid,
-            ])->trigger();
-        }
-        echo $result;
+        // It raises the deletion event of each learner.
+        echo interactivevideo_util::delete_progress_by_ids($modulecontext->id, $ids, $cm->course, $firstrec->cmid);
         break;
     case 'get_taught_courses':
         // This action is about the caller and nobody else, so a userid on the wire proves nothing.
@@ -773,7 +769,7 @@ switch ($action) {
         } else {
             throw new moodle_exception('invalidcontext');
         }
-        $key = get_config('mod_interactivevideo', 'auth_vdocipher');
+        $key = \mod_interactivevideo\local\vdocipher_credential::read();
         $info = required_param('info', PARAM_ALPHA);
         require_once($CFG->libdir . '/filelib.php');
         // The VdoCipher host is fixed, so the security helper must stay enabled.
@@ -781,6 +777,10 @@ switch ($action) {
         $curl->setHeader('Accept: application/json');
         $curl->setHeader('Authorization: Apisecret ' . $key);
         $curl->setHeader('Content-Type: application/json');
+        $curloptions = \mod_interactivevideo\local\outbound::options([
+            'CURLOPT_TIMEOUT' => 15,
+            'CURLOPT_CONNECTTIMEOUT' => 10,
+        ]);
 
         if ($info == 'otp') {
             // Minted per viewer on every load: the watermark rides on the OTP and names $USER.
@@ -790,10 +790,10 @@ switch ($action) {
                 (string) get_config('mod_interactivevideo', 'vdocipher_annotate'),
                 getremoteaddr()
             ));
-            $response = $curl->post($url, $payload, ['CURLOPT_TIMEOUT' => 15, 'CURLOPT_CONNECTTIMEOUT' => 10]);
+            $response = $curl->post($url, $payload, $curloptions);
         } else {
             $url = "https://www.vdocipher.com/api/videos/$videoid";
-            $response = $curl->get($url, [], ['CURLOPT_TIMEOUT' => 15, 'CURLOPT_CONNECTTIMEOUT' => 10]);
+            $response = $curl->get($url, [], $curloptions);
         }
 
         echo $response;

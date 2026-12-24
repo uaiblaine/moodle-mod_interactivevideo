@@ -2115,7 +2115,7 @@ final class save_progress_test extends \advanced_testcase {
         $this->assertNotEmpty($source);
 
         $this->assertSame(
-            21,
+            22,
             substr_count($source, 'self::read_from_primary('),
             'a read that decides a write is no longer routed to the primary, or a new one was added'
         );
@@ -2140,6 +2140,7 @@ final class save_progress_test extends \advanced_testcase {
                 'read_own_withdrawal_settings',
                 'require_own_clear_allowed',
                 'import_annotations_with_report',
+                'resolve_completion_batch_context',
             ] as $function
         ) {
             $start = strpos($source, "function {$function}(");
@@ -2210,22 +2211,23 @@ final class save_progress_test extends \advanced_testcase {
             'a read of the reconciler state is no longer routed to the primary, or a new one was added'
         );
 
-        // The two in lib.php: the completion rows the gradebook is written from, and the previous
-        // grade maximum that decides whether existing grades are rescaled. The one in grade_sync:
-        // the instance whose maximum the rescale factor is computed against.
+        // The four in lib.php: the completion rows the gradebook is written from, the learners it is
+        // written for, the maximum a later batch of them is written on, and the previous grade maximum
+        // that decides whether existing grades are rescaled. The two in grade_sync: the instance, and
+        // each grade read again before it is rescaled.
         $lib = file_get_contents(__DIR__ . '/../lib.php');
         $this->assertNotEmpty($lib);
         $this->assertSame(
-            2,
+            4,
             substr_count($lib, 'interactivevideo_util::read_from_primary('),
             'a deciding read in lib.php is no longer routed to the primary, or a new one was added'
         );
         $gradesync = file_get_contents(__DIR__ . '/../classes/local/grade_sync.php');
         $this->assertNotEmpty($gradesync);
         $this->assertSame(
-            1,
+            2,
             substr_count($gradesync, '\interactivevideo_util::read_from_primary('),
-            'the grade sync instance read is no longer routed to the primary, or a new one was added'
+            'a read of the grade sync is no longer routed to the primary, or a new one was added'
         );
     }
 

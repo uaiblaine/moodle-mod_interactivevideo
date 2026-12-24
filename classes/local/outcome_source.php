@@ -51,7 +51,7 @@ class outcome_source extends outcome_source_base {
     }
 
     /**
-     * Every learner's completion record. The cmid column holds the instance id here.
+     * Every learner's completion record, the oldest first. The cmid column holds the instance id here.
      *
      * @return \moodle_recordset
      */
@@ -60,7 +60,7 @@ class outcome_source extends outcome_source_base {
         return $DB->get_recordset(
             'interactivevideo_completion',
             ['cmid' => $this->instanceid],
-            '',
+            'id',
             'id, userid, completeditems, completiondetails'
         );
     }

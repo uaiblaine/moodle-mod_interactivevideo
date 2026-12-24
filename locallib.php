@@ -342,7 +342,8 @@ class interactivevideo_util {
      *
      * Every server-side write to interactivevideo_items has to call this, in the same request as the
      * write: the cache definition has no TTL, so a missed invalidation leaves the stale list serving
-     * learners and deciding activity completion indefinitely.
+     * learners and deciding activity completion indefinitely. A write inside a transaction calls it
+     * again after the commit: until then other requests still read, and cache, the list from before.
      *
      * Public because several content types write the items table from their own forms and web
      * services without passing through base_form, and must call it themselves.
@@ -380,13 +381,22 @@ class interactivevideo_util {
             /* From the primary, because what this reads becomes a shared cache entry with no TTL: a
                list read from a lagging replica would be served to every node until the next
                invalidation. Never publish into a shared cache from a read that was not pinned. */
-            $items = self::read_from_primary(
+            $read = fn() => self::read_from_primary(
                 function () use ($DB, $interactivevideo) {
                     return $DB->get_records('interactivevideo_items', ['annotationid' => $interactivevideo]);
                 },
                 'interactivevideo_items'
             );
+            $items = $read();
             $cache->set($interactivevideo, $items);
+            /* A writer drops the entry after its write is stored. When both land between the read and the set above,
+               the entry just made is the list from before the write, and nothing would drop it again. So the table is
+               read once more: a list that changed is dropped, for the next reader to fill. */
+            $current = $read();
+            if (serialize($current) !== serialize($items)) {
+                $cache->delete($interactivevideo);
+                $items = $current;
+            }
         }
         return (array) $items;
     }
@@ -1105,6 +1115,25 @@ class interactivevideo_util {
         $record = $DB->get_record('interactivevideo_completion', ['id' => $recordid], 'id, cmid, userid', MUST_EXIST);
         [$cm, $context] = self::resolve_instance_context($record->cmid);
         return [$record, $cm, $context];
+    }
+
+    /**
+     * Resolve the activity a batch of completion record ids is about, from the first one that still exists.
+     *
+     * A batch that stopped part-way is sent again whole, and the ids it starts with are then the ones already deleted.
+     * The caller still has to hold every other id to the activity this answers.
+     *
+     * @param array $recordids The interactivevideo_completion record ids, at least one.
+     * @return array As {@see self::resolve_completion_context()}, whose refusal it gives when none exists.
+     */
+    public static function resolve_completion_batch_context(array $recordids): array {
+        global $DB;
+        $present = self::read_from_primary(
+            fn() => $DB->get_records_list('interactivevideo_completion', 'id', $recordids, '', 'id'),
+            'interactivevideo_completion'
+        );
+        $existing = array_filter($recordids, fn($recordid) => isset($present[$recordid]));
+        return self::resolve_completion_context(reset($existing) ?: reset($recordids));
     }
 
     /**
@@ -2304,6 +2333,8 @@ class interactivevideo_util {
            merge of duplicate rows against the clear's own tombstone (completion_reconciler::merge_rows()). A
            detail without a completion time reads as in progress, so none is added where the browser sent none. */
         unset($detail->deleted, $detail->timedeleted);
+        // The mark of a teacher's override, and what a withdrawn interaction keeps of it: written by the override alone.
+        unset($detail->xpOverridden, $detail->overriddenXp);
         // A percentage is read back into a style attribute and a progress bar: a number from 0 to 100, or none.
         if (property_exists($detail, 'percentage')) {
             if (is_numeric($detail->percentage)) {
@@ -2608,8 +2639,12 @@ class interactivevideo_util {
             // The XP the interaction's previous detail carried, which a replacing write takes out of the floor below.
             $previousxp = 0.0;
             $livexp = null;
+            $overriddenxp = null;
             foreach ($cdetails as $entry) {
                 $entry = json_decode($entry);
+                if (is_object($entry) && isset($entry->id) && $entry->id == $completion->id) {
+                    $overriddenxp = self::xp_set_by_teacher($entry, (float) $completionitems[$toggledid]) ?? $overriddenxp;
+                }
                 if (is_object($entry) && isset($entry->id, $entry->xp) && $entry->id == $completion->id) {
                     $previousxp = (float) $entry->xp;
                     if (empty($entry->deleted)) {
@@ -2621,7 +2656,14 @@ class interactivevideo_util {
                the detail keeps the higher XP too: a clear takes off what the detail says
                ({@see self::xp_of_cleared_interaction()}), and a lower one would leave the difference in the total
                and the grade. A replacing write is the grader lowering the score on purpose. */
-            if (!$replace && $markdone && $wascompleted && $livexp !== null && $livexp > (float) ($completion->xp ?? 0)) {
+            if (!$replace && $markdone && $overriddenxp !== null) {
+                /* The teacher's XP stands whatever the save carries, higher or lower, and after the learner withdrew
+                   the interaction and did it again. Only a grader's replacing write or the teacher changes it. */
+                $completion = self::clamp_completion_detail($completion, (float) $completionitems[$toggledid], $overriddenxp);
+                $completion->xpOverridden = true;
+            } else if (
+                !$replace && $markdone && $wascompleted && $livexp !== null && $livexp > (float) ($completion->xp ?? 0)
+            ) {
                 $completion = self::clamp_completion_detail($completion, (float) $completionitems[$toggledid], $livexp);
             }
             $completiondetails = json_encode($completion);
@@ -2633,6 +2675,18 @@ class interactivevideo_util {
             });
             if ($markdone) {
                 $cdetails[] = $completiondetails;
+            } else if (
+                $overriddenxp !== null
+                && ($ownunmark || in_array($completioninputs['tracking'][$toggledid], ['manual', 'view'], true))
+            ) {
+                /* An un-mark drops the detail, and with it the teacher's XP; the tombstone of a clear keeps that. Not
+                   when a grader withdraws a scored interaction: a failed retake ends that XP as a passing one does. */
+                $cdetails[] = json_encode([
+                    'id' => $toggledid,
+                    'deleted' => true,
+                    'timedeleted' => time() * 1000,
+                    'overriddenXp' => $overriddenxp,
+                ]);
             }
             $cdetails = array_values($cdetails);
             $record->completiondetails = json_encode($cdetails);
@@ -3954,6 +4008,7 @@ class interactivevideo_util {
                 $item = self::remap_item_placeholders($item, $idmap);
                 $DB->update_record('interactivevideo_items', $item);
             }
+            self::invalidate_items_cache($cm->instance);
         }
 
         return $report;
@@ -4233,6 +4288,9 @@ class interactivevideo_util {
     /**
      * Delete progress by IDs.
      *
+     * Raises the deletion event of each learner, unlike {@see self::delete_progress_by_id()}: a batch that stops part-way
+     * has to have recorded the ones it did.
+     *
      * @param int $contextid The context ID.
      * @param array $recordids The record IDs.
      * @param int $courseid The course ID.
@@ -4255,26 +4313,28 @@ class interactivevideo_util {
         $cm = null;
         foreach ($recordids as $recordid) {
             [$record, $cm] = self::get_owned_completion_record($recordid, $context);
-            $owners[] = (int) $record->userid;
+            $owners[$recordid] = (int) $record->userid;
         }
 
         /* One lock per learner rather than one for the batch: the lock is per (instance, user), and
            holding a whole class's worth at once is neither possible nor desirable. A row whose
            learner is mid-save stops the run with locktimeout rather than being deleted unserialised,
            so the teacher retries; the rows already removed stay removed, which is what a batch
-           without a transaction does either way. */
-        $userids = [];
-        foreach ($recordids as $recordid) {
-            $userids = array_merge($userids, self::delete_completion_row($contextid, $recordid));
-        }
-        // Every record's own owner counts, whether or not they had any log rows.
-        $userids = array_merge($userids, $owners);
-        $userids = array_values(array_unique($userids));
-
-        // As in delete_progress_by_id().
+           without a transaction does either way. So each learner is finished before the next one is
+           touched: nothing finds a learner whose row is gone and whose grade is not. */
         $inputs = self::get_completion_inputs((int) $cm->instance);
-        foreach ($userids as $userid) {
-            \mod_interactivevideo\local\learner_results::derive($cm, (int) $userid, $inputs, COMPLETION_UNKNOWN);
+        foreach ($owners as $recordid => $owner) {
+            // The record's own owner counts, whether or not they had any log rows.
+            $userids = array_merge(self::delete_completion_row($contextid, $recordid), [$owner]);
+            \mod_interactivevideo\event\progress_deleted::create([
+                'objectid' => $recordid,
+                'context' => $context,
+                'relateduserid' => $owner,
+            ])->trigger();
+            // As in delete_progress_by_id().
+            foreach (array_unique(array_map('intval', $userids)) as $userid) {
+                \mod_interactivevideo\local\learner_results::derive($cm, $userid, $inputs, COMPLETION_UNKNOWN);
+            }
         }
 
         return 'deleted';
@@ -4612,7 +4672,8 @@ class interactivevideo_util {
      * completion instant are derived again as save_progress() derives them, and the grade and core's
      * activity completion follow. Both the teacher's clear and the learner's own go through here.
      * The interaction's detail becomes a tombstone, {id, deleted: true, timedeleted: milliseconds},
-     * which the merge of duplicate rows weighs against the other rows' details.
+     * which the merge of duplicate rows weighs against the other rows' details. When the learner clears
+     * an interaction whose XP a teacher set, the tombstone also carries that XP as overriddenXp.
      *
      * @param int $id The completion id.
      * @param int $itemid The item id.
@@ -4624,7 +4685,7 @@ class interactivevideo_util {
      *         record was deleted while the lock was awaited.
      */
     public static function delete_completion_data($id, $itemid, $userid, $contextid) {
-        global $CFG, $DB;
+        global $CFG, $DB, $USER;
         require_once($CFG->libdir . '/completionlib.php');
         // Confirm the record belongs to this activity before rewriting it. Ownership for
         // self-service calls is asserted by the caller, which knows whose request it is.
@@ -4681,7 +4742,14 @@ class interactivevideo_util {
                time of the clear, in milliseconds as a detail's timecompleted is, so a merge of duplicate rows
                can tell a completion made after the clear from one the clear undid. */
             $timedeleted = time() * 1000;
-            $completiondetails = array_map(function ($item) use ($itemid, $timedeleted) {
+            /* The learner's own clear does not take the teacher's XP away: the next completion gets it back
+               (commit_item_completion()). A clear by the staff who may set it does. */
+            $keepoverride = (int) $USER->id === (int) $userid && !\mod_interactivevideo\local\coursestaff::is_staff(
+                \context_module::instance($cm->id),
+                'mod/interactivevideo:editreport'
+            );
+            $itemmax = (float) ($inputs['items'][(string) $itemid] ?? INF);
+            $completiondetails = array_map(function ($item) use ($itemid, $timedeleted, $keepoverride, $itemmax) {
                 $decoded = is_string($item) ? json_decode($item) : null;
                 if (!is_object($decoded) || !isset($decoded->id)) {
                     return $item;
@@ -4692,6 +4760,10 @@ class interactivevideo_util {
                         'deleted' => true,
                         'timedeleted' => $timedeleted,
                     ];
+                    $overriddenxp = $keepoverride ? self::xp_set_by_teacher($decoded, $itemmax) : null;
+                    if ($overriddenxp !== null) {
+                        $new['overriddenXp'] = $overriddenxp;
+                    }
                     return json_encode($new);
                 }
                 return json_encode($decoded);
@@ -4804,6 +4876,25 @@ class interactivevideo_util {
     }
 
     /**
+     * The XP a teacher's override gave an interaction, as its stored detail records it.
+     *
+     * A live detail carries it as its own xp beside the xpOverridden mark. The tombstone of an interaction the
+     * learner withdrew carries it as overriddenXp, bounded here by what the interaction is worth now.
+     *
+     * @param stdClass $detail The stored detail.
+     * @param float $max The XP the interaction is configured to be worth.
+     * @return float|null Null when no teacher set it.
+     */
+    private static function xp_set_by_teacher(stdClass $detail, float $max): ?float {
+        if (!empty($detail->deleted)) {
+            return isset($detail->overriddenXp) && is_numeric($detail->overriddenXp)
+                ? min(max((float) $detail->overriddenXp, 0.0), $max)
+                : null;
+        }
+        return !empty($detail->xpOverridden) && isset($detail->xp) && is_numeric($detail->xp) ? (float) $detail->xp : null;
+    }
+
+    /**
      * Override the earned XP of a single completed interaction for a user.
      *
      * Recalculates the row total XP and the gradebook grade, and keeps the
@@ -4897,6 +4988,9 @@ class interactivevideo_util {
                 $rawdetails = [];
             }
 
+            // Read before the details are rewritten: what the interaction holds of the stored total today.
+            $replacedxp = self::xp_of_cleared_interaction($record, $completeditems, $rawdetails, $itemid);
+
             $found = false;
             $updateditemdetail = null;
             // Captured for the event: the value being replaced only exists here, before the overwrite.
@@ -4906,13 +5000,14 @@ class interactivevideo_util {
                 $itemmax,
                 $newxp,
                 $reportview,
+                $replacedxp,
                 &$found,
                 &$updateditemdetail,
                 &$oldxp
             ) {
                 $decoded = json_decode($entry);
                 if ($decoded && isset($decoded->id) && $decoded->id == $itemid && empty($decoded->deleted)) {
-                    $oldxp = isset($decoded->xp) ? (float) $decoded->xp : 0.0;
+                    $oldxp = $replacedxp;
                     $decoded->xp = $newxp;
                     $decoded->percent = $itemmax > 0 ? ($newxp / $itemmax) : 0;
                     $decoded->xpOverridden = true;
@@ -4950,7 +5045,12 @@ class interactivevideo_util {
 
             // Re-sum earned XP from the updated, non-deleted, completed details.
             $decodeddetails = array_map(fn($entry) => json_decode($entry), $rawdetails);
-            $earned = \mod_interactivevideo\report_helper::sum_earned_xp($decodeddetails, $completeditems);
+            /* Only this interaction's share changes: the total also holds the XP of details that carry none (legacy
+               and reconciler-written ones), which a bare sum would take from the learner. */
+            $earned = max(
+                \mod_interactivevideo\report_helper::sum_earned_xp($decodeddetails, $completeditems),
+                (float) $record->xp - $replacedxp + $newxp
+            );
             $record->xp = $earned;
 
             self::write_owned_completion_fields($record, ['completiondetails', 'xp']);

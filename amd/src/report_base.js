@@ -28,6 +28,7 @@ import ModalEvents from 'core/modal_events';
 import {get_string as getString} from 'core/str';
 import {spreadsheetSafe} from 'mod_interactivevideo/spreadsheet_export';
 import {escapeHtml} from 'mod_interactivevideo/sink_text';
+import {createTooltips} from 'mod_interactivevideo/bsplugin';
 
 /**
  * Parse a cell's HTML in a document of its own, where no image loads and no handler runs, to read its text.
@@ -1458,10 +1459,29 @@ export default class ReportBase {
      */
     static registerCompletionDetailHandler(params) {
         const tabledata = params.tabledata || params.table;
+        const events = 'click.completionDetailNav keydown.completionDetailNav';
 
-        $(document).off('click.completionDetailNav', 'td .completion-detail')
-            .on('click.completionDetailNav', 'td .completion-detail', async function(e) {
-                if ($(e.target).closest('.delete-cell').length) {
+        /* Every content type writes its own cell and the sanitiser drops tabindex, so the marks become controls here,
+           once drawn. One that shows an icon with no text of its own gets a name. */
+        const makeDetailsReachable = () => {
+            $(tabledata.table().body()).find('td .completion-detail').each(function() {
+                this.setAttribute('role', 'button');
+                this.setAttribute('tabindex', '0');
+                if (this.textContent.trim() === '' && !this.querySelector('[aria-label]')) {
+                    this.setAttribute('aria-label', M.util.get_string('completed', 'mod_interactivevideo'));
+                }
+            });
+        };
+        tabledata.on('draw.completionDetailNav', makeDetailsReachable);
+        makeDetailsReachable();
+
+        // The mark's own click, or the keys that press a button.
+        const opens = (e) => !$(e.target).closest('.delete-cell').length
+            && (e.type !== 'keydown' || e.key === 'Enter' || e.key === ' ');
+
+        $(document).off(events, 'td .completion-detail')
+            .on(events, 'td .completion-detail', async function(e) {
+                if (!opens(e)) {
                     return;
                 }
                 e.preventDefault();
@@ -1491,7 +1511,12 @@ export default class ReportBase {
                     stringComponent: params.stringComponent || 'mod_interactivevideo',
                 };
 
-                await ReportBase.openCompletionDetail(context);
+                try {
+                    await ReportBase.openCompletionDetail(context);
+                } catch (error) {
+                    window.console.error(error);
+                    addToast(await getString('contentnotloaded', 'mod_interactivevideo'), {type: 'danger'});
+                }
             });
     }
 
@@ -1537,6 +1562,15 @@ export default class ReportBase {
                     "next": '<i class="bi bi-chevron-right fs-unset"></i>',
                     "previous": '<i class="bi bi-chevron-left fs-unset"></i>'
                 },
+                // The names of the paging buttons, which show an icon alone.
+                "aria": {
+                    "paginate": {
+                        "first": M.util.get_string('first', "mod_interactivevideo"),
+                        "last": M.util.get_string('last', "mod_interactivevideo"),
+                        "next": M.util.get_string('next', "mod_interactivevideo"),
+                        "previous": M.util.get_string('previous', "mod_interactivevideo")
+                    }
+                },
                 "select": {
                     rows: {
                         _: M.util.get_string('rowsselected', 'mod_interactivevideo'),
@@ -1563,6 +1597,7 @@ export default class ReportBase {
                 {
                     extend: "copyHtml5",
                     text: '<i class="bi bi-copy fa-fw fs-unset"></i>',
+                    titleAttr: M.util.get_string('copy', "mod_interactivevideo"),
                     className: "btn btn-sm border-0",
                     messageTop: null,
                     title: null,
@@ -1571,19 +1606,21 @@ export default class ReportBase {
                 {
                     extend: "csvHtml5",
                     text: '<i class="bi bi-filetype-csv fa-fw fs-unset"></i>',
+                    titleAttr: "CSV",
                     className: "btn btn-sm border-0",
                     exportOptions: spreadsheetSafe(exportOptions)
                 },
                 {
                     extend: "excelHtml5",
                     text: '<i class="bi bi-file-earmark-excel fa-fw fs-unset"></i>',
+                    titleAttr: "Excel",
                     className: "btn btn-sm border-0",
                     exportOptions: spreadsheetSafe(exportOptions)
                 },
                 {
                     extend: "colvis",
                     text: '<i class="bi bi-layout-three-columns fa-fw fs-unset"></i>',
-                    titleAttr: "",
+                    titleAttr: M.util.get_string('reportcolumns', "mod_interactivevideo"),
                     className: "btn btn-sm border-0",
                     columns: '.colvis'
                 },
@@ -1745,12 +1782,19 @@ export default class ReportBase {
                 $reportTable.find("table#completiontable").removeClass("invisible");
                 $reportTable.find("#background-loading").fadeOut(300);
 
-                $(`<a class="btn btn-sm btn-secondary iv-font-weight-bold iv-ml-1 d-inline-block"
-                    href="javascript:void(0)" id="filters"
-                    title="Filter"><i class="bi bi-funnel left fa-fw fs-unset"></i></a>`).insertAfter(".dataTables_filter label");
+                // A label's text is no control of its own: its click must not also sort the column.
+                $reportTable.find('th .controls label').on('click', (e) => e.stopPropagation());
+
+                const filtersLabel = escapeHtml(M.util.get_string('reportfilters', 'mod_interactivevideo'));
+                $(`<button type="button" class="btn btn-sm btn-secondary iv-font-weight-bold iv-ml-1 d-inline-block" id="filters"
+                    aria-expanded="false" aria-controls="filterregion" aria-label="${filtersLabel}"
+                    title="${filtersLabel}"><i class="bi bi-funnel left fa-fw fs-unset" aria-hidden="true"></i></button>`)
+                    .insertAfter(".dataTables_filter label");
                 $(document).off('click', '#filters').on('click', '#filters', function() {
-                    $('#filterregion').slideToggle('fast', 'swing');
-                    $(this).find('i').toggleClass('bi-funnel bi-funnel-fill');
+                    const expand = $(this).attr('aria-expanded') !== 'true';
+                    $('#filterregion')[expand ? 'slideDown' : 'slideUp']('fast', 'swing');
+                    $(this).attr('aria-expanded', expand ? 'true' : 'false')
+                        .find('i').toggleClass('bi-funnel', !expand).toggleClass('bi-funnel-fill', expand);
                 });
                 $reportTable.find('#filterregion').hide();
 
@@ -1795,7 +1839,7 @@ export default class ReportBase {
                 $reportTable.find("#filterregion").append(`<div class="col-12 p-0 mx-0">
                     <span class="text-muted small">${M.util.get_string('separatesearchtermsbyslash', 'mod_interactivevideo')}</span>
                     </div>`);
-                $reportTable.find(`table [data${isBS5 ? '-bs' : ''}-toggle="tooltip"]`).tooltip();
+                createTooltips($reportTable.find(`table [data${isBS5 ? '-bs' : ''}-toggle="tooltip"]`));
                 if (isBS5) {
                     $('.custom-select').toggleClass('custom-select form-select');
                 }
@@ -2191,6 +2235,15 @@ export default class ReportBase {
                     "next": '<i class="bi bi-chevron-right fs-unset"></i>',
                     "previous": '<i class="bi bi-chevron-left fs-unset"></i>'
                 },
+                // The names of the paging buttons, which show an icon alone.
+                "aria": {
+                    "paginate": {
+                        "first": M.util.get_string('first', "mod_interactivevideo"),
+                        "last": M.util.get_string('last', "mod_interactivevideo"),
+                        "next": M.util.get_string('next', "mod_interactivevideo"),
+                        "previous": M.util.get_string('previous', "mod_interactivevideo")
+                    }
+                },
                 "select": {
                     rows: {
                         _: M.util.get_string('rowsselected', 'mod_interactivevideo'),
@@ -2212,6 +2265,7 @@ export default class ReportBase {
                 {
                     extend: "copyHtml5",
                     text: '<i class="bi bi-copy fa-fw fs-unset"></i>',
+                    titleAttr: M.util.get_string('copy', "mod_interactivevideo"),
                     className: "btn btn-sm border-0",
                     messageTop: null,
                     title: null,
@@ -2229,6 +2283,7 @@ export default class ReportBase {
                 {
                     extend: "csvHtml5",
                     text: '<i class="bi bi-filetype-csv fa-fw fs-unset"></i>',
+                    titleAttr: "CSV",
                     title: title,
                     className: "btn btn-sm border-0",
                     exportOptions: spreadsheetSafe({
@@ -2238,6 +2293,7 @@ export default class ReportBase {
                 {
                     extend: "excelHtml5",
                     text: '<i class="bi bi-file-earmark-excel fa-fw fs-unset"></i>',
+                    titleAttr: "Excel",
                     className: "btn btn-sm border-0",
                     title: title,
                     exportOptions: spreadsheetSafe({

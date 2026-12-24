@@ -191,6 +191,13 @@ class provider implements
             'video' => 'privacy:metadata:bunnystream:video',
         ], 'privacy:metadata:bunnystream');
 
+        // Every other player in amd/src/player loads from its own service, or from the host of the link, in the same way.
+        $collection->add_external_location_link('videoproviders', [
+            'ipaddress' => 'privacy:metadata:videoproviders:ipaddress',
+            'useragent' => 'privacy:metadata:videoproviders:useragent',
+            'video' => 'privacy:metadata:videoproviders:video',
+        ], 'privacy:metadata:videoproviders');
+
         return $collection;
     }
 

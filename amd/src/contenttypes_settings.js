@@ -510,6 +510,8 @@ define([
         }
         root.find('.modal-dialog').addClass('modal-dialog-scrollable');
         root.find('.modal-dialog .modal-content').html(contenthtml);
+        // The title core's dialog was labelled by went with its content.
+        root.attr('aria-labelledby', 'iv-enablecontenttypes-title');
 
         const $installedPanel = root.find('[data-panel="installed"]');
         const $morePanel = root.find('[data-panel="more"]');

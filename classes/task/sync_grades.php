@@ -45,12 +45,13 @@ class sync_grades extends \core\task\adhoc_task {
     /**
      * Retry policy.
      *
-     * A failed sync should not be retried indefinitely: the next settings change queues a
-     * fresh task, and a learner saving progress recomputes their own grade anyway.
+     * Retried, up to core's limit: until it is done, learners who do not come back have no
+     * grade, or one on the old maximum. Both modes can start again from the beginning. A backfill
+     * computes from the stored progress, and a rescale leaves alone what is on the new maximum.
      *
      * @return bool
      */
     public function retry_until_success(): bool {
-        return false;
+        return true;
     }
 }

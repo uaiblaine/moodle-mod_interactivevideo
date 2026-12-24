@@ -37,7 +37,7 @@ class rate_outcomes extends \core\task\adhoc_task {
             return;
         }
 
-        \mod_interactivevideo\local\outcome_mapping::rate_all($modname, $instanceid);
+        \mod_interactivevideo\local\outcome_mapping::rate_all($modname, $instanceid, (array) ($data->unlinked ?? []));
     }
 
     /**

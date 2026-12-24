@@ -27,6 +27,7 @@ defined('MOODLE_INTERNAL') || die();
 
 $string['chaptercontent'] = 'Chapter';
 $string['chapterdescription'] = 'Separate the video into chapters.';
+$string['chapteritems'] = 'Interactions of the chapter {$a}';
 $string['chapterlocked'] = 'Chapter is locked: {$a}';
 $string['description'] = 'Description';
 $string['fbdescription'] = 'Separate the book into chapters.';

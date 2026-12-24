@@ -28,6 +28,7 @@ import ModalEvents from 'core/modal_events';
 import Templates from 'core/templates';
 import {get_string as getString} from 'core/str';
 import {escapeHtml, plainText} from 'mod_interactivevideo/sink_text';
+import {closeInteractionPopup, createTooltips} from 'mod_interactivevideo/bsplugin';
 
 let ModalFactory;
 /**
@@ -88,6 +89,24 @@ const formatText = async function(text, shorttext = false) {
     } catch (error) {
         throw new Error('Failed to format text');
     }
+};
+
+/**
+ * Name each strip of the side panel's switcher after its interaction and say whether it is done and shown.
+ *
+ * Call it after any change of a strip's completed or active class.
+ */
+const refreshSidebarNav = () => {
+    $('#sidebar-nav .sidebar-nav-item').each(function() {
+        const $item = $(this);
+        const name = $item.attr('data-name');
+        const completed = $item.hasClass('completed');
+        const state = $item.hasClass('no-completion') ? ''
+            : M.util.get_string(completed ? 'completioncompleted' : 'completionincomplete', 'mod_interactivevideo');
+        $item.attr('aria-label', [name, state].filter(part => part).join(', '));
+        $item.attr('aria-current', $item.hasClass('active') ? 'true' : null);
+        $item.find('i').toggleClass('bi-check-lg', completed);
+    });
 };
 
 /**
@@ -181,7 +200,7 @@ const defaultDisplayContent = async function(annotation, player) {
     const prop = JSON.parse(annotation.prop || '{}');
 
     // Hide existing modal if it shows.
-    $('#annotation-modal').modal('hide');
+    closeInteractionPopup();
 
     // Handle annotation close event:: when user click on the close button of the annotation.
     let toast;
@@ -227,19 +246,23 @@ const defaultDisplayContent = async function(annotation, player) {
             }
             return;
         }
+        const targetMessage = $(this).closest("#message");
+        if (annotation.completed) {
+            // First, so that no listener writes what is on the screen now over the work the completion was given for.
+            targetMessage.remove();
+        }
+        if (isPlayerMode && !isPreviewMode) {
+            // Before an unfinished message goes: its listeners read the answers from the frame inside it.
+            targetMessage.removeClass('active');
+            dispatchEvent('interactionclose', {
+                annotation: annotation,
+            });
+        }
         // Trigger the close event.
         $('#annotation-modal').fadeOut(300, function() {
             $(this).trigger(ModalEvents.hidden);
         });
-        const targetMessage = $(this).closest("#message");
         targetMessage.remove();
-        if (isPlayerMode && !isPreviewMode) {
-            setTimeout(function() {
-                dispatchEvent('interactionclose', {
-                    annotation: annotation,
-                });
-            }, 100);
-        }
     });
 
     const handlePopupDisplay = async(annotation, messageTitle) => {
@@ -258,7 +281,6 @@ const defaultDisplayContent = async function(annotation, player) {
                     'data-id': annotation.id,
                 });
 
-                // eslint-disable-next-line promise/always-return
                 if ($body.hasClass('iframe')) {
                     root.addClass('modal-fullscreen iv-rounded-0');
                     root.find('.modal-dialog, .modal-content').addClass('iv-rounded-0');
@@ -295,6 +317,23 @@ const defaultDisplayContent = async function(annotation, player) {
                         </div>
                         </div>
                     </div>`);
+                // The title core's dialog was labelled by went with its content.
+                // eslint-disable-next-line promise/always-return
+                if (root.find(`#modal-title-${annotation.id}`).length > 0) {
+                    root.attr('aria-labelledby', `modal-title-${annotation.id}`);
+                } else {
+                    root.removeAttr('aria-labelledby').attr('aria-label', prop.title || '');
+                }
+
+                // Escape is the close button: core would destroy the dialog, past the refusal to dismiss it before
+                // completion, the release of the controls and the listeners of interactionclose.
+                root[0].addEventListener('keydown', (e) => {
+                    if (e.key === 'Escape') {
+                        e.preventDefault();
+                        e.stopImmediatePropagation();
+                        root.find(`#close-${annotation.id}`).trigger('click');
+                    }
+                }, true);
 
                 root.off(ModalEvents.hidden).on(ModalEvents.hidden, function() {
                     root.attr('data-region', 'modal-container');
@@ -439,6 +478,7 @@ const defaultDisplayContent = async function(annotation, player) {
                 }
                 const target = $(this).data('id');
                 $(this).addClass('active').siblings().removeClass('active');
+                refreshSidebarNav();
                 $sidebarcontent.find('[data-placement="side"]').fadeOut(300);
                 $sidebarcontent.find(`#message[data-id='${target}']`).fadeIn(300).addClass('active');
                 const isPaused = await player.isPaused();
@@ -479,18 +519,20 @@ const defaultDisplayContent = async function(annotation, player) {
                 clss += ' no-completion';
             }
 
-            const $navitem = $(`<div class="sidebar-nav-item active w-100 ${clss}"
+            const $navitem = $(`<button type="button" class="sidebar-nav-item active w-100 ${clss}"
                  data${isBS5 ? '-bs' : ''}-toggle="tooltip"
             data${isBS5 ? '-bs' : ''}-html="true"
-            data-id="${annotation.id}" data-timestamp="${annotation.timestamp}"></div>`);
+            data-id="${annotation.id}" data-timestamp="${annotation.timestamp}"><i class="bi" aria-hidden="true"></i></button>`);
+            $navitem.attr('data-name', plainText(annotation.formattedtitle) || prop.title || '');
             // The tooltip's HTML is set as the attribute's value, not written into markup: format_string() keeps
             // quotes, so a quote in the formatted title would otherwise end the attribute. The tooltip itself is
             // HTML, so the title is decoded to text first (a numeric entity would become a tag) and escaped.
             $navitem.attr('title', `<i class='${prop.icon} iv-mr-2'></i>${escapeHtml(plainText(annotation.formattedtitle))}`);
             $sidebar.find('#sidebar-nav').append($navitem);
 
-            // Set the tooltip.
-            $sidebar.find(`.sidebar-nav-item[data-id='${annotation.id}']`).tooltip();
+            // Set the tooltip, once the strip has its name: Bootstrap gives a nameless one its title's markup.
+            refreshSidebarNav();
+            createTooltips($navitem);
 
             // Sort the navigation items.
             $sidebar.find('#sidebar-nav .sidebar-nav-item').sort(function(a, b) {
@@ -502,6 +544,7 @@ const defaultDisplayContent = async function(annotation, player) {
         // Hide other messages on the sidebar.
         $sidebar.find('[data-placement="side"]').fadeOut(300);
         $sidebar.find('#sidebar-nav .sidebar-nav-item:not([data-id="' + annotation.id + '"])').removeClass('active');
+        refreshSidebarNav();
         if ($sidebar.find('#message.active').length > 0) {
             dispatchEvent('interactionclose', {
                 annotation: {
@@ -610,4 +653,4 @@ const buildMessageTitle = async function(annotation, options = {}) {
     });
 };
 
-export {renderContent, defaultDisplayContent, formatText, buildMessageTitle};
+export {renderContent, defaultDisplayContent, formatText, buildMessageTitle, refreshSidebarNav};

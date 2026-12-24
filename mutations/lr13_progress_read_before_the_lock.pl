@@ -8,8 +8,8 @@ BEGIN {
             $progress,
 ~;
     $from1 = q~            $progress = self::progress($instanceid, $userid);
-            $graded~;
-    $to1 = q~            $graded~;
+            [$details~;
+    $to1 = q~            [$details~;
 }
 s/\Q$from0\E/$to0/;
 s/\Q$from1\E/$to1/;

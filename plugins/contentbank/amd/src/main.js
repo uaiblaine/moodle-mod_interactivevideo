@@ -28,6 +28,7 @@ import Base from 'mod_interactivevideo/type/base';
 import {notifyFilterContentUpdated as notifyFilter} from 'core_filters/events';
 import Notification from 'core/notification';
 import {get_string as getString} from 'core/str';
+import {hideTooltips, showTooltips} from 'mod_interactivevideo/bsplugin';
 
 export default class ContentBank extends Base {
     /**
@@ -69,8 +70,8 @@ export default class ContentBank extends Base {
 
             if (!annotation.completed) {
                 const tooltip = $message.find(`#title .info[${tooltipAttr}-toggle="tooltip"]`);
-                setTimeout(() => tooltip.tooltip('show'), 1000);
-                setTimeout(() => tooltip.tooltip('hide'), 3000);
+                setTimeout(() => showTooltips(tooltip), 1000);
+                setTimeout(() => hideTooltips(tooltip), 3000);
             }
         }
         if (annotation.hascompletion == 1
@@ -288,6 +289,7 @@ export default class ContentBank extends Base {
             // We don't need to run the render method every time the content is applied. We can cache the content.
             let firstview = false;
             if (!self.cache[annotation.id] || self.isEditMode()) {
+                self.showContentLoader(annotation);
                 self.cache[annotation.id] = await self.render(annotation);
                 firstview = true;
             }
@@ -338,7 +340,8 @@ export default class ContentBank extends Base {
                 let namespace = annotation.id;
                 let eventName = `interactionclose.${namespace} interactionrefresh.${namespace}`; // Use a unique namespace.
                 $(document).off(eventName).on(eventName, async function(e) {
-                    if (e.detail.annotation.id == annotation.id) {
+                    // Completed since, its log is the work the completion was given for.
+                    if (e.detail.annotation.id == annotation.id && !annotation.completed) {
                         try {
                             const iframe = document.querySelector(`#message[data-id='${annotation.id}'] iframe`);
                             const H5PIntegration = iframe ? iframe.contentWindow.H5PIntegration : window.H5PIntegration;
@@ -347,10 +350,11 @@ export default class ContentBank extends Base {
                                 let id = Object.keys(content)[0];
                                 let contentuserData = H5PIntegration.contents[id].contentUserData[0];
                                 let state = contentuserData.state;
-                                await self.saveLog(annotation, {
+                                self.savingLog = self.saveLog(annotation, {
                                     text1: JSON.stringify(state),
                                     char1: annotation.type,
                                 }, self.userid, true);
+                                await self.savingLog;
                             }
                         } catch (e) {
                             //
@@ -367,27 +371,35 @@ export default class ContentBank extends Base {
         };
 
         if (existingstate !== null && existingstate !== undefined) { // Report view.
-            afterLog(existingstate);
+            await afterLog(existingstate);
             return;
         }
 
         // Get exiting state.
         if (self.isEditMode()) {
-            afterLog('');
+            await afterLog('');
             return;
         }
         if (saveState !== 1) {
-            afterLog('');
+            await afterLog('');
             return;
         }
+        // Closed or refreshed a moment ago, the answers may still be on their way to the log read here.
+        await self.savingLog;
         let logs = await self.getLogs(annotation, [self.userid]);
         let log = '';
         if (logs.length <= 0) {
-            afterLog('');
+            await afterLog('');
             return;
         }
         if (logs.length > 0) {
             log = JSON.parse(logs[0].text1);
+
+            // The dialog's answer comes after this method has ended, so a failure is handled there.
+            const resumeWith = (saved) => afterLog(saved).catch((error) => {
+                window.console.error(error);
+                self.showContentError(annotation, () => resumeWith(saved));
+            });
 
             // Show a confirmation message if the state is not empty.
             if (log !== '' && log !== null) {
@@ -397,14 +409,14 @@ export default class ContentBank extends Base {
                     await getString('resume', 'ivplugin_contentbank'),
                     function() {
                         // Do nothing.
-                        afterLog(log);
+                        resumeWith(log);
                     },
                     function() {
-                        afterLog('');
+                        resumeWith('');
                     }
                 );
             } else {
-                afterLog(log);
+                await afterLog(log);
             }
         }
     }
@@ -423,7 +435,7 @@ export default class ContentBank extends Base {
         annotation.completed = true;
         await this.renderViewer(annotation);
         this.renderContainer(annotation);
-        this.applyContent(annotation, log);
+        this.presentContent(annotation, log);
         return log;
     }
 

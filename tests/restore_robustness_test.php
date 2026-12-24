@@ -414,6 +414,11 @@ final class restore_robustness_test extends \advanced_testcase {
                 'text1, completionid'
             );
             $this->assertEquals(['log of 40' => $row->id, 'log of 80' => $row->id], $logs, $order);
+            $this->assertSame(
+                2,
+                $DB->count_records('interactivevideo_log', ['cmid' => $restored->id]),
+                'what a user the restore cannot map wrote was stored for nobody: ' . $order
+            );
         }
     }
 

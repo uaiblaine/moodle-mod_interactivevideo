@@ -172,19 +172,12 @@ if ($tab === 'settings' && get_config('mod_interactivevideo', 'enablecoursesetti
     $list = [];
 
     if (!empty($cminstances)) {
-        [$inparams, $inparamsvalues] = $DB->get_in_or_equal($cminstances);
-        // Get all interaction_completion in the course.
-        $completion = $DB->get_records_sql(
-            "SELECT id, cmid FROM {interactivevideo_completion} WHERE cmid $inparams",
-            $inparamsvalues
-        );
+        $started = \mod_interactivevideo\local\progress_counts::started($cms);
+        // The course cache does not hold them: it is published to learners an activity is still locked for.
+        [$insql, $inparams] = $DB->get_in_or_equal($cminstances);
+        $videourls = $DB->get_records_select_menu('interactivevideo', "id $insql", $inparams, '', 'id, videourl');
         $fs = get_file_storage();
         foreach ($cms as $cm) {
-            $compl = 0;
-            $compls = array_filter($completion, function ($c) use ($cm) {
-                return $c->cmid == $cm->instance;
-            });
-            $compl = count($compls);
             $item = [
                 'id' => $cm->id,
                 'instance' => $cm->instance,
@@ -192,10 +185,10 @@ if ($tab === 'settings' && get_config('mod_interactivevideo', 'enablecoursesetti
                 'title' => format_string($cm->name),
                 'type' => $cm->customdata['type'] == '' ? get_string('html5video', 'mod_interactivevideo')
                     : get_string($cm->customdata['type'], 'mod_interactivevideo'),
-                'url' => \mod_interactivevideo\local\external_url::clean($cm->customdata['videourl']),
+                'url' => \mod_interactivevideo\local\external_url::clean($videourls[$cm->instance] ?? ''),
                 'sectionnum' => $cm->sectionnum,
                 'sectionname' => $cm->sectionnum . '. ' . $format->get_section_name($cm->sectionnum),
-                'view' => $compl,
+                'view' => $started[(int) $cm->instance] ?? 0,
                 'courseid' => $courseid,
             ];
             $item['posterimage'] = $cm->customdata['posterimage'];

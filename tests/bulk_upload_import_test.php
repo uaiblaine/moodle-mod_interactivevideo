@@ -572,4 +572,30 @@ final class bulk_upload_import_test extends \advanced_testcase {
             $this->assertSame('importnotapackage', $e->errorcode);
         }
     }
+
+    /**
+     * A list another request cached while the import was not yet committed does not outlive the commit.
+     *
+     * @return void
+     */
+    public function test_an_import_drops_the_list_cached_before_its_commit(): void {
+        $before = \interactivevideo_util::get_cached_items($this->instance->id);
+        $cache = \cache::make('mod_interactivevideo', 'iv_items_by_cmid');
+        $stale = 0;
+        // Another request misses the cache here, and reads the table without the rows of the open transaction.
+        $this->redirectHook(\core_files\hook\after_file_created::class, function () use ($cache, $before, &$stale): void {
+            $cache->set($this->instance->id, $before);
+            $stale++;
+        });
+        $row = ['type' => 'richtext', 'title' => 'Text', 'timestamp' => 1, 'xp' => 0, 'content' => 'x'];
+        $row['files'] = [['formattedfilename' => '1_a.txt', 'filename' => 'a.txt', 'area' => 'content']];
+
+        $this->submit($this->package(['annotations.json' => json_encode([$row]), '1_a.txt' => 'a']));
+        $this->stopHookRedirections();
+
+        $this->assertGreaterThan(0, $stale, 'control: the older list was cached during the import');
+        $imported = array_keys($this->imported_rows());
+        $this->assertCount(1, $imported);
+        $this->assertArrayHasKey($imported[0], \interactivevideo_util::get_cached_items($this->instance->id));
+    }
 }

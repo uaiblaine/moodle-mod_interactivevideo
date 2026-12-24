@@ -3,6 +3,104 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Security and privacy (version `2026122400`)
+- **A locked activity no longer gives its video away.** Core's course contents service, which the Moodle App uses, answers
+  what the course cache holds of every activity a learner sees on the course page, one still closed by an access
+  restriction included. The video's address (with a PeerTube password in it) and the end screen left the cache, and the
+  description is empty for a learner the activity is closed for, unless the restriction shows it on the course page. Code
+  outside this plugin that read `customdata['videourl']` or `customdata['endscreentext']` has to read the activity's row.
+- **A teacher's XP stands.** After a teacher changed the XP of an interaction, the learner's next save of it put their own
+  score back. It is kept now, also when the learner takes the completion back or clears it and does the interaction again.
+  A server-graded retake that replaces the score still replaces it, a server-graded retake that fails ends it, and a
+  teacher's own clear removes it. The mark that shows an override in the report can no longer be sent by the browser.
+- Every request the server sends verifies the certificate of the server it talks to. Core accepts any certificate unless
+  asked. A provider with a self-signed or incomplete chain gives no title, poster or duration from now on.
+- The VdoCipher API secret is stored encrypted, and the upgrade encrypts the one a site has. A database restored on a site
+  without the original's key file needs the secret typed again.
+- A learner's recording is scanned by the site's antivirus before it is stored, and the earlier recording is deleted only
+  once the new one is. A scanner that is down, on a site set to refuse files then, now refuses recordings too.
+- Restoring a backup leaves out the log rows and files of a user it cannot map, as it already did their progress.
+- The privacy registry names every video provider the viewer's browser loads a player from. It named Bunny Stream alone.
+
+### Fixed (version `2026122400`)
+- **The grade counts only the XP of interactions still within reach.** The XP of an interaction a learner completed before
+  it was deleted, trimmed away, skipped or disabled counted against a maximum without it, so a grade could reach 100 %
+  with work still undone. The learner's stored XP is not changed, and an interaction that comes back counts again. A grade
+  already written stays as it is until it is computed again: at the learner's next save, or when an activity is renamed
+  on the course page or its grades are updated as a whole. It can then be lower.
+- **The quick settings form keeps the files of the end screen.** Saving it deleted them and stored addresses of the
+  deleted files. An image lost this way has to be uploaded again. The course defaults form no longer deletes a file its
+  text does not name.
+- Renaming an activity in the quick settings form also renames its grade item and its calendar events, and the form
+  raises the event of an updated activity.
+- Changing the XP of one interaction in the report no longer removes the XP of interactions whose details carry none.
+- When the maximum grade of an activity changes, a learner without a grade keeps none (they got 0), and a grade earned
+  after the change is not scaled a second time. A maximum changed away and back while the first change is still being
+  applied is applied too, and the background task that brings grades into step is tried again when it fails. The form changes the maximum only while nobody has a grade: core locks
+  the field after that.
+- Deleting or unlinking the last interaction that feeds an outcome removes the ratings it left. A rating a teacher gave
+  since, and an outcome another interaction still feeds, are left alone. Ratings left behind before this version stay.
+- Resetting the appearance of activities no longer stores the address of the uploaded poster over the video's own. An
+  activity it already happened to gets the video's poster back when its full form is saved.
+- A course backup carries the files of the course defaults (end screen and poster), and a restore brings them along when
+  it writes the defaults. Older backups do not have them.
+- Links to pages of the site in an interaction's address and short fields, and in the course defaults, work after a
+  duplicate or a restore. A copy made before keeps the unreadable address until it is edited.
+- The management page counts the learners of each activity in the database instead of loading every progress row, and
+  under separate groups counts only those of the viewer's groups.
+- Looking up an address in the external content form no longer holds up the author's other requests.
+- Resetting a course without "Delete all grades" no longer raises a PHP warning.
+- Deleting the progress of several learners in the report finishes each learner before the next. When it stopped at one who
+  was saving at that moment, the learners already deleted kept their grade, outcome ratings and completion for good, and
+  their deletion was in no log. The same selection can be sent again. Learners left with a grade this way before this
+  version keep it.
+- A change to an interaction's outcomes made while the learners are being rated again counts for all of them. It was
+  dropped, and learners who did not come back kept ratings of the old mapping. Ratings now follow a change after one to
+  two minutes instead of one.
+- An interaction added, imported or edited reaches learners who have the activity open at that moment. The shared list of
+  interactions could keep the state from before the edit until the next one.
+- Writing the grades of a whole activity reads the learners in groups of 100, so a large activity no longer needs all of
+  their progress in memory.
+- The card of a video of exactly one hour shows 01:00:00 instead of 00:00.
+- **Play, mute, refresh and the interactions work on every page load.** They called Bootstrap's jQuery interface, which
+  Moodle 5.3 does not always register: on such a load the video paused at an interaction that never opened. Every module
+  now uses Bootstrap directly (`mod_interactivevideo/bsplugin`), and the interface is registered for the content types
+  of other plugins that still call it.
+- **Escape closes a popup interaction as its close button does.** It skipped the rule that an interaction may not be
+  dismissed before completion, left the controls locked and let the time on it run on. Closing or refreshing a content
+  bank interaction also saves its unfinished answers now: the content was gone before they were read. For that,
+  `interactionclose` and `interactionrefresh` are sent while the interaction is still on the page. A completed one that is
+  removed then leaves the page first, so a content type that saves on these events (`local_ivh5pupload` does) cannot write
+  over its answers. One at the side or below the video that stays on the page when the video plays on, or when the side
+  panel is closed or shows another one, is still there at the event, as before. A completed content bank page of a flexbook
+  keeps its answers too.
+- An interaction whose content type does not load is left out, with a notice, instead of holding the player on its
+  spinner. The report says so when its data does not come, and is shown without a content type that does not load.
+- Clearing the completion of an interaction is reported as done only when the server did it, in the report and in the
+  player.
+- An interaction whose content cannot be fetched says so and offers to try again, and can be closed. It shows a loader
+  until then.
+- A video that cannot be played says so until it plays, with a button to reload the page. It was a picture with the word
+  "Error" in English, or a message that went away.
+- An interaction that is not available yet no longer leaves the loading overlay over the video.
+- "Not clickable" and "not dismissible before completion" hold for the keyboard, the shortcuts and the chapter list as
+  they do for the mouse. An interaction that is not clickable no longer opens from the chapter list.
+
+### Accessibility (version `2026122400`)
+- The chapter panel, the switcher of the side panel, the report's titles and completion marks, the editor's list of
+  content types and its speed, quality and controls menus work from the keyboard. Opening the chapter panel moves the
+  focus into it.
+- The marks on the progress bar, the strips of the side panel, the player's play, mute, completion and menu buttons, the
+  progress bar and the report's boxes, paging and export buttons say what they are and what state they are in.
+- Popup interactions, the player popup, an interaction's report, the editor's list of types and the content type manager
+  open as dialogs with a name.
+- Controls that hide themselves come back while the keyboard is in them. The start button and the end screen take the
+  focus when nothing else has it.
+- On a touch screen the marks, the bar and the position handle have a target of 24 pixels, and the handle can be dragged.
+- The XP badge in dark mode and the "warning" badges can be read.
+- The upload panel keeps the focus when its stage changes, and announces an upload running elsewhere once instead of at
+  every step.
+
 ### Removed (version `2026122303`)
 - **The nightly task no longer searches for duplicate progress rows.** Version `2026122300` made one row per learner and
   activity a rule of the database, so there is nothing left to find. The upgrade to it still merges what a site has, from

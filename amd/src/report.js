@@ -43,6 +43,8 @@ import Base from 'mod_interactivevideo/type/base';
 import {sanitiseReportHtml} from 'mod_interactivevideo/report_view';
 import {addPictures} from 'mod_interactivevideo/report_picture';
 import {interactionSortValue} from 'mod_interactivevideo/report_sort';
+import {createTooltips} from 'mod_interactivevideo/bsplugin';
+import {escapeHtml} from 'mod_interactivevideo/sink_text';
 import {init as initExport} from 'mod_interactivevideo/report_tab_export';
 
 /**
@@ -213,13 +215,21 @@ const init = async(cmid, groupid, grademax, itemids, completionpercentage, video
                     return;
                 }
                 require([contentType.amdmodule], (Module) => {
-                    relContentTypeAmd[contentType.name] = new Module(player, itemsdata, cmid, courseid, null,
-                        completionpercentage, null, grademax, videotype, null,
-                        end - start, start, end, contentType, cm, null, {}, null, null, {
-                        url: videourl,
-                        posterimage,
-                        name,
-                    });
+                    try {
+                        relContentTypeAmd[contentType.name] = new Module(player, itemsdata, cmid, courseid, null,
+                            completionpercentage, null, grademax, videotype, null,
+                            end - start, start, end, contentType, cm, null, {}, null, null, {
+                            url: videourl,
+                            posterimage,
+                            name,
+                        });
+                    } catch (error) {
+                        window.console.error(error);
+                    }
+                    resolve();
+                }, (error) => {
+                    // The report goes on without this type: its cells have a branch for a missing module.
+                    window.console.error(error);
                     resolve();
                 });
             });
@@ -280,6 +290,7 @@ const init = async(cmid, groupid, grademax, itemids, completionpercentage, video
                     data = data.replace(/<img /g, '<img loading="lazy" ');
                     return `<div class="d-flex align-items-center">
                     ${access.canedit == 1 ? `<input class="iv-mr-3 bulk" type="checkbox"
+                         aria-label="${escapeHtml(row.fullname)}"
                          data-record="${row.completionid}" ${row.timecreated > 0 ? '' : 'disabled'}
                          data-userid="${row.id}"/>` : ''}
                     <div class="text-truncate d-flex align-items-center justify-content-between flex-grow-1">${data}
@@ -633,7 +644,8 @@ const init = async(cmid, groupid, grademax, itemids, completionpercentage, video
             $('tr.selected td.checkbox input').prop("checked", true);
             $('tr:not(.selected) td.checkbox input').prop("checked", false);
             const bsAffix = isBS5 ? '-bs' : '';
-            $(`#completiontable [data${bsAffix}-toggle="tooltip"], #reporttable [data${bsAffix}-toggle="tooltip"]`).tooltip();
+            createTooltips(
+                $(`#completiontable [data${bsAffix}-toggle="tooltip"], #reporttable [data${bsAffix}-toggle="tooltip"]`));
         });
 
         ReportBase.registerBulkActions(tabledata, {
@@ -678,17 +690,19 @@ const init = async(cmid, groupid, grademax, itemids, completionpercentage, video
             let title = escapeText($this.closest('table').find('th').eq(cellIndex).text());
 
             const deleteCompletionData = async() => {
-                // Presses within one second of a confirmed delete are ignored; the timer does not wait for the request.
+                // Presses while a confirmed delete is on its way are ignored.
                 if (deletingCell) {
                     return;
                 }
                 deletingCell = true;
-                setTimeout(() => {
-                    deletingCell = false;
-                }, 1000);
                 let theAnnotation = itemsdata.find(x => x.id == itemid);
-                const module = relContentTypeAmd[theAnnotation.type];
-                if (module.deleteCompletionData(recordid, itemid, userid)) {
+                // A type whose module did not load is deleted from the way most types are.
+                const module = relContentTypeAmd[theAnnotation.type] || new Base(player, itemsdata, cmid, courseid, null,
+                    completionpercentage, null, grademax, videotype, null, end - start, start, end, {}, cm);
+                try {
+                    if (!await module.deleteCompletionData(recordid, itemid, userid)) {
+                        throw new Error('');
+                    }
                     if (serverMode) {
                         // The row and the footer come back from the server.
                         ReportBase.reloadServerTable(tabledata);
@@ -715,10 +729,13 @@ const init = async(cmid, groupid, grademax, itemids, completionpercentage, video
                     }), {
                         type: 'success'
                     });
-                } else {
-                    addToast(M.util.get_string('completionreseterror', 'mod_interactivevideo'), {
-                        type: 'error'
+                } catch (error) {
+                    // The row stays as it was; the server says why when it answered.
+                    addToast(escapeText(error.message) || M.util.get_string('completionreseterror', 'mod_interactivevideo'), {
+                        type: 'danger'
                     });
+                } finally {
+                    deletingCell = false;
                 }
             };
 
@@ -765,7 +782,7 @@ const init = async(cmid, groupid, grademax, itemids, completionpercentage, video
                 new Module(player, itemsdata, cmid, courseid, null,
                     completionpercentage, null, grademax, videotype, null,
                     end - start, start, end, null, cm).init();
-            });
+            }, (error) => window.console.error(error));
         });
         /**
          * The rows a content type's displayReportView() is handed, or null when it must not be called.
@@ -795,6 +812,19 @@ const init = async(cmid, groupid, grademax, itemids, completionpercentage, video
         };
 
         /**
+         * Say in an interaction's report that it could not be fetched, unless it is already showing something.
+         *
+         * @param {Object} root The modal root
+         */
+        const showReportError = async(root) => {
+            const message = await getString('contentnotloaded', 'mod_interactivevideo');
+            const $content = root.find('#content');
+            if ($content.text().trim() === '' && $content.children().not('.loader').length === 0) {
+                $content.empty().append($('<div class="alert alert-danger" role="alert"></div>').text(message));
+            }
+        };
+
+        /**
          * Show an interaction's report: the content type's own view, or in server mode a "choose a group" notice.
          *
          * @param {Object} instance The content type's module instance
@@ -803,11 +833,11 @@ const init = async(cmid, groupid, grademax, itemids, completionpercentage, video
          * @param {Object} root The modal root
          */
         const showReportView = async(instance, annotation, clientRows, root) => {
-            if (!serverMode) {
-                instance.displayReportView(annotation, clientRows, ReportBase, root, groupid);
-                return;
-            }
             try {
+                if (!serverMode) {
+                    await instance.displayReportView(annotation, clientRows, ReportBase, root, groupid);
+                    return;
+                }
                 const rows = await serverReportRows(instance);
                 if (rows) {
                     await instance.displayReportView(annotation, rows, ReportBase, root, groupid);
@@ -816,7 +846,8 @@ const init = async(cmid, groupid, grademax, itemids, completionpercentage, video
                 const message = await getString('reportchoosegroup', 'mod_interactivevideo', access.maxlearners);
                 root.find('#content').empty().append($('<div class="alert alert-info" role="status"></div>').text(message));
             } catch (error) {
-                Notification.exception(error);
+                window.console.error(error);
+                showReportError(root);
             }
         };
 
@@ -872,7 +903,8 @@ const init = async(cmid, groupid, grademax, itemids, completionpercentage, video
             }).addClass('active ' + theAnnotation.type);
             root.find('#message').html(`<div class="modal-content iv-rounded-lg">
                     <div class="modal-header d-flex align-items-center shadow-sm" id="title">
-                        <h5 class="modal-title text-truncate mb-0 d-flex align-items-center">
+                        <h5 class="modal-title text-truncate mb-0 d-flex align-items-center"
+                            id="modal-title-${theAnnotation.id}">
                             <i class="${typeIcon} iv-mr-2 d-none d-md-inline fs-25px" aria-hidden="true"></i>
                             <span class="text-truncate">${title}</span>
                         </h5>
@@ -889,6 +921,8 @@ const init = async(cmid, groupid, grademax, itemids, completionpercentage, video
                     </div>
                     </div>
                 </div>`);
+            // The title core's dialog was labelled by went with its content.
+            root.attr('aria-labelledby', `modal-title-${theAnnotation.id}`);
 
             root.find('#message').on('click', '#close-' + theAnnotation.id, function() {
                 root.attr('data-region', 'modal-container');
@@ -898,7 +932,6 @@ const init = async(cmid, groupid, grademax, itemids, completionpercentage, video
             });
 
             root.off(ModalEvents.hidden).on(ModalEvents.hidden, function() {
-                $('#annotation-modal').modal('hide');
                 $('#annotation-modal').remove();
             });
 
@@ -931,6 +964,9 @@ const init = async(cmid, groupid, grademax, itemids, completionpercentage, video
                         showReportView(new Module(player, itemsdata, cmid, courseid, null,
                             completionpercentage, null, grademax, videotype, null,
                             end - start, start, end, theAnnotation.prop, cm), theAnnotation, tabledatajson, root);
+                    }, (error) => {
+                        window.console.error(error);
+                        showReportError(root);
                     });
                 }
                 $(this).find('.close-modal').focus();
@@ -943,12 +979,22 @@ const init = async(cmid, groupid, grademax, itemids, completionpercentage, video
 
             modal.show();
         };
-        $(document).on('click', '[data-item] a', openInteractionReport);
+        $(document).on('click', 'th[data-item] a', openInteractionReport);
         // The title sits in a header that sorts when clicked: opening the report must not also sort the column.
         $('#completiontable thead th[data-item] a').on('click', function(e) {
             e.preventDefault();
             e.stopPropagation();
             return openInteractionReport.call(this);
+        }).on('keydown keypress', function(e) {
+            // The same for the keyboard, whose Enter on the header sorts as well, on keypress.
+            if (e.key !== 'Enter' && e.key !== ' ') {
+                return;
+            }
+            e.preventDefault();
+            e.stopPropagation();
+            if (e.type === 'keydown') {
+                openInteractionReport.call(this);
+            }
         });
 
         ReportBase.registerSingleReset(tabledata, {
@@ -977,7 +1023,7 @@ const init = async(cmid, groupid, grademax, itemids, completionpercentage, video
                         end - start, start, end, theAnnotation.prop, cm).getCompletionData(theAnnotation, userid))
                     .then(resolve)
                     .catch(reject);
-                });
+                }, reject);
             });
         };
 
@@ -1031,6 +1077,13 @@ const init = async(cmid, groupid, grademax, itemids, completionpercentage, video
                 }
                 return Base.patchReportViewForXp(detail, newXp, maxXp);
             },
+        });
+    }).fail(async() => {
+        // An HTTP error, a timeout or a dropped connection: there is no table to wait for.
+        $('#background-loading').hide();
+        Notification.addNotification({
+            message: escapeHtml(M.util.get_string('reportnotloaded', 'mod_interactivevideo')),
+            type: 'error',
         });
     });
 };

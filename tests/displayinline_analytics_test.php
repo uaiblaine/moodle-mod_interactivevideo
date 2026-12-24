@@ -42,9 +42,10 @@ final class displayinline_analytics_test extends \advanced_testcase {
      *
      * @param array $itemfields Fields for the single interaction to create.
      * @param mixed $percentage When not null, the viewer's stored watch percentage for the interaction.
+     * @param float $endtime The end of the video, in seconds.
      * @return string The rendered card HTML.
      */
-    private function render_card_with_single_item(array $itemfields, $percentage = null): string {
+    private function render_card_with_single_item(array $itemfields, $percentage = null, float $endtime = 600): string {
         global $DB, $PAGE, $USER;
 
         $course = $this->getDataGenerator()->create_course();
@@ -55,7 +56,7 @@ final class displayinline_analytics_test extends \advanced_testcase {
             'showprogressbar' => 1,
             'showposterimage' => 1,
             'starttime' => 0,
-            'endtime' => 600,
+            'endtime' => $endtime,
         ]);
         // The local_ivanalytics subplugin seeds its own analytics interaction from the module form when a
         // watch-completion rule is set. Clear it so the fixture holds exactly one interaction.
@@ -157,5 +158,35 @@ final class displayinline_analytics_test extends \advanced_testcase {
         $this->assertStringContainsString('width: 100%', $this->render_card_with_single_item($item, 900));
         $control = $this->render_card_with_single_item($item, '50');
         $this->assertStringContainsString('width: 50%', $control, 'control: a number is shown');
+    }
+
+    /**
+     * The card shows the hours of a video from one hour on.
+     *
+     * @param float $endtime The end of the video, in seconds.
+     * @param string $shown The duration on the card.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('duration_provider')]
+    public function test_the_card_shows_the_hours_of_a_long_video(float $endtime, string $shown): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+
+        $html = $this->render_card_with_single_item(['type' => 'richtext', 'timestamp' => 5], null, $endtime);
+
+        $this->assertMatchesRegularExpression('~>\s*' . $shown . '\s*<~', $html);
+    }
+
+    /**
+     * Durations around one hour.
+     *
+     * @return array
+     */
+    public static function duration_provider(): array {
+        return [
+            'a second less than an hour' => [3599, '59:59'],
+            'one hour' => [3600, '01:00:00'],
+            'an hour and a fraction' => [3600.75, '01:00:00'],
+            'a second more' => [3601, '01:00:01'],
+        ];
     }
 }

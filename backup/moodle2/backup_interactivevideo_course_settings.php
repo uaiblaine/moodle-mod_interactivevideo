@@ -66,6 +66,11 @@ class backup_interactivevideo_course_settings extends backup_activity_structure_
             'courseid' => backup::VAR_COURSEID,
         ]);
 
+        // The files of the default end screen and poster are the course's, not this activity's.
+        $coursecontextid = \context_course::instance($this->task->get_courseid())->id;
+        $interactivevideosetting->annotate_files('mod_interactivevideo', 'endscreentext', null, $coursecontextid);
+        $interactivevideosetting->annotate_files('mod_interactivevideo', 'posterimage', null, $coursecontextid);
+
         // 6. Return the container as the root.
         return $this->prepare_activity_structure($container);
     }

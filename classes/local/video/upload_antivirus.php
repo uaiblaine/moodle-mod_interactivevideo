@@ -17,7 +17,8 @@
 namespace mod_interactivevideo\local\video;
 
 /**
- * Scans a received upload with the site's antivirus, as core scans every other upload (docs/video-upload-pipeline.md, 4.14).
+ * Scans a received upload with the site's antivirus, as core scans the uploads it takes itself
+ * (docs/video-upload-pipeline.md, 4.14).
  *
  * Core's upload repository, its web service upload and its H5P endpoint call \core\antivirus\manager::scan_file() before a
  * file reaches the pool; a resumable upload assembles its file outside them, so the finaliser asks for the same scan before

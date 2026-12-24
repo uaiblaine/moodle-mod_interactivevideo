@@ -29,6 +29,7 @@ import quickform from './quickform';
 import * as PlayerLoader from 'mod_interactivevideo/player/loader';
 import ModalEvents from 'core/modal_events';
 import './libraries/jquery-ui';
+import * as BsPlugin from 'mod_interactivevideo/bsplugin';
 
 let ModalFactory;
 /**
@@ -704,7 +705,7 @@ export default {
          */
         const runInteraction = (annotation) => {
             // Remove the previous message but keep the one below the video.
-            $('#annotation-modal').modal('hide');
+            BsPlugin.closeInteractionPopup();
             $('#message').not('[data-placement=bottom]').not('.sticky').remove();
             $('#end-screen').remove();
             player.pause();
@@ -908,9 +909,9 @@ export default {
                 $annotationlist.find('tr').removeClass('active');
                 $annotationlist.find('tr[data-id="' + currentAnnotation.id + '"]').addClass('active');
                 // Show tooltip for two seconds.
-                $videonav.find('.annotation[data-id="' + currentAnnotation.id + '"] .item').tooltip('show');
+                BsPlugin.showTooltips($videonav.find('.annotation[data-id="' + currentAnnotation.id + '"] .item'));
                 setTimeout(function() {
-                    $videonav.find('.annotation[data-id="' + currentAnnotation.id + '"] .item').tooltip('hide');
+                    BsPlugin.hideTooltips($videonav.find('.annotation[data-id="' + currentAnnotation.id + '"] .item'));
                 }, 2000);
             }
         };
@@ -1524,13 +1525,13 @@ export default {
         // Display tooltip on anntation indicator when annotation on the list is hovered.
         $(document).on('mouseenter', 'tr.annotation', function() {
             const id = $(this).data('id');
-            $videonav.find(`ul li[data-id="${id}"] .item`).tooltip('show');
+            BsPlugin.showTooltips($videonav.find(`ul li[data-id="${id}"] .item`));
         });
 
         // Remove tooltip when annotation on the list is not hovered.
         $(document).on('mouseleave', 'tr.annotation', function() {
             const id = $(this).data('id');
-            $videonav.find(`ul li[data-id="${id}"] .item`).tooltip('hide');
+            BsPlugin.hideTooltips($videonav.find(`ul li[data-id="${id}"] .item`));
             if (!isBS5) {
                 $('.tooltip').remove();
             }
@@ -1575,7 +1576,7 @@ export default {
         };
 
         $(document).on('annotationitemsrendered', function() {
-            $timelinewrapper.find(`[data${bsAffix}-toggle="tooltip"]`).tooltip({
+            BsPlugin.createTooltips($timelinewrapper.find(`[data${bsAffix}-toggle="tooltip"]`), {
                 'boundary': 'window',
                 'container': '#timeline',
             });
@@ -2240,6 +2241,9 @@ export default {
             let $body = $('#contentmodal-original .modal-content').html();
             root.attr('id', 'contentmodal');
             root.find('.modal-dialog .modal-content').html($body);
+            // The copied header holds the title; core's own went with the content.
+            root.find('.modal-title').attr('id', 'contentmodal-heading');
+            root.attr('aria-labelledby', 'contentmodal-heading');
             contentTypeModal.show();
 
             root.on(ModalEvents.hidden, function() {
@@ -2315,7 +2319,7 @@ export default {
                 $item.find('i').toggleClass('bi-check', q == currentQuality);
                 $('#qualitieslist').append($item);
             });
-            $(this).find(`[data${bsAffix}-toggle=dropdown]`).dropdown('update');
+            BsPlugin.updateDropdowns($(this).find(`[data${bsAffix}-toggle=dropdown]`));
         });
 
         $(document).on('click', '.changequality', function(e) {

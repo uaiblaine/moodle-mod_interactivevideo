@@ -13,6 +13,7 @@
        below follows the same way. */
     --ivprimary: var(--bs-primary, var(--primary, #0f6cbf));
     --ivsecondary: #ced4da;
+    --ivsecondary-text: #1d2125;
     --ivsuccess: #357a32;
     --ivinfo: #008196;
     --ivwarning: #f0ad4e;
@@ -39,6 +40,7 @@
     --ivgray-dark: #343a40;
     --ivprimary: var(--bs-primary, var(--primary, #0f6cbf));
     --ivsecondary: #535d66;
+    --ivsecondary-text: #fff;
     --ivsuccess: #357a32;
     --ivinfo: #008196;
     --ivlight: #292e33;
@@ -284,7 +286,7 @@
 }
 
 .iv-badge-secondary {
-    color: #1d2125 !important;
+    color: var(--ivsecondary-text) !important;
     background-color: var(--ivsecondary) !important;
 }
 
@@ -299,7 +301,7 @@
 }
 
 .iv-badge-warning {
-    color: #fff !important;
+    color: #1d2125 !important;
     background-color: var(--ivwarning) !important;
 }
 
@@ -1630,15 +1632,25 @@ body:has(.modtype_interactivevideo) .toast-wrapper {
 
 .path-mod-interactivevideo #message[data-placement=side] #content {
     overflow: auto;
-    height: calc(var(--ivdvh) - 80px);
-    max-height: calc(var(--ivdvh) - 80px);
+    height: calc(var(--ivdvh) - 94px);
+    max-height: calc(var(--ivdvh) - 94px);
 }
 
 .path-mod-interactivevideo #annotation-sidebar .sidebar-nav-item {
     background-color: var(--ivdangeralt);
-    height: 10px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 24px;
+    padding: 0;
     cursor: pointer;
+    border: 0;
     border-right: 1px solid var(--ivdanger);
+    color: #1d2125;
+}
+
+.path-mod-interactivevideo #annotation-sidebar .sidebar-nav-item.active {
+    color: #fff;
 }
 
 .path-mod-interactivevideo #annotation-sidebar .sidebar-nav-item.no-completion {
@@ -2017,6 +2029,34 @@ body:has(.modtype_interactivevideo) .toast-wrapper {
     cursor: pointer;
 }
 
+/* A button that looks like the text around it. */
+.path-mod-interactivevideo .iv-plain-button {
+    max-width: 100%;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: start;
+}
+
+/* Inside the edge: these stand in boxes that cut what overflows. */
+.path-mod-interactivevideo .iv-plain-button:focus-visible,
+.path-mod-interactivevideo #annotation-sidebar .sidebar-nav-item:focus-visible {
+    outline: 2px solid currentcolor;
+    outline-offset: -2px;
+}
+
+.path-mod-interactivevideo #iv-player-error {
+    position: absolute;
+    z-index: 105;
+    top: 1rem;
+    inset-inline: 1rem;
+    max-width: 30rem;
+    margin: 0 auto;
+    text-align: center;
+}
+
 .path-mod-interactivevideo .cursor-move {
     cursor: move;
 }
@@ -2106,8 +2146,11 @@ body:has(.modtype_interactivevideo) .toast-wrapper {
     transition: opacity ease-in-out 600ms;
 }
 
+/* While the keyboard is in them too; a press of the mouse leaves the focus on the button but does not hold them. */
 .path-mod-interactivevideo #controller.fadeOut:hover,
-.path-mod-interactivevideo .navbar.fadeOut:hover {
+.path-mod-interactivevideo .navbar.fadeOut:hover,
+.path-mod-interactivevideo #controller.fadeOut:has(:focus-visible),
+.path-mod-interactivevideo .navbar.fadeOut:has(:focus-visible) {
     opacity: 1 !important;
 }
 
@@ -2118,6 +2161,12 @@ body:has(.modtype_interactivevideo) .toast-wrapper {
 
 .path-mod-interactivevideo #interactivevideo-container #chapter-container-left {
     left: -100%;
+}
+
+/* Off the screen the closed panel would keep its buttons in the tab order. It leaves once it has slid away. */
+#page-mod-interactivevideo-view #interactivevideo-container:not(.chapter-open) #chapter-container-left {
+    visibility: hidden;
+    transition: left ease-in-out 300ms, visibility 0s linear 300ms;
 }
 
 .path-mod-interactivevideo #interactivevideo-container.chapter-open #chapter-container-left {
@@ -2987,6 +3036,50 @@ body:has(.modtype_interactivevideo) .toast-wrapper {
     z-index: 1;
 }
 
+/* A finger needs 24 pixels, where a mark is 5 and the bar 4. A mark reaches up, away from the bar; the bar reaches up
+   behind the marks, and the position handle round itself, both short of the buttons below. The dots lie over every
+   reach, so that a mark close to another can still be hit on its dot. */
+@media (pointer: coarse) {
+    .path-mod-interactivevideo .alternative #interactions-nav {
+        z-index: 2;
+    }
+
+    .path-mod-interactivevideo .alternative #interactions-nav li {
+        z-index: auto;
+    }
+
+    .path-mod-interactivevideo .alternative #interactions-nav li .item {
+        position: relative;
+        z-index: 1;
+    }
+
+    .path-mod-interactivevideo .alternative #interactions-nav li::before,
+    .path-mod-interactivevideo .alternative #video-nav li.chapter::before,
+    .path-mod-interactivevideo .alternative #video-nav #seek::before,
+    .path-mod-interactivevideo .alternative #video-nav #seekhead::before {
+        content: "";
+        position: absolute;
+        inset: -14px -7px 0;
+    }
+
+    .path-mod-interactivevideo .alternative #controller.align-indicator #interactions-nav li::before {
+        inset: -14px -2px 0;
+    }
+
+    .path-mod-interactivevideo .alternative #video-nav #seek::before {
+        inset: -14px 0 0;
+    }
+
+    .path-mod-interactivevideo .alternative #video-nav #seekhead::before {
+        inset: -7px;
+    }
+}
+
+/* The page must not scroll while a finger drags the handle. */
+.path-mod-interactivevideo .alternative #video-nav #seekhead {
+    touch-action: none;
+}
+
 .path-mod-interactivevideo #video-nav #position {
     position: absolute;
     display: flex;
@@ -3466,7 +3559,7 @@ body:has(.modtype_interactivevideo) .toast-wrapper {
 .iv-enablecontenttypes-modal .iv-enablecontenttypes-row:hover .iv-badge-secondary,
 .iv-enablecontenttypes-modal .iv-enablecontenttypes-row:focus-within .iv-badge-secondary {
     background-color: var(--ivsecondary) !important;
-    color: #1d2125 !important;
+    color: var(--ivsecondary-text) !important;
 }
 
 .iv-enablecontenttypes-modal .iv-enablecontenttypes-row:hover .iv-badge-success,
@@ -3478,7 +3571,7 @@ body:has(.modtype_interactivevideo) .toast-wrapper {
 .iv-enablecontenttypes-modal .iv-enablecontenttypes-row:hover .iv-badge-warning,
 .iv-enablecontenttypes-modal .iv-enablecontenttypes-row:focus-within .iv-badge-warning {
     background-color: var(--ivwarning) !important;
-    color: #fff !important;
+    color: #1d2125 !important;
 }
 
 .iv-enablecontenttypes-modal .iv-enablecontenttypes-row:hover .iv-badge-info,
@@ -4992,13 +5085,32 @@ body:has(.interactivevideo-card) #format_tiles_overlay {
     pointer-events: none;
 }
 
+/* Hidden from view alone: the text is the button's name. */
 @container message (max-width: 900px) {
     [dir="ltr"] .path-mod-interactivevideo #message[data-placement] #completiontoggle span {
-        display: none !important;
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
     }
 
     [dir="rtl"] .path-mod-interactivevideo #message[data-placement] #completiontoggle span {
-        display: none !important;
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+    }
+}
+
+@media (max-width: 575.98px) {
+    .path-mod-interactivevideo .iv-toggle-text {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
     }
 }
 

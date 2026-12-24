@@ -25,8 +25,9 @@
 define([
     'jquery', 'core/str', 'core/event_dispatcher', 'core/toast', 'core/templates',
     'mod_interactivevideo/quickform', 'mod_interactivevideo/fullscreen', 'mod_interactivevideo/sound',
-    'mod_interactivevideo/player/loader', 'mod_interactivevideo/libraries/jquery-ui'
-], function($, str, eventDispatcher, Toast, Templates, quickform, Fullscreen, Sound, PlayerLoader) {
+    'mod_interactivevideo/player/loader', 'mod_interactivevideo/bsplugin', 'mod_interactivevideo/displaycontent',
+    'mod_interactivevideo/libraries/jquery-ui'
+], function($, str, eventDispatcher, Toast, Templates, quickform, Fullscreen, Sound, PlayerLoader, BsPlugin, DisplayContent) {
     const getString = str.get_string;
     const {dispatchEvent} = eventDispatcher;
     const ctRenderer = {};
@@ -421,13 +422,18 @@ define([
                     const cend = $(this).data('end');
                     if (x.timestamp >= cstart && x.timestamp < cend) {
                         $(this).find('.annolistinchapter')
-                            .append(`<li class="border-bottom anno d-flex align-items-center justify-content-between
-                         px-3 py-2 ${x.completed ? "completed" : ""}" data-id="${x.id}" data-timestamp="${x.timestamp}">
+                            .append(`<li class="border-bottom anno ${x.completed ? "completed" : ""}"
+                         data-id="${x.id}" data-timestamp="${x.timestamp}">
+                         <button type="button" class="iv-plain-button w-100 d-flex align-items-center
+                         justify-content-between px-3 py-2">
                          <span class="text-nowrap">
-                         <i class="small bi ${x.completed ? "bi-check-circle-fill text-success" : 'bi-circle'} iv-mr-2"></i>
-                         <i class="${JSON.parse(x.prop).icon} iv-mr-2"></i></span>
+                         <i class="small bi ${x.completed ? "bi-check-circle-fill text-success" : 'bi-circle'} iv-mr-2"
+                         role="img" aria-label="${M.util.get_string(x.completed ? 'completioncompleted' : 'completionincomplete',
+                             'mod_interactivevideo')}"></i>
+                         <i class="${JSON.parse(x.prop).icon} iv-mr-2" aria-hidden="true"></i></span>
                          <span class="flex-grow-1 text-truncate">${x.formattedtitle}</span>
-                         <span class="text-nowrap">${x.xp}<i class="bi bi-star iv-ml-1"></i></span></li>`);
+                         <span class="text-nowrap">${x.xp}<i class="bi bi-star iv-ml-1" aria-hidden="true"></i></span>
+                         </button></li>`);
                     }
                 });
             }
@@ -466,6 +472,80 @@ define([
     };
 
     window.fireConfetti = fireConfetti;
+
+    let playState = null;
+
+    /**
+     * Show and announce on the play button what it does now.
+     *
+     * Nothing waits for the label: a save on unload runs beside it. A label that arrives after the state changed
+     * again is dropped, and a string that does not load leaves the button as it was.
+     *
+     * @param {boolean} isPlaying Whether the video plays.
+     */
+    const showPlayState = (isPlaying) => {
+        const $playpause = $('#playpause');
+        playState = isPlaying;
+        $playpause.find('i').toggleClass('bi-pause-fill', isPlaying).toggleClass('bi-play-fill', !isPlaying);
+        getString(isPlaying ? 'pausetooltip' : 'playtooltip', 'mod_interactivevideo').then((label) => {
+            if (playState === isPlaying) {
+                BsPlugin.renameControl($playpause, label);
+            }
+            return label;
+        }).catch(() => null);
+    };
+
+    /**
+     * Tick the chosen entry of a menu of the control bar.
+     *
+     * @param {jQuery} $items Every entry.
+     * @param {jQuery} $chosen The chosen one.
+     */
+    const markChosen = ($items, $chosen) => {
+        $items.removeAttr('aria-current').find('i').removeClass('bi-check');
+        $chosen.attr('aria-current', 'true').find('i').addClass('bi-check');
+    };
+
+    /**
+     * Give the focus to a part of the player that has just appeared, unless the person is somewhere else.
+     *
+     * @param {jQuery} $target What appeared; it must be focusable.
+     * @param {string} [from] Selector of what the focus may be taken from besides the page itself.
+     */
+    const focusIfFree = ($target, from = null) => {
+        const active = document.activeElement;
+        const free = !active || active === document.body || (from !== null && active.closest(from) !== null);
+        // A frame without the focus would take it from the page around it.
+        if ($target.length > 0 && free && document.hasFocus()) {
+            $target[0].focus({preventScroll: true});
+        }
+    };
+
+    /** The keys the player answers to. */
+    const SHORTCUTS = ['Space', 'KeyC', 'KeyM', 'KeyF', 'KeyR', 'KeyS', 'KeyE', 'ArrowLeft', 'ArrowRight'];
+
+    /**
+     * Whether a key pressed on the focused element is a shortcut of the player.
+     *
+     * Only where the element has no use for the key: the page itself, the end screen, which takes the focus when the
+     * video ends, the start button but for Space, and the chapter panel for the key that opened it.
+     *
+     * @param {Element} active The focused element.
+     * @param {string} code The key's code.
+     * @returns {boolean}
+     */
+    const isShortcut = (active, code) => {
+        if (!SHORTCUTS.includes(code)) {
+            return false;
+        }
+        if (!active || active === document.body || active.id === 'end-screen') {
+            return true;
+        }
+        if (active.id === 'play') {
+            return code !== 'Space';
+        }
+        return code === 'KeyC' && active.closest('#chapter-container-left') !== null;
+    };
 
     // Sound effects, for the interaction plugins too.
     window.IVAudio = Sound.effects();
@@ -580,6 +660,7 @@ define([
                 return (h > 0 ? h + ':' : '') + (m < 10 ? '0' : '') + m + ':' + (s < 10 ? '0' : '') + s;
             };
 
+            let progressText = null; // What the progress bar last announced.
             /**
              * Function to replace the progress bars on the video navigation.
              * @param {number} percentage
@@ -596,6 +677,16 @@ define([
                     $progressbar.css('width', percentage + '%');
                     $seekhead.css('left', percentage + '%');
                     $lightprogressbar.css('width', percentage + '%');
+                    // This runs on every frame: the attributes are written once a second.
+                    const text = player.live ? livestring
+                        : `${convertSecondsToHMS(time)} / ${convertSecondsToHMS(totaltime)}`;
+                    if (text !== progressText) {
+                        progressText = text;
+                        $progressbar.add('#lightprogress').attr({
+                            'aria-valuenow': Math.max(0, Math.round(percentage)) || 0,
+                            'aria-valuetext': text,
+                        });
+                    }
                     resolve(true);
                 });
             };
@@ -817,6 +908,7 @@ define([
                     $("#play").removeClass('d-none');
                     $("#spinner").remove();
                     $("#video-info").removeClass('d-none');
+                    focusIfFree($('#play'));
                     return true;
                 }
 
@@ -983,14 +1075,18 @@ define([
                     await Promise.all(contentTypes.map(contentType => {
                         return new Promise((resolve) => {
                             require([contentType.amdmodule], function(Type) {
-                                ctRenderer[contentType.name] = new Type(player, releventAnnotations, interaction, course, userid,
-                                    completionpercentage, gradeiteminstance, grademax, vtype, preventskip, totaltime, start,
-                                    end, contentType, cmid, token, displayoptions, completionid, extendedcompletion, {
-                                    isPreviewMode,
-                                    isCompleted,
-                                    iseditor,
-                                    url
-                                });
+                                try {
+                                    ctRenderer[contentType.name] = new Type(player, releventAnnotations, interaction, course,
+                                        userid, completionpercentage, gradeiteminstance, grademax, vtype, preventskip, totaltime,
+                                        start, end, contentType, cmid, token, displayoptions, completionid, extendedcompletion, {
+                                        isPreviewMode,
+                                        isCompleted,
+                                        iseditor,
+                                        url
+                                    });
+                                } catch (error) {
+                                    window.console.error(error);
+                                }
                                 resolve();
                             }, function(error) {
                                 // A type whose module fails to load is left out rather than holding the player load.
@@ -999,6 +1095,8 @@ define([
                             });
                         });
                     }));
+
+                    dropUnloadedInteractions(releventAnnotations);
 
                     await Promise.all(contentTypes.map(async(contentType) => {
                         try {
@@ -1011,6 +1109,54 @@ define([
                         renderer.ivCtRenderer = ctRenderer;
                     });
                 }
+
+                /**
+                 * Leave out the interactions whose content type did not load, and say so.
+                 *
+                 * Without a renderer none of them can be drawn or run, so a required one must not hold the learner
+                 * either. The server keeps judging the progress by its own list.
+                 *
+                 * @param {Array} releventAnnotations - Changed in place: the renderers and window.ANNOS hold this same list.
+                 */
+                function dropUnloadedInteractions(releventAnnotations) {
+                    if (!ctRenderer.chapter) {
+                        $('#chaptertoggle, #chapter-container-left, #chapter-container-right').remove();
+                    }
+                    const loaded = releventAnnotations.filter(x => ctRenderer[x.type]);
+                    // The chapter the player adds itself has no id, and nobody misses it.
+                    const missing = releventAnnotations.filter(x => !ctRenderer[x.type] && x.id != 0).length;
+                    releventAnnotations.splice(0, releventAnnotations.length, ...loaded);
+                    if (missing > 0) {
+                        // Not awaited: the player goes on whether or not the notice can be shown.
+                        getString('interactionsnotloaded', 'mod_interactivevideo', missing).then((message) => {
+                            Toast.add(message, {type: 'warning', autohide: false, closeButton: true});
+                            return message;
+                        }).catch(() => null);
+                    }
+                }
+            };
+
+            /**
+             * Tell the listeners that open messages are about to be removed, while what they read (an H5P frame's
+             * answers, the time spent) is still there. A completed one goes first: a listener that asks whether it is
+             * completed only when it is bound would save over the work the completion was given for.
+             *
+             * One at the side or below the video stays, unless the caller removes every message next.
+             *
+             * @param {jQuery} $messages The messages.
+             * @param {boolean} everyplace Whether a completed one goes first wherever it is shown.
+             */
+            const announceClosing = ($messages, everyplace = false) => {
+                $messages.each(function() {
+                    const id = $(this).data('id');
+                    $(this).removeClass('active');
+                    if (releventAnnotations.find(x => x.id == id)?.completed) {
+                        (everyplace ? $(this) : $(this).not('[data-placement=bottom]').not('.sticky')).remove();
+                    }
+                    if (id) {
+                        dispatchEvent('interactionclose', {'annotation': {'id': id}});
+                    }
+                });
             };
 
             /**
@@ -1049,7 +1195,9 @@ define([
                 viewedAnno = [...new Set(viewedAnno)];
 
                 // Remove the previous message but keep the one below the video.
-                $('#annotation-modal').modal('hide');
+                announceClosing($('#message.active').not('[data-placement=bottom]').not('.sticky')
+                    .not(`[data-id=${annotation.id}]`));
+                BsPlugin.closeInteractionPopup();
 
                 $('#message').not('[data-placement=bottom]').not('.sticky').not(`[data-id=${annotation.id}]`).remove();
                 $startscreen.fadeOut(300);
@@ -1166,12 +1314,13 @@ define([
                     if (captions && captions.length > 0) {
                         $changecaption.removeClass('d-none');
                         $changecaption.find('.dropdown-menu')
-                            .html(`<a class="dropdown-item changecaption px-3" data-lang="" href="#">
-                     <i class="bi fa-fw bi-check"></i>${await getString('off', 'mod_interactivevideo')}</a>`);
+                            .html(`<a class="dropdown-item changecaption px-3" data-lang="" href="#" role="menuitem"
+                     aria-current="true"><i class="bi fa-fw bi-check" aria-hidden="true"></i>`
+                                + `${await getString('off', 'mod_interactivevideo')}</a>`);
                         // Track labels and codes come from the video provider, so they are set as text and attributes.
                         captions.forEach((caption, i) => {
-                            const $item = $('<a class="dropdown-item changecaption text-white px-3" href="#">'
-                                + '<i class="bi fa-fw"></i></a>');
+                            const $item = $('<a class="dropdown-item changecaption text-white px-3" href="#" role="menuitem">'
+                                + '<i class="bi fa-fw" aria-hidden="true"></i></a>');
                             $item.attr('data-lang', String(caption.code)).append(document.createTextNode(caption.label));
                             $changecaption.find('.dropdown-menu').append($item);
                             if (i == captions.length - 1) {
@@ -1256,8 +1405,6 @@ define([
                 setRatioProperty($wrapper[0], ratio);
                 $wrapper.attr('data-gap', gap);
 
-                $startscreen.find('#start').focus();
-
                 // Resize observer
                 if (!reloaded) {
                     let vwrapper = document.querySelector('#video-wrapper');
@@ -1285,6 +1432,80 @@ define([
                     }
                     $('#annotation-content')[0].scrollIntoView({behavior: "smooth", block: "end", inline: "nearest"});
                 }
+            };
+
+            /** What dragging the position handle does, whatever drags it. Positions are pixels from the bar's start. */
+            const seekDrag = {
+                start: async(left) => {
+                    const isPaused = await player.isPaused();
+                    if (!isPaused) {
+                        player.pause();
+                    }
+                    $seekhead.addClass('active');
+                    $taskinfo.addClass('no-pointer-events');
+                    announceClosing($('#message.active').not('[data-placement=bottom]').not('.sticky'));
+                    $('#message').not('[data-placement=bottom]').not('.sticky').remove();
+                    $endscreen.fadeOut(300);
+                    $seek.append('<div id="position"><div id="timelabel"></div></div>');
+                    let $position = $('#position');
+                    $position.css('left', (left) + 'px');
+                    const formattedTime = convertSecondsToHMS(left / $videoNav.width() * totaltime);
+                    $position.find('#timelabel').text(formattedTime);
+                },
+                move: async(left) => {
+                    let percentage = left / $videoNav.width();
+                    let timestamp = percentage * totaltime + start;
+                    await replaceProgressBars(percentage * 100);
+                    $seek.find('#position').css('left', left + 'px');
+                    $seek.find('#position #timelabel').text(convertSecondsToHMS(timestamp - start));
+                    await player.seek(timestamp);
+                },
+                stop: () => {
+                    // Reset the launched annotation.
+                    lastrun = null;
+                    viewedAnno = [];
+                    setTimeout(function() {
+                        $taskinfo.removeClass('no-pointer-events');
+                    }, 200);
+                    setTimeout(function() {
+                        $('#seekhead').removeClass('active');
+                        $seek.find('#position').remove();
+                    }, 1000);
+                    player.play();
+                },
+            };
+
+            /** Let a finger or a pen drag the position handle: jQuery UI's draggable listens to the mouse alone. */
+            const dragSeekheadByTouch = () => {
+                const handle = $seekhead[0];
+                let pointer = null;
+                const leftOf = (e) => {
+                    const bar = $videoNav[0].getBoundingClientRect();
+                    return Math.min(Math.max(e.clientX - bar.left, 0), bar.width);
+                };
+                const release = (e) => {
+                    if (e.pointerId === pointer) {
+                        pointer = null;
+                        seekDrag.stop();
+                    }
+                };
+                handle.addEventListener('pointerdown', (e) => {
+                    // The classes that refuse a click on the bar refuse a drag as well.
+                    if (e.pointerType === 'mouse' || pointer !== null || $videoNav.is('.no-click, .no-pointer-events')) {
+                        return;
+                    }
+                    e.preventDefault();
+                    pointer = e.pointerId;
+                    handle.setPointerCapture(pointer);
+                    seekDrag.start(leftOf(e));
+                });
+                handle.addEventListener('pointermove', (e) => {
+                    if (e.pointerId === pointer) {
+                        seekDrag.move(leftOf(e));
+                    }
+                });
+                handle.addEventListener('pointerup', release);
+                handle.addEventListener('pointercancel', release);
             };
 
             /**
@@ -1380,46 +1601,11 @@ define([
                         'containment': '#video-nav',
                         'axis': 'x',
                         'cursor': 'col-resize',
-                        'start': async function(event, ui) {
-                            const isPaused = await player.isPaused();
-                            if (!isPaused) {
-                                player.pause();
-                            }
-                            $(this).addClass('active');
-                            $taskinfo.addClass('no-pointer-events');
-                            $('#message').not('[data-placement=bottom]').not('.sticky').remove();
-                            $endscreen.fadeOut(300);
-                            $seek.append('<div id="position"><div id="timelabel"></div></div>');
-                            let $position = $('#position');
-                            const relX = ui.position.left;
-                            $position.css('left', (relX) + 'px');
-                            const percentage = relX / $(this).width();
-                            const time = percentage * totaltime;
-                            const formattedTime = convertSecondsToHMS(time);
-                            $position.find('#timelabel').text(formattedTime);
-                        },
-                        'drag': async function(event, ui) {
-                            let timestamp = ((ui.position.left) / $videoNav.width()) * totaltime + start;
-                            let percentage = ui.position.left / $videoNav.width();
-                            await replaceProgressBars(percentage * 100);
-                            $seek.find('#position').css('left', ui.position.left + 'px');
-                            $seek.find('#position #timelabel').text(convertSecondsToHMS(timestamp - start));
-                            await player.seek(timestamp);
-                        },
-                        'stop': async function() {
-                            // Reset the launched annotation.
-                            lastrun = null;
-                            viewedAnno = [];
-                            setTimeout(function() {
-                                $taskinfo.removeClass('no-pointer-events');
-                            }, 200);
-                            setTimeout(function() {
-                                $('#seekhead').removeClass('active');
-                                $seek.find('#position').remove();
-                            }, 1000);
-                            player.play();
-                        }
+                        'start': (event, ui) => seekDrag.start(ui.position.left),
+                        'drag': (event, ui) => seekDrag.move(ui.position.left),
+                        'stop': () => seekDrag.stop(),
                     });
+                    dragSeekheadByTouch();
 
                     dispatchEvent('timeupdate', {'time': start}); // Dispatch the timeupdate event with the start time.
                 }
@@ -1486,12 +1672,7 @@ define([
                 if (!playerReady) {
                     return;
                 }
-                $('#playpause').find('i').removeClass('bi-pause-fill').addClass('bi-play-fill');
-                // Not awaited: the label is cosmetic and a save on unload must not wait for it. A string
-                // that fails to load is absorbed rather than left as an unhandled rejection.
-                getString('playtooltip', 'mod_interactivevideo')
-                    .then((label) => $('#playpause').attr('data-original-title', label))
-                    .catch(() => null);
+                showPlayState(false);
                 if (player.live) {
                     return;
                 }
@@ -1547,6 +1728,8 @@ define([
                 dispatchEvent('timeupdate', {'time': end});
                 $('#restart').removeClass('d-none').fadeIn(300);
                 $endscreen.removeClass('d-none').fadeIn(300);
+                // An interaction still open at the bottom or side keeps the focus.
+                focusIfFree($endscreen, '#controller');
                 dispatchEvent('ended', {'time': end});
                 replaceProgressBars(100);
                 videoEnded = true;
@@ -1746,17 +1929,13 @@ define([
 
                         $interactionNav.find('.annotation[data-id="' + theAnnotation.id + '"] .item').trigger('mouseover')
                             .addClass('active');
-                        if (isBS5) {
-                            $interactionNav.find('.annotation[data-id="' + theAnnotation.id + '"] [data-bs-toggle=tooltip]')
-                                .tooltip('show');
-                        }
+                        BsPlugin.showTooltips($interactionNav
+                            .find(`.annotation[data-id="${theAnnotation.id}"] [data${bsAffix}-toggle=tooltip]`));
                         setTimeout(function() {
                             $interactionNav.find('.annotation[data-id="' + theAnnotation.id + '"] .item')
                                 .trigger('mouseout').removeClass('active');
-                            if (isBS5) {
-                                $interactionNav.find('.annotation[data-id="' + theAnnotation.id + '"] [data-bs-toggle=tooltip]')
-                                    .tooltip('hide');
-                            }
+                            BsPlugin.hideTooltips($interactionNav
+                                .find(`.annotation[data-id="${theAnnotation.id}"] [data${bsAffix}-toggle=tooltip]`));
                         }, 2000);
 
                         if (lastrun && theAnnotation.id == lastrun) {
@@ -1822,20 +2001,11 @@ define([
                     $("#fullscreen").trigger('click');
                 }
 
-                $('#playpause').find('i').removeClass('bi-play-fill').addClass('bi-pause-fill');
-                $('#playpause').attr('data-original-title', await getString('pausetooltip', 'mod_interactivevideo'));
+                showPlayState(true);
 
-                if ($('#message.active').length > 0) {
-                    $('#message.active').each(function() {
-                        const mid = $(this).data('id');
-                        if (mid) {
-                            $(this).removeClass('active');
-                            dispatchEvent('interactionclose', {'annotation': {'id': mid}});
-                        }
-                    });
-                }
+                announceClosing($('#message.active'));
 
-                $('#annotation-modal').modal('hide');
+                BsPlugin.closeInteractionPopup();
                 $('#message').not('[data-placement=bottom]').not('.sticky').remove();
 
                 if (!videoEnded) {
@@ -1896,19 +2066,38 @@ define([
             const useViewportBoundary = (e) => {
                 const $toggle = $(e.target).closest(`.iv-sidebar [data${bsAffix}-toggle="dropdown"]`);
                 if ($toggle.length && !$toggle.attr(boundaryAttr)) {
-                    $toggle.attr(boundaryAttr, boundaryValue).dropdown('dispose');
+                    $toggle.attr(boundaryAttr, boundaryValue);
+                    BsPlugin.disposeDropdowns($toggle);
                 }
             };
             document.addEventListener('pointerdown', useViewportBoundary, true);
             document.addEventListener('keydown', useViewportBoundary, true);
 
-            $(document).on('click', '.completion-required', async function(e) {
-                e.preventDefault();
-                e.stopImmediatePropagation();
+            /**
+             * Say that the controls wait for the open interaction.
+             */
+            const refuseUntilCompleted = async() => {
                 Toast.add(await getString('youmustcompletethistaskfirst', 'mod_interactivevideo'), {
                     type: 'danger'
                 });
-                return;
+            };
+
+            // The refusal comes before the control's own handler: the style sheet stops the mouse alone, and Enter
+            // on a focused control is a click as well.
+            document.addEventListener('click', (e) => {
+                // The native click after a jQuery trigger: its handlers have run, the one below included.
+                if ($.event.triggered === 'click' || !(e.target instanceof Element) || !e.target.closest('.completion-required')) {
+                    return;
+                }
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                refuseUntilCompleted();
+            }, true);
+
+            $(document).on('click', '.completion-required', function(e) {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                refuseUntilCompleted();
             });
 
             const handleUnskippable = async(t) => {
@@ -1970,11 +2159,16 @@ define([
             $(document).on('click', '#message #refresh', function(e) {
                 e.preventDefault();
                 e.stopImmediatePropagation();
-                $(this).tooltip('hide');
+                BsPlugin.hideTooltips($(this));
                 const id = $(this).data('id');
                 const annotation = releventAnnotations.find(x => x.id == id);
-                $(this).closest('#message').remove();
+                // The listeners read the message, so they are told before it goes, or after it as in announceClosing().
+                const $message = $(this).closest('#message');
+                if (annotation.completed) {
+                    $message.remove();
+                }
                 dispatchEvent('interactionrefresh', {'annotation': annotation});
+                $message.remove();
                 runInteraction(annotation, true);
             });
 
@@ -2001,11 +2195,11 @@ define([
             const applyFullscreenState = (on) => {
                 $wrapper.toggleClass('fullscreen', on);
                 $('#interactivevideo-container').toggleClass('fullscreen', on);
-                $('#fullscreen').toggleClass('active', on);
+                $('#fullscreen').toggleClass('active', on).attr('aria-pressed', on ? 'true' : 'false');
                 $wrapper.find('#fullscreen i').toggleClass('bi-fullscreen', !on).toggleClass('bi-fullscreen-exit', on);
                 if (on) {
                     $videowrapper.css('padding-bottom', '0');
-                    $wrapper.find(`[data${bsAffix}-toggle="tooltip"]`).tooltip({
+                    BsPlugin.createTooltips($wrapper.find(`[data${bsAffix}-toggle="tooltip"]`), {
                         container: '#wrapper',
                         boundary: 'window',
                     });
@@ -2236,14 +2430,15 @@ define([
                     return;
                 }
 
-                $loader.fadeIn(300);
-                if ($(this).hasClass('no-click')) {
+                // Neither class stops the keyboard or the chapter list, which reach this handler without a pointer.
+                if ($(this).is('.no-click, .no-pointer-events')) {
                     // Add a tooltip that seeking is disabled.
                     Toast.add(await getString('youcannotviewthisannotationyet', 'mod_interactivevideo'), {
                         type: 'danger'
                     });
                     return;
                 }
+                $loader.fadeIn(300);
                 const currenttime = await player.getCurrentTime();
                 if (currenttime == timestamp && lastrun) {
                     $loader.fadeOut(300);
@@ -2328,6 +2523,7 @@ define([
             $(document).on('click', '#end-screen #restart', async function(e) {
                 e.preventDefault();
                 dispatchEvent('iv:playerRestart');
+                announceClosing($('#message.active'), true);
                 $('#message').remove();
                 // Remove sidebar/drawer.
                 if ($body.hasClass('hassidebar')) {
@@ -2372,9 +2568,8 @@ define([
                 }
             });
 
-            $(document).on('iv:playerStarted', async function() {
-                $('#playpause').find('i').removeClass('bi-play-fill').addClass('bi-pause-fill');
-                $('#playpause').attr('data-original-title', await getString('pausetooltip', 'mod_interactivevideo'));
+            $(document).on('iv:playerStarted', function() {
+                showPlayState(true);
             });
 
             $(document).on('click', '#playpause', async function(e) {
@@ -2382,7 +2577,7 @@ define([
                     return;
                 }
                 e.preventDefault();
-                $(this).tooltip('hide');
+                BsPlugin.hideTooltips($(this));
                 // Pause or resume the video.
                 const playing = await player.isPlaying();
                 if (playing) {
@@ -2445,17 +2640,19 @@ define([
             // Handle video control events:: mute/unmute
             $(document).on('click', '#mute', async function(e) {
                 e.preventDefault();
-                $(this).tooltip('hide');
                 $(this).toggleClass('active');
-                if ($(this).hasClass('active')) {
+                const muted = $(this).hasClass('active');
+                if (muted) {
                     player.mute();
-                    $(this).attr('data-original-title', await getString('unmutetooltip', 'mod_interactivevideo'));
                 } else {
                     player.unMute();
-                    $(this).attr('data-original-title', await getString('mutetooltip', 'mod_interactivevideo'));
                 }
-                $(this).find('i').toggleClass('bi-volume-mute bi-volume-up');
-                $(this).tooltip('show');
+                $(this).find('i').toggleClass('bi-volume-mute', muted).toggleClass('bi-volume-up', !muted);
+                const label = await getString(muted ? 'unmutetooltip' : 'mutetooltip', 'mod_interactivevideo');
+                // A second press while the string loads has its own label.
+                if ($(this).hasClass('active') === muted) {
+                    BsPlugin.renameControl($(this), label);
+                }
             });
 
             // Handle video control events:: playrate change
@@ -2463,8 +2660,7 @@ define([
                 e.preventDefault();
                 const rate = $(this).data('rate');
                 player.setRate(rate);
-                $('.changerate').find('i').removeClass('bi-check');
-                $(this).find('i').addClass('bi-check');
+                markChosen($('.changerate'), $(this));
             });
 
             // Handle video control:: Quality change
@@ -2479,28 +2675,29 @@ define([
                 let qualitiesLabel = quality.qualitiesLabel;
                 // Quality ids and labels come from the video provider, so they are set as attributes and text.
                 qualities.forEach((q, i) => {
-                    const $item = $('<a class="dropdown-item changequality text-white px-3" href="#"><i class="bi fa-fw"></i></a>');
+                    const $item = $('<a class="dropdown-item changequality text-white px-3" href="#" role="menuitem">'
+                        + '<i class="bi fa-fw" aria-hidden="true"></i></a>');
                     $item.attr('data-quality', String(q)).append(document.createTextNode(qualitiesLabel[i]));
-                    $item.find('i').toggleClass('bi-check', q == currentQuality);
                     $('#qualitieslist').append($item);
+                    if (q == currentQuality) {
+                        markChosen($item, $item);
+                    }
                 });
-                $(this).find(`[data${bsAffix}-toggle=dropdown]`).dropdown('update');
+                BsPlugin.updateDropdowns($(this).find(`[data${bsAffix}-toggle=dropdown]`));
             });
 
             $(document).on('click', '.changequality', function(e) {
                 e.preventDefault();
                 const quality = $(this).data('quality');
                 player.setQuality(quality);
-                $('.changequality').find('i').removeClass('bi-check');
-                $(this).find('i').addClass('bi-check');
+                markChosen($('.changequality'), $(this));
             });
 
             $(document).on('click', '#changecaption .changecaption', function(e) {
                 e.preventDefault();
                 const lang = $(this).data('lang');
                 player.setCaption(lang);
-                $('#changecaption .changecaption').find('i').removeClass('bi-check');
-                $(this).find('i').addClass('bi-check');
+                markChosen($('#changecaption .changecaption'), $(this));
                 if (lang == '') {
                     $('#changecaption .btn i').removeClass('bi-badge-cc-fill').addClass('bi-badge-cc');
                 } else {
@@ -2537,6 +2734,39 @@ define([
                 playerReady = false;
             });
 
+            // Whether the video last failed or last played: some players report an error they recover from.
+            let playerFailed = false;
+
+            /**
+             * Say over the video that it cannot be played, until it plays or the page is loaded again.
+             */
+            const showPlayerError = async() => {
+                playerFailed = true;
+                // Both come with the page (view.php): the connection may be what failed.
+                const strings = await str.get_strings([
+                    {key: 'thereisanissueloadingvideo', component: 'mod_interactivevideo'},
+                    {key: 'reload', component: 'core'},
+                ]);
+                if (!playerFailed || $('#iv-player-error').length > 0) {
+                    return;
+                }
+                const $error = $('<div id="iv-player-error" class="alert alert-danger" role="alert"></div>');
+                $error.append($('<p class="mb-2"></p>').text(strings[0]));
+                $error.append($('<button type="button" class="btn btn-danger btn-sm"></button>').text(strings[1])
+                    .on('click', () => window.location.reload()));
+                $videowrapper.append($error);
+            };
+
+            /**
+             * Take the error away: the video plays.
+             */
+            const clearPlayerError = () => {
+                if (playerFailed) {
+                    playerFailed = false;
+                    $('#iv-player-error').remove();
+                }
+            };
+
             const addPlayerEvents = function() {
                 const isMainPlayerEvent = (e) => {
                     const target = e?.target || e?.originalEvent?.target;
@@ -2558,6 +2788,7 @@ define([
                     if (!isMainPlayerEvent(e)) {
                         return;
                     }
+                    clearPlayerError();
                     if (pendingRestoreTime !== null) {
                         const expected = pendingRestoreTime;
                         pendingRestoreTime = null;
@@ -2583,6 +2814,7 @@ define([
                         player.pause();
                         return;
                     }
+                    clearPlayerError();
                     onPlay();
                     $loader.fadeOut(300);
                 });
@@ -2632,36 +2864,30 @@ define([
                     onLoaded(reloaded, e);
                 });
 
-                $(document).on('iv:playerError', async function() {
+                $(document).on('iv:playerError', function(e) {
+                    // An interaction's own player has its own error; a player that failed before it had an element
+                    // reports to the document.
+                    if (!isMainPlayerEvent(e) && e.target !== document) {
+                        return;
+                    }
                     $annotationcanvas.removeClass('d-none w-0');
                     $startscreen.addClass('d-none');
                     $('.video-block').addClass('no-pointer bg-transparent');
                     $('#spinner').remove();
-                    if ($('#player').is(':empty')) {
-                        $('#player').html(`<div class="alert alert-danger d-flex text-center h-100 rounded-0
-                         align-items-center justify-content-center">
-                        <img src="${M.cfg.wwwroot}/mod/interactivevideo/pix/404-error.png" alt="Error" class="w-25">
-                        </div>`);
-                    } else {
-                        Toast.add(await getString('thereisanissueloadingvideo', 'mod_interactivevideo'), {
-                            type: 'danger'
-                        });
-                    }
+                    showPlayerError();
                 });
 
                 $(document).on('iv:playerRateChange', function(e) {
-                    $('.changerate').find('i').removeClass('bi-check');
                     // Compared, not put in a selector: the value comes from the player, a quote in it would throw.
                     const rate = String(e.originalEvent.detail.rate);
-                    $('.changerate').filter((_, el) => el.getAttribute('data-rate') === rate).find('i').addClass('bi-check');
+                    markChosen($('.changerate'), $('.changerate').filter((_, el) => el.getAttribute('data-rate') === rate));
                 });
 
                 $(document).on('iv:playerQualityChange', function(e) {
                     $('#changequality').attr('data-current', e.originalEvent.detail.quality);
-                    $('.changequality').find('i').removeClass('bi-check');
                     const quality = String(e.originalEvent.detail.quality);
-                    $('.changequality').filter((_, el) => el.getAttribute('data-quality') === quality)
-                        .find('i').addClass('bi-check');
+                    markChosen($('.changequality'),
+                        $('.changequality').filter((_, el) => el.getAttribute('data-quality') === quality));
                 });
             };
 
@@ -2712,14 +2938,10 @@ define([
             };
 
             $(document).on('annotationitemsrendered', function() {
-                try {
-                    $wrapper.find(`[data${bsAffix}-toggle="tooltip"]`).tooltip({
-                        container: '#wrapper',
-                        boundary: 'window',
-                    });
-                } catch (error) {
-                    // Do nothing.
-                }
+                BsPlugin.createTooltips($wrapper.find(`[data${bsAffix}-toggle="tooltip"]`), {
+                    container: '#wrapper',
+                    boundary: 'window',
+                });
                 if (displayoptions.disableinteractionclickuntilcompleted == 1) {
                     $interactionNav.find('li:not(.completed)').addClass('no-click');
                 }
@@ -2743,8 +2965,7 @@ define([
             });
 
             $(`[data${bsAffix}-toggle="tooltip"]`).on('click', function() {
-                const $this = $(this);
-                $this.tooltip('hide');
+                BsPlugin.hideTooltips($(this));
             });
 
             const flushLeaveWatchedPoint = () => {
@@ -2852,6 +3073,7 @@ define([
                 } else {
                     $('.sidebar-nav-item[data-id=' + annotation.id + ']').removeClass('completed');
                 }
+                DisplayContent.refreshSidebarNav();
             });
 
             $(document).on('iv:autoplayBlocked', async function(e) {
@@ -2910,9 +3132,7 @@ define([
 
             // Implement keyboard shortcuts.
             document.addEventListener('keydown', async function(e) {
-                // Ignore spacebar when focus is on an input, textarea, or button
-                const activeTag = document.activeElement.tagName.toLowerCase();
-                if (activeTag !== 'body') {
+                if (!isShortcut(document.activeElement, e.code)) {
                     return;
                 }
 
@@ -2922,6 +3142,13 @@ define([
 
                 if (e.ctrlKey || e.metaKey || e.altKey) {
                     return; // Ignore if any modifier keys are pressed.
+                }
+
+                // The shortcuts reach the player without its controls, so they wait as the controls do.
+                if ($controller.hasClass('completion-required')) {
+                    e.preventDefault();
+                    refuseUntilCompleted();
+                    return;
                 }
 
                 switch (e.code) {

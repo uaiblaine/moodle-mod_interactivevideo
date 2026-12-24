@@ -105,8 +105,8 @@ verdict of the video rules before any byte is sent. The file then goes up in chu
 connection, a closed tab, a new login and a change of browser: the form offers an unfinished upload again,
 and selecting the same file continues it. When the site has an antivirus enabled (_Site administration >
 Plugins > Antivirus plugins_), the received video is scanned on the server before anything else reads it, as
-core scans every other upload: a threat refuses it, and a scan that fails keeps it and tries again for about an
-hour, then refuses it. With ClamAV on its own server (_TCP socket_), Moodle sends the whole video to clamd, which
+core scans its own uploads: a threat refuses it, and a scan that fails keeps it and tries again for about an
+hour, then refuses it. A learner's recording is scanned too, before it is stored. With ClamAV on its own server (_TCP socket_), Moodle sends the whole video to clamd, which
 refuses a stream above its `StreamMaxLength` (100 MB by default) as a failed scan, so every larger video would be
 refused: set `StreamMaxLength`, `MaxFileSize` and `MaxScanSize` to at least `videomaxbytes`. Saving the activity is refused for a video that did not arrive
 this way, or that is outside the standard and was not acknowledged; a video the activity already holds
@@ -145,8 +145,15 @@ A development, staging or intranet site needs no activation (see below).
 
 Server-side metadata requests go only to the provider hosts the plugin knows, plus the extra hosts an
 administrator lists in _Allowed metadata hosts_, and through Moodle's HTTP client, so the site's
-proxy and blocked-hosts settings apply. VdoCipher, the licence server, Embedly, jsDelivr and the video
-metadata lookups are declared as external locations in the privacy provider.
+proxy and blocked-hosts settings apply. VdoCipher, the licence server, Embedly, jsDelivr, the video
+metadata lookups, Bunny Stream and the other video providers are declared as external locations in the privacy provider.
+
+Every request the server sends verifies the other side's certificate. A server with a self-signed or incomplete
+certificate chain (some PeerTube instances have one) gives no title, poster or duration. A private certificate authority
+is trusted by adding it to the system's certificate store or to PHP's `curl.cainfo`.
+
+The VdoCipher API secret is stored encrypted with the site's own key, a file under `$CFG->secretdataroot` (by default in
+the data directory). A database restored on a site without that file cannot read it: enter the secret again there.
 
 The fetcher refuses a URL whose host is an IP address, on every redirect hop. A host _name_ that resolves to an address
 Moodle's default blocked-hosts list lets through still passes, and only the site's own _cURL blocked hosts_
@@ -339,7 +346,7 @@ one learner or for the whole activity, removes the completion and log rows and t
 learner's entries on the progress repair's retry list; a deletion for a user or a context removes the
 acknowledgements and the upload sessions there, with their part files. The retry list is not exported:
 an entry says only that the learner's completion row, exported with the rest, awaits a repair. The
-provider declares the five tables column by column, the gradebook and messaging links, and VdoCipher, the licence server, Embedly, jsDelivr and the video metadata lookups as external locations.
+provider declares the five tables column by column, the gradebook and messaging links, and VdoCipher, the licence server, Embedly, jsDelivr, the video metadata lookups, Bunny Stream and the other video providers as external locations.
 The video measurements hold no user and are not declared.
 
 **Caches** (all application caches; see "Running this plugin on a cluster"): `userprogress` (a
@@ -437,7 +444,7 @@ Site administration > Plugins > Activity modules > Interactive video. Every sett
   `reportmaxlearners` (the largest population loaded in one request), `reportexportsyncmax` (the largest
   export built on the server).
 - **Provider APIs:** `enableembedly` (load the Embedly library), `auth_vdocipher` (the VdoCipher API
-  secret), `vdocipher_annotate` (the VdoCipher watermark statement).
+  secret, stored encrypted), `vdocipher_annotate` (the VdoCipher watermark statement).
 - **Uploaded video:** `videomaxbytes` (the largest video an upload may assemble, 1 GB by default; no
   rule mode lifts it), `uploadretentiondays` (days an incomplete upload is kept, 3 by default),
   `pathtoffprobe` (the ffprobe binary, `/usr/bin/ffprobe` by default), `browserconvert` (_Allow

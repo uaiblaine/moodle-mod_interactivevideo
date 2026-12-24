@@ -180,8 +180,35 @@ so two writers can reach them in the opposite order of their commits. `derive()`
 the row again from the primary and writes the three from it (since 2026122300; `mod_flexbook` has its own `derive()` over
 the same lock, and calls `serialise()`, so its signature is a public one). Take it with no completion lock held. A new
 writer of a completion row calls it after its commit; `learner_results_test::test_the_writers_of_a_grade_are_the_ones_known`
-fails on a `grade_update()` or `rate_user()` elsewhere. `grade_sync::MODE_RESCALE` is outside it: core rescales the stored
-grades itself, so a save during a change of the maximum grade can still be overwritten by the rescaled older one.
+fails on a `grade_update()` or `rate_user()` elsewhere. `grade_sync::MODE_RESCALE` takes the same lock and scales each raw
+grade from the bounds its own row records, never by one factor for all (core's helper turned "no grade" into 0). The form
+reaches it only while nobody has a grade: core locks the maximum after that, and offering
+`interactivevideo_rescale_activity_grades()` would stop core standardising the raw grades that callback did not touch.
+Both modes of `grade_sync` can run twice over the same activity, so the task is retried; a new mode has to keep that.
+
+**An adhoc task queued because something changed carries what tells the change apart.** With `checkforexisting` core takes a
+task that is already running for an identical one, and drops the change. `grade_sync::queue()` carries the time,
+`outcome_mapping::queue_backfill()` the minute it is due (edits of one minute share a pass), `reevaluation::queue()` the
+revision. A long pass also reads its inputs again for each learner: the pass of a later change can overtake it.
+
+**The list in `iv_items_by_cmid` has no expiry, and a reader can set it after a writer dropped it.** So `get_cached_items()`
+reads the table again after the set and drops a list that changed. That holds only while every writer invalidates after
+its write is visible to others: after the commit, for a write inside a transaction.
+
+**The XP on the row and the XP in the grade are two numbers since 2026122400.** The row keeps everything the learner
+earned; `report_helper::gradable_xp()` takes out what details explain of interactions out of reach, for `derive()` and
+`interactivevideo_get_user_grades()` alike (a difference between the two makes every whole-activity update derive everybody
+again). Never lower the stored XP for reach: a disabled type or a widened window brings the interaction back. No upgrade
+computed the old grades again; they follow at the learner's next save.
+
+**A teacher's XP outlives the learner's saves.** A detail with `xpOverridden` keeps its xp in `commit_item_completion()`, and
+the tombstone of an un-mark or an own clear carries it as `overriddenXp`. Only a grader's `$replace` write, a grader's
+withdrawal of a scored interaction (a failed retake), a teacher's clear or the deletion of the whole progress ends it. A
+withdrawal under manual or view tracking is the learner's own un-mark. Both keys are dropped from what the browser posts.
+
+**The course cache is public to learners an activity is locked for.** `core_course_get_contents` publishes `customdata` of
+every activity shown on the course page. Nothing a restriction protects goes into it: the video's address and the end
+screen are read from the table, and `intro` (a key `format_mtube` reads) is emptied in `interactivevideo_cm_info_dynamic()`.
 
 **One progress row per (cmid, userid), unique in the database since 2026122300.** `create_completion()` answers a refused
 insert with the row that won, so a new insert into the table goes through it (the restore has its own rule: the row that
@@ -191,6 +218,27 @@ refuses modinfo and grade writes during an upgrade; `index_exists()` compares co
 two rows for a learner uses `tests/fixtures/duplicate_progress.php`, which puts the old index back for that test.
 
 ## Maintenance rules
+
+- **No module calls Bootstrap's jQuery interface** (`.tooltip(`, `.modal(`, `.dropdown(`...): on 5.3 it is registered only
+  when `window.jQuery` exists as Bootstrap evaluates, so on some page loads the call throws. Use
+  `mod_interactivevideo/bsplugin`, which also registers the missing interface for the content types that still call it
+  (five ship no source). An upstream sync brings such calls back; `bootstrap_plugin_calls_test` fails on them.
+  `#annotation-modal` is a core modal: `closeInteractionPopup()` closes it, `.modal('hide')` never did.
+- **`interactionclose` and `interactionrefresh` are sent before the message leaves the page, or after it when the interaction
+  is completed.** Their listeners read it (the content bank saves the answers of the H5P frame), so a new path that removes a
+  message sends the event first, once, and a deletion of a learner's data empties the body before it refreshes, or the refresh
+  saves what was deleted. Completed work goes first because a listener of another plugin may ask only when it is bound whether
+  the interaction is completed. A card at the side or below the video stays when the video plays on, so a type that saves
+  checks it in the listener; Restart removes every message, so there a completed card goes first wherever it is
+  (`announceClosing(..., true)`).
+- **The AMD modules can be run in a test**: `js/esm/tests/amd_page.ts` reads `amd/src` and puts stand-ins in core's place, and
+  the `jest` gate of `mdl ci` runs `player.test.ts` and `report.test.ts` on it. A mutation sweep runs PHPUnit alone, so a guard
+  of a script also has its line in `tests/interface_access_test.php`. The sections below that say there is no JavaScript
+  harness are older.
+- Every `\curl` request passes `\mod_interactivevideo\local\outbound::options()`, which turns certificate verification on
+  (core's default is off), and the VdoCipher secret is read by `\mod_interactivevideo\local\vdocipher_credential` alone.
+  An upstream sync can bring back a bare `$curl->get()` or `get_config('mod_interactivevideo', 'auth_vdocipher')`:
+  `outbound_test` and `vdocipher_credential_test` fail on either.
 
 - `plugins/iframe/providers.json` is upstream's provider list and is also the allowlist of the iframe plugin's
   outbound fetch: prune the providers whose domain has lapsed from time to time, since a re-registered domain would

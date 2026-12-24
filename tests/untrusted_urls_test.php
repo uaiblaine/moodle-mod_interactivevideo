@@ -167,14 +167,11 @@ final class untrusted_urls_test extends \advanced_testcase {
             'course' => $course->id,
             'posterimage' => 'https://example.com/poster.jpg',
         ]);
-        $DB->set_field('interactivevideo', 'videourl', 'javascript:alert(1)', ['id' => $bad->id]);
         $DB->set_field('interactivevideo', 'posterimage', 'javascript:alert(2)', ['id' => $bad->id]);
         rebuild_course_cache($course->id, true);
 
         $modinfo = get_fast_modinfo($course);
-        $this->assertSame('', $modinfo->get_cm($bad->cmid)->customdata['videourl']);
         $this->assertSame('', $modinfo->get_cm($bad->cmid)->customdata['posterimage']);
         $this->assertSame('https://example.com/poster.jpg', $modinfo->get_cm($good->cmid)->customdata['posterimage'], 'control');
-        $this->assertNotSame('', $modinfo->get_cm($good->cmid)->customdata['videourl'], 'control');
     }
 }

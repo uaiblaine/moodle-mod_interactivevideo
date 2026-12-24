@@ -78,6 +78,7 @@ class quicksettings_form extends \core_form\dynamic_form {
      * Sets data for dynamic submission
      */
     public function set_data_for_dynamic_submission(): void {
+        global $DB;
         $targetcm = $this->get_target_cm();
         $course = (int) $targetcm->course;
         $contextid = $this->get_context_for_dynamic_submission()->id;
@@ -107,8 +108,15 @@ class quicksettings_form extends \core_form\dynamic_form {
 
         $data['displayasstartscreen'] = $cm->customdata['displayasstartscreen'];
 
-        $draftitemid = file_get_submitted_draft_itemid('intro');
-        $intro = $cm->customdata['intro'];
+        // Both texts from the table, whose file addresses are @@PLUGINFILE@@. Each editor is given its draft area: without
+        // the id it posts an empty one of its own, and the save deletes every stored file that one does not hold.
+        $texts = $DB->get_record(
+            'interactivevideo',
+            ['id' => (int) $targetcm->instance],
+            'id, intro, introformat, endscreentext',
+            MUST_EXIST
+        );
+        $draftitemid = file_get_submitted_draft_itemid('introeditor');
         $data['introeditor'] = [
             'text' => file_prepare_draft_area(
                 $draftitemid,
@@ -117,8 +125,10 @@ class quicksettings_form extends \core_form\dynamic_form {
                 'intro',
                 0,
                 ['subdirs' => 0],
-                $intro
+                $texts->intro
             ),
+            'format' => $texts->introformat,
+            'itemid' => $draftitemid,
         ];
 
         $draftitemid = file_get_submitted_draft_itemid('endscreentext');
@@ -130,8 +140,10 @@ class quicksettings_form extends \core_form\dynamic_form {
                 'endscreentext',
                 0,
                 ['subdirs' => 0],
-                $cm->customdata['endscreentext']
+                $texts->endscreentext
             ),
+            'format' => FORMAT_HTML,
+            'itemid' => $draftitemid,
         ];
 
         $data['cmid'] = $cm->id;
@@ -257,7 +269,7 @@ class quicksettings_form extends \core_form\dynamic_form {
      * @return \stdClass
      */
     public function process_dynamic_submission() {
-        global $DB;
+        global $CFG, $DB;
         $fromform = $this->get_data();
 
         // Every id the write touches comes from the course module that was authorised, not from the
@@ -324,6 +336,7 @@ class quicksettings_form extends \core_form\dynamic_form {
             );
         }
 
+        $renamed = $DB->get_field('interactivevideo', 'name', ['id' => (int) $cm->instance]) !== $data->name;
         $DB->update_record('interactivevideo', $data);
 
         // Handle show description.
@@ -331,6 +344,17 @@ class quicksettings_form extends \core_form\dynamic_form {
 
         // Purge the course module cache after update action.
         \course_modinfo::purge_course_module_cache($courseid, $cm->id);
+
+        // What a save of the full form does besides the row. Not through core's rename(), which computes every learner's
+        // grade again: a grade follows a change of the interactions only at the learner's next attempt.
+        if ($renamed) {
+            require_once($CFG->dirroot . '/course/lib.php');
+            $instance = $DB->get_record('interactivevideo', ['id' => (int) $cm->instance], '*', MUST_EXIST);
+            interactivevideo_grade_item_update($instance);
+            course_module_update_calendar_events('interactivevideo', $instance, $cm);
+        }
+        $cm->name = $data->name;
+        \core\event\course_module_updated::create_from_cm($cm, $this->get_context_for_dynamic_submission())->trigger();
 
         // Get the poster image file url if use custom poster image.
         if ($displayoptions['usecustomposterimage']) {

@@ -28,20 +28,19 @@
      data-current=""
      role="group"
      aria-label="{{#str}}videoquality, mod_interactivevideo{{/str}}">
-    <div data{{bs}}-toggle="dropdown">
     <button type="button"
+            data{{bs}}-toggle="dropdown"
             class="btn border-0 btn-sm btn-control text-white bg-transparent py-0 px-1 mx-1 {{^displayoptions.quality}}d-none{{/displayoptions.quality}}"
             id="qualityMenuButton"
             aria-haspopup="true"
             aria-expanded="false"
-            aria-controls="qualitieslist"
-            title="{{#str}}videoquality, mod_interactivevideo{{/str}}"
-            data{{bs}}-toggle="tooltip" data{{bs}}-container="#wrapper"
-            data{{bs}}-trigger="hover">
-        <i class="bi bi-gear" aria-hidden="true"></i>
+            aria-controls="qualitieslist">
+        <i class="bi bi-gear" aria-hidden="true"
+           data{{bs}}-title="{{#str}}videoquality, mod_interactivevideo{{/str}}"
+           data{{bs}}-toggle="tooltip" data{{bs}}-container="#wrapper"
+           data{{bs}}-trigger="hover"></i>
         <span class="visually-hidden">{{#str}}changevideoquality, mod_interactivevideo{{/str}}</span>
     </button>
-    </div>
 
     <div id="qualitieslist"
          class="dropdown-menu dropdown-menu-{{#bs}}end{{/bs}}{{^bs}}right{{/bs}} bg-black text-white"

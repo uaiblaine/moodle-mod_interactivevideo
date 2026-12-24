@@ -442,6 +442,26 @@ class report_helper {
     }
 
     /**
+     * The part of a learner's XP that counts in the grade: the XP of the interactions still within reach.
+     *
+     * The grade is measured against the reachable interactions only, so the XP of a completed one that was since
+     * deleted, trimmed away, skipped or disabled comes out of the total. It stays on the learner's row, because an
+     * interaction can come back within reach. A completed interaction whose detail carries no xp cannot be told
+     * from the rest of the total, so what it earned stays in.
+     *
+     * @param float $storedxp The XP on the learner's row, never less than what the details explain.
+     * @param array $completiondetails Array of decoded per-item detail objects.
+     * @param array $completeditems Array of completed item ids.
+     * @param array $reachable The reachable gradable interactions, keyed by item id.
+     * @return float
+     */
+    public static function gradable_xp(float $storedxp, array $completiondetails, array $completeditems, array $reachable): float {
+        $gone = array_values(array_filter($completeditems, fn($id) => !array_key_exists((string) $id, $reachable)));
+        $total = max($storedxp, (float) self::sum_earned_xp($completiondetails, $completeditems));
+        return max(0.0, $total - (float) self::sum_earned_xp($completiondetails, $gone));
+    }
+
+    /**
      * Calculate the gradebook grade from earned XP.
      *
      * Same formula as the client: (earned / totalmax) * grademax.

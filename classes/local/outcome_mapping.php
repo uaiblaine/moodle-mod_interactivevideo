@@ -1118,8 +1118,9 @@ class outcome_mapping {
      *
      * @param string $modname Module name.
      * @param int $instanceid The activity instance id.
+     * @param int[] $unlinked Outcome ids the changes behind this pass took a link from, see {@see clear_unlinked()}.
      */
-    public static function rate_all(string $modname, int $instanceid): void {
+    public static function rate_all(string $modname, int $instanceid, array $unlinked = []): void {
         if (!self::is_enabled()) {
             return;
         }
@@ -1127,6 +1128,11 @@ class outcome_mapping {
         if (!$source) {
             return;
         }
+        if ($unlinked) {
+            self::clear_unlinked($modname, $instanceid, $unlinked);
+        }
+        // Read before the interactions, so a change that lands between the two is seen at the first learner.
+        $stored = self::stored_mappings($modname, $instanceid);
         $source->invalidate_items_cache();
         $items = $source->get_gradable_items();
         if (empty(self::mapped_outcome_ids($items))) {
@@ -1140,15 +1146,25 @@ class outcome_mapping {
         foreach ($rs as $row) {
             $userid = (int) $row->userid;
             /* The recordset names the learners; the progress of each is read again under their results lock, because a
-               save made since the pass began has rated them already, and this would put the older rating back. */
+               save made since the pass began has rated them already, and this would put the older rating back. So are
+               the mappings, compared with those the pass holds: a teacher can change one during a long pass, and the
+               pass that change queued can already have been here. */
             learner_results::serialise($modname, $instanceid, $userid, function () use (
                 $source,
                 $row,
-                $items,
+                &$items,
+                &$stored,
                 $outcomeitems,
                 $userid,
-                $modname
+                $modname,
+                $instanceid
             ) {
+                $current = self::stored_mappings($modname, $instanceid);
+                if ($current != $stored) {
+                    $stored = $current;
+                    $source->invalidate_items_cache();
+                    $items = $source->get_gradable_items();
+                }
                 $progress = $source->current_progress($row);
                 [$details, $completed] = $progress ? self::decode_progress($progress) : [[], []];
                 $ratings = self::compute_ratings($items, $details, $completed);
@@ -1156,6 +1172,95 @@ class outcome_mapping {
             });
         }
         $rs->close();
+    }
+
+    /**
+     * What an activity's interactions store that a rating is computed from.
+     *
+     * @param string $modname Module name.
+     * @param int $instanceid The activity instance id.
+     * @return \stdClass[]
+     */
+    private static function stored_mappings(string $modname, int $instanceid): array {
+        global $CFG, $DB;
+        require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
+        return \interactivevideo_util::read_from_primary(
+            fn() => $DB->get_records(
+                $modname . '_items',
+                ['annotationid' => $instanceid],
+                'id',
+                'id, xp, hascompletion, advanced'
+            ),
+            $modname . '_items'
+        );
+    }
+
+    /**
+     * Removes the ratings this plugin left on outcomes no interaction feeds any more.
+     *
+     * An outcome with no link belongs to the teacher, who can have rated it by hand since the last link went, or have
+     * linked it again. So an outcome any interaction of the activity still names is left alone, whether or not learners
+     * reach that interaction, and of the others only a rating this plugin was the last to write is removed.
+     *
+     * @param string $modname Module name.
+     * @param int $instanceid The activity instance id.
+     * @param int[] $outcomeids The outcomes that lost a link.
+     */
+    private static function clear_unlinked(string $modname, int $instanceid, array $outcomeids): void {
+        global $DB;
+        $linked = self::mapped_outcome_ids(self::stored_mappings($modname, $instanceid));
+        $outcomeids = array_diff(array_map('intval', $outcomeids), $linked);
+        $outcomeitems = array_intersect_key(
+            self::get_outcome_grade_items($modname, $instanceid, false),
+            array_flip($outcomeids)
+        );
+        foreach ($outcomeitems as $outcomeid => $item) {
+            $rated = $DB->get_recordset_select(
+                'grade_grades',
+                'itemid = :itemid AND finalgrade IS NOT NULL',
+                ['itemid' => $item->id],
+                'id',
+                'id, userid'
+            );
+            foreach ($rated as $row) {
+                $userid = (int) $row->userid;
+                learner_results::serialise($modname, $instanceid, $userid, function () use ($item, $outcomeid, $userid, $modname) {
+                    if (self::rated_by_plugin((int) $item->id, $userid, 'mod/' . $modname)) {
+                        self::write_ratings([$outcomeid => $item], $userid, [$outcomeid => null], 'mod/' . $modname, true);
+                    }
+                });
+            }
+            $rated->close();
+        }
+    }
+
+    /**
+     * Whether a learner's rating on an outcome item was last written by the plugin.
+     *
+     * The grade history names the source of each write. Where a site keeps none, only a rating written in the
+     * learner's own name is known to be the plugin's: they never rate themselves, their saves do. Any doubt keeps
+     * the rating.
+     *
+     * @param int $gradeitemid The outcome's grade item.
+     * @param int $userid The learner.
+     * @param string $source The source the plugin's writes carry.
+     * @return bool
+     */
+    private static function rated_by_plugin(int $gradeitemid, int $userid, string $source): bool {
+        global $DB;
+        $history = $DB->get_records(
+            'grade_grades_history',
+            ['itemid' => $gradeitemid, 'userid' => $userid],
+            'id DESC',
+            'id, source',
+            0,
+            1
+        );
+        if ($history) {
+            return reset($history)->source === $source;
+        }
+        $modifier = $DB->get_field('grade_grades', 'usermodified', ['itemid' => $gradeitemid, 'userid' => $userid]);
+        return (int) $modifier === $userid;
     }
 
     /**
@@ -1183,20 +1288,29 @@ class outcome_mapping {
     /**
      * Queues a rating pass over the whole activity.
      *
-     * Deduplicated, so repeated edits before cron runs cost one pass.
+     * Edits made within one minute share a pass. The minute is part of the task because core takes a task that is
+     * already running for an identical one: a mapping changed during a pass would otherwise queue nothing.
      *
      * @param string $modname Module name.
      * @param int $instanceid The activity instance id.
+     * @param int[] $unlinked Outcome ids an interaction stopped feeding: the pass removes the ratings it left when
+     *      nothing else feeds them.
      */
-    public static function queue_backfill(string $modname, int $instanceid): void {
+    public static function queue_backfill(string $modname, int $instanceid, array $unlinked = []): void {
         if ($instanceid <= 0 || !self::is_enabled()) {
             return;
         }
         $task = new \mod_interactivevideo\task\rate_outcomes();
-        $task->set_custom_data(['modname' => $modname, 'instanceid' => $instanceid]);
+        $data = ['modname' => $modname, 'instanceid' => $instanceid];
+        if ($unlinked) {
+            sort($unlinked);
+            $data['unlinked'] = array_map('intval', $unlinked);
+        }
+        // The interaction row is written moments after this is queued: a head start of one to two minutes.
+        $data['due'] = (intdiv(\core\di::get(\core\clock::class)->time(), MINSECS) + 2) * MINSECS;
+        $task->set_custom_data($data);
         $task->set_component('mod_interactivevideo');
-        // The interaction row is written moments after this is queued; give it a head start.
-        $task->set_next_run_time(time() + 60);
+        $task->set_next_run_time($data['due']);
         \core\task\manager::queue_adhoc_task($task, true);
     }
 
@@ -1228,7 +1342,7 @@ class outcome_mapping {
         if (!$changed) {
             return false;
         }
-        self::queue_backfill($modname, $instanceid);
+        self::queue_backfill($modname, $instanceid, array_keys(array_diff_key($oldmapping, $newmapping)));
         return true;
     }
 

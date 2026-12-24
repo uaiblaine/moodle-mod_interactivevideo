@@ -212,4 +212,39 @@ final class privacy_external_locations_test extends \core_privacy\tests\provider
         $this->assertSame((int) $other->id, (int) $writer->get_data(['completion'])->completion[0]->data['userid']);
         $this->assertSame('the other answered', $writer->get_data(['log'])->log[0]->data['char1']);
     }
+
+    /**
+     * Every player that loads from a service outside the site is covered by a declaration.
+     *
+     * The players are read from the tree, so a new one has to be named here and in the summary.
+     *
+     * @return void
+     */
+    public function test_every_player_is_declared(): void {
+        global $CFG;
+        $locations = $this->external_locations();
+        $this->assertArrayHasKey('videoproviders', $locations);
+        $this->assertEqualsCanonicalizing(
+            ['ipaddress', 'useragent', 'video'],
+            array_keys($locations['videoproviders']->get_privacy_fields())
+        );
+        $this->assert_strings_exist($locations['videoproviders']);
+
+        $names = ['yt' => 'YouTube'];
+        // Helpers, the libraries of the site itself, and the player with a declaration of its own.
+        $other = ['checkautoplay', 'dash-lazy', 'embediframe', 'hls-lazy', 'html5video', 'loader', 'oembed', 'poster',
+            'watch_beats', 'bunnystream'];
+        $summary = strtolower(get_string($locations['videoproviders']->get_summary(), 'mod_interactivevideo'));
+        $checked = 0;
+        foreach (glob($CFG->dirroot . '/mod/interactivevideo/amd/src/player/*.js') as $file) {
+            $player = basename($file, '.js');
+            if (in_array($player, $other, true)) {
+                continue;
+            }
+            $this->assertStringContainsString(strtolower($names[$player] ?? $player), $summary);
+            $checked++;
+        }
+        $this->assertGreaterThanOrEqual(19, $checked, 'control: the players were read');
+        $this->assertArrayHasKey('bunnystream', $locations, 'control: the player left out has its own declaration');
+    }
 }
