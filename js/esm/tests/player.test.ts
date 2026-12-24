@@ -272,6 +272,29 @@ describe('the message a listener finds when its interaction is closed or refresh
     });
 });
 
+describe('the message a listener finds at a restart', () => {
+    describe.each(['popup', 'side', 'bottom'])('shown as %s', (displayoptions) => {
+        test.each([
+            ['is there with unfinished work', false],
+            ['is gone with completed work', true],
+        ])('%s', async(_what, completed) => {
+            await start([item(11, 20, {displayoptions})]);
+            click(document.querySelector('#interactions-nav li[data-id="11"] a'));
+            await wait();
+            expect(document.querySelector('#message[data-id="11"]')?.getAttribute('data-placement')).toBe(displayoptions);
+            (window as any).ANNOS.find((x: any) => x.id === '11').completed = completed;
+            const found: boolean[] = [];
+            document.addEventListener('interactionclose', () => {
+                found.push(document.querySelector('#message[data-id="11"] .modal-body') !== null);
+            });
+            click(document.getElementById('restart'));
+            await wait();
+            expect(found).toEqual([!completed]);
+            expect(document.getElementById('message')).toBeNull();
+        });
+    });
+});
+
 describe('interactions at the side', () => {
     test('are switched with buttons that say which is shown and which are done', async() => {
         const side = {displayoptions: 'side'};

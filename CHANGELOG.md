@@ -69,9 +69,11 @@ All notable changes to this project will be documented in this file.
 - **Escape closes a popup interaction as its close button does.** It skipped the rule that an interaction may not be
   dismissed before completion, left the controls locked and let the time on it run on. Closing or refreshing a content
   bank interaction also saves its unfinished answers now: the content was gone before they were read. For that,
-  `interactionclose` and `interactionrefresh` are sent while the interaction is still on the page. A completed one still
-  leaves the page first, so a content type that saves on these events (`local_ivh5pupload` does) cannot write over its
-  answers. A completed content bank page of a flexbook keeps its answers too.
+  `interactionclose` and `interactionrefresh` are sent while the interaction is still on the page. A completed one that is
+  removed then leaves the page first, so a content type that saves on these events (`local_ivh5pupload` does) cannot write
+  over its answers. One at the side or below the video that stays on the page when the video plays on, or when the side
+  panel is closed or shows another one, is still there at the event, as before. A completed content bank page of a flexbook
+  keeps its answers too.
 - An interaction whose content type does not load is left out, with a notice, instead of holding the player on its
   spinner. The report says so when its data does not come, and is shown without a content type that does not load.
 - Clearing the completion of an interaction is reported as done only when the server did it, in the report and in the

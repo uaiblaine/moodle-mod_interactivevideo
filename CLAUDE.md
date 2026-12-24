@@ -228,7 +228,9 @@ two rows for a learner uses `tests/fixtures/duplicate_progress.php`, which puts 
   is completed.** Their listeners read it (the content bank saves the answers of the H5P frame), so a new path that removes a
   message sends the event first, once, and a deletion of a learner's data empties the body before it refreshes, or the refresh
   saves what was deleted. Completed work goes first because a listener of another plugin may ask only when it is bound whether
-  the interaction is completed. A card at the side or below the video stays, so a type that saves checks it in the listener.
+  the interaction is completed. A card at the side or below the video stays when the video plays on, so a type that saves
+  checks it in the listener; Restart removes every message, so there a completed card goes first wherever it is
+  (`announceClosing(..., true)`).
 - **The AMD modules can be run in a test**: `js/esm/tests/amd_page.ts` reads `amd/src` and puts stand-ins in core's place, and
   the `jest` gate of `mdl ci` runs `player.test.ts` and `report.test.ts` on it. A mutation sweep runs PHPUnit alone, so a guard
   of a script also has its line in `tests/interface_access_test.php`. The sections below that say there is no JavaScript

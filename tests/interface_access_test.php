@@ -318,6 +318,7 @@ final class interface_access_test extends \advanced_testcase {
             ],
             'completed work leaves before its closing is told' => [$card, "if (annotation.completed) {\n            // First"],
             'and before the next interaction opens' => [$player, 'releventAnnotations.find(x => x.id == id)?.completed'],
+            'and before a restart, wherever it is shown' => [$player, "announceClosing(\$('#message.active'), true);"],
             'and before its refresh is told' => [$player, "if (annotation.completed) {\n                    \$message.remove();"],
         ];
     }

@@ -1141,14 +1141,17 @@ define([
              * answers, the time spent) is still there. A completed one goes first: a listener that asks whether it is
              * completed only when it is bound would save over the work the completion was given for.
              *
+             * One at the side or below the video stays, unless the caller removes every message next.
+             *
              * @param {jQuery} $messages The messages.
+             * @param {boolean} everyplace Whether a completed one goes first wherever it is shown.
              */
-            const announceClosing = ($messages) => {
+            const announceClosing = ($messages, everyplace = false) => {
                 $messages.each(function() {
                     const id = $(this).data('id');
                     $(this).removeClass('active');
                     if (releventAnnotations.find(x => x.id == id)?.completed) {
-                        $(this).not('[data-placement=bottom]').not('.sticky').remove();
+                        (everyplace ? $(this) : $(this).not('[data-placement=bottom]').not('.sticky')).remove();
                     }
                     if (id) {
                         dispatchEvent('interactionclose', {'annotation': {'id': id}});
@@ -2520,7 +2523,7 @@ define([
             $(document).on('click', '#end-screen #restart', async function(e) {
                 e.preventDefault();
                 dispatchEvent('iv:playerRestart');
-                announceClosing($('#message.active'));
+                announceClosing($('#message.active'), true);
                 $('#message').remove();
                 // Remove sidebar/drawer.
                 if ($body.hasClass('hassidebar')) {
