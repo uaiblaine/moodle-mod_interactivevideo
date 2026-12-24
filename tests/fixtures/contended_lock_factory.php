@@ -34,6 +34,9 @@ class contended_lock_factory extends recording_lock_factory {
     /** @var array Lock key => what the request holding it does before the lock is granted, once. */
     public static $holders = [];
 
+    /** @var \Closure|null Told the key of each granted lock just before it is given back. */
+    public static ?\Closure $releasing = null;
+
     /**
      * Let the holder of the key finish, then grant the lock unless the key is busy.
      *
@@ -55,5 +58,18 @@ class contended_lock_factory extends recording_lock_factory {
             return false;
         }
         return $lock;
+    }
+
+    /**
+     * Say which lock is given back, then give it back.
+     *
+     * @param \core\lock\lock $lock The lock.
+     * @return bool
+     */
+    public function release_lock(\core\lock\lock $lock) {
+        if (self::$releasing !== null && !in_array($lock->get_key(), self::$busy, true)) {
+            (self::$releasing)($lock->get_key());
+        }
+        return parent::release_lock($lock);
     }
 }

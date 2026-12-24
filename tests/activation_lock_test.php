@@ -58,6 +58,7 @@ final class activation_lock_test extends \advanced_testcase {
         $CFG->lock_factory = '\\' . contended_lock_factory::class;
         contended_lock_factory::$busy = [];
         contended_lock_factory::$holders = [];
+        contended_lock_factory::$releasing = null;
         \cache::make('mod_interactivevideo', 'iv_activation')->purge();
         set_config('purchaseemail', self::EMAIL, self::FAKE);
         // Read as the page that renders the settings reads them, before anything waits.
@@ -68,6 +69,7 @@ final class activation_lock_test extends \advanced_testcase {
     protected function tearDown(): void {
         contended_lock_factory::$busy = [];
         contended_lock_factory::$holders = [];
+        contended_lock_factory::$releasing = null;
         $this->unused_answers(true);
         parent::tearDown();
     }
@@ -137,6 +139,18 @@ final class activation_lock_test extends \advanced_testcase {
         global $DB;
         $value = $DB->get_field('config_plugins', 'value', ['plugin' => self::FAKE, 'name' => $name]);
         return $value === false ? null : (string) $value;
+    }
+
+    /**
+     * Record what the database holds of a setting each time the activation's lock is given back.
+     *
+     * @param string $name The setting.
+     * @return \ArrayObject The values, in order.
+     */
+    private static function at_each_release(string $name): \ArrayObject {
+        $seen = new \ArrayObject();
+        contended_lock_factory::$releasing = static fn() => $seen->append(self::stored($name));
+        return $seen;
     }
 
     /**
@@ -219,12 +233,32 @@ final class activation_lock_test extends \advanced_testcase {
     public function test_the_email_is_saved_before_the_lock_is_given_back(): void {
         $this->server_answers(['status' => 'ok', 'hashkey' => self::hash('other@example.com')]);
         contended_lock_factory::reset();
+        $emails = self::at_each_release('purchaseemail');
 
         $this->assertSame('', self::setting()->write_setting('other@example.com'));
-        $this->assertSame('other@example.com', self::stored('purchaseemail'));
+        $this->assertSame(['other@example.com'], $emails->getArrayCopy());
         $this->assertSame(self::hash('other@example.com'), self::stored(contenttype_activation::CONFIG_HASHKEY));
-        $this->assertCount(1, contended_lock_factory::requests(), 'the email and the activation changed under one lock');
         $this->assertSame([15], contended_lock_factory::timeouts_for(self::FAKE));
+
+        $this->server_answers(['status' => 'ok']);
+        $this->assertSame('', self::setting()->write_setting(''));
+        $this->assertSame(['other@example.com', ''], $emails->getArrayCopy());
+    }
+
+    /**
+     * A repair that waited while another one failed does not ask the license server again; once the failure is old, it does.
+     *
+     * @return void
+     */
+    public function test_a_repair_that_failed_meanwhile_is_not_tried_again(): void {
+        $this->server_answers(['status' => 'ok', 'hashkey' => self::hash()]);
+        $cache = \cache::make('mod_interactivevideo', 'iv_activation');
+        contended_lock_factory::$holders[self::FAKE] = static fn() => $cache->set('ivlicenseupstreamdown', time() + 900);
+        $this->assertFalse(contenttype_activation::ensure_activation(self::FAKE)['active']);
+        $this->assertSame(1, $this->unused_answers());
+
+        $cache->set('ivlicenseupstreamdown', time() - 1);
+        $this->assertTrue(contenttype_activation::ensure_activation(self::FAKE)['repaired'], 'control');
     }
 
     /**
@@ -271,11 +305,10 @@ final class activation_lock_test extends \advanced_testcase {
         $cached = \cache::make('mod_interactivevideo', 'iv_activation')->get(self::FAKE);
         $this->assertSame('other@example.com', $cached->email);
 
-        contended_lock_factory::reset();
+        $hashes = self::at_each_release(contenttype_activation::CONFIG_HASHKEY);
         $this->server_answers(['status' => 'error', 'error' => 'purchase_refunded']);
         $this->assertStringContainsString('revoked locally', $this->confirm());
-        $this->assertNull(self::stored(contenttype_activation::CONFIG_HASHKEY));
-        $this->assertCount(1, contended_lock_factory::requests(), 'the refusal is acted on under the lock it was asked under');
+        $this->assertSame([null], $hashes->getArrayCopy(), 'the refusal is acted on under the lock it was asked under');
     }
 
     /**

@@ -83,13 +83,15 @@ class contenttype_activation {
      * repair would otherwise write back the activation that an administrator removed while the server was answering.
      *
      * Once the lock is held the component's settings are read from the database again, since this request may have read
-     * them before the last holder wrote. A nested call runs at once.
+     * them before the last holder wrote, and from the primary, since a replica may not have that write yet. A nested call
+     * runs at once.
      *
      * @param string $component Plugin component, cleaned.
      * @param callable $work The work, which must not return null.
      * @return mixed What the work returns, or null when the lock was not obtained in time and nothing was done.
      */
     public static function exclusively(string $component, callable $work): mixed {
+        global $DB;
         if (isset(self::$held[$component])) {
             return $work();
         }
@@ -101,6 +103,7 @@ class contenttype_activation {
 
         self::$held[$component] = true;
         try {
+            $DB->mark_tables_for_primary('config_plugins');
             \cache_helper::invalidate_by_definition('core', 'config', [], $component);
             return $work();
         } finally {
@@ -583,11 +586,6 @@ class contenttype_activation {
             'repaired' => false,
         ];
 
-        // A repair that just failed is not retried on the next page render.
-        if (self::repair_is_backed_off($component)) {
-            return $inactive;
-        }
-
         return self::exclusively($component, static fn(): array => self::repair_locked($component, $inactive)) ?? $inactive;
     }
 
@@ -595,7 +593,8 @@ class contenttype_activation {
      * The repair, under the component's lock.
      *
      * Decided again from what is stored now: while this request waited, another one may have repaired the activation,
-     * failed to, or taken the purchase email away.
+     * failed to, or taken the purchase email away. A failure is asked about here alone: the activation cache answers a
+     * second read from this request's memory.
      *
      * @param string $component Plugin component.
      * @param array $inactive The answer for a component that stays inactive.
@@ -607,6 +606,7 @@ class contenttype_activation {
             return $status;
         }
         $email = self::find_purchase_email($component);
+        // A repair that just failed is not retried on the next page render.
         if ($email === null || self::repair_is_backed_off($component)) {
             return $inactive;
         }
