@@ -483,4 +483,95 @@ final class learner_results_test extends \advanced_testcase {
             'locallib.php' => ['grade_update' => 1],
         ], $found);
     }
+
+    /**
+     * A batch that stops at a learner who is mid-save has finished with the ones before them.
+     */
+    public function test_a_batch_deletion_that_stops_finishes_the_learners_it_deleted(): void {
+        global $CFG, $DB;
+        $waiting = $this->student;
+        $this->save($this->a);
+        $waitingrow = $this->rowid();
+        $this->student = $this->getDataGenerator()->create_and_enrol($this->course, 'student');
+        $this->save($this->a);
+        $this->save($this->b);
+        $row = $this->rowid();
+        $this->assertSame(70.0, $this->grade(), 'control: graded');
+        $this->assertSame(COMPLETION_COMPLETE, $this->corestate(), 'control: complete');
+        contended_lock_factory::$busy = ["completion_{$this->iv->id}_{$waiting->id}"];
+        $CFG->lock_factory = '\\' . contended_lock_factory::class;
+        $contextid = \context_module::instance($this->iv->cmid)->id;
+        $delete = fn() => \interactivevideo_util::delete_progress_by_ids(
+            $contextid,
+            [$row, $waitingrow],
+            $this->course->id,
+            $this->iv->cmid
+        );
+
+        $sink = $this->redirectEvents();
+        try {
+            $delete();
+            $this->fail('the row of a learner who is mid-save was deleted');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('locktimeout', $e->errorcode);
+        }
+        $deleted = array_values(array_filter(
+            $sink->get_events(),
+            fn($event) => $event instanceof \mod_interactivevideo\event\progress_deleted
+        ));
+        $sink->close();
+
+        $this->assertFalse($DB->record_exists('interactivevideo_completion', ['id' => $row]));
+        $this->assertNull($this->grade());
+        $this->assertNull($this->grade($this->outcomeitemid));
+        $this->assertSame(COMPLETION_INCOMPLETE, $this->corestate());
+        $this->assertSame([$row], array_map(fn($event) => (int) $event->objectid, $deleted));
+        $this->assertSame((int) $this->student->id, (int) $deleted[0]->relateduserid);
+        $this->student = $waiting;
+        $this->assertTrue($DB->record_exists('interactivevideo_completion', ['id' => $waitingrow]));
+        $this->assertSame(50.0, $this->grade(), 'the learner the batch did not reach keeps the grade');
+
+        // The same batch sent again finds its activity by the row that is left.
+        [$record, $cm, $context] = \interactivevideo_util::resolve_completion_batch_context([$row, $waitingrow]);
+        $this->assertSame($waitingrow, (int) $record->id);
+        $this->assertSame([(int) $this->iv->cmid, (int) $contextid], [(int) $cm->id, (int) $context->id]);
+        // And refuses one that names no row at all.
+        $this->expectException(\dml_missing_record_exception::class);
+        \interactivevideo_util::resolve_completion_batch_context([$row]);
+    }
+
+    /**
+     * The bulk action resolves its activity by the rule tested above.
+     */
+    public function test_the_bulk_deletion_resolves_the_batch(): void {
+        global $CFG;
+        $ajax = file_get_contents($CFG->dirroot . '/mod/interactivevideo/ajax.php');
+        $start = strpos($ajax, "case 'delete_progress_by_ids':");
+        $body = substr($ajax, $start, strpos($ajax, "case '", $start + 5) - $start);
+        $this->assertStringContainsString('interactivevideo_util::resolve_completion_batch_context($ids)', $body);
+        // The helper raises the event of each learner, so the action raising it too would log each deletion twice.
+        $this->assertStringNotContainsString('progress_deleted', $body);
+    }
+
+    /**
+     * A mapping a teacher changes during a pass counts for every learner the pass has still to rate.
+     */
+    public function test_a_mapping_changed_during_a_pass_is_the_one_that_counts(): void {
+        global $DB;
+        $this->two_learners_without_grades();
+        // The item already rates High (3) for its 10 of 10 XP; from now on nothing does.
+        $mapping = str_replace('[0,51,86]', '[0,101,102]', $this->a->advanced, $count);
+        $this->assertSame(1, $count);
+
+        $this->meanwhile(function () use ($mapping, $DB) {
+            $DB->set_field('interactivevideo_items', 'advanced', $mapping, ['id' => $this->a->id]);
+            \interactivevideo_util::invalidate_items_cache($this->iv->id);
+        }, '\core\event\user_graded');
+        outcome_mapping::rate_all('interactivevideo', (int) $this->iv->id);
+
+        $this->assertNull(interleaving_observer::$run, 'the control: the change landed inside the pass');
+        $this->assertSame(1.0, $this->grade($this->outcomeitemid));
+        $levels = $DB->get_fieldset('grade_grades', 'finalgrade', ['itemid' => $this->outcomeitemid]);
+        $this->assertContains(3.0, array_map('floatval', $levels), 'the control: the learner rated before the change');
+    }
 }

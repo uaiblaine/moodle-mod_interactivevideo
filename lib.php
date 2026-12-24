@@ -30,6 +30,8 @@ define('INTERACTIVEVIDEO_DISPLAY_INLINE', 1);
 define('INTERACTIVEVIDEO_EVENT_TYPE_DUE', 'due');
 // The most rows one drag-and-dropped list of videos may hold.
 define('INTERACTIVEVIDEO_DNDUPLOAD_MAX_ROWS', 200);
+// Learners whose grades are read and written at once: under 200, core looks their grades up by user id.
+define('INTERACTIVEVIDEO_GRADE_BATCH', 100);
 
 /**
  * Return if the plugin supports $feature.
@@ -1268,7 +1270,7 @@ function interactivevideo_displayinline(cm_info $cm) {
         $OUTPUT->get_generated_image_for_id($cm->id) : $interactivevideo->posterimage; // Fallback to default image.
     $duration = (int)$interactivevideo->endtime - (int)$interactivevideo->starttime;
     // Convert to hh:mm:ss format.
-    $duration = gmdate($duration > 3600 ? 'H:i:s' : 'i:s', (int) $duration);
+    $duration = gmdate($duration >= 3600 ? 'H:i:s' : 'i:s', (int) $duration);
 
     // Format the intro: keep text only and truncate it.
     $datafortemplate = [
@@ -1623,21 +1625,47 @@ function interactivevideo_grade_item_delete($moduleinstance) {
 /**
  * Update mod_interactivevideo grades in the gradebook.
  *
- * Needed by {@see grade_update_mod_grades()}.
+ * Needed by {@see grade_update_mod_grades()}. A whole activity goes in batches, because the details of every
+ * learner's progress do not fit in memory on a large one.
  *
  * @param stdClass $moduleinstance Instance object with extra cmidnumber and modname property.
  * @param int $userid Update grade of specific user only, 0 means all participants.
  */
 function interactivevideo_update_grades($moduleinstance, $userid = 0) {
-    global $CFG;
+    global $CFG, $DB;
     require_once($CFG->libdir . '/gradelib.php');
+    require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
     if ($moduleinstance->grade == 0) {
         $moduleinstance->{'grade[modgrade_type]'} = GRADE_TYPE_NONE;
         interactivevideo_grade_item_update($moduleinstance);
-    } else if ($grades = interactivevideo_get_user_grades($moduleinstance, $userid)) {
-        interactivevideo_grade_item_update($moduleinstance, $grades);
-        interactivevideo_settle_grades($moduleinstance, $grades, $userid);
-    } else {
+        return;
+    }
+    $learners = $userid ? [(int) $userid] : interactivevideo_util::read_from_primary(
+        fn() => $DB->get_fieldset('interactivevideo_completion', 'userid', ['cmid' => $moduleinstance->id]),
+        'interactivevideo_completion'
+    );
+    $written = false;
+    foreach (array_chunk($learners, INTERACTIVEVIDEO_GRADE_BATCH) as $number => $batch) {
+        if ($number > 0) {
+            // Each batch writes the grade item too: a name or a maximum saved since the first one must not go back.
+            $current = interactivevideo_util::read_from_primary(
+                fn() => $DB->get_record('interactivevideo', ['id' => $moduleinstance->id], 'id, name, grade'),
+                'interactivevideo'
+            );
+            if (!$current || $current->grade <= 0) {
+                return;
+            }
+            $moduleinstance = clone($moduleinstance);
+            $moduleinstance->name = $current->name;
+            $moduleinstance->grade = $current->grade;
+        }
+        if ($grades = interactivevideo_get_user_grades($moduleinstance, $batch)) {
+            interactivevideo_grade_item_update($moduleinstance, $grades);
+            interactivevideo_settle_grades($moduleinstance, $grades, $batch);
+            $written = true;
+        }
+    }
+    if (!$written) {
         interactivevideo_grade_item_update($moduleinstance);
     }
 }
@@ -1645,13 +1673,13 @@ function interactivevideo_update_grades($moduleinstance, $userid = 0) {
 /**
  * Write again the grades whose progress changed while a set of them was being written.
  *
- * A whole activity's grades are read at once and written one learner at a time, too long to hold every learner's
+ * A batch of grades is read at once and written one learner at a time, too long to hold every learner's
  * results lock. A save in between writes a newer grade, which the set can then replace. Read again after the write,
  * the progress tells which learners those are; a save that commits later still writes its own grade after this.
  *
  * @param stdClass $moduleinstance The module instance object.
  * @param array $written The grades just written, keyed by user id, as interactivevideo_get_user_grades() gave them.
- * @param int $userid The one learner asked for, 0 for all.
+ * @param int|array $userid The one learner or the learners asked for, 0 for all.
  * @return void
  */
 function interactivevideo_settle_grades($moduleinstance, array $written, $userid = 0) {
@@ -1676,7 +1704,7 @@ function interactivevideo_settle_grades($moduleinstance, array $written, $userid
  * Get user grades for the mod_interactivevideo module.
  *
  * @param stdClass $moduleinstance The module instance object.
- * @param int $userid The user ID (optional).
+ * @param int|array $userid The user ID, or several (optional).
  * @return array The user grades.
  */
 function interactivevideo_get_user_grades($moduleinstance, $userid = 0) {
@@ -1705,11 +1733,20 @@ function interactivevideo_get_user_grades($moduleinstance, $userid = 0) {
 
             // Only interactions the learner can reach count towards the maximum.
             $reachable = interactivevideo_util::get_reachable_gradable_items($moduleinstance->id, $contextid);
+            $select = 'cmid = :cmid';
             $params = ['cmid' => $moduleinstance->id];
             if ($userid) {
-                $params['userid'] = $userid;
+                [$insql, $inparams] = $DB->get_in_or_equal($userid, SQL_PARAMS_NAMED);
+                $select .= " AND userid $insql";
+                $params += $inparams;
             }
-            return [$reachable, $DB->get_records('interactivevideo_completion', $params)];
+            return [$reachable, $DB->get_recordset_select(
+                'interactivevideo_completion',
+                $select,
+                $params,
+                'id',
+                'id, userid, xp, completeditems, completiondetails'
+            )];
         },
         'interactivevideo_completion',
         'interactivevideo_items',
@@ -1721,6 +1758,7 @@ function interactivevideo_get_user_grades($moduleinstance, $userid = 0) {
         $totalmax += (float) $item->xp;
     }
     if ($totalmax <= 0) {
+        $records->close();
         return [];
     }
 
@@ -1753,6 +1791,7 @@ function interactivevideo_get_user_grades($moduleinstance, $userid = 0) {
             'rawgrade' => ($grade === null || $grade <= 0) ? null : $grade,
         ];
     }
+    $records->close();
 
     return $grades;
 }

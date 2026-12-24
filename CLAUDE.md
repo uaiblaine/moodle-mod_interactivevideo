@@ -184,6 +184,16 @@ fails on a `grade_update()` or `rate_user()` elsewhere. `grade_sync::MODE_RESCAL
 grade from the bounds its own row records, never by one factor for all (core's helper turned "no grade" into 0). The form
 reaches it only while nobody has a grade: core locks the maximum after that, and offering
 `interactivevideo_rescale_activity_grades()` would stop core standardising the raw grades that callback did not touch.
+Both modes of `grade_sync` can run twice over the same activity, so the task is retried; a new mode has to keep that.
+
+**An adhoc task queued because something changed carries what tells the change apart.** With `checkforexisting` core takes a
+task that is already running for an identical one, and drops the change. `grade_sync::queue()` carries the time,
+`outcome_mapping::queue_backfill()` the minute it is due (edits of one minute share a pass), `reevaluation::queue()` the
+revision. A long pass also reads its inputs again for each learner: the pass of a later change can overtake it.
+
+**The list in `iv_items_by_cmid` has no expiry, and a reader can set it after a writer dropped it.** So `get_cached_items()`
+reads the table again after the set and drops a list that changed. That holds only while every writer invalidates after
+its write is visible to others: after the commit, for a write inside a transaction.
 
 **The XP on the row and the XP in the grade are two numbers since 2026122400.** The row keeps everything the learner
 earned; `report_helper::gradable_xp()` takes out what details explain of interactions out of reach, for `derive()` and

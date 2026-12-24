@@ -452,7 +452,7 @@ switch ($action) {
         }
         // Every record must belong to the activity the first one identifies, otherwise a single request
         // could reach across activities and courses.
-        [$firstrec, $cm, $modulecontext] = interactivevideo_util::resolve_completion_context(reset($ids));
+        [$firstrec, $cm, $modulecontext] = interactivevideo_util::resolve_completion_batch_context($ids);
         require_login($cm->course, false, $cm);
         \mod_interactivevideo\local\coursestaff::require_staff($modulecontext, 'mod/interactivevideo:editreport');
         /* From the primary: this filter decides which requested ids survive into the delete, and a
@@ -470,17 +470,8 @@ switch ($action) {
             'interactivevideo_completion'
         );
         $ids = array_values(array_intersect($ids, array_map('intval', $owned)));
-        // Owners read before the delete, so the log can name whose data each record held.
-        $ownerbyid = $DB->get_records_list('interactivevideo_completion', 'id', $ids, '', 'id, userid');
-        $result = interactivevideo_util::delete_progress_by_ids($modulecontext->id, $ids, $cm->course, $firstrec->cmid);
-        foreach ($ownerbyid as $deleted) {
-            \mod_interactivevideo\event\progress_deleted::create([
-                'objectid' => (int) $deleted->id,
-                'context' => $modulecontext,
-                'relateduserid' => (int) $deleted->userid,
-            ])->trigger();
-        }
-        echo $result;
+        // It raises the deletion event of each learner.
+        echo interactivevideo_util::delete_progress_by_ids($modulecontext->id, $ids, $cm->course, $firstrec->cmid);
         break;
     case 'get_taught_courses':
         // This action is about the caller and nobody else, so a userid on the wire proves nothing.

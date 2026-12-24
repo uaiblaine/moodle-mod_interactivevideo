@@ -55,6 +55,9 @@ class grade_sync {
      * Grading changes can touch every learner with a completion record, which is too much
      * work to do while an editing form is being saved.
      *
+     * The time of the change is part of the task: core takes a task that is already running for an identical one,
+     * and a maximum changed away and back while the first sync runs would then never be applied.
+     *
      * @param int $instanceid The interactivevideo instance id.
      * @param string $mode One of the MODE_* constants.
      * @param float $oldmax Previous grade maximum, for a rescale.
@@ -67,6 +70,7 @@ class grade_sync {
             'mode' => $mode,
             'oldmax' => $oldmax,
             'newmax' => $newmax,
+            'changed' => \core\di::get(\core\clock::class)->time(),
         ]);
         $task->set_component('mod_interactivevideo');
 

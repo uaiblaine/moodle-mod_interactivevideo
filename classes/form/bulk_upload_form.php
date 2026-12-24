@@ -396,6 +396,8 @@ class bulk_upload_form extends \core_form\dynamic_form {
             $transaction->rollback($e);
         }
         $transaction->allow_commit();
+        // Another request reads the table without these rows until the commit, and caches what it read.
+        \interactivevideo_util::invalidate_items_cache((int) $cm->instance);
         $fromform->new = $newannotations;
         $fromform->skipped = $skipped;
         $fromform->annotations = $annotations;

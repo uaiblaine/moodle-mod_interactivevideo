@@ -369,4 +369,31 @@ final class rate_outcomes_task_test extends \advanced_testcase {
             $body
         );
     }
+
+    /**
+     * A mapping changed while a pass runs queues another, and changes made within a minute share one.
+     */
+    public function test_a_change_during_a_pass_queues_another(): void {
+        global $DB;
+        // On a whole minute, so the seconds below stay inside one.
+        $clock = $this->mock_clock_with_frozen(1800000000);
+        outcome_mapping::queue_backfill('interactivevideo', $this->instance->id);
+        $clock->bump(59);
+        outcome_mapping::queue_backfill('interactivevideo', $this->instance->id);
+        $running = $DB->get_records('task_adhoc', ['classname' => self::TASK]);
+        $this->assertCount(1, $running, 'control: one pass for the two changes');
+        $running = reset($running);
+        $changed = $clock->time();
+
+        // Cron starts it: its row stays until it ends.
+        $clock->set_to((int) $running->nextruntime);
+        $DB->set_field('task_adhoc', 'timestarted', $clock->time(), ['id' => $running->id]);
+        outcome_mapping::queue_backfill('interactivevideo', $this->instance->id);
+
+        $waiting = $DB->get_records('task_adhoc', ['classname' => self::TASK, 'timestarted' => null]);
+        $this->assertCount(1, $waiting);
+        // The interaction's row is written after its change is queued, so no pass starts in the minute that follows.
+        $this->assertGreaterThanOrEqual($changed + MINSECS, (int) $running->nextruntime);
+        $this->assertGreaterThanOrEqual($clock->time() + MINSECS, (int) reset($waiting)->nextruntime);
+    }
 }

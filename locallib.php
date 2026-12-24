@@ -342,7 +342,8 @@ class interactivevideo_util {
      *
      * Every server-side write to interactivevideo_items has to call this, in the same request as the
      * write: the cache definition has no TTL, so a missed invalidation leaves the stale list serving
-     * learners and deciding activity completion indefinitely.
+     * learners and deciding activity completion indefinitely. A write inside a transaction calls it
+     * again after the commit: until then other requests still read, and cache, the list from before.
      *
      * Public because several content types write the items table from their own forms and web
      * services without passing through base_form, and must call it themselves.
@@ -380,13 +381,22 @@ class interactivevideo_util {
             /* From the primary, because what this reads becomes a shared cache entry with no TTL: a
                list read from a lagging replica would be served to every node until the next
                invalidation. Never publish into a shared cache from a read that was not pinned. */
-            $items = self::read_from_primary(
+            $read = fn() => self::read_from_primary(
                 function () use ($DB, $interactivevideo) {
                     return $DB->get_records('interactivevideo_items', ['annotationid' => $interactivevideo]);
                 },
                 'interactivevideo_items'
             );
+            $items = $read();
             $cache->set($interactivevideo, $items);
+            /* A writer drops the entry after its write is stored. When both land between the read and the set above,
+               the entry just made is the list from before the write, and nothing would drop it again. So the table is
+               read once more: a list that changed is dropped, for the next reader to fill. */
+            $current = $read();
+            if (serialize($current) !== serialize($items)) {
+                $cache->delete($interactivevideo);
+                $items = $current;
+            }
         }
         return (array) $items;
     }
@@ -1105,6 +1115,25 @@ class interactivevideo_util {
         $record = $DB->get_record('interactivevideo_completion', ['id' => $recordid], 'id, cmid, userid', MUST_EXIST);
         [$cm, $context] = self::resolve_instance_context($record->cmid);
         return [$record, $cm, $context];
+    }
+
+    /**
+     * Resolve the activity a batch of completion record ids is about, from the first one that still exists.
+     *
+     * A batch that stopped part-way is sent again whole, and the ids it starts with are then the ones already deleted.
+     * The caller still has to hold every other id to the activity this answers.
+     *
+     * @param array $recordids The interactivevideo_completion record ids, at least one.
+     * @return array As {@see self::resolve_completion_context()}, whose refusal it gives when none exists.
+     */
+    public static function resolve_completion_batch_context(array $recordids): array {
+        global $DB;
+        $present = self::read_from_primary(
+            fn() => $DB->get_records_list('interactivevideo_completion', 'id', $recordids, '', 'id'),
+            'interactivevideo_completion'
+        );
+        $existing = array_filter($recordids, fn($recordid) => isset($present[$recordid]));
+        return self::resolve_completion_context(reset($existing) ?: reset($recordids));
     }
 
     /**
@@ -3975,6 +4004,7 @@ class interactivevideo_util {
                 $item = self::remap_item_placeholders($item, $idmap);
                 $DB->update_record('interactivevideo_items', $item);
             }
+            self::invalidate_items_cache($cm->instance);
         }
 
         return $report;
@@ -4254,6 +4284,9 @@ class interactivevideo_util {
     /**
      * Delete progress by IDs.
      *
+     * Raises the deletion event of each learner, unlike {@see self::delete_progress_by_id()}: a batch that stops part-way
+     * has to have recorded the ones it did.
+     *
      * @param int $contextid The context ID.
      * @param array $recordids The record IDs.
      * @param int $courseid The course ID.
@@ -4276,26 +4309,28 @@ class interactivevideo_util {
         $cm = null;
         foreach ($recordids as $recordid) {
             [$record, $cm] = self::get_owned_completion_record($recordid, $context);
-            $owners[] = (int) $record->userid;
+            $owners[$recordid] = (int) $record->userid;
         }
 
         /* One lock per learner rather than one for the batch: the lock is per (instance, user), and
            holding a whole class's worth at once is neither possible nor desirable. A row whose
            learner is mid-save stops the run with locktimeout rather than being deleted unserialised,
            so the teacher retries; the rows already removed stay removed, which is what a batch
-           without a transaction does either way. */
-        $userids = [];
-        foreach ($recordids as $recordid) {
-            $userids = array_merge($userids, self::delete_completion_row($contextid, $recordid));
-        }
-        // Every record's own owner counts, whether or not they had any log rows.
-        $userids = array_merge($userids, $owners);
-        $userids = array_values(array_unique($userids));
-
-        // As in delete_progress_by_id().
+           without a transaction does either way. So each learner is finished before the next one is
+           touched: nothing finds a learner whose row is gone and whose grade is not. */
         $inputs = self::get_completion_inputs((int) $cm->instance);
-        foreach ($userids as $userid) {
-            \mod_interactivevideo\local\learner_results::derive($cm, (int) $userid, $inputs, COMPLETION_UNKNOWN);
+        foreach ($owners as $recordid => $owner) {
+            // The record's own owner counts, whether or not they had any log rows.
+            $userids = array_merge(self::delete_completion_row($contextid, $recordid), [$owner]);
+            \mod_interactivevideo\event\progress_deleted::create([
+                'objectid' => $recordid,
+                'context' => $context,
+                'relateduserid' => $owner,
+            ])->trigger();
+            // As in delete_progress_by_id().
+            foreach (array_unique(array_map('intval', $userids)) as $userid) {
+                \mod_interactivevideo\local\learner_results::derive($cm, $userid, $inputs, COMPLETION_UNKNOWN);
+            }
         }
 
         return 'deleted';

@@ -35,7 +35,8 @@ All notable changes to this project will be documented in this file.
   raises the event of an updated activity.
 - Changing the XP of one interaction in the report no longer removes the XP of interactions whose details carry none.
 - When the maximum grade of an activity changes, a learner without a grade keeps none (they got 0), and a grade earned
-  after the change is not scaled a second time. The form changes the maximum only while nobody has a grade: core locks
+  after the change is not scaled a second time. A maximum changed away and back while the first change is still being
+  applied is applied too, and the background task that brings grades into step is tried again when it fails. The form changes the maximum only while nobody has a grade: core locks
   the field after that.
 - Deleting or unlinking the last interaction that feeds an outcome removes the ratings it left. A rating a teacher gave
   since, and an outcome another interaction still feeds, are left alone. Ratings left behind before this version stay.
@@ -49,6 +50,18 @@ All notable changes to this project will be documented in this file.
   under separate groups counts only those of the viewer's groups.
 - Looking up an address in the external content form no longer holds up the author's other requests.
 - Resetting a course without "Delete all grades" no longer raises a PHP warning.
+- Deleting the progress of several learners in the report finishes each learner before the next. When it stopped at one who
+  was saving at that moment, the learners already deleted kept their grade, outcome ratings and completion for good, and
+  their deletion was in no log. The same selection can be sent again. Learners left with a grade this way before this
+  version keep it.
+- A change to an interaction's outcomes made while the learners are being rated again counts for all of them. It was
+  dropped, and learners who did not come back kept ratings of the old mapping. Ratings now follow a change after one to
+  two minutes instead of one.
+- An interaction added, imported or edited reaches learners who have the activity open at that moment. The shared list of
+  interactions could keep the state from before the edit until the next one.
+- Writing the grades of a whole activity reads the learners in groups of 100, so a large activity no longer needs all of
+  their progress in memory.
+- The card of a video of exactly one hour shows 01:00:00 instead of 00:00.
 
 ### Removed (version `2026122303`)
 - **The nightly task no longer searches for duplicate progress rows.** Version `2026122300` made one row per learner and
