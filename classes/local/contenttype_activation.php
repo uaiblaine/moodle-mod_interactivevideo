@@ -66,6 +66,62 @@ class contenttype_activation {
     /** @var string Cache key marking the license server itself as unreachable. */
     private const UPSTREAM_BACKOFF_KEY = 'ivlicenseupstreamdown';
 
+    /** @var string Lock type of the changes to a component's activation. */
+    private const LOCK_TYPE = 'mod_interactivevideo_activation';
+
+    /** @var int Seconds to wait for a component's lock: longer than one round trip to the license server. */
+    private const LOCK_TIMEOUT = 15;
+
+    /** @var array Components whose lock this request holds, as keys. */
+    private static array $held = [];
+
+    /**
+     * Work on a component's activation while no other request, task or node does.
+     *
+     * The license server's answer is stored long after the purchase email it was asked about was read. Whoever asks the
+     * server and stores its answer, and whoever changes the email, holds this lock from that read to the last write: a
+     * repair would otherwise write back the activation that an administrator removed while the server was answering.
+     *
+     * Once the lock is held the component's settings are read from the database again, since this request may have read
+     * them before the last holder wrote. A nested call runs at once.
+     *
+     * @param string $component Plugin component, cleaned.
+     * @param callable $work The work, which must not return null.
+     * @return mixed What the work returns, or null when the lock was not obtained in time and nothing was done.
+     */
+    public static function exclusively(string $component, callable $work): mixed {
+        if (isset(self::$held[$component])) {
+            return $work();
+        }
+
+        $lock = \core\lock\lock_config::get_lock_factory(self::LOCK_TYPE)->get_lock($component, self::LOCK_TIMEOUT);
+        if (!$lock) {
+            return null;
+        }
+
+        self::$held[$component] = true;
+        try {
+            \cache_helper::invalidate_by_definition('core', 'config', [], $component);
+            return $work();
+        } finally {
+            unset(self::$held[$component]);
+            $lock->release();
+        }
+    }
+
+    /**
+     * The answer of a change that another request is making right now.
+     *
+     * @return array{success: bool, error: string, errorcode: string}
+     */
+    private static function busy(): array {
+        return [
+            'success' => false,
+            'error' => self::error_message('busy'),
+            'errorcode' => 'busy',
+        ];
+    }
+
     /**
      * Register a content type plugin activation.
      *
@@ -83,6 +139,20 @@ class contenttype_activation {
             ];
         }
 
+        return self::exclusively(
+            $component,
+            static fn(): array => self::register_and_store($component, $email)
+        ) ?? self::busy();
+    }
+
+    /**
+     * Ask the license server for an activation and store its answer, under the component's lock.
+     *
+     * @param string $component Plugin component, cleaned.
+     * @param string $email Purchase email.
+     * @return array{success: bool, hashkey?: string, error?: string, errorcode?: string}
+     */
+    private static function register_and_store(string $component, string $email): array {
         // An explicit activation attempt always reaches the license server, even if a
         // background repair for this component failed recently.
         self::clear_repair_backoff($component);
@@ -128,6 +198,16 @@ class contenttype_activation {
             ];
         }
 
+        return self::exclusively($component, static fn(): array => self::unregister_and_forget($component)) ?? self::busy();
+    }
+
+    /**
+     * Give an activation back to the license server and forget it, under the component's lock.
+     *
+     * @param string $component Plugin component, cleaned.
+     * @return array{success: bool, error?: string, errorcode?: string}
+     */
+    private static function unregister_and_forget(string $component): array {
         $hashkey = (string) get_config($component, self::CONFIG_HASHKEY);
         $email = self::find_purchase_email($component);
 
@@ -333,6 +413,8 @@ class contenttype_activation {
      *
      * Used when the server has already told us the activation is not valid, so there is nothing
      * to unregister. {@see self::deactivate()} is the interactive path and does call the server.
+     * The answer is about the purchase email it was asked for, so the caller holds
+     * {@see self::exclusively()} from before it asks until after this.
      *
      * @param string $component Plugin component.
      */
@@ -402,16 +484,18 @@ class contenttype_activation {
      * @return array{success: bool, hashkey?: string, error?: string, errorcode?: string}
      */
     public static function reregister(string $component): array {
-        $email = self::find_purchase_email($component);
-        if ($email === null) {
-            return [
-                'success' => false,
-                'error' => self::error_message('invalid_payload'),
-                'errorcode' => 'invalid_payload',
-            ];
-        }
+        return self::exclusively($component, static function () use ($component): array {
+            $email = self::find_purchase_email($component);
+            if ($email === null) {
+                return [
+                    'success' => false,
+                    'error' => self::error_message('invalid_payload'),
+                    'errorcode' => 'invalid_payload',
+                ];
+            }
 
-        return self::activate($component, $email);
+            return self::activate($component, $email);
+        }) ?? self::busy();
     }
 
     /**
@@ -444,7 +528,7 @@ class contenttype_activation {
         if ($confighash === '') {
             self::purge_cache($component);
             if ($attemptrepair && $email !== null) {
-                return self::repair_activation_from_bmc($component, $email);
+                return self::repair_activation_from_bmc($component);
             }
             return $inactive;
         }
@@ -474,7 +558,7 @@ class contenttype_activation {
         }
 
         if ($attemptrepair) {
-            return self::repair_activation_from_bmc($component, $email);
+            return self::repair_activation_from_bmc($component);
         }
 
         return [
@@ -489,10 +573,9 @@ class contenttype_activation {
      * Re-register with BMC and rebuild iv_activation cache from the server response.
      *
      * @param string $component Plugin component.
-     * @param string $email Normalized purchase email.
      * @return array{cacheactive: bool, configactive: bool, active: bool, repaired: bool}
      */
-    private static function repair_activation_from_bmc(string $component, string $email): array {
+    private static function repair_activation_from_bmc(string $component): array {
         $inactive = [
             'cacheactive' => false,
             'configactive' => false,
@@ -502,6 +585,29 @@ class contenttype_activation {
 
         // A repair that just failed is not retried on the next page render.
         if (self::repair_is_backed_off($component)) {
+            return $inactive;
+        }
+
+        return self::exclusively($component, static fn(): array => self::repair_locked($component, $inactive)) ?? $inactive;
+    }
+
+    /**
+     * The repair, under the component's lock.
+     *
+     * Decided again from what is stored now: while this request waited, another one may have repaired the activation,
+     * failed to, or taken the purchase email away.
+     *
+     * @param string $component Plugin component.
+     * @param array $inactive The answer for a component that stays inactive.
+     * @return array{cacheactive: bool, configactive: bool, active: bool, repaired: bool}
+     */
+    private static function repair_locked(string $component, array $inactive): array {
+        $status = self::get_activation_status($component);
+        if ($status['active']) {
+            return $status;
+        }
+        $email = self::find_purchase_email($component);
+        if ($email === null || self::repair_is_backed_off($component)) {
             return $inactive;
         }
 

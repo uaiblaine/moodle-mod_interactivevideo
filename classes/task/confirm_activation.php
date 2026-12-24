@@ -40,12 +40,26 @@ class confirm_activation extends \core\task\adhoc_task {
             return;
         }
 
+        // The answer and what is done with a refusal are about one purchase email, so it cannot change in between.
+        $done = contenttype_activation::exclusively($component, fn(): bool => $this->confirm($component));
+        if ($done === null) {
+            mtrace("mod_interactivevideo: activation for {$component} is being changed, leaving as is");
+        }
+    }
+
+    /**
+     * Ask the license server about a component and act on its answer, under the component's lock.
+     *
+     * @param string $component Plugin component, cleaned.
+     * @return bool Always true.
+     */
+    private function confirm(string $component): bool {
         $result = contenttype_activation::reregister($component);
 
         if (!empty($result['success'])) {
             // The reregister() call repopulated the cache and the stored confirmation, and cleared grace.
             mtrace("mod_interactivevideo: confirmed activation for {$component}");
-            return;
+            return true;
         }
 
         $errorcode = (string) ($result['errorcode'] ?? '');
@@ -55,11 +69,12 @@ class confirm_activation extends \core\task\adhoc_task {
             // malformed. None of those mean the license is gone, so leave the component alone
             // and let a later run settle it rather than breaking a paying site.
             mtrace("mod_interactivevideo: activation for {$component} inconclusive ({$errorcode}), leaving as is");
-            return;
+            return true;
         }
 
         // The server positively refused. Drop the local activation so the type stops being usable.
         contenttype_activation::revoke_locally($component);
         mtrace("mod_interactivevideo: activation refused for {$component} ({$errorcode}), revoked locally");
+        return true;
     }
 }

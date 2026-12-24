@@ -25,6 +25,7 @@
 
 defined('MOODLE_INTERNAL') || die();
 
+$string['activationerror_busy'] = 'Another request is changing this activation. Wait a few seconds and save again.';
 $string['activationerror_generic'] = 'Activation failed. Please check your purchase email and try again.';
 $string['activationerror_invalid_date'] = 'Activation request expired. Save the setting again.';
 $string['activationerror_invalid_hash'] = 'Activation was rejected by the license server.';
