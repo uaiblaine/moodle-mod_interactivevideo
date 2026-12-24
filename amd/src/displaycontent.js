@@ -247,8 +247,12 @@ const defaultDisplayContent = async function(annotation, player) {
             return;
         }
         const targetMessage = $(this).closest("#message");
+        if (annotation.completed) {
+            // First, so that no listener writes what is on the screen now over the work the completion was given for.
+            targetMessage.remove();
+        }
         if (isPlayerMode && !isPreviewMode) {
-            // Before the message goes: its listeners read the answers from the frame inside it.
+            // Before an unfinished message goes: its listeners read the answers from the frame inside it.
             targetMessage.removeClass('active');
             dispatchEvent('interactionclose', {
                 annotation: annotation,

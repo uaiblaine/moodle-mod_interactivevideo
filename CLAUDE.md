@@ -202,8 +202,9 @@ again). Never lower the stored XP for reach: a disabled type or a widened window
 computed the old grades again; they follow at the learner's next save.
 
 **A teacher's XP outlives the learner's saves.** A detail with `xpOverridden` keeps its xp in `commit_item_completion()`, and
-the tombstone of an un-mark or an own clear carries it as `overriddenXp`. Only a grader's `$replace` write, a teacher's clear
-or the deletion of the whole progress ends it. Both keys are dropped from what the browser posts.
+the tombstone of an un-mark or an own clear carries it as `overriddenXp`. Only a grader's `$replace` write, a grader's
+withdrawal of a scored interaction (a failed retake), a teacher's clear or the deletion of the whole progress ends it. A
+withdrawal under manual or view tracking is the learner's own un-mark. Both keys are dropped from what the browser posts.
 
 **The course cache is public to learners an activity is locked for.** `core_course_get_contents` publishes `customdata` of
 every activity shown on the course page. Nothing a restriction protects goes into it: the video's address and the end
@@ -223,9 +224,11 @@ two rows for a learner uses `tests/fixtures/duplicate_progress.php`, which puts 
   `mod_interactivevideo/bsplugin`, which also registers the missing interface for the content types that still call it
   (five ship no source). An upstream sync brings such calls back; `bootstrap_plugin_calls_test` fails on them.
   `#annotation-modal` is a core modal: `closeInteractionPopup()` closes it, `.modal('hide')` never did.
-- **`interactionclose` and `interactionrefresh` are sent before the message leaves the page.** Their listeners read it (the
-  content bank saves the answers of the H5P frame), so a new path that removes a message sends the event first, once, and
-  a deletion of a learner's data empties the body before it refreshes, or the refresh saves what was deleted.
+- **`interactionclose` and `interactionrefresh` are sent before the message leaves the page, or after it when the interaction
+  is completed.** Their listeners read it (the content bank saves the answers of the H5P frame), so a new path that removes a
+  message sends the event first, once, and a deletion of a learner's data empties the body before it refreshes, or the refresh
+  saves what was deleted. Completed work goes first because a listener of another plugin may ask only when it is bound whether
+  the interaction is completed. A card at the side or below the video stays, so a type that saves checks it in the listener.
 - **The AMD modules can be run in a test**: `js/esm/tests/amd_page.ts` reads `amd/src` and puts stand-ins in core's place, and
   the `jest` gate of `mdl ci` runs `player.test.ts` and `report.test.ts` on it. A mutation sweep runs PHPUnit alone, so a guard
   of a script also has its line in `tests/interface_access_test.php`. The sections below that say there is no JavaScript

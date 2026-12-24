@@ -24,6 +24,7 @@ global $CFG;
 require_once($CFG->dirroot . '/mod/interactivevideo/lib.php');
 require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
 require_once($CFG->libdir . '/gradelib.php');
+require_once(__DIR__ . '/fixtures/servergraded_contenttype.php');
 
 /**
  * The XP a teacher gives an interaction stands, and takes nothing from the learner's other interactions.
@@ -227,6 +228,68 @@ final class teacher_xp_test extends \advanced_testcase {
         \interactivevideo_util::delete_completion_data($this->row()->id, $item->id, $this->student->id, $this->context->id);
         $this->save($item, 10);
         $this->assertEquals(10, (float) $this->row()->xp, 'control: the teacher started the interaction over');
+    }
+
+    /**
+     * An interaction worth 10 XP whose content type is graded on the server.
+     *
+     * @param string $tracking What completes it.
+     * @param int $timestamp Where it is in the video.
+     * @return \stdClass
+     */
+    private function graded_item(string $tracking, int $timestamp): \stdClass {
+        $enabled = explode(',', (string) get_config('mod_interactivevideo', 'enablecontenttypes'));
+        $enabled[] = 'ivtestfixture_graded';
+        set_config('enablecontenttypes', implode(',', array_unique($enabled)), 'mod_interactivevideo');
+        return $this->item(['type' => 'testgraded', 'completiontracking' => $tracking, 'timestamp' => $timestamp]);
+    }
+
+    /**
+     * Record what a server-graded type's grader judged.
+     *
+     * @param \stdClass $item The interaction.
+     * @param float|null $xp The XP earned, or null to withdraw the completion.
+     * @param bool $replace Whether it replaces the result on record.
+     * @return void
+     */
+    private function judge(\stdClass $item, ?float $xp, bool $replace = false): void {
+        \interactivevideo_util::record_graded_completion(
+            (int) $this->instance->id,
+            (int) $this->student->id,
+            (int) $item->id,
+            $xp === null ? [] : ['xp' => $xp],
+            '{}',
+            $xp !== null,
+            $replace
+        );
+    }
+
+    /**
+     * A failed retake ends the teacher's XP as a passing one does: the pass after it counts for what it scored.
+     */
+    public function test_a_failed_graded_retake_ends_the_teachers_xp(): void {
+        $scored = $this->graded_item('completepass', 5);
+        $direct = $this->graded_item('completepass', 9);
+        $byhand = $this->graded_item('manual', 13);
+        foreach ([$scored, $direct, $byhand] as $item) {
+            $this->judge($item, 10);
+            $this->override($item, 2);
+        }
+        $this->judge($direct, 9, true);
+        $this->assertEquals(9, $this->detail($direct)->xp, 'control: a passing retake replaces the teacher\'s XP');
+
+        // The grader withdraws the completion for the failed attempt, then records the next one as a first result.
+        $this->judge($scored, null);
+        $this->assertNull($this->detail($scored), 'nothing is kept of the judged result');
+        $this->judge($scored, 10);
+        $this->assertEquals(10, $this->detail($scored)->xp);
+        $this->assertObjectNotHasProperty('xpOverridden', $this->detail($scored));
+
+        // Control: marked done by hand, the learner took it back themselves, and the teacher's XP stands.
+        $this->judge($byhand, null);
+        $this->judge($byhand, 10);
+        $this->assertEquals(2, $this->detail($byhand)->xp);
+        $this->assertEquals(21, (float) $this->row()->xp);
     }
 
     /**

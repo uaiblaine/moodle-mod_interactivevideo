@@ -167,7 +167,10 @@ Behaviour inherited from `save_progress` that a grader should know:
   nothing.
 - In IV an XP the teacher set in the report (`xpOverridden`) stands against every later write but one with
   `$replace = true`: a retake that is not "the last attempt counts" keeps the teacher's XP, higher or lower,
-  also after the learner withdrew the interaction.
+  also after the learner withdrew the interaction. A withdrawal (`$markdone = false`) of an interaction whose
+  tracking is neither `manual` nor `view` is a failed retake and ends it. A type whose last attempt counts passes
+  `$replace = true` always, also when the interaction is not completed at that moment: the learner may have
+  cleared it, and the teacher's XP is kept then.
 - Flexbook without a completion threshold: the graded path counts the activity complete when every
   reachable interaction is completed (the client path still takes the client's flag).
 

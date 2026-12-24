@@ -312,6 +312,13 @@ final class interface_access_test extends \advanced_testcase {
                 'plugins/contentbank/amd/src/main.js',
                 'e.detail.annotation.id == annotation.id && !annotation.completed',
             ],
+            'a completed interaction of a flexbook keeps its work' => [
+                'plugins/contentbank/amd/src/fbmain.js',
+                'e.detail.annotation.id == annotation.id && !annotation.completed',
+            ],
+            'completed work leaves before its closing is told' => [$card, "if (annotation.completed) {\n            // First"],
+            'and before the next interaction opens' => [$player, 'releventAnnotations.find(x => x.id == id)?.completed'],
+            'and before its refresh is told' => [$player, "if (annotation.completed) {\n                    \$message.remove();"],
         ];
     }
 

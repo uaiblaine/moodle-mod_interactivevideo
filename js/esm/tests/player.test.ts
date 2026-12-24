@@ -242,6 +242,36 @@ describe('a popup interaction', () => {
     });
 });
 
+describe('the message a listener finds when its interaction is closed or refreshed', () => {
+    const ways: [string, string, () => void][] = [
+        ['the close button', 'interactionclose', () => click(document.getElementById('close-11'))],
+        ['the refresh button', 'interactionrefresh', () => click(document.querySelector('#message[data-id="11"] #refresh'))],
+        ['another interaction', 'interactionclose', () => click(document.querySelector('#interactions-nav li[data-id="12"] a'))],
+    ];
+
+    describe.each(ways)('by %s', (_way, event, leave) => {
+        test.each([
+            ['is there with unfinished work', false],
+            ['is gone with completed work', true],
+        ])('%s', async(_what, completed) => {
+            await start([item(11, 20), item(12, 30)]);
+            click(document.querySelector('#interactions-nav li[data-id="11"] a'));
+            await wait();
+            expect(document.querySelector('#message[data-id="11"] .modal-body')?.textContent).toBe('Content');
+            (window as any).ANNOS.find((x: any) => x.id === '11').completed = completed;
+            const found: boolean[] = [];
+            document.addEventListener(event, (e) => {
+                if ((e as CustomEvent).detail.annotation.id == 11) {
+                    found.push(document.querySelector('#message[data-id="11"] .modal-body') !== null);
+                }
+            });
+            leave();
+            await wait();
+            expect(found).toEqual([!completed]);
+        });
+    });
+});
+
 describe('interactions at the side', () => {
     test('are switched with buttons that say which is shown and which are done', async() => {
         const side = {displayoptions: 'side'};

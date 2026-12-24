@@ -2675,8 +2675,12 @@ class interactivevideo_util {
             });
             if ($markdone) {
                 $cdetails[] = $completiondetails;
-            } else if ($overriddenxp !== null) {
-                // An un-mark drops the detail, and with it the teacher's XP; the tombstone of a clear keeps that.
+            } else if (
+                $overriddenxp !== null
+                && ($ownunmark || in_array($completioninputs['tracking'][$toggledid], ['manual', 'view'], true))
+            ) {
+                /* An un-mark drops the detail, and with it the teacher's XP; the tombstone of a clear keeps that. Not
+                   when a grader withdraws a scored interaction: a failed retake ends that XP as a passing one does. */
                 $cdetails[] = json_encode([
                     'id' => $toggledid,
                     'deleted' => true,

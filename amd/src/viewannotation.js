@@ -1138,7 +1138,8 @@ define([
 
             /**
              * Tell the listeners that open messages are about to be removed, while what they read (an H5P frame's
-             * answers, the time spent) is still there.
+             * answers, the time spent) is still there. A completed one goes first: a listener that asks whether it is
+             * completed only when it is bound would save over the work the completion was given for.
              *
              * @param {jQuery} $messages The messages.
              */
@@ -1146,6 +1147,9 @@ define([
                 $messages.each(function() {
                     const id = $(this).data('id');
                     $(this).removeClass('active');
+                    if (releventAnnotations.find(x => x.id == id)?.completed) {
+                        $(this).not('[data-placement=bottom]').not('.sticky').remove();
+                    }
                     if (id) {
                         dispatchEvent('interactionclose', {'annotation': {'id': id}});
                     }
@@ -2155,9 +2159,13 @@ define([
                 BsPlugin.hideTooltips($(this));
                 const id = $(this).data('id');
                 const annotation = releventAnnotations.find(x => x.id == id);
-                // The listeners read the message, so they are told before it goes.
+                // The listeners read the message, so they are told before it goes, or after it as in announceClosing().
+                const $message = $(this).closest('#message');
+                if (annotation.completed) {
+                    $message.remove();
+                }
                 dispatchEvent('interactionrefresh', {'annotation': annotation});
-                $(this).closest('#message').remove();
+                $message.remove();
                 runInteraction(annotation, true);
             });
 

@@ -283,7 +283,8 @@ export default class ContentBank extends Base {
                 let namespace = annotation.id;
                 let eventName = `interactionclose.${namespace} interactionrefresh.${namespace}`; // Use a unique namespace.
                 $(document).off(eventName).on(eventName, async function(e) {
-                    if (e.detail.annotation.id == annotation.id) {
+                    // Completed since, its log is the work the completion was given for.
+                    if (e.detail.annotation.id == annotation.id && !annotation.completed) {
                         try {
                             const iframe = document.querySelector(`#message[data-id='${annotation.id}'] iframe`);
                             const H5PIntegration = iframe ? iframe.contentWindow.H5PIntegration : window.H5PIntegration;

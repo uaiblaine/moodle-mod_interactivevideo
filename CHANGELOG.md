@@ -11,8 +11,8 @@ All notable changes to this project will be documented in this file.
   outside this plugin that read `customdata['videourl']` or `customdata['endscreentext']` has to read the activity's row.
 - **A teacher's XP stands.** After a teacher changed the XP of an interaction, the learner's next save of it put their own
   score back. It is kept now, also when the learner takes the completion back or clears it and does the interaction again.
-  A server-graded retake that replaces the score still replaces it, and a teacher's own clear removes it. The mark that
-  shows an override in the report can no longer be sent by the browser.
+  A server-graded retake that replaces the score still replaces it, a server-graded retake that fails ends it, and a
+  teacher's own clear removes it. The mark that shows an override in the report can no longer be sent by the browser.
 - Every request the server sends verifies the certificate of the server it talks to. Core accepts any certificate unless
   asked. A provider with a self-signed or incomplete chain gives no title, poster or duration from now on.
 - The VdoCipher API secret is stored encrypted, and the upgrade encrypts the one a site has. A database restored on a site
@@ -68,8 +68,10 @@ All notable changes to this project will be documented in this file.
   of other plugins that still call it.
 - **Escape closes a popup interaction as its close button does.** It skipped the rule that an interaction may not be
   dismissed before completion, left the controls locked and let the time on it run on. Closing or refreshing a content
-  bank interaction also saves its unfinished answers now: the content was gone before they were read. The answers of a
-  completed one are not written over.
+  bank interaction also saves its unfinished answers now: the content was gone before they were read. For that,
+  `interactionclose` and `interactionrefresh` are sent while the interaction is still on the page. A completed one still
+  leaves the page first, so a content type that saves on these events (`local_ivh5pupload` does) cannot write over its
+  answers. A completed content bank page of a flexbook keeps its answers too.
 - An interaction whose content type does not load is left out, with a notice, instead of holding the player on its
   spinner. The report says so when its data does not come, and is shown without a content type that does not load.
 - Clearing the completion of an interaction is reported as done only when the server did it, in the report and in the
