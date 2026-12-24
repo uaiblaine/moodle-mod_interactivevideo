@@ -30,6 +30,9 @@ final class caption_source_fixture implements caption_source {
     /** @var array What the source was asked, in order: each entry is [method, arguments]. */
     public array $calls = [];
 
+    /** @var bool[] Whether core's session was open, one entry per call. */
+    public array $held = [];
+
     /**
      * The fixture.
      *
@@ -63,6 +66,7 @@ final class caption_source_fixture implements caption_source {
      */
     private function asked(string $method, array $arguments): void {
         $this->calls[] = [$method, $arguments];
+        $this->held[] = (bool) \core\session\manager::is_session_active();
         if (in_array($method, $this->fails, true)) {
             throw new \moodle_exception('captiontracknotfound', 'mod_interactivevideo');
         }

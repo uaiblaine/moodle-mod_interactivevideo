@@ -33,7 +33,8 @@ $functions = [
         'ajax' => true,
         'capabilities' => 'mod/interactivevideo:edit',
         /* Nothing on its path writes the session: the activity is entered with preventredirect, and a source reads its
-           service. Not offered to any service: an editor's page is the only caller. */
+           service, before which execute() closes the session for sites without read-only sessions. Not offered to any
+           service: an editor's page is the only caller. */
         'readonlysession' => true,
     ],
     'mod_interactivevideo_get_interaction_content' => [
@@ -134,8 +135,8 @@ $functions = [
         'capabilities' => 'moodle/site:config',
         /* A cold or refreshed catalog is fetched from GitHub, for up to fifteen seconds; declared so
            that, on a site with $CFG->enable_read_only_sessions, the admin's other pages do not queue
-           behind that fetch. Nothing on its path writes the session: the catalog lives in an
-           application cache. */
+           behind that fetch, and execute() closes the session for the other sites. Nothing on its path
+           writes the session: the catalog lives in an application cache. */
         'readonlysession' => true,
     ],
     'mod_interactivevideo_watch_beat' => [
