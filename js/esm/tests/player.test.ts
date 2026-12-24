@@ -251,14 +251,16 @@ describe('the message a listener finds when its interaction is closed or refresh
 
     describe.each(ways)('by %s', (_way, event, leave) => {
         test.each([
-            ['is there with unfinished work', false],
-            ['is gone with completed work', true],
-        ])('%s', async(_what, completed) => {
+            ['is there with unfinished work', false, undefined, true],
+            ['is gone with completed work', true, undefined, false],
+            ['is gone with work a result completed', true, true, false],
+            ['is there with work completed by view or by hand', true, false, true],
+        ])('%s', async(_what, completed, answerslogged, there) => {
             await start([item(11, 20), item(12, 30)]);
             click(document.querySelector('#interactions-nav li[data-id="11"] a'));
             await wait();
             expect(document.querySelector('#message[data-id="11"] .modal-body')?.textContent).toBe('Content');
-            (window as any).ANNOS.find((x: any) => x.id === '11').completed = completed;
+            Object.assign((window as any).ANNOS.find((x: any) => x.id === '11'), {completed, answerslogged});
             const found: boolean[] = [];
             document.addEventListener(event, (e) => {
                 if ((e as CustomEvent).detail.annotation.id == 11) {
@@ -267,29 +269,47 @@ describe('the message a listener finds when its interaction is closed or refresh
             });
             leave();
             await wait();
-            expect(found).toEqual([!completed]);
+            expect(found).toEqual([there]);
         });
     });
+});
+
+test.each([
+    ['by hand', {}, false],
+    ['with its answers', {details: {state: 1}}, true],
+])('an interaction completed %s says whether its log holds the answers', async(_what, details, logged) => {
+    const {page} = await start([item(11, 20)]);
+    page.$.ajax = jest.fn(() => ({always: () => undefined}));
+    const annotation = (window as any).ANNOS.find((x: any) => x.id === '11');
+    const type = new page.modules[FIXTURE].default();
+    type.annotations = [annotation];
+    type.isEditMode = type.isPreviewMode = () => false;
+    void type.toggleCompletion('11', 'mark-done', 'manual', details);
+    await settle();
+    expect(page.$.ajax).toHaveBeenCalledTimes(1);
+    expect(annotation.answerslogged).toBe(logged);
 });
 
 describe('the message a listener finds at a restart', () => {
     describe.each(['popup', 'side', 'bottom'])('shown as %s', (displayoptions) => {
         test.each([
-            ['is there with unfinished work', false],
-            ['is gone with completed work', true],
-        ])('%s', async(_what, completed) => {
+            ['is there with unfinished work', false, undefined, true],
+            ['is gone with completed work', true, undefined, false],
+            ['is gone with work a result completed', true, true, false],
+            ['is there with work completed by view or by hand', true, false, true],
+        ])('%s', async(_what, completed, answerslogged, there) => {
             await start([item(11, 20, {displayoptions})]);
             click(document.querySelector('#interactions-nav li[data-id="11"] a'));
             await wait();
             expect(document.querySelector('#message[data-id="11"]')?.getAttribute('data-placement')).toBe(displayoptions);
-            (window as any).ANNOS.find((x: any) => x.id === '11').completed = completed;
+            Object.assign((window as any).ANNOS.find((x: any) => x.id === '11'), {completed, answerslogged});
             const found: boolean[] = [];
             document.addEventListener('interactionclose', () => {
                 found.push(document.querySelector('#message[data-id="11"] .modal-body') !== null);
             });
             click(document.getElementById('restart'));
             await wait();
-            expect(found).toEqual([!completed]);
+            expect(found).toEqual([there]);
             expect(document.getElementById('message')).toBeNull();
         });
     });

@@ -247,7 +247,7 @@ const defaultDisplayContent = async function(annotation, player) {
             return;
         }
         const targetMessage = $(this).closest("#message");
-        if (annotation.completed) {
+        if (annotation.completed && annotation.answerslogged !== false) {
             // First, so that no listener writes what is on the screen now over the work the completion was given for.
             targetMessage.remove();
         }

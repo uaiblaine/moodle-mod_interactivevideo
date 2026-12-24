@@ -264,13 +264,36 @@ export default class Chapter extends Base {
         const index = state.sequence.indexOf(annotation.id.toString());
         const advanced = JSON.parse(annotation.advanced || '{}');
         const after = state.sequence[index + 1] ?? 'endscreen';
-        if (state.direction == 'prev') {
+        // The player forgets the direction before it opens the page a chapter leads to, which may be a chapter too.
+        const led = this.led?.to == annotation.id && this.led.from == state.currentanno?.id;
+        const direction = led ? this.led.direction : state.direction;
+        if (direction == 'prev') {
             // "Previously viewed" is the page the learner is leaving, so it is no page to go back to from here.
             const before = this.findTarget(advanced.backto, annotation) ?? state.sequence[index - 1];
-            await state.navigateToInteraction(before ?? after, false, before ? 'prev' : 'next');
+            await this.leadTo(before ?? after, before ? 'prev' : 'next', annotation);
             return;
         }
-        await state.navigateToInteraction(this.findTarget(advanced.jumpto, annotation) ?? after, false, 'next');
+        await this.leadTo(this.findTarget(advanced.jumpto, annotation) ?? after, 'next', annotation);
+    }
+
+    /**
+     * Open the page a chapter leads to, in the chapter's own place in the browser's history.
+     *
+     * A chapter left there would lead the learner on again each time the browser's Back button reached it.
+     *
+     * @param {string} to The page's id or 'endscreen'.
+     * @param {string} direction 'next' or 'prev'.
+     * @param {object} annotation The chapter.
+     * @returns {Promise<void>}
+     */
+    async leadTo(to, direction, annotation) {
+        this.led = {from: annotation.id, to, direction};
+        const url = new URL(window.location);
+        if (url.searchParams.get('aid') == annotation.id) {
+            url.searchParams.set('aid', to);
+            window.history.replaceState({aid: to}, '', url);
+        }
+        await state.navigateToInteraction(to, false, direction);
     }
 
     /**

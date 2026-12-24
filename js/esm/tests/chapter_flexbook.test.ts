@@ -73,6 +73,91 @@ describe('a chapter that is not a cover leads on', () => {
     });
 });
 
+/**
+ * The flexbook's player, as far as a chapter sees it: a page asked for while another opens waits, the direction is
+ * forgotten once a page has run, and every page that opens gets an entry in the browser's history.
+ */
+const play = (chapters: Record<string, any>, at: string) => {
+    const {state, type} = openBook(['1', '2', '3', '4', '5']);
+    const entries = [at];
+    const url = (aid: string) => `/mod/flexbook/view.php?id=3&aid=${aid}`;
+    window.history.replaceState({}, '', url(at));
+    jest.spyOn(window.history, 'replaceState').mockImplementation((_state, _title, to) => {
+        entries[entries.length - 1] = new URL(String(to), window.location.href).searchParams.get('aid') as string;
+        History.prototype.replaceState.call(window.history, {}, '', to);
+    });
+    let opening = false;
+    let queued: any[] | null = null;
+    const opened: string[] = [];
+    state.currentanno = {id: at};
+    state.navigateToInteraction = async(id: string, force: boolean, direction: string) => {
+        if (opening) {
+            queued = [id, force, direction];
+            return;
+        }
+        if (opened.push(id) > 20) {
+            throw new Error('The book does not come to rest');
+        }
+        opening = true;
+        if (new URL(window.location.href).searchParams.get('aid') !== id) {
+            entries.push(id);
+            window.history.pushState({}, '', url(id));
+        }
+        if (id in chapters) {
+            await type.runInteraction({id, intg1: '0', advanced: JSON.stringify(chapters[id])}, null);
+        }
+        state.direction = 'next';
+        state.currentanno = {id};
+        opening = false;
+        const next = queued as any;
+        queued = null;
+        if (next) {
+            await state.navigateToInteraction(...next);
+        }
+    };
+    const go = async(id: string, direction: string) => {
+        state.direction = direction;
+        await state.navigateToInteraction(id, false, direction);
+        return state.currentanno.id;
+    };
+    return {go, entries, opened};
+};
+
+describe('chapters that are not covers, one after the other', () => {
+    test.each([
+        ['are passed going back', {'3': {}, '4': {}}, '5', '4', 'prev', '2'],
+        ['are passed going on', {'2': {}, '3': {}}, '1', '2', 'next', '4'],
+        ['lead on again when nothing is before them', {'1': {}, '2': {}}, '3', '2', 'prev', '3'],
+        ['lead to the page the first names, and on from there', {'4': {backto: '@@ANNOID#2'}, '2': {}}, '5', '4', 'prev', '1'],
+        ['are passed going on after a way back', {'2': {jumpto: '@@ANNOID#4'}, '4': {}}, '1', '2', 'next', '5'],
+    ])('%s', async(_what, chapters, at, id, direction, rest) => {
+        expect(await play(chapters, at).go(id, direction)).toBe(rest);
+    });
+
+    test('a way back that is over says nothing of the next way on', async() => {
+        const {go} = play({'3': {}, '4': {}}, '5');
+        expect(await go('4', 'prev')).toBe('2');
+        expect(await go('3', 'next')).toBe('5');
+    });
+});
+
+test.each([
+    ['to the next page', {}, '4'],
+    ['to a page further on', {jumpto: '@@ANNOID#5'}, '5'],
+    ['to the end screen', {jumpto: 'endscreen'}, 'endscreen'],
+])('a chapter that leads %s leaves no place of its own in the browser\'s history', async(_what, advanced, to) => {
+    const {go, entries} = play({'3': advanced}, '2');
+    await go('3', 'next');
+    expect(entries).toEqual(['2', to]);
+});
+
+test('a chapter leaves the address alone when it is not in it', async() => {
+    const {type} = openBook(['1', '2']);
+    window.history.replaceState({}, '', '/mod/flexbook/view.php?id=3&aid=2');
+    await type.runInteraction({id: 1, intg1: '0', advanced: '{}'}, null);
+    expect(window.location.search).toBe('?id=3&aid=2');
+});
+
 describe('the list of chapters', () => {
     const pages = [
         {id: 1, type: 'chapter', order: 1, formattedtitle: 'One', timestamp: 0},

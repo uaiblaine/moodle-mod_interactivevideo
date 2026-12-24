@@ -169,6 +169,73 @@ final class gradable_xp_test extends \advanced_testcase {
     }
 
     /**
+     * A partial score stays the same share of an interaction whose XP was lowered, also after the learner's next save.
+     */
+    public function test_a_partial_score_stays_partial_when_the_xp_is_lowered(): void {
+        global $DB;
+        $this->resetAfterTest();
+        $generator = $this->getDataGenerator();
+        $plugingenerator = $generator->get_plugin_generator('mod_interactivevideo');
+        $course = $generator->create_course();
+        $instance = $plugingenerator->create_instance(['course' => $course->id, 'grade' => 100]);
+        $quiz = $plugingenerator->create_item($instance, ['xp' => 10, 'completiontracking' => 'completepass']);
+        $student = $generator->create_and_enrol($course, 'student');
+        $this->setUser($student);
+        $save = fn(float $xp) => \interactivevideo_util::save_progress(
+            $instance->id,
+            $student->id,
+            '[]',
+            json_encode(['id' => (string) $quiz->id, 'xp' => $xp]),
+            true,
+            'richtext'
+        );
+        $grade = function () use ($instance, $student): float {
+            $grades = grade_get_grades($instance->course, 'mod', 'interactivevideo', $instance->id, $student->id);
+            return (float) $grades->items[0]->grades[$student->id]->grade;
+        };
+        $worth = function (float $xp) use ($DB, $quiz, $instance): void {
+            $DB->set_field('interactivevideo_items', 'xp', $xp, ['id' => $quiz->id]);
+            \interactivevideo_util::invalidate_items_cache($instance->id);
+            interactivevideo_update_grades($DB->get_record('interactivevideo', ['id' => $instance->id]));
+        };
+        $save(5);
+        $this->assertEqualsWithDelta(50.0, $grade(), 0.01, 'control: 5 of 10');
+        $worth(2);
+        $this->assertEqualsWithDelta(50.0, $grade(), 0.01, 'half of 2');
+        $worth(5);
+        $this->assertEqualsWithDelta(50.0, $grade(), 0.01, 'half of 5');
+
+        $record = $save(1);
+        $this->assertEqualsWithDelta(50.0, $grade(), 0.01, 'a lower score leaves the better one: half of 5');
+        $this->assertEquals(5, (float) $record->xp, 'the stored XP keeps what the learner earned');
+        $record = $save(4);
+        $this->assertEqualsWithDelta(80.0, $grade(), 0.01, 'a better score counts: 4 of 5');
+        $this->assertEquals(5, (float) $record->xp);
+
+        $worth(20);
+        $this->assertEqualsWithDelta(25.0, $grade(), 0.01, 'raised, it counts what was earned: 5 of 20');
+        $save(4);
+        $this->assertEqualsWithDelta(25.0, $grade(), 0.01, 'and a save says the same');
+        $worth(5);
+        $save(5);
+        $this->assertEqualsWithDelta(100.0, $grade(), 0.01, 'control: full marks are full');
+    }
+
+    /**
+     * The share is the detail's percent; one that says nothing, or more than all of it, leaves the XP bounded by the worth.
+     */
+    public function test_the_share_is_read_from_the_percent(): void {
+        $count = fn($percent) => report_helper::gradable_xp(5.0, [(object) ['id' => 1, 'xp' => 5, 'percent' => $percent]], ['1'], [
+            1 => 4.0,
+        ]);
+        $this->assertSame(2.0, $count(0.5));
+        $this->assertSame(2.0, $count('0.5'));
+        foreach ([null, 0, 'x', 1, 1.6] as $percent) {
+            $this->assertSame(4.0, $count($percent), var_export($percent, true));
+        }
+    }
+
+    /**
      * XP no detail explains stays: legacy details carry none, and nothing says which interaction it came from.
      */
     public function test_xp_no_detail_explains_stays(): void {

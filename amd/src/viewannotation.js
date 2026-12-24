@@ -1150,7 +1150,8 @@ define([
                 $messages.each(function() {
                     const id = $(this).data('id');
                     $(this).removeClass('active');
-                    if (releventAnnotations.find(x => x.id == id)?.completed) {
+                    const annotation = releventAnnotations.find(x => x.id == id);
+                    if (annotation?.completed && annotation.answerslogged !== false) {
                         (everyplace ? $(this) : $(this).not('[data-placement=bottom]').not('.sticky')).remove();
                     }
                     if (id) {
@@ -2164,7 +2165,7 @@ define([
                 const annotation = releventAnnotations.find(x => x.id == id);
                 // The listeners read the message, so they are told before it goes, or after it as in announceClosing().
                 const $message = $(this).closest('#message');
-                if (annotation.completed) {
+                if (annotation.completed && annotation.answerslogged !== false) {
                     $message.remove();
                 }
                 dispatchEvent('interactionrefresh', {'annotation': annotation});

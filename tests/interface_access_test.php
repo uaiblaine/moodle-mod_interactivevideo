@@ -310,16 +310,37 @@ final class interface_access_test extends \advanced_testcase {
             'the filter button says whether they are shown' => [$table, 'aria-expanded="false" aria-controls="filterregion"'],
             'a completed interaction keeps its work' => [
                 'plugins/contentbank/amd/src/main.js',
-                'e.detail.annotation.id == annotation.id && !annotation.completed',
+                'e.detail.annotation.id == annotation.id && !(annotation.completed && annotation.answerslogged)',
             ],
             'a completed interaction of a flexbook keeps its work' => [
                 'plugins/contentbank/amd/src/fbmain.js',
-                'e.detail.annotation.id == annotation.id && !annotation.completed',
+                'e.detail.annotation.id == annotation.id && !(annotation.completed && annotation.answerslogged)',
             ],
-            'completed work leaves before its closing is told' => [$card, "if (annotation.completed) {\n            // First"],
-            'and before the next interaction opens' => [$player, 'releventAnnotations.find(x => x.id == id)?.completed'],
+            'whose log the result wrote' => [
+                'plugins/contentbank/amd/src/main.js',
+                'annotation.answerslogged = Boolean(details.details);',
+            ],
+            'and the result of a flexbook' => [
+                'plugins/contentbank/amd/src/fbmain.js',
+                'annotation.answerslogged = Boolean(details.details);',
+            ],
+            'any completion says whether it carried answers' => [
+                'amd/src/type/base.js',
+                'thisItem.answerslogged = completionDetails.hasDetails === true;',
+            ],
+            'completed work leaves before its closing is told' => [
+                $card,
+                "if (annotation.completed && annotation.answerslogged !== false) {\n            // First",
+            ],
+            'and before the next interaction opens' => [
+                $player,
+                'if (annotation?.completed && annotation.answerslogged !== false) {',
+            ],
             'and before a restart, wherever it is shown' => [$player, "announceClosing(\$('#message.active'), true);"],
-            'and before its refresh is told' => [$player, "if (annotation.completed) {\n                    \$message.remove();"],
+            'and before its refresh is told' => [
+                $player,
+                "if (annotation.completed && annotation.answerslogged !== false) {\n                    \$message.remove();",
+            ],
             'a restart takes every message away' => [$player, "\$('[id=\"message\"]').remove();"],
             'and the side panel, open or closed' => [
                 $player,
@@ -337,6 +358,18 @@ final class interface_access_test extends \advanced_testcase {
             'and leads to the end screen as the last page' => [
                 'plugins/chapter/amd/src/fbmain.js',
                 "state.sequence[index + 1] ?? 'endscreen'",
+            ],
+            'a chapter goes on the way the one before it went' => [
+                'plugins/chapter/amd/src/fbmain.js',
+                'const direction = led ? this.led.direction : state.direction;',
+            ],
+            'only when that one led to it' => [
+                'plugins/chapter/amd/src/fbmain.js',
+                '&& this.led.from == state.currentanno?.id',
+            ],
+            'a chapter leaves no place of its own in the history' => [
+                'plugins/chapter/amd/src/fbmain.js',
+                "window.history.replaceState({aid: to}, '', url);",
             ],
             'a page removed from a flexbook is not listed' => [
                 'plugins/chapter/amd/src/fbmain.js',

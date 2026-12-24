@@ -207,6 +207,8 @@ export default class ContentBank extends Base {
                                 && H5PIntegration.contents[id].contentUserData
                                 && H5PIntegration.contents[id].contentUserData[0];
                             details.details = hasState ? H5PIntegration.contents[id].contentUserData[0].state : '';
+                            // A completion by view or by hand carries no answers.
+                            annotation.answerslogged = Boolean(details.details);
                             // Must wait 1.5 seconds or so to let the saveState finish.
                             // Otherwise, the completion will be incomplete.
                             setTimeout(function() {
@@ -283,8 +285,8 @@ export default class ContentBank extends Base {
                 let namespace = annotation.id;
                 let eventName = `interactionclose.${namespace} interactionrefresh.${namespace}`; // Use a unique namespace.
                 $(document).off(eventName).on(eventName, async function(e) {
-                    // Completed since, its log is the work the completion was given for.
-                    if (e.detail.annotation.id == annotation.id && !annotation.completed) {
+                    // Completed since by a result, its log is the work the completion was given for.
+                    if (e.detail.annotation.id == annotation.id && !(annotation.completed && annotation.answerslogged)) {
                         try {
                             const iframe = document.querySelector(`#message[data-id='${annotation.id}'] iframe`);
                             const H5PIntegration = iframe ? iframe.contentWindow.H5PIntegration : window.H5PIntegration;

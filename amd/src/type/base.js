@@ -1189,6 +1189,8 @@ class Base {
             completionDetails.reportView = details.reportView ||
                 `##${completiontime}|${duration}|${Number(completionDetails.xp)}`; // ## indicates new format.
         }
+        // A completion by view or by hand carries no answers: what is on the screen may still be saved as them.
+        thisItem.answerslogged = completionDetails.hasDetails === true;
         if (action == 'mark-done') {
             completedItems.push(id.toString());
             if (thisItem.earned > 0) { // In case of resubmission.

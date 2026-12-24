@@ -10,7 +10,8 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed (version `2026122401`)
 - **Lowering the XP of an interaction no longer raises grades.** What learners had earned on it before still counted in
-  full against the smaller maximum. It counts for what the interaction is worth now, as the player showed. The stored XP is
+  full against the smaller maximum. It counts for the learner's share of what the interaction is worth now, as the player
+  showed: half the answers stay half, also after the learner's next save. The stored XP is
   not changed, so raising the XP again gives it back. A grade already written follows at the learner's next save, or when
   the activity's grades are updated as a whole, and can then be lower.
 - **Exporting and importing interactions keeps `&lt;` and `&gt;` in their text.** An interaction that explains HTML came out
@@ -21,7 +22,11 @@ All notable changes to this project will be documented in this file.
   without their cards, and an interaction opened as an empty panel until the page was reloaded.
 - **In a flexbook, a chapter that is not shown as a cover leads on.** "Jump to" and "Back to" left an empty stage, and so did
   a chapter that is the last page, where the end screen opens now. "Previously viewed" goes back to the page before the
-  chapter, because the page last viewed is the one being left.
+  chapter, because the page last viewed is the one being left. Back passes two such chapters in a row, and none of them stays
+  in the browser's history, where its Back button would only be sent forward again.
+- **An H5P completed by view or by hand saves the answers given after that.** Such a completion carries no answers, so they
+  are saved when the learner leaves the H5P, in a popup too. Answers a result brought with it are still not written over.
+  `local_ivh5pupload` does the same from its version `2026122400`.
 - In a flexbook, the chapter list no longer offers a page that was removed after its completion. It opened another page. The
   chapter's progress still counts it.
 
