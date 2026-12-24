@@ -125,10 +125,6 @@ class bulk_upload_form extends \core_form\dynamic_form {
         $prevent = explode(',', $fromform->prevent);
         $usercontextid = \context_user::instance($USER->id)->id;
 
-        // The activity these rows belong to, the course the content bank item lands in and the
-        // context the files are unpacked into all come from the course module that was authorised.
-        $cm = $this->get_target_cm();
-        $contextid = $this->get_context_for_dynamic_submission()->id;
         // Get the uploaded file and extract the content.
         $fs = get_file_storage();
         $files = $fs->get_area_files(
@@ -140,35 +136,21 @@ class bulk_upload_form extends \core_form\dynamic_form {
             false
         );
 
-        $file = reset($files);
-        if ($file) {
-            // Unpack the file, once its own directory says it is a size worth unpacking.
-            $packer = get_file_packer('application/zip');
-            $this->require_package_within_limits($file, $packer);
-            $file->extract_to_storage(
-                $packer,
-                $contextid,
-                'mod_interactivevideo',
-                'unpacked',
-                $cm->id,
-                '/'
-            );
-        }
-
-        // Get the annotations.json file.
-        $annotationfile = $fs->get_file(
-            $contextid,
-            'mod_interactivevideo',
-            'unpacked',
-            $cm->id,
-            '/',
-            'annotations.json'
-        );
-
+        /* Into a draft item of this import's own: two imports into one activity at the same time must not read or
+           delete each other's files. */
+        $unpackedid = file_get_unused_draft_itemid();
         try {
-            return $this->import_unpacked($fromform, $annotationfile, $prevent);
+            $file = reset($files);
+            if ($file) {
+                // Unpack the file, once its own directory says it is a size worth unpacking.
+                $packer = get_file_packer('application/zip');
+                $this->require_package_within_limits($file, $packer);
+                $file->extract_to_storage($packer, $usercontextid, 'user', 'draft', $unpackedid, '/', $USER->id);
+            }
+            $annotationfile = $fs->get_file($usercontextid, 'user', 'draft', $unpackedid, '/', 'annotations.json');
+            return $this->import_unpacked($fromform, $annotationfile, $prevent, $unpackedid);
         } finally {
-            $fs->delete_area_files($contextid, 'mod_interactivevideo', 'unpacked', $cm->id);
+            $fs->delete_area_files($usercontextid, 'user', 'draft', $unpackedid);
         }
     }
 
@@ -215,29 +197,47 @@ class bulk_upload_form extends \core_form\dynamic_form {
     }
 
     /**
+     * The interactions of a package's annotations.json.
+     *
+     * Older packages hold what the editor posted with every < and > written as an entity, which cannot be told from
+     * the ones the author wrote, so all of them are undone. Since version 2 (amd/src/package_rows.js) a row says so
+     * and is read as written. An older package is told by what it cannot hold too: a < or >.
+     *
+     * @param string $json The file's content.
+     * @return mixed The decoded rows, null when it is not JSON.
+     */
+    private static function decode_annotations(string $json) {
+        $rows = json_decode($json);
+        $first = is_array($rows) ? reset($rows) : null;
+        if (is_object($first) && (int) ($first->packversion ?? 1) < 2 && strpbrk($json, '<>') === false) {
+            $rows = json_decode(str_replace(['&lt;', '&gt;'], ['<', '>'], $json));
+        }
+        return $rows;
+    }
+
+    /**
      * Insert the interactions of an unpacked package, with their files and content bank items.
      *
      * @param \stdClass $fromform The submitted data.
      * @param \stored_file|false $annotationfile The package's annotations.json.
      * @param array $prevent Content types the editor asked to leave out.
+     * @param int $unpackedid The user's draft item the package was unpacked into.
      * @return \stdClass The submitted data, with the new rows in new and the package's in annotations.
      * @throws \moodle_exception importnotapackage without a readable annotations.json; importmissingfile when a content
      *     bank interaction names a packed file the package does not hold; nopermissions when the package carries a
      *     content bank item this user may not add to the course.
      */
-    protected function import_unpacked(\stdClass $fromform, $annotationfile, array $prevent): \stdClass {
+    protected function import_unpacked(\stdClass $fromform, $annotationfile, array $prevent, int $unpackedid): \stdClass {
         global $CFG, $USER, $DB;
+        // The activity these rows belong to and the course a content bank item lands in come from the course module
+        // that was authorised.
         $cm = $this->get_target_cm();
         $contextid = $this->get_context_for_dynamic_submission()->id;
         $coursecontext = \context_course::instance($cm->course);
+        $usercontextid = \context_user::instance($USER->id)->id;
         $fs = get_file_storage();
 
-        $annotations = null;
-        if ($annotationfile) {
-            $cleaned = str_replace('&lt;', '<', $annotationfile->get_content());
-            $cleaned = str_replace('&gt;', '>', $cleaned);
-            $annotations = json_decode($cleaned);
-        }
+        $annotations = $annotationfile ? self::decode_annotations($annotationfile->get_content()) : null;
         if (!is_array($annotations)) {
             throw new \moodle_exception('importnotapackage', 'mod_interactivevideo');
         }
@@ -260,10 +260,10 @@ class bulk_upload_form extends \core_form\dynamic_form {
             }
             $packed = end($annotation->files);
             $packedfile = $fs->get_file(
-                $contextid,
-                'mod_interactivevideo',
-                'unpacked',
-                $cm->id,
+                $usercontextid,
+                'user',
+                'draft',
+                $unpackedid,
                 '/',
                 (string) ($packed->formattedfilename ?? '')
             );
@@ -336,10 +336,10 @@ class bulk_upload_form extends \core_form\dynamic_form {
                         continue;
                     }
                     $uploadedfile = $fs->get_file(
-                        $contextid,
-                        'mod_interactivevideo',
-                        'unpacked',
-                        $cm->id,
+                        $usercontextid,
+                        'user',
+                        'draft',
+                        $unpackedid,
                         '/',
                         $file->formattedfilename
                     );
@@ -365,17 +365,17 @@ class bulk_upload_form extends \core_form\dynamic_form {
                 // Handle contentbank items.
                 if ($annotation->type === 'contentbank') {
                     $contentbankfile = $fs->get_file(
-                        $contextid,
-                        'mod_interactivevideo',
-                        'unpacked',
-                        $cm->id,
+                        $usercontextid,
+                        'user',
+                        'draft',
+                        $unpackedid,
                         '/',
                         $file->formattedfilename
                     );
 
                     if ($contentbankfile) {
                         /* Into a folder of this interaction's own: two items of one package may share a file name,
-                           and a second rename to the same path in the unpacked area would fail the import. */
+                           and a second rename to the same path in the unpacked files would fail the import. */
                         $contentbankfile->rename('/' . $newannotation->id . '/', $file->filename);
                         $content = $contentbank->create_content_from_file($coursecontext, $USER->id, $contentbankfile);
                         if ($content) {

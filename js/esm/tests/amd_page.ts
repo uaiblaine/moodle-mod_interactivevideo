@@ -73,6 +73,14 @@ export const settle = async(ms = 0): Promise<void> => {
     }
 };
 
+/** Let the page work until something holds, for ten seconds at most: a loaded machine takes longer than any fixed time. */
+export const until = async(holds: () => boolean): Promise<void> => {
+    const end = Date.now() + 10000;
+    while (!holds() && Date.now() < end) {
+        await settle(20);
+    }
+};
+
 /**
  * Take away after each test what it bound to the document, which outlives the page it was on.
  */
