@@ -387,6 +387,27 @@ final class client_sinks_test extends \advanced_testcase {
     }
 
     /**
+     * The import dialogue asks for no activity's preview while its field is on the placeholder option.
+     *
+     * The placeholder's value is empty, and the preview page answers an empty id with an error page. The list itself is
+     * tested in js/esm/tests/import_rows.test.ts.
+     *
+     * Change that must make it fail: remove the check of the empty value, or move it below the preview.
+     *
+     * @return void
+     */
+    public function test_import_dialogue_opens_no_preview_for_the_placeholder(): void {
+        $source = $this->source('amd/src/editannotation.js');
+        $start = strpos($source, "root.on('change', '#importcm'");
+        $this->assertNotFalse($start);
+        $preview = strpos($source, 'view.php?i=', $start);
+        $this->assertNotFalse($preview);
+        $before = substr($source, $start, $preview - $start);
+        $this->assertMatchesRegularExpression('/if \(!\$\(this\)\.val\(\)\) \{\s*return;/', $before);
+        $this->assertStringContainsString('describeRows(interactions,', substr($source, $preview, 3000));
+    }
+
+    /**
      * The report's filter box escapes its option values, its option labels and its label.
      *
      * The options are learners' profile values and the label a column heading, interpolated into an HTML

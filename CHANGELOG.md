@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Fixed (version `2026122800`)
+- **An interaction of an unavailable type no longer empties the import list.** When the chosen activity held a single
+  interaction of a type the site does not enable, the import dialogue listed nothing at all, so the others could not be
+  imported either. It is now listed with the reason and cannot be chosen, as is one of a paid type that is not activated.
+- Going back to "Select..." in the import dialogue's activity field no longer shows an error page.
+
 ### Fixed (version `2026122403`)
 - Opening the plugins catalog no longer holds the administrator's other pages while GitHub or the license server answers.
 - **A paid content type's activation changes one request at a time.** The email and the activation were read and written
