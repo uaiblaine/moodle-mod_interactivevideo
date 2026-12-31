@@ -30,6 +30,7 @@ import * as PlayerLoader from 'mod_interactivevideo/player/loader';
 import ModalEvents from 'core/modal_events';
 import './libraries/jquery-ui';
 import * as BsPlugin from 'mod_interactivevideo/bsplugin';
+import {describeRows} from 'mod_interactivevideo/import_rows';
 import {packRows} from 'mod_interactivevideo/package_rows';
 
 let ModalFactory;
@@ -2445,6 +2446,10 @@ export default {
             root.off('change', '#importcm');
             root.on('change', '#importcm', async function() {
                 root.find('.select-interaction').remove();
+                // The placeholder option names no activity.
+                if (!$(this).val()) {
+                    return;
+                }
                 root.find('#importcm').after(`<div class="select-interaction py-3">
                     <iframe src="${M.cfg.wwwroot + '/mod/interactivevideo/view.php?i=' + $(this).val()}&embed=1&preview=1"
                     frameborder=0 width="100%" height="500" class="loader"></iframe></div>`);
@@ -2485,24 +2490,7 @@ export default {
                          value="${M.util.get_string('timestamp', 'mod_interactivevideo')}"
                         class="form-control border-0 iv-font-weight-bold"></div>`);
 
-                interactions = interactions.map(int => {
-                    // Get the icon and check if the interaction is out of range (start, end time);
-                    const ctype = contentTypes.find(y => y.name === int.type);
-                    int.prop = JSON.stringify(ctype);
-                    int.icon = ctype.icon;
-                    if ((int.timestamp > end || int.timestamp < start) && int.timestamp > 0) {
-                        int.outside = true;
-                    } else {
-                        int.outside = false;
-                    }
-                    // Check if the interaction can be added (e.g. annotation content type can only be added once per activity);
-                    if (!ctype.allowmultiple && annotations.find(x => x.type == int.type)) {
-                        int.disabled = true;
-                    }
-                    return int;
-                });
-
-                interactions.sort((a, b) => a.timestamp - b.timestamp);
+                interactions = describeRows(interactions, {contentTypes, annotations, start, end});
                 const $list = root.find('.select-interaction');
                 interactions.forEach(int => {
                     const $inputgroup = $(`<div class="input-group mb-1 w-100 flex-nowrap align-items-center"
@@ -2522,6 +2510,13 @@ export default {
                     // The title is the other activity's text, so it is set as the field's value, never parsed as markup.
                     $inputgroup.find('.name').val(int.title);
                     $list.append($inputgroup);
+                    if (int.unavailable) {
+                        const noteid = `import-unavailable-${int.id}`;
+                        $inputgroup.find('.form-control').prop('readonly', true);
+                        $inputgroup.find('input[type="checkbox"]').attr('aria-describedby', noteid);
+                        $list.append($('<div class="small text-muted mb-2">').attr('id', noteid)
+                            .text(M.util.get_string(int.unavailable, 'mod_interactivevideo')));
+                    }
                 });
 
                 root.off('click', '#importcontentbutton').on('click', '#importcontentbutton',
