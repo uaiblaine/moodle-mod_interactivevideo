@@ -157,7 +157,7 @@ final class vdocipher_otp_test extends \advanced_testcase {
             if ($node instanceof \admin_settingpage) {
                 foreach ((array) $node->settings as $setting) {
                     if (($setting->plugin ?? '') === 'mod_interactivevideo') {
-                        $found[$setting->name] = get_class($setting);
+                        $found[$setting->name] = $setting;
                     }
                 }
             }
@@ -167,6 +167,6 @@ final class vdocipher_otp_test extends \advanced_testcase {
         };
         $walk(admin_get_root(true, true));
         $this->assertArrayHasKey('videosources', $found, 'control: the settings tree holds this plugin');
-        $this->assertSame(\admin_setting_configpasswordunmask::class, $found['auth_vdocipher'] ?? null);
+        $this->assertInstanceOf(\admin_setting_configpasswordunmask::class, $found['auth_vdocipher'] ?? null);
     }
 }
