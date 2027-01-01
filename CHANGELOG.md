@@ -3,6 +3,19 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Security (version `2026111106`)
+- **A teacher whose own enrolment is suspended or has ended is refused at every staff door.** Moodle keeps the role when an
+  enrolment lapses, and in a course open to guests without a password it lets that person back in as a guest, so the
+  interaction editor, the reports and their exports, progress deletion, XP overrides, the course defaults, the manage page,
+  the forms, the content bank picker, the skip segment service, the dropped list of videos and the lookups of a new activity
+  still worked for them. Each now asks for an active way into the course besides the capability. Managers who reach a course
+  without an enrolment are unaffected, except while they use "Switch role to": the role they switch to has no way of its own
+  into the course.
+- **The import dialogue lists only courses where the person's enrolment is active** and lets them edit interactive videos, and
+  an import from a course they can no longer enter is refused.
+- A category hidden from the person refuses the lookups of a new activity, and the list of content types is answered only to
+  who may enter the activity.
+
 ### Security (version `2026111105`)
 
 These rules were already in force on the 5.3 line. Update as soon as possible.

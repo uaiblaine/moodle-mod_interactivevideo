@@ -109,6 +109,14 @@ if ($context->contextlevel == CONTEXT_COURSE && $cmid) {
 
 switch ($action) {
     case 'get_all_contenttypes':
+        // The player and the interaction editor ask it with their activity's context (an interactive video, or a
+        // mod_flexbook page sharing the players), so that is the one level accepted, and the activity is entered.
+        // Learners ask it: no staff capability here.
+        if ($context->contextlevel != CONTEXT_MODULE) {
+            throw new moodle_exception('invalidcontext');
+        }
+        $typescm = get_coursemodule_from_id('', $context->instanceid, 0, false, MUST_EXIST);
+        require_login($typescm->course, false, $typescm);
         require_capability('mod/interactivevideo:view', $context);
         echo json_encode(interactivevideo_util::get_all_activitytypes(optional_param('fromview', 0, PARAM_INT)));
         break;
@@ -148,7 +156,8 @@ switch ($action) {
             require_login($urlcm->course, false, $urlcm);
             require_capability('mod/interactivevideo:view', $context);
         } else if (in_array($context->contextlevel, [CONTEXT_COURSE, CONTEXT_COURSECAT], true)) {
-            require_capability('mod/interactivevideo:addinstance', $context);
+            // Authoring a new activity: the course is entered as staff, a category by the capability and its visibility.
+            \mod_interactivevideo\local\coursestaff::require_entry_as_staff($context, 'mod/interactivevideo:addinstance');
         } else {
             throw new moodle_exception('invalidcontext');
         }
@@ -187,7 +196,7 @@ switch ($action) {
         $id = required_param('id', PARAM_INT);
         [$item, $cm, $modulecontext] = interactivevideo_util::resolve_item_context($id);
         require_login($cm->course, false, $cm);
-        require_capability('mod/interactivevideo:edit', $modulecontext);
+        \mod_interactivevideo\local\coursestaff::require_staff($modulecontext, 'mod/interactivevideo:edit');
         $record = interactivevideo_util::get_item($id, $modulecontext->id);
         echo json_encode($record);
         break;
@@ -195,7 +204,7 @@ switch ($action) {
         $id = required_param('id', PARAM_INT);
         [$item, $cm, $modulecontext] = interactivevideo_util::resolve_item_context($id);
         require_login($cm->course, false, $cm);
-        require_capability('mod/interactivevideo:edit', $modulecontext);
+        \mod_interactivevideo\local\coursestaff::require_staff($modulecontext, 'mod/interactivevideo:edit');
         $timestamp = required_param('timestamp', PARAM_FLOAT);
         $newitem = interactivevideo_util::copy_item($id, $modulecontext->id, $timestamp);
         echo json_encode($newitem);
@@ -204,7 +213,7 @@ switch ($action) {
         $id = required_param('id', PARAM_INT);
         [$item, $cm, $modulecontext] = interactivevideo_util::resolve_item_context($id);
         require_login($cm->course, false, $cm);
-        require_capability('mod/interactivevideo:edit', $modulecontext);
+        \mod_interactivevideo\local\coursestaff::require_staff($modulecontext, 'mod/interactivevideo:edit');
         // Use the resolved context for the file areas too: with a caller-supplied context the deletes
         // silently target the wrong area and leave the interaction's files orphaned.
         $itemcontextid = $modulecontext->id;
@@ -256,7 +265,8 @@ switch ($action) {
         $previewmode = required_param('previewmode', PARAM_BOOL);
         // Preview is an authoring feature (see view.php); a learner asserting it would otherwise opt
         // out of having their progress recorded.
-        $previewmode = $previewmode && has_capability('mod/interactivevideo:edit', $modulecontext);
+        $previewmode = $previewmode
+            && \mod_interactivevideo\local\coursestaff::is_staff($modulecontext, 'mod/interactivevideo:edit');
         /* The branch is settled now, so the session lock can go for the case that matters. A learner
            with a completion record reads and writes only the database from here, and this is one of
            the three calls the player makes at once — holding the lock across it is what makes the
@@ -308,7 +318,7 @@ switch ($action) {
         $cmid = required_param('cmid', PARAM_INT);
         [$cm, $modulecontext] = interactivevideo_util::resolve_instance_context($cmid);
         require_login($cm->course, false, $cm);
-        require_capability('mod/interactivevideo:viewreport', $modulecontext);
+        \mod_interactivevideo\local\coursestaff::require_staff($modulecontext, 'mod/interactivevideo:viewreport');
         $groupid = interactivevideo_util::resolve_report_group($cm, $modulecontext, required_param('groupid', PARAM_INT));
         // Counted before any row is built: a population above the limit would exhaust the worker's memory.
         \mod_interactivevideo\local\report_population::require_within_limit((int) $cm->course, $groupid);
@@ -400,7 +410,7 @@ switch ($action) {
         $recordid = required_param('recordid', PARAM_INT);
         [$rec, $cm, $modulecontext] = interactivevideo_util::resolve_completion_context($recordid);
         require_login($cm->course, false, $cm);
-        require_capability('mod/interactivevideo:editreport', $modulecontext);
+        \mod_interactivevideo\local\coursestaff::require_staff($modulecontext, 'mod/interactivevideo:editreport');
         $result = interactivevideo_util::delete_progress_by_id($modulecontext->id, $recordid, $cm->course, $rec->cmid);
         \mod_interactivevideo\event\progress_deleted::create([
             'objectid' => $recordid,
@@ -436,7 +446,7 @@ switch ($action) {
         // could reach across activities and courses.
         [$firstrec, $cm, $modulecontext] = interactivevideo_util::resolve_completion_context(reset($ids));
         require_login($cm->course, false, $cm);
-        require_capability('mod/interactivevideo:editreport', $modulecontext);
+        \mod_interactivevideo\local\coursestaff::require_staff($modulecontext, 'mod/interactivevideo:editreport');
         /* From the primary: this filter decides which requested ids survive into the delete, and a
            row a lagging replica has not seen is silently dropped from a bulk delete that reports
            success. */
@@ -466,13 +476,15 @@ switch ($action) {
         break;
     case 'get_taught_courses':
         // This action is about the caller and nobody else, so a userid on the wire proves nothing.
+        // It names no course: the list is the caller's own courses, by active enrolment.
         $courses = interactivevideo_util::get_taught_courses($USER->id);
         echo json_encode($courses);
         break;
     case 'get_cm_by_courseid':
+        // Names a course, not an activity: course entry is asked before the capability, since ajax.php
+        // logs in without a course and a role outlives the enrolment that gave it.
         $courseid = required_param('courseid', PARAM_INT);
-        $coursecontext = context_course::instance($courseid, MUST_EXIST);
-        require_capability('mod/interactivevideo:edit', $coursecontext);
+        \mod_interactivevideo\local\course_entry::require_capability($courseid, 'mod/interactivevideo:edit');
         $cms = interactivevideo_util::get_cm_by_courseid($courseid);
         echo json_encode($cms);
         break;
@@ -480,7 +492,7 @@ switch ($action) {
         $tocm = required_param('tocm', PARAM_INT);
         [$cm, $modulecontext] = interactivevideo_util::resolve_instance_context($tocm);
         require_login($cm->course, false, $cm);
-        require_capability('mod/interactivevideo:edit', $modulecontext);
+        \mod_interactivevideo\local\coursestaff::require_staff($modulecontext, 'mod/interactivevideo:edit');
 
         // Take only the ids from the request and re-read the rows. The posted bodies carry their own
         // contextid and item id, and those drive the file copy downstream — trusting them lets a
@@ -570,7 +582,7 @@ switch ($action) {
         $id = required_param('id', PARAM_INT);
         [$item, $cm, $modulecontext] = interactivevideo_util::resolve_item_context($id);
         require_login($cm->course, false, $cm);
-        require_capability('mod/interactivevideo:edit', $modulecontext);
+        \mod_interactivevideo\local\coursestaff::require_staff($modulecontext, 'mod/interactivevideo:edit');
         // A column name, not free text: PARAM_TEXT would carry the spaces, quotes and parentheses a
         // statement needs. quick_edit_field() checks it against the schema as well.
         $field = required_param('field', PARAM_ALPHANUMEXT);
@@ -654,14 +666,15 @@ switch ($action) {
     case 'update_ivitems_cache':
         $cmid = required_param('cmid', PARAM_INT);
         [$cm, $modulecontext] = interactivevideo_util::resolve_instance_context($cmid);
-        require_capability('mod/interactivevideo:edit', $modulecontext);
+        require_login($cm->course, false, $cm);
+        \mod_interactivevideo\local\coursestaff::require_staff($modulecontext, 'mod/interactivevideo:edit');
         interactivevideo_util::invalidate_items_cache($cmid);
         break;
     case 'delete_completion_data':
         $id = required_param('id', PARAM_INT);
         [$rec, $cm, $modulecontext] = interactivevideo_util::resolve_completion_context($id);
         require_login($cm->course, false, $cm);
-        require_capability('mod/interactivevideo:editreport', $modulecontext);
+        \mod_interactivevideo\local\coursestaff::require_staff($modulecontext, 'mod/interactivevideo:editreport');
         $itemid = required_param('itemid', PARAM_INT);
         $result = interactivevideo_util::delete_completion_data($id, $itemid, $rec->userid, $modulecontext->id);
         \mod_interactivevideo\event\progress_deleted::create([
@@ -717,17 +730,17 @@ switch ($action) {
         $cm = get_coursemodule_from_id('interactivevideo', $cmid, 0, false, MUST_EXIST);
         $modulecontext = context_module::instance($cm->id);
         require_login($cm->course, false, $cm);
-        require_capability('mod/interactivevideo:edit', $modulecontext);
+        \mod_interactivevideo\local\coursestaff::require_staff($modulecontext, 'mod/interactivevideo:edit');
         $annotations = required_param('annotations', PARAM_TEXT);
         $link = interactivevideo_util::download_annotations($annotations, $cmid, $cm->course, $modulecontext->id);
         echo $link;
         break;
     case 'set_defaults':
         // Defaults are stored per course, and the capability that guards them is declared at course
-        // level, so the course is the right thing to key on.
+        // level, so the course is the right thing to key on. Course entry is asked before it, as
+        // manage.php asks it for the same rows.
         $courseid = required_param('courseid', PARAM_INT);
-        $coursecontext = context_course::instance($courseid, MUST_EXIST);
-        require_capability('mod/interactivevideo:manage', $coursecontext);
+        \mod_interactivevideo\local\course_entry::require_capability($courseid, 'mod/interactivevideo:manage');
         $defaults = required_param('defaults', PARAM_TEXT);
         $defaults = json_decode($defaults, true);
         $saved = interactivevideo_util::save_defaults_for_course($defaults, $courseid);
@@ -735,8 +748,7 @@ switch ($action) {
         break;
     case 'delete_default':
         $courseid = required_param('courseid', PARAM_INT);
-        $coursecontext = context_course::instance($courseid, MUST_EXIST);
-        require_capability('mod/interactivevideo:manage', $coursecontext);
+        \mod_interactivevideo\local\course_entry::require_capability($courseid, 'mod/interactivevideo:manage');
         $type = required_param('type', PARAM_TEXT);
         if ($courseid != $context->get_course_context()->instanceid) {
             throw new moodle_exception('invalidcourseid', 'error');
@@ -761,11 +773,12 @@ switch ($action) {
                falls back to requiring the authoring capability. */
             $instancevideoid = interactivevideo_util::extract_vdocipher_videoid($videourl);
             if ($videoid === '' || $instancevideoid === '' || $videoid !== $instancevideoid) {
-                require_capability('mod/interactivevideo:edit', $context);
+                \mod_interactivevideo\local\coursestaff::require_staff($context, 'mod/interactivevideo:edit');
             }
         } else if (in_array($context->contextlevel, [CONTEXT_COURSE, CONTEXT_COURSECAT], true)) {
-            // The activity does not exist yet, so there is nothing to match the video against.
-            require_capability('mod/interactivevideo:addinstance', $context);
+            // The activity does not exist yet, so there is nothing to match the video against. The course is entered
+            // as staff; a category, whose roles have no enrolment to lapse, by the capability and its visibility.
+            \mod_interactivevideo\local\coursestaff::require_entry_as_staff($context, 'mod/interactivevideo:addinstance');
         } else {
             throw new moodle_exception('invalidcontext');
         }
