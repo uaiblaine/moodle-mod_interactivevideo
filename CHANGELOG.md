@@ -3,6 +3,23 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Security (version `2026111104`)
+- **The import dialogue writes titles and course names as text.** An interaction's title and a course's short name were
+  written into the page as HTML, so a teacher's text could run a script in the browser of a colleague who opened the
+  dialogue on that course or activity. Update as soon as possible.
+
+### Fixed (version `2026111104`)
+- **An interaction of an unavailable type no longer empties the import list.** When the chosen activity held a single
+  interaction of a type the site does not enable, the import dialogue listed nothing at all, so the others could not be
+  imported either. It is now listed with the reason and cannot be chosen, as is one of a paid type that is not activated.
+- Going back to "Select..." in the import dialogue's activity field no longer shows an error page.
+- The notice on an interaction of a type that is not activated now says to ask a site administrator. It told the teacher to
+  activate the type under Content types, a page only an administrator can open.
+- On a phone the import dialogue's list shows each interaction on two lines, so its title and time can be read. A title that
+  still does not fit ends in an ellipsis.
+- In Brazilian Portuguese the time of an interaction is called "Tempo". The previous label was cut off in the import
+  dialogue's header.
+
 ### Security (version `2026111103`)
 - **A video's stored type can no longer choose which script a page loads.** The player page, the interactions
   editor, the activity form and the Flexbook content type and form turned the type into a module name themselves.
