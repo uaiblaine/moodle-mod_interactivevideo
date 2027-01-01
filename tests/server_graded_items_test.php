@@ -471,7 +471,8 @@ final class server_graded_items_test extends \advanced_testcase {
         foreach (['save_log', 'upload_recording'] as $action) {
             $this->assertSame(1, preg_match("/case '{$action}':(.*?)\n    case '/s", $ajax, $case));
             $this->assertStringContainsString(
-                'interactivevideo_util::require_client_writable_type((string) $item->type);',
+                // The log helper starts with require_client_writable_type(); owned_log_rows_test covers it.
+                'interactivevideo_util::require_client_writable_log_type((string) $item->type);',
                 $case[1],
                 "{$action} writes the log row of any type"
             );
@@ -612,6 +613,10 @@ final class server_graded_items_test extends \advanced_testcase {
             ''
         );
         $this->assertEquals(20, (float) $record->xp, 'the floor no longer holds without replace');
+        // And the detail keeps the XP the floor keeps, so a later clear takes all of it off.
+        $details = array_map('json_decode', json_decode($record->completiondetails));
+        $theirs = array_values(array_filter($details, fn($d) => (int) $d->id === (int) $othergraded->id));
+        $this->assertEquals(10, $theirs[0]->xp);
         $this->assertTrue($DB->record_exists('interactivevideo_completion', ['cmid' => $other->id, 'userid' => $student->id]));
     }
 }

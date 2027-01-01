@@ -31,6 +31,10 @@ define('IV_REGISTRATION_PUBLICKEY', '8f9044c52040e89277e7658077690308');
 /**
  * Utility functions for interactivevideo module
  *
+ * A content type opts out of the browser's writes in two ways, both read from its main class: $servergraded
+ * (its completions and log rows are recorded by its grader) and $ownslog (its log rows are written by its own
+ * services). See docs/server-graded-items.md.
+ *
  * @package    mod_interactivevideo
  * @copyright  2024 Sokunthearith Makara <sokunthearithmakara@gmail.com>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
@@ -84,6 +88,17 @@ class interactivevideo_util {
      * risking a duplicate row, and the next save picks it up.
      */
     public const LOG_LOCK_TIMEOUT = 2;
+
+    /**
+     * The longest start or end, in seconds, the player's window write may store: one week.
+     *
+     * The starttime and endtime columns are number(10,2) and hold up to 99999999.99, about three years, so
+     * the column alone accepts values no video has; a viewer's write of one would fix the window there for
+     * every later viewer. A week stays well above the longest single recording any supported provider keeps
+     * (YouTube caps an upload at 12 hours, Twitch a past broadcast at 48) while staying far below what the
+     * column can hold.
+     */
+    public const VIDEO_WINDOW_MAX_SECONDS = 604800;
 
     /**
      * The database columns of interactivevideo_completion.
@@ -764,6 +779,40 @@ class interactivevideo_util {
     }
 
     /**
+     * Whether an interaction type keeps its own records in interactivevideo_log.
+     *
+     * Declared by the content type as public $ownslog = true, the way $servergraded is declared: its
+     * log rows (votes, submissions, posts) are written and validated by the type's own services, so the
+     * module's generic log writes must leave them alone. See docs/server-graded-items.md.
+     *
+     * @param string $type The interaction type name, from the row's own type column.
+     * @return bool
+     */
+    public static function is_log_owned_type(string $type): bool {
+        $handler = static::get_contenttype_handler($type);
+        // Read through empty(): a content type that does not extend the base class has no such property.
+        return $handler !== null && !empty($handler->ownslog);
+    }
+
+    /**
+     * Assert that the browser may write a log row, or a file of one, for interactions of this type.
+     *
+     * Everything require_client_writable_type() refuses, and a type that owns its log rows: those are
+     * written through the type's own services, which apply rules (one vote, a closed form) that the
+     * module's generic save_log and recording upload know nothing of.
+     *
+     * @param string $type The interaction type name, from the stored row.
+     * @return void
+     * @throws \moodle_exception contenttypeunknown, servergradeditem or ownedlogitem.
+     */
+    public static function require_client_writable_log_type(string $type): void {
+        static::require_client_writable_type($type);
+        if (static::is_log_owned_type($type)) {
+            throw new \moodle_exception('ownedlogitem', static::lang_component());
+        }
+    }
+
+    /**
      * Resolve an interaction a learner asks to clear from their own completion, and require it may be.
      *
      * The completion row decides the activity, so the item has to belong to it; an item id of another
@@ -790,6 +839,186 @@ class interactivevideo_util {
         }
         static::require_client_writable_type((string) $item->type);
         return $item;
+    }
+
+    /**
+     * Require that a learner's own clear of one interaction is one the activity offers.
+     *
+     * The rules the player applies before it shows the delete control (buildMessageTitle() in
+     * amd/src/displaycontent.js), which a request can skip: an interaction with completion that is not
+     * manual or none, whose deletebeforecomplete applies while the activity is not complete for the
+     * learner and deleteaftercomplete once it is. The player's "complete" is any recorded state other than
+     * incomplete, failed included. And a type that owns its log rows is never cleared this way, whatever its
+     * settings: a vote or a submission withdrawn here could be cast again past the type's own rules.
+     *
+     * deleteaftercomplete also offers the clear of an interaction that is not among the learner's completed
+     * ones, whatever the activity's state. The player's deleteProgress() (amd/src/type/base.js) un-marks the
+     * interaction through save_progress() before it asks for the clear, and that un-mark can take the
+     * activity back to incomplete; what is left to clear then is the log rows of an interaction that no
+     * longer counts. The same answer for an interaction the learner never completed is harmless: there is
+     * no completion of it to withdraw, so no XP, grade or activity state changes, and the log rows of a type
+     * that keeps records of its own were refused above.
+     *
+     * Called after require_own_clearable_item(), which resolves the item against the completion row and
+     * keeps its behaviour for the callers in other plugins. Reads this module's tables. The deletion settings
+     * are decided by own_withdrawal_offered(), which the learner's un-mark through save_progress() asks too.
+     *
+     * @param \stdClass $item The interaction as require_own_clearable_item() returns it: id, annotationid, type.
+     * @param \stdClass|\cm_info $cm The course module of the completion row.
+     * @param int $userid The owner of the completion row, whose activity completion decides.
+     * @return void
+     * @throws \moodle_exception ownedlogitem for a type that owns its log rows; nopermission when the
+     *         interaction does not offer the clear in the learner's state.
+     */
+    public static function require_own_clear_allowed(\stdClass $item, $cm, int $userid): void {
+        global $DB;
+
+        if (static::is_log_owned_type((string) $item->type)) {
+            throw new \moodle_exception('ownedlogitem', static::lang_component());
+        }
+        $settings = self::read_own_withdrawal_settings((int) $item->id, $cm);
+        if (!$settings) {
+            throw new \moodle_exception('nopermission', 'error');
+        }
+        if (empty($settings->hascompletion) || in_array($settings->completiontracking, ['manual', 'none'], true)) {
+            throw new \moodle_exception('nopermission', 'error');
+        }
+
+        // Asked only of an incomplete activity whose interaction sets deleteaftercomplete alone.
+        $counted = function () use ($DB, $cm, $userid, $item): bool {
+            $rows = self::read_from_primary(
+                function () use ($DB, $cm, $userid) {
+                    return $DB->get_fieldset_select(
+                        'interactivevideo_completion',
+                        'completeditems',
+                        'cmid = :cmid AND userid = :userid',
+                        ['cmid' => $cm->instance, 'userid' => $userid]
+                    );
+                },
+                'interactivevideo_completion'
+            );
+            foreach ($rows as $completeditems) {
+                $ids = json_decode((string) $completeditems);
+                if (is_array($ids) && in_array((string) $item->id, array_map('strval', $ids), true)) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        if (!self::own_withdrawal_offered((string) $settings->advanced, $cm, $userid, $counted)) {
+            throw new \moodle_exception('nopermission', 'error');
+        }
+    }
+
+    /**
+     * Require that a learner's un-mark of an interaction they have completed is one the activity offers.
+     *
+     * The browser's un-mark withdraws the completion, its XP and its share of the grade just as the learner's own
+     * clear does, but it deletes no log row or file (only the clear does). It follows the same deletion settings in
+     * the same activity state (own_withdrawal_offered()), with one addition: an interaction with manual completion
+     * tracking is marked and un-marked by hand, which is the feature, so its un-mark is always offered. A type that
+     * owns its log rows follows the settings like any other; an un-mark never touches log rows, so the clear's
+     * refusal of it does not apply here.
+     *
+     * Only for an interaction among the learner's completed ones: un-marking any other changes no completion.
+     * Called by commit_item_completion() under the completion lock, for a save from the browser only; a grader's
+     * withdrawal through record_graded_completion() and a teacher's clear never come here.
+     *
+     * @param int $itemid The interaction id, already known to be a reachable gradable one of the activity.
+     * @param \stdClass|\cm_info $cm The activity's course module.
+     * @param int $userid The learner whose completion is un-marked.
+     * @return void
+     * @throws \moodle_exception nopermission when the interaction does not offer it in the learner's state.
+     */
+    private static function require_own_unmark_allowed(int $itemid, $cm, int $userid): void {
+        $settings = self::read_own_withdrawal_settings($itemid, $cm);
+        if (!$settings) {
+            throw new \moodle_exception('nopermission', 'error');
+        }
+        if ($settings->completiontracking === 'manual') {
+            return;
+        }
+        // The interaction is among the completed ones, so the clause for one that no longer counts never offers it.
+        $counted = function (): bool {
+            return true;
+        };
+        if (!self::own_withdrawal_offered((string) $settings->advanced, $cm, $userid, $counted)) {
+            throw new \moodle_exception('nopermission', 'error');
+        }
+    }
+
+    /**
+     * The columns of an interaction that decide whether its learner may withdraw their own completion of it.
+     *
+     * From the primary: the settings decide a deletion, and a lagging replica could still offer it.
+     *
+     * @param int $itemid The interaction id.
+     * @param \stdClass|\cm_info $cm The activity's course module; an interaction of another activity is not found.
+     * @return \stdClass|false id, advanced, hascompletion and completiontracking, or false when there is no such row.
+     */
+    private static function read_own_withdrawal_settings(int $itemid, $cm) {
+        global $DB;
+        return self::read_from_primary(
+            function () use ($DB, $itemid, $cm) {
+                return $DB->get_record(
+                    'interactivevideo_items',
+                    ['id' => $itemid, 'annotationid' => $cm->instance],
+                    'id, advanced, hascompletion, completiontracking',
+                    IGNORE_MISSING
+                );
+            },
+            'interactivevideo_items'
+        );
+    }
+
+    /**
+     * Whether an interaction's own deletion settings offer the learner's withdrawal of it in their activity state.
+     *
+     * The one decision the learner's own clear (require_own_clear_allowed()) and their un-mark
+     * (require_own_unmark_allowed()) share, so that the two cannot disagree. deletebeforecomplete offers it while
+     * the activity is not complete for the learner and deleteaftercomplete once it is; the player's "complete" is
+     * any recorded state other than incomplete, failed included. deleteaftercomplete also offers it, whatever the
+     * state, for an interaction that is no longer among the learner's completed ones (see
+     * require_own_clear_allowed() for why).
+     *
+     * @param string $advanced The interaction's advanced column, as read_own_withdrawal_settings() returns it.
+     * @param \stdClass|\cm_info $cm The activity's course module.
+     * @param int $userid The learner, whose activity completion decides.
+     * @param callable $counted Answers whether the interaction is still among the learner's completed ones; called
+     *      only when the answer decides.
+     * @return bool
+     */
+    private static function own_withdrawal_offered(string $advanced, $cm, int $userid, callable $counted): bool {
+        global $CFG;
+        require_once($CFG->libdir . '/completionlib.php');
+
+        $completed = false;
+        $completion = new \completion_info(get_course($cm->course));
+        if ($completion->is_enabled($cm)) {
+            // A read only, so it can be owned here: before 5.2 nothing else keeps core's read off a lagging replica.
+            $data = self::read_from_primary(
+                function () use ($completion, $cm, $userid) {
+                    return $completion->get_data($cm, false, $userid);
+                },
+                'course_modules_completion',
+                'course_modules_viewed'
+            );
+            $completed = (int) $data->completionstate !== COMPLETION_INCOMPLETE;
+        }
+        $settings = json_decode($advanced, true);
+        // The player tests a flag with ==, so 1, "1" and true all offer it.
+        $offers = function (string $setting) use ($settings): bool {
+            $value = is_array($settings) ? ($settings[$setting] ?? 0) : 0;
+            return is_numeric($value) ? (float) $value == 1 : $value === true;
+        };
+        $flag = $completed ? 'deleteaftercomplete' : 'deletebeforecomplete';
+        if ($offers($flag)) {
+            return true;
+        }
+        if (!$completed && $offers('deleteaftercomplete')) {
+            return !$counted();
+        }
+        return false;
     }
 
     /**
@@ -932,10 +1161,15 @@ class interactivevideo_util {
      * capability, and fails loudly: silently substituting the caller's own id would send a write
      * meant for one learner to another learner's record.
      *
+     * Under separate groups the other user must also be one the caller may see
+     * ({@see self::require_user_in_visible_group()}).
+     *
      * @param int $userid The user whose data is being touched.
      * @param \context $context The module context of the activity.
      * @param string $capability The capability required to act on somebody else's data.
      * @return void
+     * @throws \required_capability_exception When the caller lacks the capability.
+     * @throws \moodle_exception groupnotamember when separate groups hide the user from the caller.
      */
     public static function require_user_access($userid, $context, $capability = 'mod/interactivevideo:viewreport') {
         global $USER;
@@ -943,6 +1177,54 @@ class interactivevideo_util {
             return;
         }
         require_capability($capability, $context);
+        if ($context instanceof \context_module) {
+            self::require_user_in_visible_group($context, (int) $userid);
+        }
+    }
+
+    /**
+     * Require that the caller may see a user under the activity's separate groups.
+     *
+     * Core's rule ({@see \mod_interactivevideo\local\group_visibility::user_visible()}): without
+     * moodle/site:accessallgroups, a user who shares no group with the caller in the activity's grouping
+     * is out of reach, a learner in no group included. Visible groups and no groups restrict nothing, and
+     * the caller's own data is never restricted. The user is the owner of the data acted on, so a caller
+     * acting on a stored record passes the record's owner, never a user id the request carried.
+     *
+     * @param \context_module $context The activity's module context.
+     * @param int $targetuserid The user whose data is being reached.
+     * @return void
+     * @throws \moodle_exception groupnotamember when separate groups hide the user from the caller.
+     */
+    public static function require_user_in_visible_group(\context_module $context, int $targetuserid): void {
+        if (!\mod_interactivevideo\local\group_visibility::user_visible($context, $targetuserid)) {
+            throw new \moodle_exception('groupnotamember', 'group');
+        }
+    }
+
+    /**
+     * The users whose logs a get_logs_by_userids request may read.
+     *
+     * Without viewreport the list narrows to the caller's own id rather than failing: preview asks for the
+     * guest user's id, and a refusal there would stall the interaction renderer instead of showing no peer
+     * answers. With it, every user must be one the caller may see under separate groups, and one who is not
+     * refuses the whole list, as a group outside the caller's refuses the report
+     * ({@see self::resolve_report_group()}): a list cut down silently would read as learners with no answers.
+     *
+     * @param \context_module $context The activity's module context.
+     * @param array $userids The requested user ids, integers.
+     * @return array The user ids to read.
+     * @throws \moodle_exception groupnotamember when separate groups hide one of them from the caller.
+     */
+    public static function resolve_log_userids(\context_module $context, array $userids): array {
+        global $USER;
+        if (!has_capability('mod/interactivevideo:viewreport', $context)) {
+            return array_values(array_intersect($userids, [(int) $USER->id]));
+        }
+        foreach ($userids as $userid) {
+            self::require_user_in_visible_group($context, (int) $userid);
+        }
+        return array_values($userids);
     }
 
     /**
@@ -1685,6 +1967,101 @@ class interactivevideo_util {
     }
 
     /**
+     * Store the playback window the player reports, within what the caller may change.
+     *
+     * An editor writes both values. Anyone else may only fill an end that was never set, with a value
+     * above the stored start that keeps every interaction and every skip segment inside the window, and
+     * never moves the start: an end of 1 on an empty window would otherwise drop every later interaction
+     * from the grade and completion denominator of the whole class. A stored start beyond the real length
+     * needs no write from a learner, as the player clamps it locally and get_reachable_gradable_items()
+     * reads an unset end as "not trimmed". Neither writes a value outside {@see self::video_window_is_storable()}:
+     * the stored window is returned instead.
+     *
+     * @param stdClass $cm The activity's course module, resolved from the instance.
+     * @param \context_module $context Its module context, against which the capability is checked.
+     * @param float $start The start time the player reports.
+     * @param float $end The end time the player reports.
+     * @return array ['id' => instance id, 'start' => stored start, 'end' => stored end] after the call.
+     */
+    public static function store_video_window($cm, \context_module $context, $start, $end) {
+        global $DB;
+
+        $id = (int) $cm->instance;
+        // Before either branch writes: a value the columns cannot hold throws in the write, and one they can hold
+        // but no video has would lock a learner's window at it.
+        if (!self::video_window_is_storable($start, $end)) {
+            $current = $DB->get_record('interactivevideo', ['id' => $id], 'id, starttime, endtime', MUST_EXIST);
+            return ['id' => $id, 'start' => $current->starttime, 'end' => $current->endtime];
+        }
+        if (has_capability('mod/interactivevideo:edit', $context)) {
+            $DB->set_field('interactivevideo', 'starttime', $start, ['id' => $id]);
+            $DB->set_field('interactivevideo', 'endtime', $end, ['id' => $id]);
+            \course_modinfo::purge_course_module_cache($cm->course, $cm->id);
+            return ['id' => $id, 'start' => $start, 'end' => $end];
+        }
+
+        $current = $DB->get_record('interactivevideo', ['id' => $id], 'id, starttime, endtime', MUST_EXIST);
+        $lastinteraction = (float) $DB->get_field_sql(
+            'SELECT MAX(timestamp) FROM {interactivevideo_items} WHERE annotationid = :id',
+            ['id' => $id]
+        );
+        /* A skip segment ends where its title says (plugins/skipsegment), and an end inside one would move the
+           interactions it hides back into the denominator. Compared in PHP: the column is text. */
+        $skipends = $DB->get_fieldset_select(
+            'interactivevideo_items',
+            'title',
+            'annotationid = :id AND type = :type',
+            ['id' => $id, 'type' => 'skipsegment']
+        );
+        foreach ($skipends as $skipend) {
+            if (is_numeric($skipend)) {
+                $lastinteraction = max($lastinteraction, (float) $skipend);
+            }
+        }
+        // A float test, not empty(): the decimal column reads back as the string "0.00". An end at or below the start
+        // reads as no window at all, which would bring back every interaction the author's start leaves out.
+        if (
+            (float) $current->endtime > 0
+            || (float) $end <= 0
+            || (float) $end <= (float) $current->starttime
+            || (float) $end < $lastinteraction
+        ) {
+            return ['id' => $id, 'start' => $current->starttime, 'end' => $current->endtime];
+        }
+
+        // Conditional, so that of two first viewers posting at once only one end is stored.
+        $DB->execute(
+            'UPDATE {interactivevideo} SET endtime = :endtime WHERE id = :id AND (endtime IS NULL OR endtime = 0)',
+            ['endtime' => $end, 'id' => $id]
+        );
+        $stored = $DB->get_record('interactivevideo', ['id' => $id], 'id, starttime, endtime', MUST_EXIST);
+        if ((float) $stored->endtime !== (float) $current->endtime) {
+            \course_modinfo::purge_course_module_cache($cm->course, $cm->id);
+        }
+        return ['id' => $id, 'start' => $stored->starttime, 'end' => $stored->endtime];
+    }
+
+    /**
+     * Whether a reported start and end are values a video window can have.
+     *
+     * Both must be finite and within zero and {@see self::VIDEO_WINDOW_MAX_SECONDS}. PARAM_FLOAT lets an
+     * infinity and any magnitude through, and the number(10,2) columns refuse anything from 1e8 up with a
+     * write exception. An end of zero stays storable: it is how a window with no end reads.
+     *
+     * @param float $start The start time reported.
+     * @param float $end The end time reported.
+     * @return bool
+     */
+    private static function video_window_is_storable($start, $end): bool {
+        foreach ([(float) $start, (float) $end] as $value) {
+            if (!is_finite($value) || $value < 0 || $value > self::VIDEO_WINDOW_MAX_SECONDS) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
      * Assert that a learner is permitted to reset their own progress on this activity.
      *
      * The reset control is offered only when the activity enables allowdeleteprogress and
@@ -1719,13 +2096,15 @@ class interactivevideo_util {
      *
      * Deletions key on a client-supplied record id, so the record has to be fetched and
      * checked before anything is removed: it must belong to the activity the capability
-     * was checked against, and for a self-service call it must belong to the caller.
+     * was checked against, for a self-service call it must belong to the caller, and under
+     * separate groups its owner must be one the caller may see.
      *
      * @param int $recordid The interactivevideo_completion id supplied by the client.
      * @param context $context The context the capability check was made against.
      * @param int|null $requireuserid When set, the record must belong to this user.
      * @return array [stdClass $record, stdClass $cm]
-     * @throws moodle_exception If the record is missing, out of context, or not owned.
+     * @throws moodle_exception If the record is missing, out of context, not owned, or its
+     *     owner is in no group the caller shares (groupnotamember).
      */
     public static function get_owned_completion_record($recordid, $context, $requireuserid = null) {
         global $DB;
@@ -1738,6 +2117,7 @@ class interactivevideo_util {
         if ($requireuserid !== null && (int) $record->userid !== (int) $requireuserid) {
             throw new \moodle_exception('nopermission', 'error');
         }
+        self::require_user_in_visible_group($context, (int) $record->userid);
 
         return [$record, $cm];
     }
@@ -1949,6 +2329,39 @@ class interactivevideo_util {
     }
 
     /**
+     * The keys of a completion detail posted by the browser that the server's own writers decide.
+     *
+     * @param mixed $detail The decoded detail from the request.
+     * @return stdClass The detail with an id in its stored spelling, a completion time no later than now, and no
+     *      clear markers.
+     * @throws \invalid_parameter_exception When the detail is not an object whose id is a positive integer.
+     */
+    private static function clean_posted_completion_detail($detail): stdClass {
+        if (!is_object($detail) || !isset($detail->id) || !is_numeric($detail->id)) {
+            throw new \invalid_parameter_exception('completiondetails must be an object with a numeric id');
+        }
+        // The spelling the player posts and every reader compares against: the id's integer value as a string.
+        $id = (string) (int) $detail->id;
+        if ((int) $id <= 0 || $id !== (string) $detail->id) {
+            throw new \invalid_parameter_exception('completiondetails must be an object with a numeric id');
+        }
+        $detail->id = $id;
+        /* A tombstone is written only by a clear. A posted one, or a completion time in the future, would win a
+           merge of duplicate rows against the clear's own tombstone (completion_reconciler::merge_rows()). A
+           detail without a completion time reads as in progress, so none is added where the browser sent none. */
+        unset($detail->deleted, $detail->timedeleted);
+        if (property_exists($detail, 'timecompleted')) {
+            $now = (int) floor(microtime(true) * 1000);
+            if (!is_numeric($detail->timecompleted)) {
+                unset($detail->timecompleted);
+            } else if ((float) $detail->timecompleted > $now) {
+                $detail->timecompleted = $now;
+            }
+        }
+        return $detail;
+    }
+
+    /**
      * Constrain a client-supplied completion detail to what the interaction can award.
      *
      * Interactions tracked as manual or view are not scored, so completing one is worth
@@ -2019,7 +2432,9 @@ class interactivevideo_util {
      * @param int $courseid Ignored; resolved from the course module.
      * @return stdClass The updated progress record.
      * @throws \invalid_parameter_exception When the details name no reachable gradable interaction of the activity.
-     * @throws \moodle_exception When the interaction's content type is server-graded, or the lock cannot be had.
+     * @throws \moodle_exception When the interaction's content type is server-graded, or the lock cannot be had;
+     *         nopermission when it un-marks a completed interaction that does not offer the learner's own clear
+     *         in their state and is not tracked by hand (require_own_unmark_allowed()).
      */
     public static function save_progress(
         $interactivevideo,
@@ -2038,7 +2453,9 @@ class interactivevideo_util {
         $courseid = 0
     ) {
         global $SESSION;
-        // If guess user, save progress in the session; otherwise in the database.
+        /* If guess user, save progress in the session; otherwise in the database. The own un-mark rule below
+           is not applied here: this progress writes no completion row, log row, grade or activity state, and it
+           ends with the session, so an un-mark withdraws nothing the server keeps. */
         if ($userid == 1 || isguestuser()) {
             // First get the progress from the session.
             $progress = [
@@ -2050,15 +2467,23 @@ class interactivevideo_util {
                 'userid' => $userid,
                 'completionid' => 0,
             ];
-            $currentprogress = $SESSION->ivprogress[$interactivevideo];
+            $currentprogress = $SESSION->ivprogress[$interactivevideo] ?? null;
             if ($currentprogress) {
                 $completion = json_decode($completiondetails);
-                $cdetails = $currentprogress['completiondetails'];
-                $cdetails = json_decode($cdetails);
+                if ($markdone) {
+                    // Stored for the rest of the session, so held to what the database branch stores.
+                    $completion = self::clean_posted_completion_detail($completion);
+                    $completiondetails = json_encode($completion);
+                }
+                // The session entry get_progress() seeds holds an empty string, not a JSON list.
+                $cdetails = json_decode((string) ($currentprogress['completiondetails'] ?? ''));
+                if (!is_array($cdetails)) {
+                    $cdetails = [];
+                }
                 // Remove the detail item with the same id.
                 $cdetails = array_filter($cdetails, function ($item) use ($completion) {
                     $item = json_decode($item);
-                    return $item->id != $completion->id;
+                    return is_object($item) && isset($item->id) && $item->id != ($completion->id ?? null);
                 });
                 if ($markdone) {
                     $cdetails[] = $completiondetails;
@@ -2074,10 +2499,7 @@ class interactivevideo_util {
         $cm = get_coursemodule_from_instance('interactivevideo', $interactivevideo, 0, false, MUST_EXIST);
 
         // The payload's shape is checked before anything can create a row for it.
-        $completion = json_decode($completiondetails);
-        if (!is_object($completion) || !isset($completion->id) || !is_numeric($completion->id)) {
-            throw new \invalid_parameter_exception('completiondetails must be an object with a numeric id');
-        }
+        $completion = self::clean_posted_completion_detail(json_decode($completiondetails));
         $completion->hasDetails = !empty($completion->hasDetails);
 
         $toggledid = (string) (int) $completion->id;
@@ -2089,7 +2511,8 @@ class interactivevideo_util {
            discard a grade it did, so neither is accepted. The reachability rule already drops a type
            with no handler; refusing one here as well keeps that from being the only guard. The type
            comes from the stored row; the posted annotationtype only labels the log row. */
-        self::require_client_writable_type((string) $completioninputs['rows'][$toggledid]->type);
+        $storedtype = (string) $completioninputs['rows'][$toggledid]->type;
+        self::require_client_writable_type($storedtype);
 
         /* Never trust what the client attached to the interaction. An interaction tracked as manual
            or view is not scored, so completing it is worth exactly its configured XP whatever the
@@ -2111,7 +2534,13 @@ class interactivevideo_util {
             (string) $details,
             (bool) $updatestate,
             $completioninputs,
-            $cm
+            $cm,
+            false,
+            // A type that owns its log rows writes them through its own services; the browser's save of
+            // its completion neither creates, overwrites nor deletes them. The stored type decides.
+            !self::is_log_owned_type($storedtype),
+            // The browser's un-mark of a completed interaction follows the learner's own-clear rule.
+            true
         );
     }
 
@@ -2160,8 +2589,15 @@ class interactivevideo_util {
      * @param array $completioninputs What require_gradable_item() returned for the interaction.
      * @param \stdClass $cm The activity's course module.
      * @param bool $replace Whether the new detail may lower the stored XP total by what the old one carried.
+     * @param bool $writelog Whether the learner's log row for the interaction is written or deleted; false for
+     *      a browser save of a type that owns its log rows (see is_log_owned_type()). A withdrawal deletes
+     *      the row only when it is not the learner's own un-mark.
+     * @param bool $ownunmark Whether an un-mark of a completed interaction is the learner's own and must be one the
+     *      interaction offers (require_own_unmark_allowed()); true for save_progress() only. Such an un-mark
+     *      deletes no log row or file.
      * @return \stdClass The updated progress record.
-     * @throws \moodle_exception When the completion lock cannot be acquired.
+     * @throws \moodle_exception When the completion lock cannot be acquired; nopermission for an own un-mark the
+     *      interaction does not offer.
      */
     private static function commit_item_completion(
         $interactivevideo,
@@ -2173,7 +2609,9 @@ class interactivevideo_util {
         bool $updatestate,
         array $completioninputs,
         \stdClass $cm,
-        bool $replace = false
+        bool $replace = false,
+        bool $writelog = true,
+        bool $ownunmark = false
     ): \stdClass {
         global $DB, $CFG;
 
@@ -2181,7 +2619,6 @@ class interactivevideo_util {
         $modulecontext = \context_module::instance($cm->id);
         $completionitems = $completioninputs['items'];
         $toggledid = (string) (int) $completion->id;
-        $completiondetails = json_encode($completion);
 
         $lock = self::get_completion_lock($interactivevideo, $userid, self::SAVE_LOCK_TIMEOUT);
         if (!$lock) {
@@ -2192,6 +2629,16 @@ class interactivevideo_util {
             // Ensure the completion row exists. We already hold the lock, so the create path must not
             // try to take it again — the configured lock factory may not be reentrant.
             $record = self::get_or_create_completion($interactivevideo, $userid, true);
+
+            // An own un-mark of a completed interaction is decided before anything is written or a transaction is
+            // opened, from the row this write replaces and under the lock, so a refusal leaves nothing to roll back
+            // and no concurrent save can slip a completion past it.
+            if ($ownunmark && !$markdone) {
+                $before = json_decode($record->completeditems);
+                if (is_array($before) && in_array($toggledid, array_map('strval', $before), true)) {
+                    self::require_own_unmark_allowed((int) $toggledid, $cm, (int) $userid);
+                }
+            }
 
             // Keep the completion update and the log writes atomic so the two tables can never
             // diverge because of a partial failure.
@@ -2206,6 +2653,7 @@ class interactivevideo_util {
             if (!is_array($completeditemsarr)) {
                 $completeditemsarr = [];
             }
+            $wascompleted = in_array($toggledid, array_map('strval', $completeditemsarr), true);
             $completeditemsarr = array_values(array_filter($completeditemsarr, function ($itemid) use ($toggledid) {
                 return (string) $itemid !== $toggledid;
             }));
@@ -2220,12 +2668,24 @@ class interactivevideo_util {
             }
             // The XP the interaction's previous detail carried, which a replacing write takes out of the floor below.
             $previousxp = 0.0;
+            $livexp = null;
             foreach ($cdetails as $entry) {
                 $entry = json_decode($entry);
                 if (is_object($entry) && isset($entry->id, $entry->xp) && $entry->id == $completion->id) {
                     $previousxp = (float) $entry->xp;
+                    if (empty($entry->deleted)) {
+                        $livexp = (float) $entry->xp;
+                    }
                 }
             }
+            /* The floor below keeps the row's total when a later save of a completed interaction carries less, so
+               the detail keeps the higher XP too: a clear takes off what the detail says
+               ({@see self::xp_of_cleared_interaction()}), and a lower one would leave the difference in the total
+               and the grade. A replacing write is the grader lowering the score on purpose. */
+            if (!$replace && $markdone && $wascompleted && $livexp !== null && $livexp > (float) ($completion->xp ?? 0)) {
+                $completion = self::clamp_completion_detail($completion, (float) $completionitems[$toggledid], $livexp);
+            }
+            $completiondetails = json_encode($completion);
             // Remove the detail item with the same id. A stored entry that no longer decodes is dropped
             // rather than allowed to abort the save.
             $cdetails = array_filter($cdetails, function ($item) use ($completion) {
@@ -2292,22 +2752,23 @@ class interactivevideo_util {
             ]);
 
             // Add/delete details to interactivevideo_log table.
-            // We don't want to query the database if there is no details.
-            if ($completion->hasDetails) {
+            if ($writelog && $completion->hasDetails) {
+                // We don't want to query the database if there is no details.
                 if (!$markdone) {
-                    /* Un-marking an interaction drops the learner's log row for it, and the files that
-                       row owns go with it. This is the one deletion site a learner reaches on their
-                       own, several times a session, so an omission here accumulates orphans far
-                       faster than the privacy paths do — and once the row is gone nothing enumerates
-                       the itemid again. */
-                    $params = [
-                        'annotationid' => $completion->id,
-                        'userid' => $userid,
-                    ];
-                    $select = "annotationid = :annotationid AND userid = :userid";
-                    $logids = $DB->get_fieldset_select('interactivevideo_log', 'id', $select, $params);
-                    self::delete_log_files($interactivevideo, $logids);
-                    $DB->delete_records_select('interactivevideo_log', $select, $params);
+                    /* A grader's withdrawal drops the learner's log row for the interaction, and the files that
+                       row owns go with it (see LOG_FILE_AREAS). The learner's own un-mark from the browser never
+                       does, whatever the posted detail says: their log rows leave through the own clear
+                       (require_own_clear_allowed()) or a teacher's clear. */
+                    if (!$ownunmark) {
+                        $params = [
+                            'annotationid' => $completion->id,
+                            'userid' => $userid,
+                        ];
+                        $select = "annotationid = :annotationid AND userid = :userid";
+                        $logids = $DB->get_fieldset_select('interactivevideo_log', 'id', $select, $params);
+                        self::delete_log_files($interactivevideo, $logids);
+                        $DB->delete_records_select('interactivevideo_log', $select, $params);
+                    }
                 } else {
                     // Check if the log already exists. Inside the transaction, so on the primary.
                     $existing = self::get_newest_log(
@@ -2448,7 +2909,9 @@ class interactivevideo_util {
             $record->overallcomplete = $completioninfo->get_data($cm, false, $userid)->completionstate;
         }
 
-        if ($type === 'peerwork' && class_exists(\local_ivpeerwork\score::class)) {
+        // The stored row's type, not the posted one: a forged label must not resync another item's score.
+        $storedtype = (string) ($completioninputs['rows'][$toggledid]->type ?? '');
+        if ($storedtype === 'peerwork' && class_exists(\local_ivpeerwork\score::class)) {
             $peerdetail = json_decode($completiondetails);
             if ($peerdetail && !empty($peerdetail->id)) {
                 \local_ivpeerwork\score::sync('interactivevideo', (int) $userid, (int) $peerdetail->id);
@@ -2593,17 +3056,18 @@ class interactivevideo_util {
         $context = \context::instance_by_id($contextid);
         $PAGE->set_context($context);
 
-        if (!$courseid) {
-            $cm = get_coursemodule_from_instance('interactivevideo', $interactivevideo);
-            $courseid = $cm->course;
-        }
+        $cm = get_coursemodule_from_instance('interactivevideo', $interactivevideo, $courseid, false, MUST_EXIST);
+        $courseid = $cm->course;
         $coursecontext = \context_course::instance($courseid);
 
-        // The report fields, custom profile field objects, picture fields and outcome count, read once.
-        $builder = new \mod_interactivevideo\local\report_rows($PAGE, (int) $interactivevideo);
+        // The report fields, custom profile field objects, picture fields and outcome count, read once. What the
+        // viewer may see of a learner is decided in the activity's module context whatever context the caller
+        // handed in, as on the server-side table.
+        $modulecontext = \context_module::instance($cm->id);
+        $builder = new \mod_interactivevideo\local\report_rows($PAGE, (int) $interactivevideo, null, $modulecontext);
 
         // We use for_userpic() as a base and add identity fields.
-        $userfields = $builder->user_fields($context);
+        $userfields = $builder->user_fields($modulecontext);
         $fieldsql = $userfields->get_sql('u', true, '', '', false);
 
         // Graded roles.
@@ -2984,6 +3448,11 @@ class interactivevideo_util {
      */
     public static function save_log($userid, $annotationid, $cmid, $data, $contextid, $replace) {
         global $DB;
+        /* Every guest is one account, so a log row of theirs would be shared by all of them. Answered
+           rather than refused: preview acts as the guest too, and the content types wait on this answer. */
+        if (isguestuser($userid)) {
+            return (object) ['id' => 0, 'userid' => (int) $userid, 'annotationid' => (int) $annotationid, 'cmid' => (int) $cmid];
+        }
         $submitted = json_decode($data);
         if (!is_object($submitted)) {
             throw new \invalid_parameter_exception('log data must be an object');
@@ -3031,28 +3500,24 @@ class interactivevideo_util {
                before the row existed, and stale once a teacher has deleted that progress or the
                reconciler has merged duplicates. It is also what save_progress looks the row up by,
                so a wrong value there makes it insert a second row beside this one. Resolved inside
-               the lock, with lockheld set, because the lock factory may not be reentrant. A guest
-               has no completion record and must not be given one. */
-            $record->completionid = 0;
-            if (!isguestuser($userid)) {
-                if ($lock) {
-                    $record->completionid = (int) self::get_or_create_completion($cmid, $userid, true)->id;
-                } else {
-                    /* Without the lock, read what is there rather than create a competing row — and
-                       from the primary, or a lagging replica stamps completionid 0 on the draft,
-                       the exact mis-keying the reconciler exists to repair. */
-                    $existingcompletion = self::read_from_primary(
-                        function () use ($DB, $cmid, $userid) {
-                            return $DB->get_record(
-                                'interactivevideo_completion',
-                                ['cmid' => $cmid, 'userid' => $userid],
-                                'id'
-                            );
-                        },
-                        'interactivevideo_completion'
-                    );
-                    $record->completionid = $existingcompletion ? (int) $existingcompletion->id : 0;
-                }
+               the lock, with lockheld set, because the lock factory may not be reentrant. */
+            if ($lock) {
+                $record->completionid = (int) self::get_or_create_completion($cmid, $userid, true)->id;
+            } else {
+                /* Without the lock, read what is there rather than create a competing row — and
+                   from the primary, or a lagging replica stamps completionid 0 on the draft,
+                   the exact mis-keying the reconciler exists to repair. */
+                $existingcompletion = self::read_from_primary(
+                    function () use ($DB, $cmid, $userid) {
+                        return $DB->get_record(
+                            'interactivevideo_completion',
+                            ['cmid' => $cmid, 'userid' => $userid],
+                            'id'
+                        );
+                    },
+                    'interactivevideo_completion'
+                );
+                $record->completionid = $existingcompletion ? (int) $existingcompletion->id : 0;
             }
 
             $existingrecord = false;
@@ -3284,13 +3749,13 @@ class interactivevideo_util {
     }
 
     /**
-     * Get logs by userids.
+     * Get logs by userids, always of one activity.
      *
      * @param array $userids
-     * @param int $annotationid
+     * @param int $annotationid The interaction, 0 for every interaction of the activity.
      * @param int $contextid
-     * @param string $type
-     * @param int $cmid
+     * @param string $type The content type in char1, empty for any.
+     * @param int $cmid The interactive video instance id the rows must belong to.
      * @return array
      */
     public static function get_logs_by_userids($userids, $annotationid, $contextid, $type, $cmid) {
@@ -3304,16 +3769,16 @@ class interactivevideo_util {
         // so imploding it into the statement puts caller-controlled text straight into the SQL.
         [$insql, $params] = $DB->get_in_or_equal($userids, SQL_PARAMS_NAMED, 'uid');
 
-        $conditions = ["userid $insql"];
+        // Always one activity's rows: without an interaction or a type, the user ids alone would reach every activity's.
+        $conditions = ["userid $insql", 'cmid = :cmid'];
+        $params['cmid'] = $cmid;
         if ($annotationid != 0) {
             $conditions[] = 'annotationid = :annotationid';
             $params['annotationid'] = $annotationid;
         }
         if ($type) {
             $conditions[] = 'char1 = :type';
-            $conditions[] = 'cmid = :cmid';
             $params['type'] = $type;
-            $params['cmid'] = $cmid;
         }
         $sql = 'SELECT * FROM {interactivevideo_log} WHERE ' . implode(' AND ', $conditions)
             . ' ORDER BY timecreated DESC';
@@ -3798,6 +4263,10 @@ class interactivevideo_util {
         $userids[] = (int) $record->userid;
         $userids = array_values(array_unique($userids));
 
+        /* With no progress left there is no grade. Before the completion state below, which a grade
+           condition derives from the gradebook. No XP and no maximum write a null raw grade. */
+        self::update_grade_from_xp($cm->instance, $courseid, (int) $record->userid, 0.0, 0.0);
+
         // Update completion state.
         require_once($CFG->libdir . '/completionlib.php');
         if ($cm->completion == COMPLETION_TRACKING_AUTOMATIC) {
@@ -3864,6 +4333,11 @@ class interactivevideo_util {
         $userids = array_merge($userids, $owners);
         $userids = array_values(array_unique($userids));
 
+        // As in delete_progress_by_id(): the owners' grades go before their completion state is derived.
+        foreach (array_values(array_unique($owners)) as $userid) {
+            self::update_grade_from_xp($cm->instance, $courseid, $userid, 0.0, 0.0);
+        }
+
         // Update completion state.
         require_once($CFG->libdir . '/completionlib.php');
         if ($cm->completion == COMPLETION_TRACKING_AUTOMATIC) {
@@ -3908,14 +4382,25 @@ class interactivevideo_util {
      * @return string The URL to download the annotations.
      */
     public static function download_annotations($annotations, $cmid, $courseid, $contextid) {
-        global $USER, $CFG;
+        global $USER, $CFG, $DB;
         $fs = get_file_storage();
         // First create a json file with the annotations in draft area.
         $usercontext = \context_user::instance($USER->id);
         $coursecontextid = context_course::instance($courseid)->id;
+        // The posted rows only select which interactions to export: a content bank item is the one
+        // the activity's own row names, since a posted contentid of false makes get_area_files()
+        // return every item in the course's bank.
+        $cm = get_coursemodule_from_id('interactivevideo', $cmid, $courseid, false, MUST_EXIST);
+        $contentids = $DB->get_records_menu(
+            'interactivevideo_items',
+            ['annotationid' => $cm->instance, 'type' => 'contentbank'],
+            '',
+            'id, contentid'
+        );
         $annotations = json_decode($annotations);
-        $annotations = array_map(function ($annotation) use ($contextid, $fs, $coursecontextid) {
+        $annotations = array_map(function ($annotation) use ($contextid, $fs, $coursecontextid, $contentids, $courseid) {
             $annotation = (object) $annotation;
+            $annotation->id = (int) ($annotation->id ?? 0);
             $annotation->files = [];
             $files = $fs->get_area_files($contextid, 'mod_interactivevideo', 'content', $annotation->id, false, false);
             foreach ($files as $file) {
@@ -3974,10 +4459,13 @@ class interactivevideo_util {
             }
 
             // Handle contentbank items.
-            if ($annotation->type == 'contentbank') {
-                $contentid = $annotation->contentid;
+            if (($annotation->type ?? '') === 'contentbank') {
+                $contentid = (int) ($contentids[$annotation->id] ?? 0);
+                $annotation->contentid = $contentid ?: null;
+                // An unlisted item stays out of the package for anyone the content bank would not show it to.
+                $usable = $contentid > 0 && \ivplugin_contentbank\main::can_use_content($contentid, (int) $courseid);
                 // File is in contentbank.
-                $contentbankfiles = $fs->get_area_files($coursecontextid, 'contentbank', 'public', $contentid);
+                $contentbankfiles = $usable ? $fs->get_area_files($coursecontextid, 'contentbank', 'public', $contentid) : [];
                 foreach ($contentbankfiles as $file) {
                     if ($file->get_filename() == '.') {
                         continue;
@@ -4020,32 +4508,42 @@ class interactivevideo_util {
         $jsonfile = $fs->get_file($usercontext->id, 'user', 'draft', $draftitemid, '/', 'annotations.json');
 
         $zipper = new zip_packer();
-        $tempzip = tempnam($CFG->tempdir, $cmid) . '.ivz';
+        // The name tempnam() reserves is a file of its own, so both it and the zip need removing.
+        $tempbase = tempnam($CFG->tempdir, $cmid);
+        $tempzip = $tempbase . '.ivz';
 
-        $archieved = [];
-        foreach ($files as $file) {
-            $name = $file->get_filename();
-            $name = '$$' . $file->get_itemid() . '$$' . $name;
-            $name = clean_param($name, PARAM_FILE);
-            $archieved[$name] = $file;
+        try {
+            $archieved = [];
+            foreach ($files as $file) {
+                $name = $file->get_filename();
+                $name = '$$' . $file->get_itemid() . '$$' . $name;
+                $name = clean_param($name, PARAM_FILE);
+                $archieved[$name] = $file;
+            }
+            // Also add the json file to the zip.
+            $archieved['annotations.json'] = $jsonfile;
+            $zipper->archive_to_pathname($archieved, $tempzip);
+
+            $draftitemid = file_get_unused_draft_itemid();
+            $fileinfo = [
+                'contextid' => $usercontext->id,
+                'component' => 'user',
+                'filearea'  => 'draft',
+                'itemid'    => $draftitemid,
+                'filepath'  => '/',
+                'filename'  => $cmid . '.ivz',
+            ];
+
+            // Save the zip file in the user's draft area.
+            $fs->delete_area_files($usercontext->id, 'user', 'draft', $draftitemid);
+            $fs->create_file_from_pathname($fileinfo, $tempzip);
+        } finally {
+            foreach ([$tempzip, $tempbase] as $temppath) {
+                if (is_string($temppath) && file_exists($temppath)) {
+                    unlink($temppath);
+                }
+            }
         }
-        // Also add the json file to the zip.
-        $archieved['annotations.json'] = $jsonfile;
-        $zipper->archive_to_pathname($archieved, $tempzip);
-
-        $draftitemid = file_get_unused_draft_itemid();
-        $fileinfo = [
-            'contextid' => $usercontext->id,
-            'component' => 'user',
-            'filearea'  => 'draft',
-            'itemid'    => $draftitemid,
-            'filepath'  => '/',
-            'filename'  => $cmid . '.ivz',
-        ];
-
-        // Save the zip file in the user's draft area.
-        $fs->delete_area_files($usercontext->id, 'user', 'draft', $draftitemid);
-        $fs->create_file_from_pathname($fileinfo, $tempzip);
 
         // Generate a download link to the stored draft file.
         $url = moodle_url::make_draftfile_url($draftitemid, '/', $cmid . '.ivz');
@@ -4175,62 +4673,128 @@ class interactivevideo_util {
     /**
      * Delete completion data for a given itemid and userid.
      *
+     * The interaction leaves the completed list, its XP leaves the stored total, the percentage and the
+     * completion instant are derived again as save_progress() derives them, and the grade and core's
+     * activity completion follow. Both the teacher's clear and the learner's own go through here.
+     * The interaction's detail becomes a tombstone, {id, deleted: true, timedeleted: milliseconds},
+     * which the reconciler's merge of duplicate rows weighs against the other rows' details.
+     *
      * @param int $id The completion id.
      * @param int $itemid The item id.
      * @param int $userid The user id.
      * @param int $contextid The context id.
      * @return string
+     * @throws \moodle_exception nopermission when the interaction is not one of the record's activity;
+     *         locktimeout when the completion lock cannot be had; completionrecordnotfound when the
+     *         record was deleted while the lock was awaited.
      */
     public static function delete_completion_data($id, $itemid, $userid, $contextid) {
-        global $DB;
+        global $CFG, $DB;
         // Confirm the record belongs to this activity before rewriting it. Ownership for
         // self-service calls is asserted by the caller, which knows whose request it is.
-        [$completion] = self::get_owned_completion_record(
+        [$completion, $cm] = self::get_owned_completion_record(
             $id,
             \context::instance_by_id($contextid)
         );
         // The logs removed below are keyed on the record's owner, not on a request value.
         $userid = $completion->userid;
+        /* The record decides the activity, so the interaction has to be one of its own: a log row is
+           keyed by interaction id, and an id of another activity would reach that activity's logs. */
+        if (!$DB->record_exists('interactivevideo_items', ['id' => $itemid, 'annotationid' => $completion->cmid])) {
+            throw new \moodle_exception('nopermission', 'error');
+        }
 
-        // This is a read-modify-write of a whole completion row, so it has to serialise against
-        // save_progress; otherwise the write-back silently erases whatever the learner completed
-        // between our read and our update.
+        // What the percentage, the completion instant and the grade are computed against, read before the
+        // lock as save_progress() reads them.
+        $inputs = self::get_completion_inputs((int) $completion->cmid);
+
+        // This is a read-modify-write of completeditems and completiondetails, so it has to serialise
+        // against save_progress; otherwise the write-back silently erases whatever the learner
+        // completed between our read and our update.
         $lock = self::get_completion_lock($completion->cmid, $completion->userid);
         if (!$lock) {
             throw new \moodle_exception('locktimeout', 'mod_interactivevideo');
         }
         try {
-            /* From the primary: this is the base of a read-modify-write that is written back whole
-               and published into the shared userprogress cache — the lock serialises the writers
-               but cannot freshen the read, and a stale base silently erases progress the learner
-               committed within the replica-latency window, then serves it cache-wide for an hour. */
+            /* From the primary: this is the base of a read-modify-write that is written back and
+               published into the shared userprogress cache. The lock serialises the writers but
+               cannot freshen the read, and a stale base would erase progress the learner committed
+               within the replica-latency window. */
             $completion = self::read_from_primary(
                 function () use ($DB, $id) {
                     return $DB->get_record('interactivevideo_completion', ['id' => $id]);
                 },
                 'interactivevideo_completion'
             );
-            $completeditems = json_decode($completion->completeditems);
+            // The row can have been deleted while this request waited for the lock.
+            if (!$completion) {
+                throw new \moodle_exception('completionrecordnotfound', 'mod_interactivevideo');
+            }
+            // Both columns are nullable: a row that holds no JSON array is read as empty, not as a TypeError.
+            $completeditems = json_decode((string) $completion->completeditems);
+            $completeditems = is_array($completeditems) ? $completeditems : [];
+            $completiondetails = json_decode((string) $completion->completiondetails);
+            $completiondetails = is_array($completiondetails) ? $completiondetails : [];
+            $removedxp = self::xp_of_cleared_interaction($completion, $completeditems, $completiondetails, $itemid);
             $key = array_search($itemid, $completeditems);
             if ($key !== false) {
                 unset($completeditems[$key]);
                 $completion->completeditems = json_encode(array_values($completeditems));
             }
-            $completiondetails = json_decode($completion->completiondetails);
-            // Update the item with id = $itemid to mark its detail as "deleted".
-            $completiondetails = array_map(function ($item) use ($itemid) {
-                $decoded = json_decode($item);
+            /* Update the item with id = $itemid to mark its detail as "deleted". The tombstone carries the
+               time of the clear, in milliseconds as a detail's timecompleted is, so a merge of duplicate rows
+               can tell a completion made after the clear from one the clear undid. */
+            $timedeleted = time() * 1000;
+            $completiondetails = array_map(function ($item) use ($itemid, $timedeleted) {
+                $decoded = is_string($item) ? json_decode($item) : null;
+                if (!is_object($decoded) || !isset($decoded->id)) {
+                    return $item;
+                }
                 if ($decoded->id == $itemid) {
                     $new = [
                         'id' => $decoded->id,
                         'deleted' => true,
+                        'timedeleted' => $timedeleted,
                     ];
                     return json_encode($new);
                 }
                 return json_encode($decoded);
             }, $completiondetails);
             $completion->completiondetails = json_encode(array_values($completiondetails));
-            self::write_owned_completion_fields($completion, ['completeditems', 'completiondetails']);
+            /* The stored XP is a floor for save_progress() and the gradebook, so it has to lose what the
+               cleared interaction was worth, and only that: details without an xp keep theirs. */
+            $remainingxp = \mod_interactivevideo\report_helper::sum_earned_xp(
+                array_map(fn($entry) => is_string($entry) ? json_decode($entry) : null, $completiondetails),
+                array_values($completeditems)
+            );
+            $completion->xp = max($remainingxp, (float) $completion->xp - $removedxp, 0.0);
+            /* The percentage and the completion instant follow the cleared list the way save_progress()
+               derives them on an un-mark; left as they were, the report and the overview's completed count
+               would show a completion the learner no longer has until their next save. */
+            $completion->completionpercentage = self::calculate_completion_percentage(
+                array_values($completeditems),
+                $inputs['items'],
+                $completion->completionpercentage
+            );
+            $iscomplete = self::is_progress_complete(
+                array_values($completeditems),
+                $inputs['items'],
+                $inputs['threshold'],
+                (int) $completion->completionpercentage
+            );
+            /* Only ever taken away: a clear never completes an activity. The completion inputs are read as they
+               are now, so a row saved under a higher threshold can read complete here without a stamp, and
+               stamping it would hand core a completion the learner did not just earn. */
+            if (!$iscomplete) {
+                $completion->timecompleted = 0;
+            }
+            self::write_owned_completion_fields($completion, [
+                'completeditems',
+                'completiondetails',
+                'xp',
+                'completionpercentage',
+                'timecompleted',
+            ]);
             self::set_userprogress_cache($completion);
 
             // The interaction no longer counts, so the outcomes it fed are recomputed.
@@ -4246,9 +4810,10 @@ class interactivevideo_util {
 
             /* Delete associated logs. From the primary, for the same reason as the log read in
                delete_completion_row: an empty answer skips the deletes entirely. */
+            $logconditions = ['userid' => $userid, 'cmid' => $completion->cmid, 'annotationid' => $itemid];
             $logs = self::read_from_primary(
-                function () use ($DB, $userid, $itemid) {
-                    return $DB->get_records('interactivevideo_log', ['userid' => $userid, 'annotationid' => $itemid]);
+                function () use ($DB, $logconditions) {
+                    return $DB->get_records('interactivevideo_log', $logconditions);
                 },
                 'interactivevideo_log'
             );
@@ -4258,15 +4823,75 @@ class interactivevideo_util {
             }
             if ($logs) {
                 self::delete_log_files_in_context($contextid, array_keys($logs));
-                $DB->delete_records('interactivevideo_log', ['userid' => $userid, 'annotationid' => $itemid]);
+                $DB->delete_records('interactivevideo_log', $logconditions);
             }
             foreach ($reviewedauthors as $authorid) {
                 \local_ivpeerwork\score::sync('interactivevideo', (int) $authorid, (int) $itemid);
             }
-            return json_encode(['id' => $id, 'itemid' => $itemid]);
         } finally {
             $lock->release();
         }
+
+        // Outside the lock, as in save_progress(): the gradebook write can take seconds.
+        self::update_grade_from_xp(
+            (int) $completion->cmid,
+            (int) $cm->course,
+            (int) $completion->userid,
+            (float) $completion->xp,
+            array_sum($inputs['items'])
+        );
+
+        /* After the grade, which a grade condition reads, and the way delete_progress_by_id() does it: core
+           re-derives the activity's completion from the row written above. UNKNOWN, because a clear can
+           only move a criterion away from complete, so the early exit a COMPLETE hint allows is wrong here. */
+        require_once($CFG->libdir . '/completionlib.php');
+        if ($cm->completion == COMPLETION_TRACKING_AUTOMATIC) {
+            $completioninfo = new completion_info(get_course($cm->course));
+            // For core's read of the stored state it compares against; the plugin's rules pin their own reads.
+            self::pin_tables_to_primary('interactivevideo_completion', 'course_modules_completion');
+            $completioninfo->update_state($cm, COMPLETION_UNKNOWN, (int) $completion->userid);
+        }
+        return json_encode(['id' => $id, 'itemid' => $itemid]);
+    }
+
+    /**
+     * What one interaction contributes to a learner's stored XP, before its completion is cleared.
+     *
+     * A detail carrying an xp states it exactly. A detail without one (written by the reconciler or a
+     * legacy row) is part of the remainder the stored total holds above what the details carry: it is
+     * charged its configured XP, capped at that remainder, so the other details without an xp keep what
+     * they were worth.
+     *
+     * @param stdClass $completion The learner's completion row, read under the completion lock.
+     * @param array $completeditems The completed interaction ids, before the clear.
+     * @param array $completiondetails The JSON detail strings, before the clear.
+     * @param int $itemid The interaction being cleared.
+     * @return float The XP to take off the stored total.
+     */
+    private static function xp_of_cleared_interaction(
+        stdClass $completion,
+        array $completeditems,
+        array $completiondetails,
+        $itemid
+    ): float {
+        global $DB;
+
+        if (!in_array((string) $itemid, array_map('strval', $completeditems), true)) {
+            return 0.0;
+        }
+        $decoded = array_map(fn($entry) => is_string($entry) ? json_decode($entry) : null, $completiondetails);
+        foreach ($decoded as $detail) {
+            if (is_object($detail) && isset($detail->id, $detail->xp) && $detail->id == $itemid && empty($detail->deleted)) {
+                return (float) $detail->xp;
+            }
+        }
+        $unattributed = (float) $completion->xp - \mod_interactivevideo\report_helper::sum_earned_xp($decoded, $completeditems);
+        $configured = (float) $DB->get_field(
+            'interactivevideo_items',
+            'xp',
+            ['id' => $itemid, 'annotationid' => $completion->cmid]
+        );
+        return max(0.0, min($unattributed, $configured));
     }
 
     /**
@@ -4290,7 +4915,7 @@ class interactivevideo_util {
 
         $record = $DB->get_record('interactivevideo_completion', ['id' => $id]);
         if (!$record) {
-            return json_encode(['error' => 'Completion record not found']);
+            return json_encode(['error' => get_string('completionrecordnotfound', 'mod_interactivevideo')]);
         }
         $userid = $record->userid;
         $cmid = $record->cmid;
@@ -4305,6 +4930,7 @@ class interactivevideo_util {
             throw new \moodle_exception('invalidcoursemodule', 'error');
         }
         require_capability('mod/interactivevideo:editreport', $context);
+        self::require_user_in_visible_group($context, (int) $userid);
         $contextid = $context->id;
         $courseid = $ownercm->course;
 
@@ -4323,6 +4949,10 @@ class interactivevideo_util {
                 },
                 'interactivevideo_completion'
             );
+            // The row can have been deleted while this request waited for the lock.
+            if (!$record) {
+                return json_encode(['error' => get_string('completionrecordnotfound', 'mod_interactivevideo')]);
+            }
 
             /* Gradable items for this activity (cmid here is the module instance id). Only reachable
                ones count, and the map and the denominator come from one pass over the same rule the

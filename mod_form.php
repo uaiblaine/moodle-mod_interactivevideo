@@ -81,6 +81,7 @@ class mod_interactivevideo_mod_form extends moodleform_mod {
                 'video',
                 0,
                 'filesize DESC',
+                false
             );
             $file = reset($files);
             if ($file) {

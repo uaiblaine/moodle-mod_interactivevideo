@@ -352,6 +352,7 @@ if ($moduleinstance->source == 'url') {
         'video',
         0,
         'filesize DESC',
+        false
     );
     $file = reset($files);
     if (!$file) {
@@ -464,6 +465,7 @@ if (isset($moduleinstance->displayoptions['usecustomposterimage']) && $moduleins
         'posterimage',
         0,
         'filesize DESC',
+        false
     );
     $posterfiles = reset($posterfiles);
     if ($posterfiles) {

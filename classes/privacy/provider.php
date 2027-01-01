@@ -24,6 +24,7 @@ use core_privacy\local\request\helper;
 use core_privacy\local\request\transform;
 use core_privacy\local\request\userlist;
 use core_privacy\local\request\writer;
+use mod_interactivevideo\local\reconciler_state;
 use stdClass;
 
 /**
@@ -82,6 +83,14 @@ class provider implements
             "char6" => "privacy:metadata:char6",
         ], "privacy:metadata:interactivevideo_log");
 
+        /* The scheduled reconciler's retry list: the learners whose repair failed, each with the activity, to be tried
+           again. One configuration value holds it whole. Nothing is exported for it: an entry says only that the
+           learner's completion row, which is exported, awaits a repair, and it lives for a few nightly runs at most. */
+        $collection->add_database_table('config_plugins', [
+            'name' => 'privacy:metadata:reconcile:name',
+            'value' => 'privacy:metadata:reconcile:value',
+        ], 'privacy:metadata:interactivevideo_reconcile');
+
         // Outcome ratings computed from interaction scores live in the gradebook.
         $collection->add_subsystem_link('core_grades', [], 'privacy:metadata:core_grades');
 
@@ -113,6 +122,7 @@ class provider implements
      * @return contextlist The list of contexts containing user information.
      */
     public static function get_contexts_for_userid(int $userid): contextlist {
+        global $DB;
         $contextlist = new contextlist();
 
         $params = [
@@ -141,6 +151,18 @@ class provider implements
                 JOIN {interactivevideo_log} ivc ON ivc.cmid = iv.id
                 WHERE ivc.userid = :userid";
         $contextlist->add_from_sql($sql, $params);
+
+        // Retry entries of the scheduled reconciler.
+        $instanceids = reconciler_state::instances_of($userid);
+        if ($instanceids) {
+            [$insql, $inparams] = $DB->get_in_or_equal($instanceids, SQL_PARAMS_NAMED);
+            $sql = "SELECT ctx.id
+                    FROM {context} ctx
+                    JOIN {course_modules} cm ON cm.id = ctx.instanceid AND ctx.contextlevel = :contextlevel
+                    JOIN {modules} m ON m.id = cm.module AND m.name = :modname
+                    WHERE cm.instance $insql";
+            $contextlist->add_from_sql($sql, $inparams + ['modname' => 'interactivevideo', 'contextlevel' => CONTEXT_MODULE]);
+        }
 
         return $contextlist;
     }
@@ -176,6 +198,10 @@ class provider implements
                 JOIN {interactivevideo_log} d ON d.cmid = iv.id
                 WHERE cm.id = :instanceid";
         $userlist->add_from_sql("userid", $sql, $params);
+
+        foreach (self::instance_ids_in_contexts([$context->id]) as $instanceid) {
+            $userlist->add_users(reconciler_state::learners_of((int) $instanceid));
+        }
     }
 
     /**
@@ -371,6 +397,7 @@ class provider implements
         if (empty($instanceids)) {
             return;
         }
+        reconciler_state::forget_learners($instanceids);
         [$insql, $inparams] = $DB->get_in_or_equal($instanceids, SQL_PARAMS_NAMED);
 
         /* From the primary: rows written within the replica-latency window would otherwise survive
@@ -435,6 +462,7 @@ class provider implements
         }
 
         $instanceids = self::instance_ids_in_contexts([$context->id]);
+        reconciler_state::forget_learners($instanceids, $userlist->get_userids());
         foreach ($instanceids as $instanceid) {
             foreach ($userlist->get_userids() as $userid) {
                 \interactivevideo_util::delete_user_data_for_instance($instanceid, $userid);
@@ -489,7 +517,9 @@ class provider implements
             return;
         }
         $userid = $contextlist->get_user()->id;
-        foreach (self::instance_ids_in_contexts($contextids) as $instanceid) {
+        $instanceids = self::instance_ids_in_contexts($contextids);
+        reconciler_state::forget_learners($instanceids, [$userid]);
+        foreach ($instanceids as $instanceid) {
             \interactivevideo_util::delete_user_data_for_instance($instanceid, $userid);
         }
     }

@@ -22,7 +22,9 @@ global $CFG;
 require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
 require_once($CFG->dirroot . '/course/lib.php');
 
+use core_privacy\local\request\approved_contextlist;
 use core_privacy\local\request\approved_userlist;
+use mod_interactivevideo\local\reconciler_state;
 use mod_interactivevideo\privacy\provider;
 
 /**
@@ -51,6 +53,11 @@ use mod_interactivevideo\privacy\provider;
  * @covers     \interactivevideo_util::delete_user_data_for_instance
  * @covers     \interactivevideo_util::delete_log_files
  * @covers     \interactivevideo_util::delete_log_files_in_context
+ * @covers     \mod_interactivevideo\privacy\provider::delete_data_for_user
+ * @covers     \mod_interactivevideo\privacy\provider::delete_data_for_users
+ * @covers     \mod_interactivevideo\privacy\provider::get_contexts_for_userid
+ * @covers     \mod_interactivevideo\privacy\provider::get_users_in_context
+ * @covers     \mod_interactivevideo\local\reconciler_state::forget_learners
  */
 final class privacy_provider_test extends \advanced_testcase {
     /**
@@ -365,15 +372,13 @@ final class privacy_provider_test extends \advanced_testcase {
     }
 
     /**
-     * Un-marking an interaction takes the learner's files with the log row it drops.
+     * Un-marking an interaction keeps the learner's log row and the files keyed by it.
      *
-     * The deletion site a learner reaches on their own, several times a session, and the one the
-     * original sweep missed: it is not a privacy path at all, so nothing in the audit pointed at it,
-     * but it drops a log row and the files keyed by it accumulate far faster here than anywhere else.
+     * The learner's own un-mark withdraws the completion only; the row and its files leave through a clear.
      *
      * @return void
      */
-    public function test_unmarking_an_interaction_deletes_its_files(): void {
+    public function test_unmarking_an_interaction_keeps_its_log_row_and_files(): void {
         global $DB;
 
         $this->resetAfterTest();
@@ -402,7 +407,7 @@ final class privacy_provider_test extends \advanced_testcase {
         ]);
 
         /* hasDetails is what makes save_progress touch the log table at all, and the detail has to
-           carry the interaction's own id -- validate_parameters refuses anything else. */
+           name a reachable gradable interaction of the activity, or save_progress refuses it. */
         $detail = json_encode(['id' => $itemid, 'hasDetails' => true]);
 
         // Mark it done, which writes the log row the learner's upload hangs off.
@@ -419,7 +424,7 @@ final class privacy_provider_test extends \advanced_testcase {
         $this->assertGreaterThan(0, $logid, 'marking the interaction wrote no log row, so this test proves nothing');
         $this->store_submission_file($contextid, $logid, 'answer.pdf');
 
-        // Un-mark it: the row goes, and the files must go with it.
+        // Un-mark it: the row and its files stay.
         \interactivevideo_util::save_progress(
             $video->id,
             $learner->id,
@@ -430,11 +435,11 @@ final class privacy_provider_test extends \advanced_testcase {
             'answer text'
         );
 
-        $this->assertFalse($DB->record_exists('interactivevideo_log', ['id' => $logid]));
+        $this->assertTrue($DB->record_exists('interactivevideo_log', ['id' => $logid]));
         $this->assertSame(
-            0,
+            count(self::EXPECTED_LOG_FILE_AREAS),
             $this->count_submission_areas($contextid, $logid),
-            'un-marking dropped the log row and left the learner\'s upload on disk'
+            'un-marking deleted the learner\'s upload'
         );
     }
 
@@ -495,5 +500,60 @@ final class privacy_provider_test extends \advanced_testcase {
 
         $this->assertFalse($this->has_submission_files((int) $context->id, $erasedlog));
         $this->assertTrue($this->has_submission_files((int) $context->id, $keptlog));
+    }
+
+    /**
+     * The retry list of the progress repair names learners: each erasure path takes off its own learners'
+     * entries and nobody else's, and a learner who is only on the list is still found.
+     *
+     * @return void
+     */
+    public function test_erasures_take_learners_off_the_retry_list(): void {
+        $this->resetAfterTest();
+        $one = $this->create_video();
+        $two = $this->create_video();
+        $alice = (int) $this->getDataGenerator()->create_user()->id;
+        $bob = (int) $this->getDataGenerator()->create_user()->id;
+        set_config('reconcile_cursor', '{"pass":"repair"}', 'mod_interactivevideo');
+        $entry = ['n' => 0, 'post' => false];
+        $seed = [
+            "{$one->id}:{$alice}" => $entry,
+            "{$one->id}:{$bob}" => $entry,
+            "{$two->id}:{$alice}" => $entry,
+            "{$two->id}:{$bob}" => $entry,
+        ];
+        reconciler_state::change_retry_list(function () use ($seed) {
+            return $seed;
+        });
+        $onecontext = \context_module::instance($one->cmid);
+        $twocontext = \context_module::instance($two->cmid);
+        $listed = function () {
+            return array_keys(reconciler_state::retry_list());
+        };
+
+        // Bob has nothing in either activity but the retry entries, and is found by them.
+        $this->assertEqualsCanonicalizing(
+            [$onecontext->id, $twocontext->id],
+            provider::get_contexts_for_userid($bob)->get_contextids()
+        );
+        $userlist = new \core_privacy\local\request\userlist($onecontext, 'mod_interactivevideo');
+        provider::get_users_in_context($userlist);
+        $this->assertEqualsCanonicalizing([$alice, $bob], $userlist->get_userids());
+
+        provider::delete_data_for_user(new approved_contextlist(
+            \core_user::get_user($alice),
+            'mod_interactivevideo',
+            [$onecontext->id]
+        ));
+        $this->assertSame(["{$one->id}:{$bob}", "{$two->id}:{$alice}", "{$two->id}:{$bob}"], $listed());
+
+        provider::delete_data_for_users(new approved_userlist($twocontext, 'mod_interactivevideo', [$bob]));
+        $this->assertSame(["{$one->id}:{$bob}", "{$two->id}:{$alice}"], $listed());
+
+        provider::delete_data_for_all_users_in_context($onecontext);
+        $this->assertSame(["{$two->id}:{$alice}"], $listed());
+
+        $cursor = get_config('mod_interactivevideo', 'reconcile_cursor');
+        $this->assertSame('{"pass":"repair"}', $cursor, 'an erasure took the cursor');
     }
 }

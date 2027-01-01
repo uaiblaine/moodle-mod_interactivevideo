@@ -343,6 +343,7 @@ class quicksettings_form extends \core_form\dynamic_form {
                 'posterimage',
                 0,
                 'filesize DESC',
+                false
             );
             $file = reset($file);
             if ($file) {

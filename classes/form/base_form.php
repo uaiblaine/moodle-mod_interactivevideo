@@ -36,24 +36,26 @@ class base_form extends \core_form\dynamic_form {
     /** @var \context_module|null Memoised module context of that course module. */
     protected $targetcontext = null;
 
+    /** @var \stdClass|null Memoised stored interaction (id, annotationid, type) when editing one. */
+    protected $targetitem = null;
+
+    /** @var string|null Memoised interaction type, see authoritative_type(). */
+    protected $targettype = null;
+
+    /** @var string[] Keys of the posted advanced JSON that are never merged into the form data. */
+    protected const RESERVED_ADVANCED_KEYS = ['id', 'annotationid', 'cmid', 'courseid', 'contextid', 'type'];
+
     /**
      * Resolve the interactive video this interaction belongs to, from the interaction itself.
      *
-     * The form authorised against a contextid the caller sent and then wrote a row whose
-     * annotationid, courseid and cmid the caller also sent. Core does not resend the JS arguments on
-     * the submit leg — every one of those arrives as a hidden input the browser can edit — so an
-     * editing teacher could plant an interaction, with their own HTML, their own completion tracking
-     * and their own xp, into any interactive video on the site.
+     * Core does not resend the JS arguments on the submit leg: contextid, annotationid, courseid and
+     * cmid all arrive as hidden inputs the browser can edit, so none of them may decide where a row
+     * is written. Editing an existing interaction, the row's own annotationid decides and a posted one
+     * is ignored. Creating one, the posted annotationid (an interactivevideo instance id, not a course
+     * module id) names the activity, and the capability is then checked against that activity.
      *
-     * There is exactly one input here that may carry authority, and which one depends on the leg.
-     * Editing an existing interaction, it is the row: its own annotationid decides where it lives,
-     * and a posted one is not consulted. Creating one, no row exists yet, so it is the annotationid —
-     * which is the interactivevideo instance id, not a course module id — and the capability is then
-     * checked against the activity it actually names.
-     *
-     * Memoised because this is reached from the constructor, from definition(), and once per editor
-     * element through editor_options(); a form with several editors would otherwise repeat the
-     * lookup a dozen times per request.
+     * Memoised: reached from the dynamic_form constructor, from definition() and once per editor
+     * through editor_options().
      *
      * @return \stdClass The course module record.
      */
@@ -64,7 +66,7 @@ class base_form extends \core_form\dynamic_form {
             require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
             $id = $this->optional_param('id', 0, PARAM_INT);
             if ($id > 0) {
-                [, $this->targetcm, $this->targetcontext] = \interactivevideo_util::resolve_item_context($id);
+                [$this->targetitem, $this->targetcm, $this->targetcontext] = \interactivevideo_util::resolve_item_context($id);
             } else {
                 $annotationid = $this->optional_param('annotationid', 0, PARAM_INT);
                 [$this->targetcm, $this->targetcontext] =
@@ -77,21 +79,54 @@ class base_form extends \core_form\dynamic_form {
     /**
      * The values every write here must use, whatever the request asked for.
      *
-     * The same four fields core's own restore rebuilds from scratch rather than trusting
-     * (backup/moodle2/restore_interactivevideo_stepslib.php). contextid is not decoration: it is a
-     * stored column, and the fragment that renders an interaction rewrites its pluginfile URLs
-     * against it, so a row written with a foreign context renders its files out of that context.
+     * The same four fields this plugin's restore step rebuilds rather than trusts
+     * (backup/moodle2/restore_interactivevideo_stepslib.php). contextid is a stored column that the
+     * content types render the interaction's files from, so a row written with a foreign context
+     * serves its files out of that context. The type is the fifth: it picks the content type that
+     * renders and grades the row, see authoritative_type(). The id is the row the form was opened for,
+     * or 0 when it creates one: the content types' own saves pick the row to update from it.
      *
      * @return array Field name => value, keyed as the interactivevideo_items columns.
      */
     protected function authoritative_fields(): array {
         $cm = $this->get_target_cm();
         return [
+            'id' => $this->targetitem !== null ? (int) $this->targetitem->id : 0,
             'annotationid' => (int) $cm->instance,
             'cmid' => (int) $cm->id,
             'courseid' => (int) $cm->course,
             'contextid' => (int) $this->targetcontext->id,
+            'type' => $this->authoritative_type(),
         ];
+    }
+
+    /**
+     * The interaction type this form writes, never the one the browser posted.
+     *
+     * Editing, the stored row's type: only the form registered for that type may open the row
+     * ({@see self::require_registered_form()}), and process_dynamic_submission() writes this type again after
+     * a content type's own get_data() has run, so a form cannot turn an interaction into another type.
+     * Creating, the type whose content type declares this form class. A form no enabled content type
+     * declares gets the empty type, which require_usable_type() refuses on save.
+     *
+     * @return string The interaction type name.
+     */
+    protected function authoritative_type(): string {
+        if ($this->targettype === null) {
+            $this->get_target_cm();
+            $this->targettype = '';
+            if ($this->targetitem !== null) {
+                $this->targettype = (string) $this->targetitem->type;
+            } else {
+                foreach (\interactivevideo_util::get_all_activitytypes_unfiltered() as $properties) {
+                    if (ltrim((string) ($properties['form'] ?? ''), '\\') === static::class) {
+                        $this->targettype = (string) $properties['name'];
+                        break;
+                    }
+                }
+            }
+        }
+        return $this->targettype;
     }
 
     /**
@@ -109,31 +144,69 @@ class base_form extends \core_form\dynamic_form {
     /**
      * Checks access for dynamic submission
      *
-     * mod/interactivevideo:edit rather than :addinstance, which is what the rest of the plugin
-     * requires of an authoring endpoint and what the page leading here already demands
-     * (interactions.php gates the whole editor on it). :addinstance is a course-level capability
-     * about creating activities; asking for it at a module context meant any module context on the
-     * site answered yes.
+     * mod/interactivevideo:edit, as every authoring endpoint and interactions.php require.
+     * Not :addinstance, a course-level capability about creating activities, which a module context
+     * inherits from its course.
      */
     protected function check_access_for_dynamic_submission(): void {
         require_capability('mod/interactivevideo:edit', $this->get_context_for_dynamic_submission());
+        $this->require_registered_form();
+    }
+
+    /**
+     * Refuse this class unless it is a content type's form, and on edit the one registered for the row's type.
+     *
+     * The browser names the form class, and every save writes what that class collected: a form of
+     * another type would rewrite the row in its own shape, and this class, which declares no field,
+     * would blank it. Creating, a subclass no content type declares is left to require_usable_type(),
+     * which refuses its empty type on save.
+     *
+     * @return void
+     * @throws \moodle_exception nopermissionform, core's refusal of a form class.
+     */
+    protected function require_registered_form(): void {
+        $this->get_target_cm();
+        $refused = static::class === self::class;
+        if (!$refused && $this->targetitem !== null) {
+            $refused = $this->registered_form_class((string) $this->targetitem->type) !== static::class;
+        }
+        if ($refused) {
+            throw new \moodle_exception('nopermissionform', 'core_form');
+        }
+    }
+
+    /**
+     * The form class the content type of an interaction type declares.
+     *
+     * @param string $type The interaction type name.
+     * @return string|null The class name without a leading backslash; null when no enabled content type has that name.
+     */
+    protected function registered_form_class(string $type): ?string {
+        foreach (\interactivevideo_util::get_all_activitytypes_unfiltered() as $properties) {
+            if ((string) ($properties['name'] ?? '') === $type) {
+                return ltrim((string) ($properties['form'] ?? ''), '\\');
+            }
+        }
+        return null;
     }
 
     /**
      * Return the submitted data with the fields that decide where the row lands forced.
      *
-     * Forcing this here rather than in process_dynamic_submission() is deliberate: five content
-     * types — including richtext, which is this plugin's default one — reimplement that method and
-     * never call parent, so a fix placed there would have looked like it worked while leaving the
-     * most common case open. All five start from get_data(), which is the one join point they share.
+     * Forced here rather than in process_dynamic_submission(): several content types, richtext among
+     * them, reimplement that method without calling parent, but every one starts from get_data().
+     * Keep the signature formslib's (no parameters, no return type): the content types that override
+     * get_data() call parent first.
      *
-     * This is an added override, not a changed signature: formslib declares get_data() with no
-     * parameters and no return type on every supported branch, and nothing in the content types
-     * overrides it.
+     * The type is checked here for the same reason: a save of a type that is not activated, or of a form
+     * no enabled content type declares (the empty type), is refused before any content type writes. Only
+     * a submission reaches this point, so opening an existing interaction of a locked type still works.
      *
      * @return \stdClass|null The submitted data, or null when the form did not validate.
+     * @throws \moodle_exception contenttypeunknown or contenttypenotusable, from require_usable_type().
      */
     public function get_data() {
+        global $CFG;
         $data = parent::get_data();
         if ($data === null) {
             return null;
@@ -141,6 +214,9 @@ class base_form extends \core_form\dynamic_form {
         foreach ($this->authoritative_fields() as $field => $value) {
             $data->{$field} = $value;
         }
+        // The interactivevideo_util class lives in locallib.php and is not autoloaded.
+        require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
+        \interactivevideo_util::require_usable_type($this->authoritative_type());
         return $data;
     }
 
@@ -164,19 +240,15 @@ class base_form extends \core_form\dynamic_form {
         $data->id = $this->optional_param('id', 0, PARAM_INT);
         $data->timestampassist = $this->optional_param('timestampassist', '00:00:00', PARAM_TEXT);
 
-        /* Derived, not posted, and derived on this leg too. The content types prepare their draft
-           file areas from $data->contextid while the form is being displayed — audiotrack and
-           videotrack directly, the rest through their helpers — so if the display leg kept the
-           posted value while the save leg used the resolved one, a legitimate save would write its
-           files into one context and look for them in another. standard_elements() renders these
-           back as the hidden inputs, so what the browser posts next is what was resolved here. */
+        /* Derived on the display leg too: the content types prepare their draft file areas from
+           $data->contextid here, and a save leg resolving a different context would lose the files.
+           standard_elements() renders these as the hidden inputs the browser posts back. */
         foreach ($this->authoritative_fields() as $field => $value) {
             $data->{$field} = $value;
         }
         $data->contentform = $this->optional_param('content', '', PARAM_RAW);
         $data->iframeurl = $this->optional_param('iframeurl', '', PARAM_TEXT);
         $data->displayoptions = $this->optional_param('displayoptions', 'popup', PARAM_TEXT);
-        $data->type = $this->optional_param('type', 'richtext', PARAM_TEXT);
         $data->contentid = $this->optional_param('contentid', null, PARAM_INT);
         $data->completiontracking = $this->optional_param('completiontracking', null, PARAM_TEXT);
         $data->xp = $this->optional_param('xp', null, PARAM_INT);
@@ -222,9 +294,8 @@ class base_form extends \core_form\dynamic_form {
             // Remove the advanced field from the data, it will be processed later.
             unset($data->advanced);
 
-            /* The course defaults are a record, so merging them writes back over any column they
-               share with an interaction — courseid today, and whatever is added to that table later.
-               These four are not the caller's to choose and not the defaults' either. */
+            /* Merging the defaults record overwrote every column it shares with an interaction (courseid,
+               and any added later), so the authoritative fields go back on top. */
             foreach ($this->authoritative_fields() as $field => $value) {
                 $data->{$field} = $value;
             }
@@ -236,9 +307,17 @@ class base_form extends \core_form\dynamic_form {
         // Advanced settings: is a single field that contains all the advanced settings.
         if (is_object($advancedsettings)) {
             foreach ($advancedsettings as $key => $value) {
-                $data->{$key} = $value;
+                if (!in_array((string) $key, static::RESERVED_ADVANCED_KEYS, true)) {
+                    $data->{$key} = $value;
+                }
             }
         }
+        /* The posted JSON is the browser's, and the content types prepare their draft areas from
+           $data->contextid and $data->id right after this: only the derived values may reach them. */
+        foreach ($this->authoritative_fields() as $field => $value) {
+            $data->{$field} = $value;
+        }
+        $data->id = $this->targetitem !== null ? (int) $this->targetitem->id : 0;
         $data = \mod_interactivevideo\local\outcome_mapping::flatten_for_form(
             $data,
             'interactivevideo',
@@ -285,12 +364,11 @@ class base_form extends \core_form\dynamic_form {
         global $CFG, $DB;
         // We're going to submit the data to database. If id is not 0, we're updating an existing record.
         $fromform = $this->get_data();
-
-        // The chooser hides interaction types whose content type is not activated, but the form
-        // class is named by the browser, so the check has to happen here too. This is the shared
-        // parent of every content type form, so one call covers them all.
-        require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
-        \interactivevideo_util::require_usable_type($fromform->type ?? '');
+        /* Pinned again here because a content type's get_data() runs after the parent's and may set them
+           (local_ivtranscript and local_ivaudiotrack set the type): the row written is the one authorised,
+           and keeps its type. */
+        $fromform->id = $this->targetitem !== null ? (int) $this->targetitem->id : 0;
+        $fromform->type = $this->authoritative_type();
 
         $fromform = $this->pre_processing_data($fromform);
         $fromform->advanced = $this->process_advanced_settings($fromform);
@@ -302,10 +380,8 @@ class base_form extends \core_form\dynamic_form {
             $fromform->timemodified = $fromform->timecreated;
             $fromform->id = $DB->insert_record('interactivevideo_items', $fromform);
         }
-        /* Every content type's edit form reaches this, including the ones that override
-           process_dynamic_submission and call parent. The ones that do neither invalidate for
-           themselves; the helper is public for them.
-           The interactivevideo_util class lives in locallib.php and is not autoloaded. */
+        /* Content types that override process_dynamic_submission() without calling parent call
+           this public helper themselves. interactivevideo_util lives in locallib.php, not autoloaded. */
         require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
         \interactivevideo_util::invalidate_items_cache($fromform->annotationid);
 

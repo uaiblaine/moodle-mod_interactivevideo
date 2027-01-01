@@ -208,7 +208,7 @@ final class completion_reconciler_test extends \advanced_testcase {
             $userid = (int) $this->getDataGenerator()->create_user()->id;
             // The drift the pass repairs: the detail survived, completeditems lost the id.
             $rows[$name] = [$userid, $this->insert_completion((int) $instance->id, $userid, [], [
-                ['id' => $item, 'hasDetails' => true, 'xp' => 10],
+                ['id' => $item, 'hasDetails' => true, 'xp' => 10, 'timecompleted' => time() * 1000],
             ])];
             $this->insert_log((int) $instance->id, $userid, $item, $rows[$name][1], time(), '');
         }
@@ -440,6 +440,79 @@ final class completion_reconciler_test extends \advanced_testcase {
     }
 
     /**
+     * A merge whose details mix xp-bearing and legacy entries keeps the highest XP a row stored.
+     *
+     * The legacy detail (no xp) sums as zero, so the details alone say 10 where the first row stored 20. The
+     * control is the second row's own stored 10, which the details do reach: the merge must not take the
+     * lower of the two rows either.
+     * Change that must make it fail: take the details' sum whenever any detail carries an xp.
+     *
+     * @return void
+     */
+    public function test_a_merge_keeps_the_stored_xp_over_legacy_details(): void {
+        $this->resetAfterTest();
+        [, $instance, , [$legacy, $scored]] = $this->activity();
+        $id = (int) $instance->id;
+        $userid = (int) $this->getDataGenerator()->create_user()->id;
+        $this->insert_completion(
+            $id,
+            $userid,
+            [$legacy, $scored],
+            [['id' => $legacy, 'hasDetails' => true], ['id' => $scored, 'hasDetails' => true, 'xp' => 10]],
+            ['xp' => 20, 'completionpercentage' => 100]
+        );
+        $this->insert_completion(
+            $id,
+            $userid,
+            [$scored],
+            [['id' => $scored, 'hasDetails' => true, 'xp' => 10]],
+            ['xp' => 10, 'completionpercentage' => 50]
+        );
+
+        completion_reconciler::run();
+
+        [$row, $details] = $this->merged($id, $userid);
+        $this->assertCount(2, $details, 'control: the rows were merged');
+        $this->assertFalse(property_exists($details[$legacy], 'xp'), 'control: the legacy detail kept no xp');
+        $this->assertEquals(20, (float) $row->xp, 'the merge lowered the XP to what the details carry');
+    }
+
+    /**
+     * A log repair of a legacy row keeps the stored XP its details without an xp cannot account for.
+     *
+     * The row stored 20 for two interactions whose details carry no xp; the repaired third interaction's
+     * detail carries 10. The details alone sum to 10, which would lower the grade on every run.
+     * Change that must make it fail: overwrite the stored XP with the details' sum.
+     *
+     * @return void
+     */
+    public function test_a_log_repair_keeps_the_stored_xp_of_a_legacy_row(): void {
+        $this->resetAfterTest();
+        [, $instance, , [$one, $two, $three]] = $this->activity([], 3);
+        $id = (int) $instance->id;
+        $userid = (int) $this->getDataGenerator()->create_user()->id;
+        $completionid = $this->insert_completion(
+            $id,
+            $userid,
+            [$one, $two],
+            [
+                ['id' => $one, 'hasDetails' => true],
+                ['id' => $two, 'hasDetails' => true],
+                ['id' => $three, 'hasDetails' => true, 'xp' => 10, 'timecompleted' => 1700000000000],
+            ],
+            ['xp' => 20, 'completionpercentage' => 67]
+        );
+        $this->insert_log($id, $userid, $three, $completionid, time(), '');
+
+        completion_reconciler::reconcile([]);
+
+        [$row] = $this->merged($id, $userid);
+        $this->assertContains((string) $three, json_decode($row->completeditems), 'control: the row was repaired');
+        $this->assertEquals(100, (int) $row->completionpercentage);
+        $this->assertEquals(20, (float) $row->xp, 'the repair lowered the stored XP to the details\' sum');
+    }
+
+    /**
      * Logs for one interaction on both rows survive the merge, and every single-log reader takes the newest.
      *
      * @return void
@@ -504,7 +577,9 @@ final class completion_reconciler_test extends \advanced_testcase {
      */
     private function drifted_learner(int $instanceid, int $item, int $logtime): array {
         $userid = (int) $this->getDataGenerator()->create_user()->id;
-        $completionid = $this->insert_completion($instanceid, $userid, [], [['id' => $item, 'hasDetails' => true, 'xp' => 10]]);
+        // A finished completion, as the player's mark-done records it: with its completion time.
+        $detail = ['id' => $item, 'hasDetails' => true, 'xp' => 10, 'timecompleted' => 1700000000000];
+        $completionid = $this->insert_completion($instanceid, $userid, [], [$detail]);
         $this->insert_log($instanceid, $userid, $item, $completionid, $logtime, '');
         return [$userid, $completionid];
     }
@@ -700,13 +775,13 @@ final class completion_reconciler_test extends \advanced_testcase {
                 return $userid;
             };
             return [
-                'drifted' => $make([], [['id' => $gradable, 'xp' => 10]], [$gradable]),
+                'drifted' => $make([], [['id' => $gradable, 'xp' => 10, 'timecompleted' => 1700000000000]], [$gradable]),
                 'consistent' => $make([$gradable], [['id' => $gradable, 'xp' => 10]], [$gradable]),
                 'draftonly' => $make([], [], [$gradable]),
                 'tombstone' => $make([], [['id' => $gradable, 'deleted' => true]], [$gradable]),
                 'commented' => $make([], [['id' => $comment, 'xp' => 0]], [$comment]),
                 // Two log rows, so with one row per window the learner spans two windows.
-                'twologs' => $make([], [['id' => $gradable, 'xp' => 10]], [$gradable, $gradable]),
+                'twologs' => $make([], [['id' => $gradable, 'xp' => 10, 'timecompleted' => 1700000000000]], [$gradable, $gradable]),
             ];
         };
         $outcome = function (int $id, array $learners) use ($DB) {
@@ -983,7 +1058,7 @@ final class completion_reconciler_test extends \advanced_testcase {
         );
         $student = $this->getDataGenerator()->create_and_enrol($course, 'student');
         $completionid = $this->insert_completion((int) $instance->id, (int) $student->id, [], [
-            ['id' => $item, 'hasDetails' => true, 'xp' => 10],
+            ['id' => $item, 'hasDetails' => true, 'xp' => 10, 'timecompleted' => 1700000000000],
         ]);
         $this->insert_log((int) $instance->id, (int) $student->id, $item, $completionid, time(), '');
 
@@ -1142,5 +1217,202 @@ final class completion_reconciler_test extends \advanced_testcase {
         $this->assertFalse($this->repaired($waiting), 'the control: the run stopped inside the window');
         $retry = json_decode((string) get_config('mod_interactivevideo', 'reconcile_retry'), true);
         $this->assertSame(["{$id}:{$failing}" => ['n' => 0, 'post' => false]], $retry, 'the failure was not kept');
+    }
+
+    /**
+     * Two rows of one learner, each completing both interactions, as a lost lock leaves them.
+     *
+     * @param int $instanceid The interactive video instance id.
+     * @param array $items The two interaction ids.
+     * @param array $survivor Details of the older row, which the merge keeps.
+     * @param array $extra Details of the newer row.
+     * @param array $fields Column values for both rows.
+     * @return array [learner, older row id, newer row id]
+     */
+    private function duplicate_rows(int $instanceid, array $items, array $survivor, array $extra, array $fields = []): array {
+        $userid = (int) $this->getDataGenerator()->create_user()->id;
+        $fields += ['xp' => 20, 'completionpercentage' => 100, 'timecompleted' => time() - DAYSECS];
+        $keep = $this->insert_completion($instanceid, $userid, $items, $survivor, $fields);
+        $other = $this->insert_completion($instanceid, $userid, $items, $extra, $fields);
+        return [$userid, $keep, $other];
+    }
+
+    /**
+     * A teacher clears an interaction on one of a learner's two rows; the merge keeps it cleared, does not hand its
+     * XP back through the other row's stored total, and takes away the completion the union no longer meets.
+     *
+     * Change that must make it fail: union a tombstoned interaction back in, or floor the XP by the other row's
+     * whole stored total, or keep the earliest completion instant after the clear.
+     *
+     * @return void
+     */
+    public function test_a_clear_survives_a_merge_of_duplicate_rows(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        [, $instance, $cm, [$cleared, $kept]] = $this->activity(['completionpercentage' => 100]);
+        $id = (int) $instance->id;
+        $before = (time() - HOURSECS) * 1000;
+        $details = [
+            ['id' => $cleared, 'hasDetails' => true, 'xp' => 10, 'timecompleted' => $before],
+            ['id' => $kept, 'hasDetails' => true, 'xp' => 10, 'timecompleted' => $before],
+        ];
+        [$userid, $keep] = $this->duplicate_rows($id, [$cleared, $kept], $details, $details);
+        \interactivevideo_util::delete_completion_data($keep, $cleared, $userid, \context_module::instance($cm->id)->id);
+
+        completion_reconciler::run();
+
+        [$row, $merged] = $this->merged($id, $userid);
+        $this->assertSame([(string) $kept], json_decode($row->completeditems), 'the cleared interaction came back');
+        $this->assertTrue($merged[$cleared]->deleted, 'the tombstone was not kept as the detail');
+        $this->assertEquals(10, (float) $row->xp, 'the other row\'s stored XP handed the cleared XP back');
+        $this->assertEquals(50, (int) $row->completionpercentage);
+        $this->assertEquals(0, (int) $row->timecompleted, 'a completion the clear took away came back');
+    }
+
+    /**
+     * A row that completed the interaction again after the clear keeps it, and a tombstone without a time beats a
+     * live detail whatever its time.
+     *
+     * Change that must make it fail: ignore a live detail newer than the clear, read an untimed tombstone as the
+     * oldest clear, or stop stamping the clear's time.
+     *
+     * @return void
+     */
+    public function test_a_clear_gives_way_only_to_a_later_completion(): void {
+        global $DB;
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        [, $instance, $cm, [$item, $other]] = $this->activity();
+        $id = (int) $instance->id;
+        $contextid = \context_module::instance($cm->id)->id;
+        $after = (time() + HOURSECS) * 1000;
+        $later = ['id' => $item, 'hasDetails' => true, 'xp' => 10, 'timecompleted' => $after];
+        $both = [$later, ['id' => $other, 'hasDetails' => true, 'xp' => 10, 'timecompleted' => $after]];
+
+        // The clear on the older row is stamped now; the newer row completed the interaction an hour later.
+        [$redone, $keep] = $this->duplicate_rows($id, [$item, $other], $both, $both);
+        \interactivevideo_util::delete_completion_data($keep, $item, $redone, $contextid);
+        // The same clear, as a build before clears carried a time wrote it.
+        [$untimed, $keep] = $this->duplicate_rows($id, [$item, $other], $both, $both);
+        \interactivevideo_util::delete_completion_data($keep, $item, $untimed, $contextid);
+        $tombstoned = array_map(function ($entry) use ($item) {
+            $detail = json_decode($entry);
+            return $detail->id == $item ? json_encode(['id' => $detail->id, 'deleted' => true]) : $entry;
+        }, json_decode($DB->get_field('interactivevideo_completion', 'completiondetails', ['id' => $keep])));
+        $DB->set_field('interactivevideo_completion', 'completiondetails', json_encode($tombstoned), ['id' => $keep]);
+
+        completion_reconciler::run();
+
+        [$row, $merged] = $this->merged($id, $redone);
+        $this->assertContains((string) $item, json_decode($row->completeditems), 'a completion after the clear was lost');
+        $this->assertEquals($after, $merged[$item]->timecompleted);
+        $this->assertEquals(20, (float) $row->xp);
+        [$row, $merged] = $this->merged($id, $untimed);
+        $this->assertNotContains((string) $item, json_decode($row->completeditems), 'an untimed clear was undone');
+        $this->assertTrue($merged[$item]->deleted);
+        $this->assertEquals(10, (float) $row->xp);
+    }
+
+    /**
+     * A cleared interaction a legacy row recorded without an xp is charged its configured XP against that row's
+     * floor, so the merge keeps the row's other legacy XP and not the cleared one's.
+     *
+     * Change that must make it fail: charge a legacy detail nothing, or drop the floor after a clear.
+     *
+     * @return void
+     */
+    public function test_a_clear_takes_its_configured_xp_off_a_legacy_floor(): void {
+        $this->resetAfterTest();
+        [, $instance, , [$cleared, $kept]] = $this->activity();
+        $id = (int) $instance->id;
+        $legacy = [['id' => $cleared, 'hasDetails' => true], ['id' => $kept, 'hasDetails' => true]];
+        $survivor = [['id' => $cleared, 'deleted' => true, 'timedeleted' => time() * 1000], ['id' => $kept, 'hasDetails' => true]];
+        $userid = (int) $this->getDataGenerator()->create_user()->id;
+        $this->insert_completion($id, $userid, [$kept], $survivor, ['xp' => 10, 'completionpercentage' => 50]);
+        $this->insert_completion($id, $userid, [$cleared, $kept], $legacy, ['xp' => 20, 'completionpercentage' => 100]);
+
+        completion_reconciler::run();
+
+        [$row] = $this->merged($id, $userid);
+        $this->assertSame([(string) $kept], json_decode($row->completeditems));
+        $this->assertEquals(10, (float) $row->xp, 'the legacy floor kept the cleared XP, or lost the other\'s');
+    }
+
+    /**
+     * A teacher's clear stays when the interaction is opened again: what a content type tracks then is no completion.
+     *
+     * A watch percentage written over the tombstone is a live detail beside a fresh log row, which the scheduled repair
+     * would otherwise read as the evidence of a completion and credit. The control is the other learner, whose
+     * interaction was completed again after the same clear: that one is put back.
+     *
+     * @return void
+     */
+    public function test_a_clear_is_not_undone_by_what_a_type_tracks_afterwards(): void {
+        global $DB;
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        [, $instance, $cm, [$item]] = $this->activity();
+        $id = (int) $instance->id;
+        $contextid = \context_module::instance($cm->id)->id;
+        $tracked = ['id' => $item, 'percentage' => 12, 'xp' => 10, 'hasDetails' => false];
+        $cases = ['tracked' => $tracked, 'completed' => $tracked + ['timecompleted' => time() * 1000]];
+        $rows = [];
+        foreach ($cases as $name => $detail) {
+            $userid = (int) $this->getDataGenerator()->create_user()->id;
+            $done = ['id' => $item, 'hasDetails' => true, 'xp' => 10, 'timecompleted' => (time() - HOURSECS) * 1000];
+            $completionid = $this->insert_completion($id, $userid, [$item], [$done], ['xp' => 10, 'completionpercentage' => 50]);
+            \interactivevideo_util::delete_completion_data($completionid, $item, $userid, $contextid);
+            $this->assertTrue($this->merged($id, $userid)[1][$item]->deleted, 'precondition: the clear left its tombstone');
+            $stored = json_encode([json_encode($detail)]);
+            $DB->set_field('interactivevideo_completion', 'completiondetails', $stored, ['id' => $completionid]);
+            $this->insert_log($id, $userid, $item, $completionid, time(), '');
+            $rows[$name] = $completionid;
+        }
+
+        completion_reconciler::run_scheduled();
+
+        $read = function (string $name) use ($DB, &$rows) {
+            return $DB->get_record('interactivevideo_completion', ['id' => $rows[$name]], '*', MUST_EXIST);
+        };
+        $this->assertSame([(string) $item], json_decode($read('completed')->completeditems), 'control: a completion is put back');
+        $this->assertSame([], json_decode($read('tracked')->completeditems), 'the repair undid the clear');
+        $this->assertEquals(0, (float) $read('tracked')->xp);
+
+        // Nor when an operator asks for the log rows without a detail to be promoted: this one's detail says unfinished.
+        $userid = (int) $this->getDataGenerator()->create_user()->id;
+        $rows['bare'] = $this->insert_completion($id, $userid, [], [], ['xp' => 0, 'completionpercentage' => 0]);
+        $this->insert_log($id, $userid, $item, $rows['bare'], time(), '');
+        completion_reconciler::run($id, false, null, false, false, true);
+        $this->assertSame([(string) $item], json_decode($read('bare')->completeditems), 'control: a bare log row is promoted');
+        $this->assertSame([], json_decode($read('tracked')->completeditems), 'the promotion undid the clear');
+    }
+
+    /**
+     * A learner taken off the retry list while a run goes on is not written back by it.
+     *
+     * Two learners fail; the erasure of the first runs after the window that listed them is stored. The control is the
+     * second, who stays listed when the run ends.
+     *
+     * @return void
+     */
+    public function test_a_learner_erased_during_a_run_stays_off_the_retry_list(): void {
+        $this->resetAfterTest();
+        [, $instance, , [$item]] = $this->activity();
+        $id = (int) $instance->id;
+        $now = time();
+        [$erased] = $this->drifted_learner($id, $item, $now - 20);
+        [$kept] = $this->drifted_learner($id, $item, $now - 10);
+        $this->fail_locks_for($id, [$erased, $kept]);
+        $erase = function () use ($id, $erased, $kept) {
+            if (array_keys(local\reconciler_state::retry_list()) === ["{$id}:{$erased}", "{$id}:{$kept}"]) {
+                local\reconciler_state::forget_learners([$id], [$erased]);
+            }
+            return time();
+        };
+
+        // A clock is asked before every window, so the erasure falls between two of them.
+        completion_reconciler::run_scheduled(null, $erase, 900, 500, 2);
+
+        $this->assertSame(["{$id}:{$kept}"], array_keys(local\reconciler_state::retry_list()));
     }
 }

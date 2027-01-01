@@ -29,6 +29,38 @@ import ModalForm from 'core_form/modalform';
 import 'mod_interactivevideo/libraries/jquery-ui';
 import {get_string as getString} from 'core/str';
 import {patchReportViewXp, escapeHtml, sanitiseReportHtml} from 'mod_interactivevideo/report_view';
+import Notification from 'core/notification';
+
+/** @type {boolean} Whether this page has already said why the answers of a list were refused. */
+let logsRefusalShown = false;
+
+/**
+ * Whether ajax.php answered with core's error object rather than the logs, which are keyed by record id.
+ *
+ * @param {*} logs The parsed response.
+ * @returns {boolean}
+ */
+const isRefusal = (logs) => logs !== null && typeof logs === 'object' && !Array.isArray(logs)
+    && typeof logs.errorcode === 'string' && typeof logs.error === 'string';
+
+/**
+ * Say once per page why a content type shows no answers: the server refuses a whole list naming a learner the caller
+ * may not see under separate groups (interactivevideo_util::resolve_log_userids()), which on a page left open means
+ * that group memberships changed since it loaded.
+ *
+ * @param {Object} refusal Core's error object: error, errorcode.
+ * @returns {Promise<void>}
+ */
+const showLogsRefusal = async(refusal) => {
+    if (logsRefusalShown) {
+        return;
+    }
+    logsRefusalShown = true;
+    const message = refusal.errorcode === 'groupnotamember'
+        ? await getString('reportlogsoutofgroup', 'mod_interactivevideo')
+        : refusal.error;
+    Notification.addNotification({message, type: 'error'});
+};
 
 /**
  * Base class of every content type.
@@ -1100,7 +1132,8 @@ class Base {
      * @param {string} type The type of completion (manual, automatic)
      * @param {{}} [details={}] Completion details
      * @param {boolean} [callback=true] Whether to trigger the completion callback
-     * @returns {Promise}
+     * @returns {Promise<boolean|undefined>} Whether the server saved it; nothing in edit and preview mode, where
+     *     nothing is sent.
      */
     // eslint-disable-next-line complexity
     async toggleCompletion(id, action, type = 'manual', details = {}, callback = true) {
@@ -1195,13 +1228,18 @@ class Base {
                     this.applyLocalCompletionState(id, action == 'mark-done', completionDetails.xp || 0);
                     const annotations = this.annotations;
 
+                    // The activity's state as the server now holds it, before the controls are drawn from it: the
+                    // server judges an un-mark and a clear by that state. A save that did not update it sends none.
+                    const completion = JSON.parse(res).overallcomplete;
+                    if (completion !== undefined && completion !== null) {
+                        this.options.isCompleted = Number(completion) > 0;
+                    }
+
                     renderAnnotationItems(annotations, this.start, this.totaltime);
                     thisItem.earned = completionDetails.xp || 0;
                     if (callback == true) {
                         this.completionCallback(annotations, thisItem, action, type);
                     }
-                    let completion = JSON.parse(res).overallcomplete;
-                    this.options.isCompleted = completion && completion > 0;
 
                     dispatchEvent('completionupdated', {
                         annotations,
@@ -1249,16 +1287,16 @@ class Base {
                     const errormessage = this.getAjaxErrorMessage(res);
                     if (errormessage !== null) {
                         rollbackProgress(errormessage);
-                        resolve();
+                        resolve(false);
                         return;
                     }
                     applyProgressSuccess(res);
-                    resolve();
+                    resolve(true);
                 },
                 error: () => {
                     // Roll back the optimistic update on failure/timeout.
                     rollbackProgress();
-                    resolve();
+                    resolve(false);
                 }
             }).always(() => {
                 // Only manual tracking uses the toggle as a control; renderContainer keeps it disabled
@@ -1534,12 +1572,21 @@ class Base {
                     cmid: self.interaction,
                 },
                 success: (data) => {
+                    let logs = [];
                     try {
-                        resolve(JSON.parse(data));
+                        logs = JSON.parse(data);
                     } catch (error) {
                         resolve([]);
+                        return;
                     }
-                }
+                    if (isRefusal(logs)) {
+                        showLogsRefusal(logs);
+                        resolve([]);
+                        return;
+                    }
+                    resolve(logs);
+                },
+                error: () => resolve([]),
             });
         });
     }
@@ -1792,9 +1839,12 @@ class Base {
                 await teardownScormPlayer(annotation.id);
             }
 
-            await self.toggleCompletion(annotation.id, 'mark-undone', 'automatic', {}, false);
+            // A refused un-mark has said why, and there is nothing to delete after it.
+            if (await self.toggleCompletion(annotation.id, 'mark-undone', 'automatic', {}, false) === false) {
+                return;
+            }
 
-            await $.ajax({
+            const res = await $.ajax({
                 url: M.cfg.wwwroot + '/mod/interactivevideo/ajax.php',
                 method: 'POST',
                 dataType: 'text',
@@ -1808,7 +1858,13 @@ class Base {
                 },
             });
 
-            self.addNotification(await getString('completiondatadeleted', 'mod_interactivevideo'), 'success');
+            // The ajax.php endpoint answers a refusal with HTTP status 200, so the body says whether anything was deleted.
+            const errormessage = self.getAjaxErrorMessage(res);
+            if (errormessage === null) {
+                self.addNotification(await getString('completiondatadeleted', 'mod_interactivevideo'), 'success');
+            } else {
+                self.addNotification(errormessage || await getString('servererror', 'core'), 'danger');
+            }
             $message.find('#refresh').trigger('click');
         } catch (error) {
             window.console.error(error);

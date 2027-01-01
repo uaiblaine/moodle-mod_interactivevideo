@@ -32,6 +32,7 @@ require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  * @covers     \interactivevideo_util::resolve_preview
  * @covers     \interactivevideo_util::manage_list_items
+ * @covers     \mod_interactivevideo\report_helper::validate_access
  */
 final class page_guards_test extends \advanced_testcase {
     /**
@@ -101,6 +102,38 @@ final class page_guards_test extends \advanced_testcase {
         );
         // Nothing else assigns the variable, so no use of it can reach the raw request.
         $this->assertSame(1, preg_match_all('/\$preview\s*=[^=]/', $view));
+    }
+
+    /**
+     * The report page asks for the login before the capability, so a visitor who may not enter the activity
+     * meets core's login handling rather than a capability error.
+     *
+     * Outside the course and without the capability, the visitor fails both checks: which one answers shows
+     * the order. Under PHPUnit the login's redirect to the enrolment page surfaces as redirecterrordetected.
+     * The control is the course's teacher, who passes both.
+     *
+     * @return void
+     */
+    public function test_the_report_asks_for_the_login_first(): void {
+        $this->resetAfterTest();
+        $generator = $this->getDataGenerator();
+        $course = $generator->create_course();
+        $instance = $generator->create_module('interactivevideo', ['course' => $course->id]);
+        $cm = get_coursemodule_from_id('interactivevideo', $instance->cmid, 0, false, MUST_EXIST);
+        $context = \context_module::instance($cm->id);
+
+        $this->setUser($generator->create_and_enrol($course, 'editingteacher'));
+        \mod_interactivevideo\report_helper::validate_access('mod_interactivevideo', $context, $course, $cm);
+
+        $this->setUser($generator->create_user());
+        try {
+            \mod_interactivevideo\report_helper::validate_access('mod_interactivevideo', $context, $course, $cm);
+            $this->fail('a visitor outside the course reached the report');
+        } catch (\required_capability_exception $e) {
+            $this->fail('the capability was checked before the login');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('redirecterrordetected', $e->errorcode);
+        }
     }
 
     /**

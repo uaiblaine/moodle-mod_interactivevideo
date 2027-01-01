@@ -67,6 +67,9 @@ class report_page {
     /** @var int The most values one filter may carry, and the longest a value or the search may be. */
     const MAX_VALUES = 100;
 
+    /** @var array The filters every report offers, by name, besides the report fields. */
+    const FIXED_FILTERS = ['started', 'completed', 'percentage', 'rated', 'timecreated', 'timecompleted'];
+
     /** @var int The longest search term or filter value, in characters. */
     const MAX_TERM_LENGTH = 255;
 
@@ -90,8 +93,11 @@ class report_page {
     /** @var \stdClass|\cm_info The course module of the activity. */
     protected $cm;
 
-    /** @var \context_course The course context the population and the identity fields are read in. */
+    /** @var \context_course The course context the population is read in. */
     protected $coursecontext;
+
+    /** @var \context_module The module context what the viewer may see of a learner is decided in. */
+    protected $context;
 
     /** @var int The group, 0 for all participants. */
     protected $groupid;
@@ -139,8 +145,8 @@ class report_page {
      * @param array $filters Filters, each an array with name, values, exact, from and to.
      * @param \moodle_page|null $page The page the pictures are drawn for; the global one by default.
      * @param report_module|null $module The module whose report this is; mod_interactivevideo by default.
-     * @throws \invalid_parameter_exception When the search or a filter value is too long, or a filter
-     *     carries too many values.
+     * @throws \invalid_parameter_exception When the search or a filter value is too long, a filter
+     *     carries too many values, or there are more filters than the report has to filter on.
      */
     public function __construct(
         $cm,
@@ -158,11 +164,13 @@ class report_page {
         $this->module = $module ?? report_module::interactivevideo();
         $this->module->require_own_cm($cm);
         $this->coursecontext = $context->get_course_context();
+        $this->context = $context;
         $this->instance = $DB->get_record($this->module->instance_table(), ['id' => $cm->instance], '*', MUST_EXIST);
-        $this->rows = new report_rows($page ?? $PAGE, (int) $this->instance->id, $this->module, $this->coursecontext);
+        $this->rows = new report_rows($page ?? $PAGE, (int) $this->instance->id, $this->module, $this->context);
 
         $this->build_population();
         $this->add_search($search);
+        $this->require_filter_count(count($filters));
         foreach ($filters as $filter) {
             $this->add_filter((array) $filter);
         }
@@ -204,6 +212,25 @@ class report_page {
         }
         $this->populationsql = $sql;
         $this->populationparams = $params;
+    }
+
+    /**
+     * Refuse more filters than the report has things to filter on.
+     *
+     * The page sends at most one filter per name (ReportBase.getServerFilters() in amd/src/report_base.js):
+     * the fixed ones, and one per report field, which is a user column or a custom profile field. Every
+     * filter binds parameters and adds a condition to each count and page query, so a longer list is
+     * refused rather than run.
+     *
+     * @param int $count The number of filters in the request.
+     * @return void
+     * @throws \invalid_parameter_exception When there are more.
+     */
+    protected function require_filter_count(int $count): void {
+        $max = count(self::FIXED_FILTERS) + count(self::USER_COLUMNS) + count($this->rows->get_custom_fields());
+        if ($count > $max) {
+            throw new \invalid_parameter_exception('A report takes at most ' . $max . ' filters');
+        }
     }
 
     /**
@@ -661,7 +688,7 @@ class report_page {
             $limit = $length;
         }
 
-        $fieldsql = $this->rows->user_fields($this->coursecontext)->get_sql('u', true, '', '', false);
+        $fieldsql = $this->rows->user_fields($this->context)->get_sql('u', true, '', '', false);
         [$where, $params] = $this->where();
         $params = array_merge($fieldsql->params, $params);
         // Instance id or course module id, whichever keys this module's completion rows (report_module).
@@ -891,7 +918,7 @@ class report_page {
     public function row_fields(): array {
         $fields = array_merge(
             $this->rows->get_report_fields(),
-            \core_user\fields::get_identity_fields($this->coursecontext, true)
+            \core_user\fields::get_identity_fields($this->context, true)
         );
         return array_values(array_unique(array_map('strtolower', $fields)));
     }

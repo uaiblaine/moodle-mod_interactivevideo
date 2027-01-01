@@ -342,7 +342,8 @@ class report_export {
             return null;
         }
         $coursecontext = \context_course::instance($this->cm->course);
-        $userfields = \core_user\fields::for_userpic()->with_identity($coursecontext)
+        // The identity columns in the activity's module context, as the report table selects them.
+        $userfields = \core_user\fields::for_userpic()->with_identity($this->context)
             ->including(...array_keys($this->identity));
         $fieldsql = $userfields->get_sql('u', true, '', '', false);
         [$rolesql, $roleparams] = $DB->get_in_or_equal(explode(',', $roles), SQL_PARAMS_NAMED, 'exr');
