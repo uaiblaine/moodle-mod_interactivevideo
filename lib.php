@@ -1750,8 +1750,8 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
 
         $content = $file->get_content();
 
-        $csv = str_getcsv($content, "\n");
-        $headers = array_map('trim', str_getcsv(array_shift($csv)));
+        $csv = str_getcsv($content, "\n", '"', '\\');
+        $headers = array_map('trim', str_getcsv(array_shift($csv), ',', '"', '\\'));
 
         // Verify the first row contains the correct headers.
         $requiredfields = [
@@ -1763,8 +1763,8 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
             }
         }
     } else {
-        $csv = str_getcsv($videodata, "\n");
-        $headers = array_map('trim', str_getcsv(array_shift($csv)));
+        $csv = str_getcsv($videodata, "\n", '"', '\\');
+        $headers = array_map('trim', str_getcsv(array_shift($csv), ',', '"', '\\'));
     }
 
     $videotypes = get_config('mod_interactivevideo', 'videosources');
@@ -1772,7 +1772,7 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
     $columns = interactivevideo_dndupload_csv_columns();
     $videoinfo = [];
     foreach ($csv as $row) {
-        $row = array_map('trim', str_getcsv($row));
+        $row = array_map('trim', str_getcsv($row, ',', '"', '\\'));
         $video = new stdClass();
         foreach ($headers as $key => $header) {
             // The row becomes the activity record, so a column the list does not define is dropped.
