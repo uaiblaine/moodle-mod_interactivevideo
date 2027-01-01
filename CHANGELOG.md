@@ -3,6 +3,10 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Fixed (version `2027010100`)
+- On a phone the import dialogue's list shows each interaction on two lines, so its title and time can be read. They were
+  cut off, and two similar titles looked the same. A title that still does not fit ends in an ellipsis.
+
 ### Fixed (version `2026122801`)
 - The notice on an interaction of a type that is not activated now says to ask a site administrator. It told the teacher to
   activate the type under Content types, a page only an administrator can open.

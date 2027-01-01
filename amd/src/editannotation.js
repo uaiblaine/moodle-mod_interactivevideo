@@ -2474,38 +2474,37 @@ export default {
                     return;
                 }
 
-                root.find('.select-interaction').append(`<div class="input-group mb-1 w-100 flex-nowrap align-items-center
-                     no-pointer">
+                root.find('.select-interaction').append(`<div class="input-group iv-import-row mb-1 w-100 flex-nowrap
+                     align-items-center no-pointer">
                      <div class="input-group-prepend border-0 invisible">
                             <label class="input-group-text bg-white">
                                 <input type="checkbox"/>
                                 <i class="bi bi-plus iv-ml-3 fs-unset"></i>
                             </label>
                         </div>
-                        <input type="text" class="form-control border-0 iv-font-weight-bold"
+                        <input type="text" class="form-control iv-import-title border-0 iv-font-weight-bold"
                         value="${M.util.get_string('title', 'mod_interactivevideo')}">
-                        <input type="text" class="form-control border-0 iv-font-weight-bold" style="max-width: 50px;"
+                        <input type="text" class="form-control iv-import-xp border-0 iv-font-weight-bold"
                         value="XP">
-                        <input type="text" style="max-width: 150px;"
-                         value="${M.util.get_string('timestamp', 'mod_interactivevideo')}"
-                        class="form-control border-0 iv-font-weight-bold"></div>`);
+                        <input type="text" class="form-control iv-import-time border-0 iv-font-weight-bold"
+                        value="${M.util.get_string('timestamp', 'mod_interactivevideo')}"></div>`);
 
                 interactions = describeRows(interactions, {contentTypes, annotations, start, end});
                 const $list = root.find('.select-interaction');
                 interactions.forEach(int => {
-                    const $inputgroup = $(`<div class="input-group mb-1 w-100 flex-nowrap align-items-center"
-                        data-id="${int.id}">
+                    const $inputgroup = $(`<div class="input-group iv-import-row mb-1 w-100 flex-nowrap
+                        align-items-center" data-id="${int.id}">
                         <div class="input-group-prepend">
                             <label class="input-group-text">
                                 <input type="checkbox" ${int.disabled ? 'disabled' : ''}/>
                                 <i class="${int.icon} iv-ml-3 fs-unset"></i>
                             </label>
                         </div>
-                        <input type="text" class="form-control name" ${int.timestamp < 0 ? 'readonly' : ''}>
-                        <input type="text" style="max-width: 50px;" ${int.timestamp < 0 || int.hascompletion == 0 ? 'readonly' : ''}
-                        class="form-control xp" value="${int.xp}">
-                        <input type="text" placeholder="00:00:00" style="max-width: 150px;" ${int.timestamp < 0 ? 'readonly' : ''}
-                        class="form-control timestamp-input ${int.outside ? 'is-invalid' : ''}"
+                        <input type="text" class="form-control iv-import-title name" ${int.timestamp < 0 ? 'readonly' : ''}>
+                        <input type="text" ${int.timestamp < 0 || int.hascompletion == 0 ? 'readonly' : ''}
+                        class="form-control iv-import-xp xp" value="${int.xp}">
+                        <input type="text" placeholder="00:00:00" ${int.timestamp < 0 ? 'readonly' : ''}
+                        class="form-control iv-import-time timestamp-input ${int.outside ? 'is-invalid' : ''}"
                         value="${int.timestamp < 0 ? int.timestamp : convertSecondsToHMS(int.timestamp, false, false)}"></div>`);
                     // The title is the other activity's text, so it is set as the field's value, never parsed as markup.
                     $inputgroup.find('.name').val(int.title);
