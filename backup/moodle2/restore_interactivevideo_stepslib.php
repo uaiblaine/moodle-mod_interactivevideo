@@ -112,18 +112,34 @@ class restore_interactivevideo_activity_structure_step extends restore_activity_
 
         $coursecontextid = context_course::instance($this->get_courseid())->id;
         // Check if the file already exist in this context (e.g. restore by content bank restore process when course is copied).
-        $file = $DB->get_record(
-            'files',
-            [
-                'contenthash' => $data->cbfilecontenthash,
-                'contextid' => $coursecontextid,
-                'component' => 'contentbank',
-                'filearea' => 'public',
-            ],
-            'itemid',
-            IGNORE_MULTIPLE
-        );
-        if ($file) {
+        // The hash comes from the backup, and the empty string's hash is every directory entry's and every empty
+        // file's, so it names no item; a match is also bound only to an item the restoring user may use.
+        $hash = (string) ($data->cbfilecontenthash ?? '');
+        $file = false;
+        if ($hash !== '' && $hash !== sha1('')) {
+            $file = $DB->get_record_select(
+                'files',
+                'contenthash = :contenthash AND contextid = :contextid AND component = :component
+                    AND filearea = :filearea AND filename <> :dir',
+                [
+                    'contenthash' => $hash,
+                    'contextid' => $coursecontextid,
+                    'component' => 'contentbank',
+                    'filearea' => 'public',
+                    'dir' => '.',
+                ],
+                'itemid',
+                IGNORE_MULTIPLE
+            );
+        }
+        if (
+            $file
+            && \ivplugin_contentbank\main::can_use_content(
+                (int) $file->itemid,
+                (int) $this->get_courseid(),
+                (int) $this->task->get_userid()
+            )
+        ) {
             return (int) $file->itemid;
         }
 

@@ -36,11 +36,9 @@ class bulk_upload_form extends \core_form\dynamic_form {
     /**
      * Resolve the interactive video this import writes into, from its own course module id.
      *
-     * The form used to authorise against a contextid the caller sent and then insert rows under an
-     * annotationid the caller also sent, so an editing teacher could plant interactions — with their
-     * own HTML, their own completion and their own xp — inside any activity on the site, and create
-     * a content bank item in any course. The course module id is now the only value carrying
-     * authority; the instance, the course and the file areas are derived from it.
+     * The posted course module id is the only value carrying authority: the instance, the course,
+     * the content bank's course and the file areas are derived from it, never from the contextid,
+     * annotationid or courseid the browser also posts back.
      *
      * @return \stdClass The course module record.
      */
@@ -119,16 +117,11 @@ class bulk_upload_form extends \core_form\dynamic_form {
      * @return \stdClass
      */
     public function process_dynamic_submission() {
-        global $CFG, $USER, $DB;
+        global $USER;
         $fromform = $this->get_data();
         $prevent = explode(',', $fromform->prevent);
         $usercontextid = \context_user::instance($USER->id)->id;
 
-        // The activity these rows belong to, the course the content bank item lands in and the
-        // context the files are unpacked into all come from the course module that was authorised.
-        $cm = $this->get_target_cm();
-        $contextid = $this->get_context_for_dynamic_submission()->id;
-        $coursecontext = \context_course::instance($cm->course);
         // Get the uploaded file and extract the content.
         $fs = get_file_storage();
         $files = $fs->get_area_files(
@@ -140,132 +133,242 @@ class bulk_upload_form extends \core_form\dynamic_form {
             false
         );
 
-        $file = reset($files);
-        if ($file) {
-            // Unpack the file.
-            $packer = get_file_packer('application/zip');
-            $file->extract_to_storage(
-                $packer,
-                $contextid,
-                'mod_interactivevideo',
-                'unpacked',
-                $cm->id,
-                '/'
-            );
+        /* Into a draft item of this import's own: two imports into one activity at the same time must not read or
+           delete each other's files. */
+        $unpackedid = file_get_unused_draft_itemid();
+        try {
+            $file = reset($files);
+            if ($file) {
+                // Unpack the file.
+                $packer = get_file_packer('application/zip');
+                $file->extract_to_storage($packer, $usercontextid, 'user', 'draft', $unpackedid, '/', $USER->id);
+            }
+            $annotationfile = $fs->get_file($usercontextid, 'user', 'draft', $unpackedid, '/', 'annotations.json');
+            return $this->import_unpacked($fromform, $annotationfile, $prevent, $unpackedid);
+        } finally {
+            $fs->delete_area_files($usercontextid, 'user', 'draft', $unpackedid);
         }
+    }
 
-        // Get the annotations.json file.
-        $annotationfile = $fs->get_file(
-            $contextid,
-            'mod_interactivevideo',
-            'unpacked',
-            $cm->id,
-            '/',
-            'annotations.json'
-        );
+    /**
+     * The interactions of a package's annotations.json.
+     *
+     * The editor posts every < and > as an entity, so both are undone before the rows are read.
+     *
+     * @param string $json The file's content.
+     * @return mixed The decoded rows, null when it is not JSON.
+     */
+    private static function decode_annotations(string $json) {
+        return json_decode(str_replace(['&lt;', '&gt;'], ['<', '>'], $json));
+    }
 
-        $cleaned = str_replace('&lt;', '<', $annotationfile->get_content());
-        $cleaned = str_replace('&gt;', '>', $cleaned);
-        $annotations = json_decode($cleaned);
+    /**
+     * Insert the interactions of an unpacked package, with their files and content bank items.
+     *
+     * @param \stdClass $fromform The submitted data.
+     * @param \stored_file|false $annotationfile The package's annotations.json.
+     * @param array $prevent Content types the editor asked to leave out.
+     * @param int $unpackedid The user's draft item the package was unpacked into.
+     * @return \stdClass The submitted data, with the new rows in new and the package's in annotations.
+     * @throws \moodle_exception importnotapackage without a readable annotations.json; importmissingfile when a content
+     *     bank interaction names a packed file the package does not hold; nopermissions when the package carries a
+     *     content bank item this user may not add to the course.
+     */
+    protected function import_unpacked(\stdClass $fromform, $annotationfile, array $prevent, int $unpackedid): \stdClass {
+        global $CFG, $USER, $DB;
+        // The activity these rows belong to and the course a content bank item lands in come from the course module
+        // that was authorised.
+        $cm = $this->get_target_cm();
+        $contextid = $this->get_context_for_dynamic_submission()->id;
+        $coursecontext = \context_course::instance($cm->course);
+        $usercontextid = \context_user::instance($USER->id)->id;
+        $fs = get_file_storage();
+
+        $annotations = $annotationfile ? self::decode_annotations($annotationfile->get_content()) : null;
+        if (!is_array($annotations)) {
+            throw new \moodle_exception('importnotapackage', 'mod_interactivevideo');
+        }
         $newannotations = [];
         // Interactions left out, by reason, so the editor can say what was not imported.
         $skipped = ['single' => [], 'unavailable' => []];
         require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
-        // Add each annotation to the database.
+        $contentbank = new contentbank();
+        /* Refused before any row is written: mod/interactivevideo:edit does not let a user add to the content bank.
+           Only an annotation the write loop below would create is judged: one it skips (a type the editor left out,
+           or one this site may not use) never reaches the content bank, so it cannot refuse the package. */
         foreach ($annotations as $annotation) {
-            if (in_array($annotation->type, $prevent)) {
-                // The activity already has the one interaction of this type it may have.
-                $skipped['single'][] = format_string($annotation->title ?? $annotation->type);
+            if (
+                ($annotation->type ?? '') !== 'contentbank'
+                || empty($annotation->files)
+                || in_array($annotation->type, $prevent)
+                || !\interactivevideo_util::type_is_usable($annotation->type)
+            ) {
                 continue;
             }
-            // The archive names its own types, so a bundle can carry interactions of a content
-            // type this site may not use. Skip those rather than failing the whole import.
-            if (!\interactivevideo_util::type_is_usable($annotation->type)) {
-                $skipped['unavailable'][] = format_string($annotation->title ?? $annotation->type);
-                continue;
+            $packed = end($annotation->files);
+            $packedfile = $fs->get_file(
+                $usercontextid,
+                'user',
+                'draft',
+                $unpackedid,
+                '/',
+                (string) ($packed->formattedfilename ?? '')
+            );
+            /* A packed file missing now is refused rather than its check skipped, so no item is created below
+               under a name nobody judged here. */
+            if (!$packedfile) {
+                throw new \moodle_exception('importmissingfile', 'mod_interactivevideo');
             }
-            $newannotation = $annotation;
-            $newannotation->id = null;
-            $newannotation->contextid = $contextid;
-            $newannotation->timecreated = time();
-            $newannotation->timemodified = time();
-            $newannotation->cmid = (int) $cm->id;
-            $newannotation->annotationid = (int) $cm->instance;
-            $newannotation->courseid = (int) $cm->course;
-            $newannotation->id = $DB->insert_record('interactivevideo_items', $newannotation, true, true);
-            \interactivevideo_util::invalidate_items_cache($newannotation->annotationid);
-
-            // Now move the file to the correct location.
-            $files = $annotation->files;
-            if (empty($files)) {
-                $newannotations[] = $newannotation;
-                unset($newannotation->files);
-                continue;
-            }
-            // Get the files for this annotation.
-            foreach ($files as $file) {
-                $uploadedfile = $fs->get_file(
-                    $contextid,
-                    'mod_interactivevideo',
-                    'unpacked',
-                    $cm->id,
-                    '/',
-                    $file->formattedfilename
-                );
-
-                if ($uploadedfile) {
-                    // Move the file to the correct location.
-                    $fs->create_file_from_storedfile(
-                        [
-                            'contextid' => $contextid,
-                            'component' => 'mod_interactivevideo',
-                            'filearea' => isset($file->area) ? $file->area : 'content',
-                            'itemid' => $newannotation->id,
-                            'filepath' => '/',
-                            'filename' => $file->filename,
-                        ],
-                        $uploadedfile
-                    );
-                } else {
-                    $newannotation->nofile = true;
+            // The item is created after a rename to the package's filename, whose extension picks the content type.
+            self::require_may_create_from_filename($contentbank, $coursecontext, (string) ($packed->filename ?? ''));
+        }
+        /* Add each annotation to the database. The database rows of a failed import (interactions and content bank
+           items) are rolled back; the files already copied into the activity's areas and those the content bank
+           stored stay, as files are not transactional. */
+        $transaction = $DB->start_delegated_transaction();
+        try {
+            foreach ($annotations as $annotation) {
+                if (in_array($annotation->type, $prevent)) {
+                    // The activity already has the one interaction of this type it may have.
+                    $skipped['single'][] = format_string($annotation->title ?? $annotation->type);
+                    continue;
                 }
-            }
-
-            // Handle contentbank items.
-            if ($annotation->type == 'contentbank') {
-                $contentbank = new contentbank();
-                $contentbankfile = $fs->get_file(
-                    $contextid,
-                    'mod_interactivevideo',
-                    'unpacked',
-                    $cm->id,
-                    '/',
-                    $file->formattedfilename
+                // The archive names its own types, so a bundle can carry interactions of a content
+                // type this site may not use. Skip those rather than failing the whole import.
+                if (!\interactivevideo_util::type_is_usable($annotation->type)) {
+                    $skipped['unavailable'][] = format_string($annotation->title ?? $annotation->type);
+                    continue;
+                }
+                $newannotation = $annotation;
+                $newannotation->id = null;
+                $newannotation->contextid = $contextid;
+                $newannotation->timecreated = time();
+                $newannotation->timemodified = time();
+                $newannotation->cmid = (int) $cm->id;
+                $newannotation->annotationid = (int) $cm->instance;
+                $newannotation->courseid = (int) $cm->course;
+                $advanced = $annotation->advanced ?? null;
+                $newannotation->advanced = \mod_interactivevideo\local\outcome_mapping::restrict_to_course(
+                    is_scalar($advanced) ? (string) $advanced : null,
+                    (int) $cm->course
                 );
+                // The package names its own item, which may live in another course; only a bundled file re-creates one.
+                if (
+                    $annotation->type === 'contentbank'
+                    && !\ivplugin_contentbank\main::can_use_content((int) ($annotation->contentid ?? 0), (int) $cm->course)
+                ) {
+                    $newannotation->contentid = null;
+                }
+                /* The pre-pass judged this name already, so this is a guard for a package that changed under it; made before
+                   this annotation's first write, so it leaves no row of its own behind. */
+                if ($annotation->type === 'contentbank' && !empty($annotation->files)) {
+                    $packed = end($annotation->files);
+                    self::require_may_create_from_filename($contentbank, $coursecontext, (string) ($packed->filename ?? ''));
+                }
+                $newannotation->id = $DB->insert_record('interactivevideo_items', $newannotation, true, true);
+                \interactivevideo_util::invalidate_items_cache($newannotation->annotationid);
 
-                if ($contentbankfile) {
-                    // Rename the file.
-                    $contentbankfile->rename($contentbankfile->get_filepath(), $file->filename);
-                    $content = $contentbank->create_content_from_file($coursecontext, $USER->id, $contentbankfile);
-                    if ($content) {
-                        $newannotation->contentid = $content->get_id();
-                        $DB->update_record('interactivevideo_items', $newannotation);
-                        \interactivevideo_util::invalidate_items_cache($newannotation->annotationid);
+                // Now move the file to the correct location.
+                $files = $annotation->files;
+                if (empty($files)) {
+                    $newannotations[] = $newannotation;
+                    unset($newannotation->files);
+                    continue;
+                }
+                // Get the files for this annotation.
+                foreach ($files as $file) {
+                    // The package names the area, and only an interaction's own areas may be written from it.
+                    $filearea = isset($file->area) ? $file->area : 'content';
+                    if (!in_array($filearea, ['content', 'itext1', 'itext2', 'itext3', 'asset'], true)) {
+                        continue;
+                    }
+                    $uploadedfile = $fs->get_file(
+                        $usercontextid,
+                        'user',
+                        'draft',
+                        $unpackedid,
+                        '/',
+                        $file->formattedfilename
+                    );
+
+                    if ($uploadedfile) {
+                        // Move the file to the correct location.
+                        $fs->create_file_from_storedfile(
+                            [
+                                'contextid' => $contextid,
+                                'component' => 'mod_interactivevideo',
+                                'filearea' => $filearea,
+                                'itemid' => $newannotation->id,
+                                'filepath' => '/',
+                                'filename' => $file->filename,
+                            ],
+                            $uploadedfile
+                        );
                     } else {
-                        // Handle error.
-                        throw new \moodle_exception('errorcreatingcontent', 'mod_interactivevideo');
+                        $newannotation->nofile = true;
                     }
                 }
+
+                // Handle contentbank items.
+                if ($annotation->type === 'contentbank') {
+                    $contentbankfile = $fs->get_file(
+                        $usercontextid,
+                        'user',
+                        'draft',
+                        $unpackedid,
+                        '/',
+                        $file->formattedfilename
+                    );
+
+                    if ($contentbankfile) {
+                        /* Into a folder of this interaction's own: two items of one package may share a file name,
+                           and a second rename to the same path in the unpacked files would fail the import. */
+                        $contentbankfile->rename('/' . $newannotation->id . '/', $file->filename);
+                        $content = $contentbank->create_content_from_file($coursecontext, $USER->id, $contentbankfile);
+                        if ($content) {
+                            $newannotation->contentid = $content->get_id();
+                            $DB->update_record('interactivevideo_items', $newannotation);
+                            \interactivevideo_util::invalidate_items_cache($newannotation->annotationid);
+                        } else {
+                            // Handle error.
+                            throw new \moodle_exception('errorcreatingcontent', 'mod_interactivevideo');
+                        }
+                    }
+                }
+                unset($newannotation->files);
+                $newannotations[] = $newannotation;
             }
-            unset($newannotation->files);
-            $newannotations[] = $newannotation;
+        } catch (\Throwable $e) {
+            \interactivevideo_util::invalidate_items_cache((int) $cm->instance);
+            $transaction->rollback($e);
         }
-        $fs->delete_area_files($contextid, 'mod_interactivevideo', 'unpacked', $cm->id);
+        $transaction->allow_commit();
+        // Another request reads the table without these rows until the commit, and caches what it read.
+        \interactivevideo_util::invalidate_items_cache((int) $cm->instance);
         $fromform->new = $newannotations;
         $fromform->skipped = $skipped;
         $fromform->annotations = $annotations;
 
         return $fromform;
+    }
+
+    /**
+     * Refuse a content bank item this user may not create in the course under the given file name.
+     *
+     * @param contentbank $contentbank The content bank.
+     * @param \context_course $coursecontext The course the item would land in.
+     * @param string $filename The name the item would be created under; its extension picks the content type.
+     * @return void
+     * @throws \required_capability_exception nopermissions when no content type this user may upload takes the name.
+     */
+    private static function require_may_create_from_filename(
+        contentbank $contentbank,
+        \context_course $coursecontext,
+        string $filename
+    ): void {
+        if (!\ivplugin_contentbank\main::may_create_from_filename($contentbank, $coursecontext, $filename)) {
+            throw new \required_capability_exception($coursecontext, 'moodle/contentbank:upload', 'nopermissions', '');
+        }
     }
 
     /**

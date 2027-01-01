@@ -74,14 +74,15 @@ class report_rows {
      * @param \moodle_page $page The page the pictures are drawn for, with its context set.
      * @param int $instanceid The activity's instance id, which keys its outcome grade items in both modules.
      * @param report_module|null $module The module whose report this is; mod_interactivevideo by default.
-     * @param \context|null $identitycontext The context the viewer's identity fields are decided in, which
-     *     {@see self::user_fields()} must be given too; the page's by default.
+     * @param \context_module|null $identitycontext The activity's module context, where what the viewer may see of a
+     *     learner (email, the identity fields, the alternative full name) is decided; {@see self::user_fields()}
+     *     must be given it too. The page's by default, which must then be the module's.
      */
     public function __construct(
         \moodle_page $page,
         int $instanceid,
         ?report_module $module = null,
-        ?\context $identitycontext = null
+        ?\context_module $identitycontext = null
     ) {
         global $CFG, $DB;
         require_once($CFG->dirroot . '/user/profile/lib.php');
@@ -128,9 +129,10 @@ class report_rows {
             ];
         }
 
-        $this->showsemail = self::email_shown($this->extrafields, $identitycontext ?? $page->context);
+        $identitycontext = $identitycontext ?? $page->context;
+        $this->showsemail = self::email_shown($this->extrafields, $identitycontext);
         $this->outcometotal = count(outcome_mapping::get_outcome_grade_items($module->modname(), $instanceid));
-        $this->pictures = new report_picture($page);
+        $this->pictures = new report_picture($page, $identitycontext);
     }
 
     /**

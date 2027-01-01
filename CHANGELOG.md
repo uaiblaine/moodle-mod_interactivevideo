@@ -3,6 +3,41 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Security (version `2026111105`)
+
+These rules were already in force on the 5.3 line. Update as soon as possible.
+
+- **A file a learner uploaded is always sent as a download.** An HTML file in an answer used to open as a page of the site
+  for the teacher who looked at it. The copies made for the online document viewers are downloads too, and the video area
+  shows only video and audio. The files of an unfinished import, folders and addresses whose item is not a number are not
+  found. The default poster and end screen of a course are served only to those who may author them.
+- **Separate groups apply to every action on one learner's data.** A tutor without access to all groups can no longer read,
+  change or delete the progress, answers, XP or files of a learner they share no group with.
+- **Clearing an interaction reaches only the learner's data in that activity,** and takes away all the XP it was worth.
+- **A learner clears or un-marks an interaction only where its delete settings offer it.** An un-mark keeps the learner's
+  answers and files. A content type that keeps its own records (a vote, a submission) is never cleared this way.
+- **The interaction form takes nothing that decides where it writes from the browser.** A posted setting could name another
+  activity and copy its files. An interaction opens and saves only in the form of its own type, and only for a type the
+  site may use.
+- **An interactions package writes only to an interaction's own file areas,** is refused whole when it is incomplete, and
+  leaves no files behind. Creating a content bank item from it needs the right to upload to the course's content bank.
+- **An export, a copy to another course and a restore use a content bank item only when the person may use it.** A restore
+  writes the course's Interactive Video settings only for somebody who may manage them.
+- **A viewer can no longer shorten the playback window** of an activity whose end was never set, which took later
+  interactions out of everybody's grade.
+- **Saved progress no longer records what only the server decides:** a deletion mark, a completion time in the future or an
+  interaction id that is not a whole number. The guest account stores no answers.
+- **The report decides the alternative full name in the activity,** refuses more filters than it offers, and its capability
+  declares the personal data risk.
+- **The nightly repair forgets learners with their activity, course and account,** and no longer undoes a clear.
+
+### Fixed (version `2026111105`)
+- The completion percentage rule completes the activity exactly when the report says it does.
+- Deleting a learner's progress removes its grade.
+- A dropped list of videos sets only the columns the importer knows, and two content bank items with one file name import.
+- The player's delete button follows the activity's state after a save, and a deletion the server refuses says why instead
+  of reporting success.
+
 ### Security (version `2026111104`)
 - **The import dialogue writes titles and course names as text.** An interaction's title and a course's short name were
   written into the page as HTML, so a teacher's text could run a script in the browser of a colleague who opened the

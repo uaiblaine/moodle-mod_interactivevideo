@@ -22,7 +22,8 @@ namespace mod_interactivevideo\tests\fixtures;
  * base_form itself declares no elements, so get_data() on a bare one has nothing to return and the
  * override that forces the fields deciding where a row lands cannot be observed. Every real content
  * type calls standard_elements(), which is what declares the hidden inputs those fields arrive in;
- * this does the same and nothing else.
+ * this does the same. No content type declares this class, so it takes the richtext type, which a
+ * save of a form no content type declares would otherwise refuse.
  *
  * @package    mod_interactivevideo
  * @copyright  2026 Anderson Blaine
@@ -36,5 +37,14 @@ class base_form_probe extends \mod_interactivevideo\form\base_form {
      */
     public function definition() {
         $this->standard_elements(false);
+    }
+
+    /**
+     * The type of the form richtext declares, as if this were it.
+     *
+     * @return string The interaction type name.
+     */
+    protected function authoritative_type(): string {
+        return 'richtext';
     }
 }

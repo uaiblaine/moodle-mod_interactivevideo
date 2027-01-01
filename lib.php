@@ -480,6 +480,9 @@ function interactivevideo_delete_instance($id) {
     // Delete all the logs.
     $DB->delete_records('interactivevideo_log', ['cmid' => $id]);
 
+    // The scheduled reconciler's retry entries name the learners of this activity.
+    \mod_interactivevideo\local\reconciler_state::forget_learners([$id]);
+
     return true;
 }
 
@@ -545,6 +548,24 @@ function interactivevideo_is_user_owned_filearea($filearea) {
 }
 
 /**
+ * Whether a file of this area and mimetype must be sent as an attachment rather than rendered by the browser.
+ *
+ * A learner's upload, a public copy, or anything in the video area that is not a video or audio file, would run as
+ * a page of the Moodle origin for whoever opens it. The content area is exempt: local_ivhtmlviewer frames it on
+ * purpose.
+ *
+ * @param string $filearea The file area being served.
+ * @param string $mimetype The stored file's mimetype.
+ * @return bool
+ */
+function interactivevideo_pluginfile_forcedownload($filearea, $mimetype) {
+    if (interactivevideo_is_user_owned_filearea($filearea) || $filearea === 'public') {
+        return true;
+    }
+    return $filearea === 'video' && !preg_match('~^(video|audio)/~', (string) $mimetype);
+}
+
+/**
  * Whether the current user may read the files attached to a given interaction log.
  *
  * The optional instance id confines the log to one activity. Without it, a teacher holding
@@ -574,11 +595,14 @@ function interactivevideo_can_access_log_file($logid, $context, $instanceid = 0)
         return true;
     }
 
-    if (has_capability('mod/interactivevideo:viewreport', $context)) {
+    if (
+        has_capability('mod/interactivevideo:viewreport', $context)
+        && \mod_interactivevideo\local\group_visibility::user_visible($context, (int) $log->userid)
+    ) {
         return true;
     }
 
-    // An allocated peer reviewer may read that submission's files.
+    // An allocated peer reviewer may read that submission's files, whatever groups separate the two.
     if (class_exists(\local_ivpeerwork\access::class)) {
         return \local_ivpeerwork\access::reviewer_can_read('interactivevideo', (int) $log->id, (int) $USER->id);
     }
@@ -589,39 +613,74 @@ function interactivevideo_can_access_log_file($logid, $context, $instanceid = 0)
 /**
  * Serves the files from the mod_interactivevideo file areas.
  *
+ * Core calls this for a module context with its course module, and for a course or the system context with
+ * none. The plugin writes two areas at course level, the course defaults classes/form/settings_form.php
+ * saves; every other context level, and every other area at course level, is not found before anything
+ * reads the course module.
+ *
  * @package     mod_interactivevideo
  * @category    files
  *
  * @param stdClass $course The course object.
- * @param stdClass $cm The course module object.
- * @param stdClass $context The mod_interactivevideo's context.
+ * @param stdClass|null $cm The course module object, null outside a module context.
+ * @param context $context The context the file was asked for in.
  * @param string $filearea The name of the file area.
  * @param array $args Extra arguments (itemid, path).
  * @param bool $forcedownload Whether or not force download.
  * @param array $options Additional options affecting the file serving.
  */
 function interactivevideo_pluginfile($course, $cm, $context, $filearea, $args, $forcedownload, $options = []) {
-    /* The areas this activity writes, grouped by what the item id means, because that decides who may
-       read them. Core resolves the course module from the URL before calling this, so the context
-       already confines every lookup to one activity; what it cannot know is that some of these areas
-       hold one learner's work rather than the activity's own content. Anything not listed is not
-       ours to serve. */
-    $itemareas = ['content', 'itext1', 'itext2', 'itext3', 'asset', 'unpacked'];
-    $logareas = ['attachments', 'text1', 'text2', 'text3'];
+    /* The areas this activity writes; anything else is refused. Core has resolved the course module
+       from the URL, so $context already confines every lookup to this activity, but the log areas
+       hold one learner's work rather than the activity's content and are checked further below. */
+    $itemareas = ['content', 'itext1', 'itext2', 'itext3', 'asset'];
     $instanceareas = ['video', 'endscreentext'];
     // Deliberately readable without a session: the office and document viewers are external services
     // that fetch these themselves, and the poster image is rendered on the course page.
     $openareas = ['public', 'posterimage'];
 
-    if (!in_array($filearea, array_merge($itemareas, $logareas, $instanceareas, $openareas), true)) {
+    if ($context->contextlevel == CONTEXT_COURSE) {
+        /* The course defaults, the poster image and the end screen. Only the pages that author them read them
+           (the course settings, the activity form, the drag-and-drop upload); an activity created from the
+           defaults copies both into its own context, which is where its learners read them. */
+        if (!in_array($filearea, ['posterimage', 'endscreentext'], true)) {
+            send_file_not_found();
+        }
+        require_login($course, true);
+        if (!has_any_capability(['mod/interactivevideo:manage', 'mod/interactivevideo:addinstance'], $context)) {
+            throw new required_capability_exception($context, 'mod/interactivevideo:manage', 'nopermissions', '');
+        }
+    } else {
+        if ($context->contextlevel != CONTEXT_MODULE || empty($cm)) {
+            send_file_not_found();
+        }
+
+        if (
+            !interactivevideo_is_user_owned_filearea($filearea)
+            && !in_array($filearea, array_merge($itemareas, $instanceareas, $openareas), true)
+        ) {
+            send_file_not_found();
+        }
+
+        if (!in_array($filearea, $openareas, true)) {
+            require_login($course, true, $cm);
+            /* require_login() with the course module already refuses a viewer without :view: cm_info marks the
+               activity not uservisible when is_user_access_restricted_by_capability() finds no mod/<name>:view for
+               the viewer, and require_login() then redirects (or throws, when it may not redirect). Asked again so
+               the check stays when the module is not handed to require_login(). */
+            require_capability('mod/interactivevideo:view', $context);
+        }
+    }
+
+    /* Item ids are digits. A text that is not is not found rather than read as item 0, which the course defaults
+       and the activity's own poster and end screen use, and digits followed by text never read as that item; the
+       log query never receives it. Checked after the login and capability checks, so a visitor who may not read
+       the area learns nothing from the id. */
+    $itemid = array_shift($args);
+    if (!is_string($itemid) && !is_int($itemid) || !ctype_digit((string) $itemid)) {
         send_file_not_found();
     }
-
-    if (!in_array($filearea, $openareas, true)) {
-        require_login($course, true, $cm);
-    }
-
-    $itemid = array_shift($args);
+    $itemid = (int) $itemid;
     $filename = array_pop($args);
     if (!$args) {
         $filepath = '/';
@@ -629,10 +688,8 @@ function interactivevideo_pluginfile($course, $cm, $context, $filearea, $args, $
         $filepath = '/' . implode('/', $args) . '/';
     }
 
-    /* A log row is one learner's submitted answer, and its files are their upload. Serving them on
-       the strength of viewing the activity let any classmate read them, which contradicts the
-       authorisation the log endpoints in ajax.php already apply. The instance id also confines the
-       log to this activity, so one activity's URL cannot serve another's log file. */
+    // A log row's files are one learner's upload, so viewing the activity is not enough to read them. The
+    // instance id stops one activity's URL serving another activity's log file.
     if (
         interactivevideo_is_user_owned_filearea($filearea)
         && !interactivevideo_can_access_log_file($itemid, $context, $cm->instance)
@@ -643,11 +700,12 @@ function interactivevideo_pluginfile($course, $cm, $context, $filearea, $args, $
     // Retrieve the file from the Files API.
     $fs = get_file_storage();
     $file = $fs->get_file($context->id, 'mod_interactivevideo', $filearea, $itemid, $filepath, $filename);
-    if (!$file) {
+    if (!$file || $file->is_directory()) {
         send_file_not_found();
     }
 
     // Finally send the file.
+    $forcedownload = $forcedownload || interactivevideo_pluginfile_forcedownload($filearea, $file->get_mimetype());
     send_stored_file($file, 0, 0, $forcedownload, $options);
 }
 
@@ -1020,6 +1078,7 @@ function interactivevideo_displayinline(cm_info $cm) {
             'posterimage',
             0,
             'filesize DESC',
+            false
         );
         $file = reset($file);
         if ($file) {
@@ -1537,6 +1596,11 @@ function interactivevideo_reset_userdata($data) {
             ['courseid' => $courseid]
         );
 
+        // The reconciler's retry entries would repair progress the reset has just removed.
+        \mod_interactivevideo\local\reconciler_state::forget_learners(
+            $DB->get_fieldset('interactivevideo', 'id', ['course' => $courseid])
+        );
+
         // Delete interactivevideo associated files in text1, text2, text3 and attachments areas.
         $fs = get_file_storage();
         // Get context ids for all interactivevideo instances in the course.
@@ -1634,6 +1698,37 @@ function interactivevideo_dndupload_register() {
 }
 
 /**
+ * The columns a drag-and-dropped list of videos may set.
+ *
+ * The ones interactivevideo_dndupload_handle() reads, and the display options, which it lets a row set over
+ * the course defaults; the completion appearance and behaviour lists are arrays a CSV cell cannot hold. Any
+ * other column would reach the activity record as written, the video, poster and end screen among them.
+ *
+ * @return array Column names.
+ */
+function interactivevideo_dndupload_csv_columns(): array {
+    $displayoptions = array_diff(
+        array_keys(interactivevideo_display_options(new stdClass())),
+        ['beforecompletion', 'aftercompletion', 'beforecompletionbehavior', 'aftercompletionbehavior']
+    );
+    return array_values(array_unique(array_merge([
+        'videourl',
+        'type',
+        'name',
+        'intro',
+        'starttime',
+        'endtime',
+        'completion',
+        'completionpercentage',
+        'extendedcompletion',
+        'grade',
+        'gradepass',
+        'showdescription',
+        'displayasstartscreen',
+    ], $displayoptions)));
+}
+
+/**
  * Handle a file that has been uploaded
  * @param stdClass $uploadinfo Information about the uploaded file
  * @param string|null $videodata Optional video data in csv format
@@ -1655,8 +1750,8 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
 
         $content = $file->get_content();
 
-        $csv = str_getcsv($content, "\n");
-        $headers = array_map('trim', str_getcsv(array_shift($csv)));
+        $csv = str_getcsv($content, "\n", '"', '\\');
+        $headers = array_map('trim', str_getcsv(array_shift($csv), ',', '"', '\\'));
 
         // Verify the first row contains the correct headers.
         $requiredfields = [
@@ -1668,18 +1763,22 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
             }
         }
     } else {
-        $csv = str_getcsv($videodata, "\n");
-        $headers = array_map('trim', str_getcsv(array_shift($csv)));
+        $csv = str_getcsv($videodata, "\n", '"', '\\');
+        $headers = array_map('trim', str_getcsv(array_shift($csv), ',', '"', '\\'));
     }
 
     $videotypes = get_config('mod_interactivevideo', 'videosources');
     $videotypes = explode(',', $videotypes);
+    $columns = interactivevideo_dndupload_csv_columns();
     $videoinfo = [];
     foreach ($csv as $row) {
-        $row = array_map('trim', str_getcsv($row));
+        $row = array_map('trim', str_getcsv($row, ',', '"', '\\'));
         $video = new stdClass();
         foreach ($headers as $key => $header) {
-            $video->{$header} = $row[$key];
+            // The row becomes the activity record, so a column the list does not define is dropped.
+            if (in_array($header, $columns, true)) {
+                $video->{$header} = $row[$key] ?? '';
+            }
         }
 
         if (!isset($video->starttime) || $video->starttime < 0 || $video->starttime == '') {

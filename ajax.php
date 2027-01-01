@@ -167,27 +167,9 @@ switch ($action) {
         require_capability('mod/interactivevideo:view', $modulecontext);
         $start = required_param('start', PARAM_FLOAT);
         $end = required_param('end', PARAM_FLOAT);
-        if (!has_capability('mod/interactivevideo:edit', $modulecontext)) {
-            // The player backfills the duration on first view, because providers do not always report
-            // it at creation time. A viewer may establish a window that was never set, but may not
-            // change one an author already chose.
-            $current = $DB->get_record('interactivevideo', ['id' => $id], 'id, starttime, endtime', MUST_EXIST);
-            // Even that first write may only widen: a start the author already chose stays where it is.
-            if (
-                !empty($current->endtime)
-                || $end <= 0
-                || !interactivevideo_util::videotime_change_is_widening($current->starttime, $current->endtime, $start, $end)
-            ) {
-                echo json_encode(['id' => $id, 'start' => $current->starttime, 'end' => $current->endtime]);
-                break;
-            }
-            $start = max(0, min($start, $end));
-        }
-        $DB->set_field('interactivevideo', 'starttime', $start, ['id' => $id]);
-        $DB->set_field('interactivevideo', 'endtime', $end, ['id' => $id]);
-        // Purge the course module cache after update action.
-        \course_modinfo::purge_course_module_cache($cm->course, $cm->id);
-        echo json_encode(['id' => $id, 'start' => $start, 'end' => $end]);
+        // The player backfills the duration on first view, because providers do not always report it at
+        // creation time; what a viewer without edit rights may write is decided in the helper.
+        echo json_encode(interactivevideo_util::store_video_window($cm, $modulecontext, $start, $end));
         break;
     case 'get_items':
         $id = required_param('id', PARAM_INT);
@@ -352,8 +334,9 @@ switch ($action) {
         require_capability('mod/interactivevideo:view', $modulecontext);
         $userid = required_param('userid', PARAM_INT);
         interactivevideo_util::require_user_access($userid, $modulecontext, 'mod/interactivevideo:editreport');
-        // A server-graded type's report reads this row, so only its grader may write it.
-        interactivevideo_util::require_client_writable_type((string) $item->type);
+        /* A server-graded type's report reads this row, so only its grader may write it; a type that owns
+           its log rows writes them through its own services. */
+        interactivevideo_util::require_client_writable_log_type((string) $item->type);
         $data = required_param('data', PARAM_RAW);
         $replaceexisting = optional_param('replaceexisting', 0, PARAM_INT);
         $log = interactivevideo_util::save_log(
@@ -379,7 +362,7 @@ switch ($action) {
             throw new moodle_exception('guestsarenotallowed', 'error');
         }
         // The recording is a file of the same log row save_log writes, so the same refusal applies.
-        interactivevideo_util::require_client_writable_type((string) $item->type);
+        interactivevideo_util::require_client_writable_log_type((string) $item->type);
         $logid = interactivevideo_util::get_recording_log_id($item->annotationid, $USER->id, $annotationid);
         $url = \mod_interactivevideo\local\recording_store::save(
             $modulecontext,
@@ -396,11 +379,7 @@ switch ($action) {
         require_login($cm->course, false, $cm);
         require_capability('mod/interactivevideo:view', $modulecontext);
         $userids = array_values(array_filter(array_map('intval', explode(',', required_param('userids', PARAM_SEQUENCE)))));
-        // Narrow rather than throw: preview mode legitimately asks for the guest user id, and failing
-        // there would stall the interaction renderer instead of simply showing no peer answers.
-        if (!has_capability('mod/interactivevideo:viewreport', $modulecontext)) {
-            $userids = array_values(array_intersect($userids, [(int) $USER->id]));
-        }
+        $userids = interactivevideo_util::resolve_log_userids($modulecontext, $userids);
         // The report hands a content type at most its limit of learners; a longer list is refused, not cut.
         \mod_interactivevideo\local\report_population::require_ids_within_limit(count($userids));
         if (empty($userids)) {
@@ -701,7 +680,9 @@ switch ($action) {
         // The record decides whose data this is; a userid sent alongside it proves nothing.
         interactivevideo_util::require_user_access($rec->userid, $modulecontext, 'mod/interactivevideo:editreport');
         $itemid = required_param('itemid', PARAM_INT);
-        interactivevideo_util::require_own_clearable_item($itemid, (int) $rec->cmid);
+        $item = interactivevideo_util::require_own_clearable_item($itemid, (int) $rec->cmid);
+        // The item's own deletion settings and the owned-log rule, which the player applies before it shows the control.
+        interactivevideo_util::require_own_clear_allowed($item, $cm, (int) $rec->userid);
         $result = interactivevideo_util::delete_completion_data($id, $itemid, $rec->userid, $modulecontext->id);
         \mod_interactivevideo\event\progress_deleted::create([
             'objectid' => $id,

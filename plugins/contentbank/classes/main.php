@@ -241,20 +241,36 @@ class main extends \ivplugin_richtext\main {
     /**
      * Whether the current user may add this file to the course's content bank.
      *
-     * The two things create_content_from_file() leaves to its caller, and that the use check in
-     * create_instance() would otherwise only reach after the item exists: moodle/contentbank:access
-     * in the course context, and the upload capability of the content type that handles the file.
+     * Core's create_content_from_file() never checks moodle/contentbank:access, and when no content
+     * type the user may upload takes the file's extension it fails on an empty class name rather
+     * than refusing. Checking both here refuses before an item exists, which the use check in
+     * create_instance() cannot undo.
      *
      * @param contentbank $cb The content bank.
      * @param \context $context The course context the item would be created in.
      * @param \stored_file $file The uploaded file.
      * @return bool
      */
-    protected static function may_create_from_file(contentbank $cb, \context $context, \stored_file $file): bool {
+    public static function may_create_from_file(contentbank $cb, \context $context, \stored_file $file): bool {
+        return self::may_create_from_filename($cb, $context, $file->get_filename());
+    }
+
+    /**
+     * Whether the current user may add a file of this name to the course's content bank.
+     *
+     * The extension alone chooses the content type, so a caller that renames the file before creating the
+     * item asks with the name it will create under ({@see self::may_create_from_file()}).
+     *
+     * @param contentbank $cb The content bank.
+     * @param \context $context The course context the item would be created in.
+     * @param string $filename The name the item will be created from.
+     * @return bool
+     */
+    public static function may_create_from_filename(contentbank $cb, \context $context, string $filename): bool {
         if (!has_capability('moodle/contentbank:access', $context)) {
             return false;
         }
-        $plugin = $cb->get_extension_supporter($cb->get_extension($file->get_filename()), $context);
+        $plugin = $cb->get_extension_supporter($cb->get_extension($filename), $context);
         if ($plugin === null) {
             return false;
         }
@@ -331,14 +347,18 @@ class main extends \ivplugin_richtext\main {
             return $annotation;
         }
         // Copy content bank item to the destination course using contentid from annotation.
+        $copied = false;
         try {
             $record = $DB->get_record('contentbank_content', ['id' => $annotation->contentid], '*', MUST_EXIST);
             $cb = new contentbank();
             $content = $cb->get_content_from_id($record->id);
             $contenttype = $content->get_content_type_instance();
             $context = \context::instance_by_id($record->contextid, MUST_EXIST);
+            // The copy is created in the destination course's bank, which can_copy() never looks at.
+            $destinationclass = get_class($contenttype);
+            $destination = new $destinationclass($newcoursecontext);
             // Check capability.
-            if ($contenttype->can_copy($content)) {
+            if ($contenttype->can_copy($content) && $destination->can_upload()) {
                 // This content can be copied.
                 $crecord = $content->get_content();
                 unset($crecord->id);
@@ -368,6 +388,7 @@ class main extends \ivplugin_richtext\main {
 
                     // Change the context of the content.
                     $content->set_contextid($newcoursecontext->id);
+                    $copied = true;
                 } else {
                     $warnings[] = [
                         'item' => $annotation->contentid,
@@ -390,6 +411,13 @@ class main extends \ivplugin_richtext\main {
                 'warningcode' => 'exception',
                 'message' => $e->getMessage(),
             ];
+        }
+        if (!$copied) {
+            // The inserted row still names the source course's item, which the destination may not use.
+            $annotation->contentid = null;
+            $DB->set_field('interactivevideo_items', 'contentid', null, ['id' => $annotation->id]);
+            require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
+            \interactivevideo_util::invalidate_items_cache($annotation->annotationid);
         }
         return $annotation;
     }

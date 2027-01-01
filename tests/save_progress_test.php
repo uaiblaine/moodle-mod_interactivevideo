@@ -317,11 +317,11 @@ final class save_progress_test extends \advanced_testcase {
     }
 
     /**
-     * Mark-undone must remove the item from completeditems and delete its log row.
+     * Mark-undone must remove the item from completeditems and keep its log row: only a clear deletes it.
      *
      * @return void
      */
-    public function test_mark_undone_removes_item_and_log(): void {
+    public function test_mark_undone_removes_item_and_keeps_log(): void {
         global $DB;
         $this->resetAfterTest();
 
@@ -344,7 +344,7 @@ final class save_progress_test extends \advanced_testcase {
         $this->assertSame([], $this->decode_details($record));
         $this->assertEquals(0, (int) $record->xp);
         $this->assertEquals(0, (int) $record->completionpercentage);
-        $this->assertFalse($DB->record_exists('interactivevideo_log', [
+        $this->assertTrue($DB->record_exists('interactivevideo_log', [
             'cmid' => $video->id,
             'userid' => $user->id,
             'annotationid' => $one,
@@ -1457,7 +1457,7 @@ final class save_progress_test extends \advanced_testcase {
             'completionpercentage' => 50,
             'completiondetails' => json_encode([
                 json_encode(['id' => $one, 'hasDetails' => true, 'xp' => 5]),
-                json_encode(['id' => $two, 'hasDetails' => true, 'xp' => 7]),
+                json_encode(['id' => $two, 'hasDetails' => true, 'xp' => 7, 'timecompleted' => 1700000000000]),
             ]),
         ];
         $completion->id = $DB->insert_record('interactivevideo_completion', $completion);
@@ -1509,7 +1509,9 @@ final class save_progress_test extends \advanced_testcase {
             'xp' => 5,
             'completeditems' => json_encode([]),
             'completionpercentage' => 0,
-            'completiondetails' => json_encode([json_encode(['id' => $answered, 'hasDetails' => true, 'xp' => 5])]),
+            'completiondetails' => json_encode([
+                json_encode(['id' => $answered, 'hasDetails' => true, 'xp' => 5, 'timecompleted' => 1700000000000]),
+            ]),
         ];
         $completion->id = $DB->insert_record('interactivevideo_completion', $completion);
 
@@ -1921,7 +1923,7 @@ final class save_progress_test extends \advanced_testcase {
             'completeditems' => json_encode([]),
             'completionpercentage' => 0,
             'completiondetails' => json_encode([
-                json_encode(['id' => $answered, 'hasDetails' => true, 'xp' => 5]),
+                json_encode(['id' => $answered, 'hasDetails' => true, 'xp' => 5, 'timecompleted' => 1700000000000]),
             ]),
         ];
         $completion->id = $DB->insert_record('interactivevideo_completion', $completion);
@@ -1989,7 +1991,7 @@ final class save_progress_test extends \advanced_testcase {
                 'completionpercentage' => 50,
                 'completiondetails' => json_encode([
                     json_encode(['id' => $one, 'hasDetails' => true, 'xp' => 5]),
-                    json_encode(['id' => $two, 'hasDetails' => true, 'xp' => 7]),
+                    json_encode(['id' => $two, 'hasDetails' => true, 'xp' => 7, 'timecompleted' => 1700000000000]),
                 ]),
             ];
             $completion->id = $DB->insert_record('interactivevideo_completion', $completion);
@@ -2095,7 +2097,7 @@ final class save_progress_test extends \advanced_testcase {
      * do nothing about the freshness of the row they read, so with replicas a request holds the lock
      * correctly and still decides from a copy that predates the previous holder's commit.
      *
-     * Eighteen reads in locallib.php qualify, on four grounds. Some choose between updating a row
+     * Twenty-one reads in locallib.php qualify, on four grounds. Some choose between updating a row
      * and creating a second one. Some are published: get_cached_items and get_course_settings fill
      * shared caches that have no TTL at all, get_completion_inputs and the reachability read under
      * it supply the numbers a stored percentage is computed from, and the two teacher-side
@@ -2103,11 +2105,12 @@ final class save_progress_test extends \advanced_testcase {
      * deletions: a stale-empty list of log ids silently skips removing rows and files that look
      * unconditionally removed, which on the erasure paths is personal data surviving an approved
      * deletion. And import_annotations() reads its source rows again, which become the insert payload
-     * and decide which context the files are copied from.
+     * and decide which context the files are copied from. And an interaction's settings, the learner's
+     * completed list and core's activity state decide whether the learner may clear it.
      *
      * Counted rather than described, because the behaviour needs a replica to be visible and this
      * suite has one connection. An exact count is the point: it goes red when one is unwrapped, and
-     * equally when a nineteenth is added, which is the moment to decide whether it belongs here.
+     * equally when a twenty-second is added, which is the moment to decide whether it belongs here.
      *
      * Routed reads outside this file are guarded separately: custom_completion::get_state() by
      * tests/completion/custom_completion_test.php, ajax.php and the privacy provider by the sibling
@@ -2120,7 +2123,7 @@ final class save_progress_test extends \advanced_testcase {
         $this->assertNotEmpty($source);
 
         $this->assertSame(
-            18,
+            21,
             substr_count($source, 'self::read_from_primary('),
             'a read that decides a write is no longer routed to the primary, or a new one was added'
         );
@@ -2142,6 +2145,9 @@ final class save_progress_test extends \advanced_testcase {
                 'override_completion_xp',
                 'get_recording_log_id',
                 'import_annotations',
+                'read_own_withdrawal_settings',
+                'require_own_clear_allowed',
+                'own_withdrawal_offered',
             ] as $function
         ) {
             $start = strpos($source, "function {$function}(");

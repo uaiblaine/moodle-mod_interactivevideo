@@ -81,19 +81,25 @@ class backup_interactivevideo_activity_structure_step extends backup_activity_st
 
         // Define sources.
         $interactivevideo->set_source_table('interactivevideo', ['id' => backup::VAR_ACTIVITYID]);
-        // We only want the contents that are relevant to the activity, not the whole contentbank.
+        // We only want the contents that are relevant to the activity, not the whole contentbank. A row that
+        // points at an item elsewhere is kept without its metadata; restore treats it like a missing source item.
         $item->set_source_sql(
             'SELECT ai.*, cc.name as cbname, cc.contextid as cbcontextid,
             cc.contenttype as cbcontenttype, cc.instanceid as cbinstanceid, cc.configdata as cbconfigdata,
             cc.usercreated as cbusercreated, cc.usermodified as cbusermodified, cc.timecreated as cbtimecreated,
             cc.timemodified as cbtimemodified, f.contenthash as cbfilecontenthash
             FROM {interactivevideo_items} ai
-            LEFT JOIN {contentbank_content} cc ON ai.contentid = cc.id
-            LEFT JOIN {files} f ON ai.contentid = f.itemid AND f.component = \'contentbank\' AND f.filearea = \'public\'
+            LEFT JOIN {contentbank_content} cc ON ai.contentid = cc.id AND cc.contextid = :cbcontextid
+            LEFT JOIN {files} f ON ai.contentid = f.itemid AND f.contextid = cc.contextid
+            AND f.component = \'contentbank\' AND f.filearea = \'public\'
             AND f.mimetype IS NOT NULL
             WHERE ai.annotationid = :annotationid
             ORDER BY ai.id ASC',
-            ['annotationid' => backup::VAR_ACTIVITYID]
+            [
+                'annotationid' => backup::VAR_ACTIVITYID,
+                // Only an item of the activity's own course travels: the package carries that context's files alone.
+                'cbcontextid' => backup_helper::is_sqlparam(context_course::instance($this->task->get_courseid())->id),
+            ]
         );
 
         $item->annotate_ids('user', 'cbusercreated');

@@ -43,7 +43,7 @@ class completion_reconciler {
     public const TASK_TIME_LIMIT = 900;
 
     /** @var int Learners the retry list keeps at most; the most recently added survive. */
-    public const RETRY_CAP = 500;
+    public const RETRY_CAP = local\reconciler_state::RETRY_CAP;
 
     /** @var int Scheduled runs a learner is retried in before the list lets go of them. */
     public const RETRY_ATTEMPTS = 5;
@@ -141,8 +141,32 @@ class completion_reconciler {
             return $deadline > 0 && (int) $clock() >= $deadline;
         };
         $retried = 0;
-        $retry = self::process_retries(self::read_retry_list(), $report, $retried, $late);
-        self::write_retry_list($retry);
+        $before = local\reconciler_state::retry_list();
+        $after = self::process_retries($before, $report, $retried, $late);
+        // What the retries decided, entry by entry: a learner erased meanwhile is not written back.
+        local\reconciler_state::change_retry_list(function (array $list) use ($before, $after) {
+            foreach (array_keys($before) as $key) {
+                if (isset($list[$key], $after[$key])) {
+                    $list[$key] = $after[$key];
+                } else {
+                    unset($list[$key]);
+                }
+            }
+            return $list;
+        });
+        // Each failure is listed once, when it happens: the learner may be erased while the run goes on.
+        $listed = [];
+        $note = function (array $failed) use (&$listed) {
+            $new = array_filter($failed, function ($entry, $key) use ($listed) {
+                return !isset($listed[$key]) || $listed[$key] !== $entry;
+            }, ARRAY_FILTER_USE_BOTH);
+            $listed = $failed;
+            if ($new) {
+                local\reconciler_state::change_retry_list(function (array $list) use ($new) {
+                    return self::merge_retry_lists($list, $new);
+                });
+            }
+        };
 
         // Backdating is left to an operator who has decided the history should move, and so is
         // promoting log rows without a detail.
@@ -158,13 +182,13 @@ class completion_reconciler {
             'resume' => $resume,
             // The failures of the windows done so far are kept with the position, or a killed run
             // would resume past learners nobody is left to retry.
-            'checkpoint' => function (array $cursor, array $failed) use ($period) {
+            'checkpoint' => function (array $cursor, array $failed) use ($period, $note) {
                 set_config('reconcile_cursor', json_encode($period + $cursor), 'mod_interactivevideo');
-                self::write_retry_list(self::merge_retry_lists(self::read_retry_list(), $failed));
+                $note($failed);
             },
         ], $report);
 
-        self::write_retry_list(self::merge_retry_lists(self::read_retry_list(), $summary['retry']));
+        $note($summary['retry']);
         if ($summary['stopped']) {
             set_config('reconcile_cursor', json_encode($period + $summary['cursor']), 'mod_interactivevideo');
         } else {
@@ -178,30 +202,6 @@ class completion_reconciler {
         $summary['since'] = $since;
         $summary['retried'] = $retried;
         return $summary;
-    }
-
-    /**
-     * The stored retry list.
-     *
-     * @return array "cmid:userid" => ['n' => attempts so far, 'post' => only the post-commit work is owed]
-     */
-    private static function read_retry_list(): array {
-        $list = json_decode((string) get_config('mod_interactivevideo', 'reconcile_retry'), true);
-        return is_array($list) ? $list : [];
-    }
-
-    /**
-     * Store the retry list, keeping the RETRY_CAP most recently added learners.
-     *
-     * @param array $list As read_retry_list() returns it.
-     * @return void
-     */
-    private static function write_retry_list(array $list): void {
-        if (!$list) {
-            unset_config('reconcile_retry', 'mod_interactivevideo');
-            return;
-        }
-        set_config('reconcile_retry', json_encode(array_slice($list, -self::RETRY_CAP, null, true)), 'mod_interactivevideo');
     }
 
     /**
@@ -229,7 +229,7 @@ class completion_reconciler {
      * A learner is taken off on success, and dropped, with a [DROP] line, after RETRY_ATTEMPTS
      * failures; the weekly full sweep still reaches them.
      *
-     * @param array $list As read_retry_list() returns it.
+     * @param array $list As {@see \mod_interactivevideo\local\reconciler_state::retry_list()} returns it.
      * @param callable|null $report Called as $report(string $message).
      * @param int $retried Incremented for each learner taken off the list.
      * @param callable $late Says whether the run's deadline has passed; the rest then wait, untouched.
@@ -983,7 +983,8 @@ class completion_reconciler {
      * @param stdClass|null $record The completion row, or null when the learner has none.
      * @param array $loggedids Interaction ids the learner has a log row for.
      * @param array $completionitems Map of item id => xp, as get_completion_items() returns it.
-     * @param bool $promotefromlogs Whether a log row without a completion detail counts.
+     * @param bool $promotefromlogs Whether a log row without a completion detail counts; never one whose live
+     *      detail is unfinished.
      * @return array ['completed' => ids, 'details' => detail strings, 'detailids' => id => true,
      *      'qualifying' => logged ids that count as completed, 'missing' => those not in completed]
      */
@@ -994,23 +995,25 @@ class completion_reconciler {
         $details = is_array($details) ? $details : [];
 
         $detailids = [];
-        $liveddetailids = [];
+        $finished = [];
+        $unfinished = [];
         foreach ($details as $entry) {
             $decoded = json_decode($entry);
             if (isset($decoded->id)) {
-                $detailids[(string) $decoded->id] = true;
-                /* delete_completion_data() does not remove the detail when a teacher clears
-                   one interaction for a learner: it replaces it with {id, deleted: true} and
-                   takes the id out of completeditems. That tombstone is a record of the
-                   deletion, not of a completion, so it must not read as evidence — the
-                   learner reopening the interaction writes a resume-state log row, and the
-                   id would go straight back into completeditems with the percentage behind
-                   it, undoing the deletion the tombstone exists to remember. */
-                if (empty($decoded->deleted)) {
-                    $liveddetailids[(string) $decoded->id] = true;
+                $id = (string) $decoded->id;
+                $detailids[$id] = true;
+                /* When a teacher clears one interaction, delete_completion_data() replaces its
+                   detail with {id, deleted: true} and takes the id out of completeditems. That
+                   tombstone is not evidence: otherwise the resume-state log row written when the
+                   learner reopens the interaction would put the id back and undo the deletion. */
+                if (self::is_finished_completion($decoded)) {
+                    $finished[$id] = true;
+                } else if (empty($decoded->deleted)) {
+                    $unfinished[$id] = true;
                 }
             }
         }
+        $unfinished = array_diff_key($unfinished, $finished);
 
         $qualifying = [];
         $missing = [];
@@ -1026,10 +1029,16 @@ class completion_reconciler {
             if (!isset($completionitems[$logid])) {
                 continue;
             }
-            /* A live completion detail is the evidence. Without one, this row may just as
+            /* A live detail of an interaction a content type is still tracking (the analytics watch
+               percentage, a video track in progress) says the interaction is unfinished, so not even
+               $promotefromlogs takes it. */
+            if (isset($unfinished[$logid])) {
+                continue;
+            }
+            /* A finished completion detail is the evidence. Without one, this row may just as
                easily be the H5P resume state or the last PDF page, written while the
                interaction was unfinished and carrying no sign of which it is. */
-            if (!$promotefromlogs && !isset($liveddetailids[$logid])) {
+            if (!$promotefromlogs && !isset($finished[$logid])) {
                 continue;
             }
             $qualifying[] = $logid;
@@ -1048,14 +1057,68 @@ class completion_reconciler {
     }
 
     /**
+     * Whether a decoded detail reads as a finished completion, the only evidence the repair takes.
+     *
+     * Not every live detail is a completion. local_ivanalytics stores the watch percentage of an
+     * analytics interaction as its detail ({id, percentage, xp, hasDetails: false, reportView}, no
+     * timecompleted) from the first seconds watched, and keeps it beside a log row of its own;
+     * local_ivvideotrack stores its tracks' progress as {completed: false, ...} and, through the
+     * player's own save, as a detail whose reportView is JSON with completed false. Both sit live beside
+     * an id that is not in completeditems: the analytics entry under any server, the video track's under
+     * one that wrote completeditems from the browser's snapshot (upstream's, and this fork's before the
+     * completion lock). So a detail counts only when it is live, carries the completion instant every
+     * completing writer stamps (the player's mark-done since details exist, record_graded_completion()'s
+     * content types, the reconciler's own), and says nowhere that it is unfinished.
+     *
+     * The known limit: a finished analytics interaction usually fails this too. local_ivanalytics'
+     * merge_detail() replaces the whole entry whenever the watched percentage rises, and the player's
+     * mark-done detail carries no percentage, so the next save after the completion overwrites it with an
+     * entry that has none of timecompleted; the stored detail of a completed analytics interaction is then
+     * indistinguishable from one in progress. A completed analytics interaction that lost its id is not
+     * put back. Video track details keep timecompleted and completed true once finished,
+     * and stay repairable.
+     *
+     * @param \stdClass $detail A decoded completion detail.
+     * @return bool
+     */
+    private static function is_finished_completion(\stdClass $detail): bool {
+        // A tombstone is a clear, whatever else it carries.
+        if (!empty($detail->deleted)) {
+            return false;
+        }
+        if (!isset($detail->timecompleted) || !is_numeric($detail->timecompleted) || (float) $detail->timecompleted <= 0) {
+            return false;
+        }
+        if (property_exists($detail, 'completed') && empty($detail->completed)) {
+            return false;
+        }
+        $view = isset($detail->reportView) && is_string($detail->reportView) ? json_decode($detail->reportView) : null;
+        if (is_object($view) && property_exists($view, 'completed') && empty($view->completed)) {
+            return false;
+        }
+        return true;
+    }
+
+    /**
      * Merge one learner's completion rows in one activity into the oldest.
      *
      * The oldest row survives. Completed items are unioned; for an interaction both rows carry a
      * detail for, the one showing more progress wins ({@see self::detail_shows_more_progress()}). XP
-     * and the percentage are recomputed from the union, and the earliest completion instant and the
+     * and the percentage are recomputed from the union, the XP never below the highest a row stored,
+     * and the earliest completion instant and the
      * earliest reached-the-end instant survive, because dropping either revokes a completion already
      * awarded. When the union meets the completion rule and no row has an instant, one is stamped as
-     * save_progress() stamps it. The resume point stays the survivor's: no write time is recorded for
+     * save_progress() stamps it.
+     *
+     * A clear survives the merge. An interaction any row holds the tombstone of
+     * ({@see \interactivevideo_util::delete_completion_data()}) leaves the union and keeps the newest
+     * tombstone as its detail, unless another row's live detail was completed after the clear, which
+     * only its timecompleted, in milliseconds, later than the clear's can show; a tombstone without a
+     * time is a clear later than everything. Each row's stored XP is then a floor only less what the
+     * cleared interaction was worth in it ({@see self::xp_of_cleared()}), and a union a clear left
+     * below the completion rule loses its completion instant, as the clear itself does.
+     *
+     * The resume point stays the survivor's: no write time is recorded for
      * it, so which row holds the latest one cannot be told, and a removed row's is used only to fill
      * an empty one. The logs of the removed rows are repointed and none is deleted; two for one
      * interaction are read as the newest by {@see \interactivevideo_util::get_newest_log()}.
@@ -1097,7 +1160,7 @@ class completion_reconciler {
 
         // Hold the same lock save_progress uses. This is a read-modify-write of rows a learner may
         // be updating right now, and a merge that raced a live save would write back a pre-save
-        // snapshot — the exact drift this tool exists to repair.
+        // snapshot, the drift this class repairs.
         $lock = $dryrun ? false : \interactivevideo_util::get_completion_lock($interactivevideo, $userid);
         if (!$dryrun && !$lock) {
             if ($report) {
@@ -1128,35 +1191,94 @@ class completion_reconciler {
             $keep = array_shift($rows);
 
             $items = [];
-            $details = [];
+            // Per interaction, in the order first seen: its live details in row order, and its newest clear.
+            $live = [];
+            $tombstones = [];
+            $rowdetails = [];
+            $rowitems = [];
             $percentage = 0;
-            $fallbackxp = 0.0;
             $timecompleted = 0;
             $timeended = 0;
-            foreach (array_merge([$keep], $rows) as $row) {
+            foreach (array_merge([$keep], $rows) as $index => $row) {
                 $decoded = json_decode((string) $row->completeditems);
-                foreach (is_array($decoded) ? $decoded : [] as $itemid) {
-                    $items[(string) $itemid] = true;
+                $rowitems[$index] = array_map('strval', is_array($decoded) ? $decoded : []);
+                foreach ($rowitems[$index] as $itemid) {
+                    $items[$itemid] = true;
                 }
+                $rowdetails[$index] = [];
                 $decoded = json_decode((string) $row->completiondetails);
                 foreach (is_array($decoded) ? $decoded : [] as $entry) {
                     $detail = json_decode((string) $entry);
                     if (!is_object($detail) || !isset($detail->id)) {
                         continue;
                     }
+                    $rowdetails[$index][] = $detail;
                     $id = (string) $detail->id;
-                    if (!isset($details[$id]) || self::detail_shows_more_progress($detail, $details[$id]['decoded'])) {
-                        $details[$id] = ['entry' => $entry, 'decoded' => $detail];
+                    $live[$id] = $live[$id] ?? [];
+                    if (empty($detail->deleted)) {
+                        $live[$id][] = ['entry' => $entry, 'decoded' => $detail];
+                        continue;
+                    }
+                    $clearedat = self::time_of_clear($detail);
+                    if (!isset($tombstones[$id]) || $clearedat > $tombstones[$id]['time']) {
+                        $tombstones[$id] = ['entry' => $entry, 'decoded' => $detail, 'time' => $clearedat];
                     }
                 }
                 $percentage = max($percentage, (int) $row->completionpercentage);
-                $fallbackxp = max($fallbackxp, (float) $row->xp);
                 $timecompleted = self::earliest($timecompleted, (int) $row->timecompleted);
                 $timeended = self::earliest($timeended, (int) ($row->timeended ?? 0));
             }
-            $items = array_map('strval', array_keys($items));
+
+            /* A clear in any row decides the interaction unless another row completed it again after the
+               clear, which only a live detail's timecompleted (milliseconds) later than the clear's time
+               proves. Otherwise the interaction leaves the union and keeps the tombstone as its detail. */
+            $details = [];
+            $cleared = [];
+            foreach ($live as $id => $candidates) {
+                if (isset($tombstones[$id])) {
+                    $time = $tombstones[$id]['time'];
+                    $candidates = array_values(array_filter($candidates, function ($candidate) use ($time) {
+                        $completed = $candidate['decoded']->timecompleted ?? null;
+                        return is_numeric($completed) && (float) $completed > $time;
+                    }));
+                }
+                if (!$candidates) {
+                    $details[$id] = $tombstones[$id];
+                    $cleared[$id] = true;
+                    continue;
+                }
+                $details[$id] = array_shift($candidates);
+                foreach ($candidates as $candidate) {
+                    if (self::detail_shows_more_progress($candidate['decoded'], $details[$id]['decoded'])) {
+                        $details[$id] = $candidate;
+                    }
+                }
+            }
+            $removedbyclear = array_intersect_key($items, $cleared);
+            $items = array_map('strval', array_keys(array_diff_key($items, $cleared)));
             $detailstrings = array_values(array_column($details, 'entry'));
             $decodeddetails = array_values(array_column($details, 'decoded'));
+
+            /* The highest XP a row stored is the floor, less what a clear took out of the union is worth in
+               that row, so the floor cannot hand a cleared interaction's XP back. */
+            $configured = [];
+            if ($removedbyclear) {
+                [$insql, $inparams] = $DB->get_in_or_equal(array_keys($removedbyclear), SQL_PARAMS_NAMED, 'cl');
+                $configured = $DB->get_records_select_menu(
+                    'interactivevideo_items',
+                    "annotationid = :instance AND id $insql",
+                    ['instance' => $interactivevideo] + $inparams,
+                    '',
+                    'id, xp'
+                );
+            }
+            $fallbackxp = 0.0;
+            foreach (array_merge([$keep], $rows) as $index => $row) {
+                $charge = $removedbyclear
+                    ? self::xp_of_cleared($row, $rowdetails[$index], $rowitems[$index], $removedbyclear, $configured)
+                    : 0.0;
+                $fallbackxp = max($fallbackxp, (float) $row->xp - $charge);
+            }
 
             // The newest removed row's resume point, for a survivor that has none.
             $lastviewed = 0;
@@ -1169,8 +1291,11 @@ class completion_reconciler {
 
             $inputs = \interactivevideo_util::get_completion_inputs($interactivevideo);
             $earnedxp = \mod_interactivevideo\report_helper::sum_earned_xp($decodeddetails, $items);
-            // Kept as a decimal: the column is number(10,2) and save_progress stores fractions.
-            $keep->xp = $earnedxp > 0 ? $earnedxp : $fallbackxp;
+            /* The highest stored XP, less any cleared interaction's share, is a floor, as in save_progress(): a
+               detail without an xp (a legacy one, or one the reconciler wrote before details carried it) sums as
+               zero, so the details alone undercount. Kept as a decimal: the column is number(10,2) and
+               save_progress stores fractions. */
+            $keep->xp = max($earnedxp, $fallbackxp);
             $keep->completeditems = json_encode($items);
             $keep->completiondetails = json_encode($detailstrings);
             $keep->completionpercentage = \interactivevideo_util::calculate_completion_percentage(
@@ -1188,6 +1313,20 @@ class completion_reconciler {
                 )
             ) {
                 $timecompleted = time();
+            }
+            /* A clear that took an interaction out of the union takes away the completion the union no longer
+               meets, as delete_completion_data() does on the row it clears; without a clear, the earliest
+               instant survives, because dropping it revokes a completion already awarded. */
+            if (
+                $removedbyclear
+                && !\interactivevideo_util::is_progress_complete(
+                    $items,
+                    $inputs['items'],
+                    $inputs['threshold'],
+                    (int) $keep->completionpercentage
+                )
+            ) {
+                $timecompleted = 0;
             }
             $keep->timecompleted = $timecompleted;
 
@@ -1282,6 +1421,63 @@ class completion_reconciler {
             }
         }
         return false;
+    }
+
+    /**
+     * When a tombstone says its interaction was cleared, in milliseconds, as details record theirs.
+     *
+     * @param \stdClass $tombstone A detail whose deleted flag is set.
+     * @return float The time of the clear; INF for a tombstone written before clears carried one, which
+     *      is read as later than any completion, since the clear is the deliberate act.
+     */
+    private static function time_of_clear(\stdClass $tombstone): float {
+        return isset($tombstone->timedeleted) && is_numeric($tombstone->timedeleted) ? (float) $tombstone->timedeleted : INF;
+    }
+
+    /**
+     * What the interactions a clear took out of a merge's union are worth in one row's stored XP.
+     *
+     * Charged as delete_completion_data() charges a clear: for each cleared interaction the row lists,
+     * its live detail's xp, or, for a detail without one, the interaction's configured XP capped at what
+     * the row's stored XP holds above its xp-bearing details. An interaction the row does not list is
+     * charged nothing. The configured XP stands in for what a legacy detail earned, so the charge is off
+     * by the difference when the interaction was reconfigured or scored a fraction; it never exceeds the
+     * row's unattributed XP.
+     *
+     * @param \stdClass $row A completion row of the merge.
+     * @param array $details Its decoded details.
+     * @param array $listed Its completed interaction ids, as strings.
+     * @param array $cleared Interaction id => true, for each interaction a clear took out of the union.
+     * @param array $configured Interaction id => configured xp, for those of $cleared that exist.
+     * @return float The XP to take off the row's stored XP before it is used as a floor.
+     */
+    private static function xp_of_cleared(\stdClass $row, array $details, array $listed, array $cleared, array $configured): float {
+        $charged = 0.0;
+        $legacy = [];
+        foreach (array_keys($cleared) as $id) {
+            $id = (string) $id;
+            if (!in_array($id, $listed, true)) {
+                continue;
+            }
+            $xp = null;
+            foreach ($details as $detail) {
+                if ((string) $detail->id === $id && empty($detail->deleted) && isset($detail->xp) && is_numeric($detail->xp)) {
+                    $xp = (float) $detail->xp;
+                }
+            }
+            if ($xp === null) {
+                $legacy[] = $id;
+            } else {
+                $charged += $xp;
+            }
+        }
+        $unattributed = max(0.0, (float) $row->xp - \mod_interactivevideo\report_helper::sum_earned_xp($details, $listed));
+        foreach ($legacy as $id) {
+            $charge = min($unattributed, (float) ($configured[$id] ?? 0));
+            $charged += $charge;
+            $unattributed -= $charge;
+        }
+        return $charged;
     }
 
     /**
@@ -1433,7 +1629,13 @@ class completion_reconciler {
             $decodeddetails = array_map(function ($entry) {
                 return json_decode($entry);
             }, $details);
-            $record->xp = \mod_interactivevideo\report_helper::sum_earned_xp($decodeddetails, $completedset);
+            /* The stored XP is a floor, as in save_progress() and merge_rows(): details without an xp sum as
+               zero, so a recompute alone would lower the grade of a legacy row. A cleared interaction does not
+               come back through it, because delete_completion_data() lowers the stored XP itself. */
+            $record->xp = max(
+                (float) ($record->xp ?? 0),
+                \mod_interactivevideo\report_helper::sum_earned_xp($decodeddetails, $completedset)
+            );
             $record->completeditems = json_encode(array_values($completedset));
             $record->completiondetails = json_encode(array_values($details));
             $record->completionpercentage = $percentage;

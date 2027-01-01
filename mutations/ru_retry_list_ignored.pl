@@ -1,7 +1,7 @@
 # RU_retry_list_ignored: The scheduled run never processes the retry list.
 # Literal text on both sides: \Q quotes the pattern and the replacement is a variable.
 BEGIN {
-    $from = q~$retry = self::process_retries(self::read_retry_list(), $report, $retried, $late);~;
-    $to = q~$retry = self::read_retry_list();~;
+    $from = q~$after = self::process_retries($before, $report, $retried, $late);~;
+    $to = q~$after = $before;~;
 }
 s/\Q$from\E/$to/;
