@@ -66,6 +66,11 @@ final class every_staff_door_test extends \advanced_testcase {
         'classes/local/course_entry.php' => [self::DYNAMIC],
         // Widens which learners' rows a report shows. Every caller asks the staff rule on viewreport or editreport first.
         'classes/local/group_visibility.php' => ['moodle/site:accessallgroups'],
+        // Which columns of a report its viewer sees, decided as core decides them. The report's own door asked the
+        // staff rule.
+        'classes/local/report_field_visibility.php' => [
+            'moodle/course:viewhiddenuserfields', 'moodle/site:viewuseridentity', 'moodle/user:viewalldetails',
+        ],
         // How a report writes a name. The report's own door asked the staff rule.
         'classes/local/report_picture.php' => ['moodle/site:viewfullnames'],
         // The user an application key was minted for, in the system context: administrators are refused the key.

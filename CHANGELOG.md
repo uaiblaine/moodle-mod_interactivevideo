@@ -3,6 +3,14 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Security (version `2026111109`)
+- **The "Report fields" setting limits the report and no longer grants anything.** Choosing email or another identity field
+  used to show it to every teacher who opens the report. Each person now sees a chosen field only when Moodle shows it to
+  them elsewhere: identity fields need to be in "Show user identity" and the person needs `moodle/site:viewuseridentity`, and
+  custom profile fields follow their own visibility. The table, its search, sorting and filters, and the exports all follow it.
+  **Check the report after the update:** a chosen field that is not in "Show user identity" disappears for everybody.
+- **The report's search no longer reads a learner's text as HTML.**
+
 ### Security (version `2026111108`)
 - **The poster image and the public copy of a document are no longer served to anyone without a login.** The poster
   follows the course page: whoever sees the activity there gets it, a visitor to the front page included. The public

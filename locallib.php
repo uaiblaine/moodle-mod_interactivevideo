@@ -3052,12 +3052,12 @@ class interactivevideo_util {
 
         // The report fields, custom profile field objects, picture fields and outcome count, read once. What the
         // viewer may see of a learner is decided in the activity's module context whatever context the caller
-        // handed in, as on the server-side table.
+        // handed in (ajax.php hands the course's), as on every other path of the report (report_field_visibility).
         $modulecontext = \context_module::instance($cm->id);
         $builder = new \mod_interactivevideo\local\report_rows($PAGE, (int) $interactivevideo, null, $modulecontext);
 
         // We use for_userpic() as a base and add identity fields.
-        $userfields = $builder->user_fields($modulecontext);
+        $userfields = $builder->user_fields();
         $fieldsql = $userfields->get_sql('u', true, '', '', false);
 
         // Graded roles.

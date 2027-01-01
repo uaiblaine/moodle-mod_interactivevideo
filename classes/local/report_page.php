@@ -96,7 +96,7 @@ class report_page {
     /** @var \context_course The course context the population is read in. */
     protected $coursecontext;
 
-    /** @var \context_module The module context what the viewer may see of a learner is decided in. */
+    /** @var \context_module The module context the user fields are decided in ({@see report_field_visibility}). */
     protected $context;
 
     /** @var int The group, 0 for all participants. */
@@ -688,7 +688,7 @@ class report_page {
             $limit = $length;
         }
 
-        $fieldsql = $this->rows->user_fields($this->context)->get_sql('u', true, '', '', false);
+        $fieldsql = $this->rows->user_fields()->get_sql('u', true, '', '', false);
         [$where, $params] = $this->where();
         $params = array_merge($fieldsql->params, $params);
         // Instance id or course module id, whichever keys this module's completion rows (report_module).
