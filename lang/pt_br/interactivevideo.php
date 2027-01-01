@@ -457,6 +457,7 @@ $string['privacy:metadata:xp'] = 'Os pontos de experiência ganhos pelo usuário
 $string['progress'] = 'Progresso';
 $string['progressbar'] = 'Barra de progresso';
 $string['providerapis'] = 'APIs dos provedores';
+$string['publiclinkbusy'] = 'Não foi possível preparar o link para o visualizador on-line de documentos porque outra solicitação está fazendo isso. Tente novamente em instantes.';
 $string['purchaseemail'] = 'Email de compra';
 $string['purchaseemail_desc'] = 'Insira o endereço de email que você usou para comprar este plugin. Para desativar o plugin, deixe este campo vazio.';
 $string['quality'] = 'Qualidade';

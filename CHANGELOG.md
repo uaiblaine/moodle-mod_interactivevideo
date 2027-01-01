@@ -3,6 +3,13 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Security (version `2026111108`)
+- **The poster image and the public copy of a document are no longer served to anyone without a login.** The poster
+  follows the course page: whoever sees the activity there gets it, a visitor to the front page included. The public
+  copies, which the Office 365 and Google Drive viewers fetch without a session, open only through a signed link that
+  lasts up to two hours. **Update Office viewer (`local_ivofficeviewer`) to `2026120400` or later together with this
+  version:** an older one hands those viewers an unsigned link, which they can no longer open.
+
 ### Security (version `2026111107`)
 - **A video provider's answer can no longer run script in the activity.** The embed code the iframe type fetches is cleaned
   before it is stored, the players build their own frames and take only an address on the provider's own hosts, and caption

@@ -37,4 +37,7 @@ function xmldb_interactivevideo_install() {
 
     // The report table's search folds accents on PostgreSQL through this extension, when it can be created.
     \mod_interactivevideo\local\search_sql::ensure_unaccent();
+
+    // The secret that signs the links the online document viewers fetch the public area through.
+    \mod_interactivevideo\local\public_link::ensure_secret();
 }
