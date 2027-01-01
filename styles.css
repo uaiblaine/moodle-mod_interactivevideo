@@ -427,6 +427,55 @@
     border-radius: 0 !important;
 }
 
+/* The import dialogue's list: one line per interaction, or two where one leaves no room for the title and the time. */
+.path-mod-interactivevideo .iv-import-row > .iv-import-title {
+    text-overflow: ellipsis;
+}
+
+.path-mod-interactivevideo .iv-import-row > .iv-import-xp {
+    max-width: 50px;
+}
+
+.path-mod-interactivevideo .iv-import-row > .iv-import-time {
+    max-width: 150px;
+}
+
+@media (max-width: 575.98px) {
+    .path-mod-interactivevideo .iv-import-row {
+        display: grid;
+        grid-template-columns: auto 3.25rem minmax(0, 1fr);
+    }
+
+    /* Spelled long to outrank the 40px height this sheet gives the parts of a group on Bootstrap 4. */
+    .path-mod-interactivevideo .select-interaction .input-group.iv-import-row > .input-group-prepend {
+        grid-row: 1 / span 2;
+        align-self: stretch;
+        height: auto;
+        margin-right: 0;
+    }
+
+    .path-mod-interactivevideo .select-interaction .input-group.iv-import-row > .input-group-prepend > .input-group-text {
+        height: 100%;
+    }
+
+    /* Each field moves 1px towards the one before it, so that they share a border: in Bootstrap 4 the title did not. */
+    .path-mod-interactivevideo .iv-import-row > .form-control {
+        width: calc(100% + 1px);
+        margin-left: -1px;
+        max-width: none;
+    }
+
+    .path-mod-interactivevideo .iv-import-row > .iv-import-title {
+        grid-column: 2 / span 2;
+    }
+
+    /* The second line shares the title's bottom border. */
+    .path-mod-interactivevideo .iv-import-row > .iv-import-xp,
+    .path-mod-interactivevideo .iv-import-row > .iv-import-time {
+        margin-top: -1px;
+    }
+}
+
 .path-mod-interactivevideo :where([role="main"], .modal) ul {
     margin: 0;
 }
