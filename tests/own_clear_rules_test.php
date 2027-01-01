@@ -165,6 +165,8 @@ final class own_clear_rules_test extends \advanced_testcase {
             $this->fail('the clear was accepted');
         } catch (\moodle_exception $e) {
             $this->assertSame($errorcode, $e->errorcode);
+            // The player shows this to the learner, so it is a sentence and not the key of a missing string.
+            $this->assertStringContainsString(get_string($errorcode, 'mod_interactivevideo'), $e->getMessage());
         }
         $this->assertTrue($this->still_completed($completionid, $item), 'a refused clear removed the completion');
     }

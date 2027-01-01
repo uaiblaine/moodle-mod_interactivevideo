@@ -878,10 +878,10 @@ class interactivevideo_util {
         }
         $settings = self::read_own_withdrawal_settings((int) $item->id, $cm);
         if (!$settings) {
-            throw new \moodle_exception('nopermission', 'error');
+            throw new \moodle_exception('nopermission', 'mod_interactivevideo');
         }
         if (empty($settings->hascompletion) || in_array($settings->completiontracking, ['manual', 'none'], true)) {
-            throw new \moodle_exception('nopermission', 'error');
+            throw new \moodle_exception('nopermission', 'mod_interactivevideo');
         }
 
         // Asked only of an incomplete activity whose interaction sets deleteaftercomplete alone.
@@ -906,7 +906,7 @@ class interactivevideo_util {
             return false;
         };
         if (!self::own_withdrawal_offered((string) $settings->advanced, $cm, $userid, $counted)) {
-            throw new \moodle_exception('nopermission', 'error');
+            throw new \moodle_exception('nopermission', 'mod_interactivevideo');
         }
     }
 
@@ -933,7 +933,7 @@ class interactivevideo_util {
     private static function require_own_unmark_allowed(int $itemid, $cm, int $userid): void {
         $settings = self::read_own_withdrawal_settings($itemid, $cm);
         if (!$settings) {
-            throw new \moodle_exception('nopermission', 'error');
+            throw new \moodle_exception('nopermission', 'mod_interactivevideo');
         }
         if ($settings->completiontracking === 'manual') {
             return;
@@ -943,7 +943,7 @@ class interactivevideo_util {
             return true;
         };
         if (!self::own_withdrawal_offered((string) $settings->advanced, $cm, $userid, $counted)) {
-            throw new \moodle_exception('nopermission', 'error');
+            throw new \moodle_exception('nopermission', 'mod_interactivevideo');
         }
     }
 

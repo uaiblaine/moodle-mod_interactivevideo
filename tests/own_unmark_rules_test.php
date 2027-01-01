@@ -190,6 +190,8 @@ final class own_unmark_rules_test extends \advanced_testcase {
             $this->fail('the un-mark was accepted');
         } catch (\moodle_exception $e) {
             $this->assertSame('nopermission', $e->errorcode);
+            // The player shows this to the learner, so it is a sentence and not the key of a missing string.
+            $this->assertStringContainsString(get_string('nopermission', 'mod_interactivevideo'), $e->getMessage());
         }
         $this->assertSame($transactionbefore, $DB->is_transaction_started(), 'a refusal left a transaction open or closed one');
         $this->assertEquals($rowbefore, $this->row($instance, $userid), 'a refused un-mark changed the completion row');
