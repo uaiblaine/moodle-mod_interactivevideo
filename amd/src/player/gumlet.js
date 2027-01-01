@@ -44,7 +44,10 @@ let player = {};
 let gumletjs = null;
 
 const URL_REGEX = /(?:https?:\/\/)?(?:play\.gumlet\.io\/embed|gumlet\.tv\/watch)\/([A-Za-z0-9]+)/i;
-const SDK_SRC = 'https://cdn.jsdelivr.net/npm/@gumlet/player.js@3.0/dist/main.global.js';
+// The SDK URL and its Subresource Integrity hash change together: a new version needs the hash of that exact file
+// (openssl dgst -sha384 -binary <file> | openssl base64 -A), or the browser refuses to run it.
+const SDK_SRC = 'https://cdn.jsdelivr.net/npm/@gumlet/player.js@3.0.11/dist/main.global.js';
+const SDK_INTEGRITY = 'sha384-JVZCsYvJTVo8ckPbhhOdcKF1M3vu+6DCTJlmdrcOMp9aKbe2idFuyNZIRzQ3XahH';
 
 // Embed parameters that are safe to carry over from the pasted URL. Signed playback uses
 // token + expires; the rest are cosmetic or language choices the teacher already made.
@@ -122,6 +125,8 @@ const loadSdk = () => new Promise((resolve, reject) => {
     }
     const tag = document.createElement('script');
     tag.src = SDK_SRC;
+    tag.integrity = SDK_INTEGRITY;
+    tag.crossOrigin = 'anonymous';
     tag.async = true;
     tag.setAttribute('data-gumlet-playerjs', '1');
     tag.onload = capture;

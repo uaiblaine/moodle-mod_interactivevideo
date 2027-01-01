@@ -1173,16 +1173,18 @@ define([
                         $changecaption.find('.dropdown-menu')
                             .html(`<a class="dropdown-item changecaption px-3" data-lang="" href="#">
                      <i class="bi fa-fw bi-check"></i>${await getString('off', 'mod_interactivevideo')}</a>`);
-                        let menu = '';
+                        // Track labels and codes come from the video provider, so they are set as text and attributes.
                         captions.forEach((caption, i) => {
-                            menu += `<a class="dropdown-item changecaption text-white px-3"
-                         data-lang="${caption.code}" href="#"><i class="bi fa-fw"></i>${caption.label}</a>`;
+                            const $item = $('<a class="dropdown-item changecaption text-white px-3" href="#">'
+                                + '<i class="bi fa-fw"></i></a>');
+                            $item.attr('data-lang', String(caption.code)).append(document.createTextNode(caption.label));
+                            $changecaption.find('.dropdown-menu').append($item);
                             if (i == captions.length - 1) {
-                                $changecaption.find('.dropdown-menu')
-                                    .append(menu);
                                 const lang = localStorage.getItem(`caption-${userid}`);
                                 if (lang && lang.length) {
-                                    $changecaption.find(`[data-lang="${lang}"]`).trigger('click');
+                                    // Compared, not put in a selector: a quote in a provider's code would throw.
+                                    $changecaption.find('[data-lang]').filter((_, el) => el.getAttribute('data-lang') === lang)
+                                        .trigger('click');
                                 }
                             }
                         });
@@ -2470,9 +2472,12 @@ define([
                 }
                 let qualities = quality.qualities;
                 let qualitiesLabel = quality.qualitiesLabel;
+                // Quality ids and labels come from the video provider, so they are set as attributes and text.
                 qualities.forEach((q, i) => {
-                    $('#qualitieslist').append(`<a class="dropdown-item changequality text-white px-3" data-quality="${q}"
-                         href="#"><i class="bi ${q == currentQuality ? 'bi-check' : ''} fa-fw"></i>${qualitiesLabel[i]}</a>`);
+                    const $item = $('<a class="dropdown-item changequality text-white px-3" href="#"><i class="bi fa-fw"></i></a>');
+                    $item.attr('data-quality', String(q)).append(document.createTextNode(qualitiesLabel[i]));
+                    $item.find('i').toggleClass('bi-check', q == currentQuality);
+                    $('#qualitieslist').append($item);
                 });
                 $(this).find(`[data${bsAffix}-toggle=dropdown]`).dropdown('update');
             });
@@ -2641,13 +2646,17 @@ define([
 
                 $(document).on('iv:playerRateChange', function(e) {
                     $('.changerate').find('i').removeClass('bi-check');
-                    $(`.changerate[data-rate="${e.originalEvent.detail.rate}"]`).find('i').addClass('bi-check');
+                    // Compared, not put in a selector: the value comes from the player, a quote in it would throw.
+                    const rate = String(e.originalEvent.detail.rate);
+                    $('.changerate').filter((_, el) => el.getAttribute('data-rate') === rate).find('i').addClass('bi-check');
                 });
 
                 $(document).on('iv:playerQualityChange', function(e) {
                     $('#changequality').attr('data-current', e.originalEvent.detail.quality);
                     $('.changequality').find('i').removeClass('bi-check');
-                    $(`.changequality[data-quality="${e.originalEvent.detail.quality}"]`).find('i').addClass('bi-check');
+                    const quality = String(e.originalEvent.detail.quality);
+                    $('.changequality').filter((_, el) => el.getAttribute('data-quality') === quality)
+                        .find('i').addClass('bi-check');
                 });
             };
 

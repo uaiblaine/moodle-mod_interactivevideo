@@ -1278,14 +1278,13 @@ request.
 can still move from this branch to `main`. `main` took the same release in its own 2.5 sync; what differs here:
 
 - **Not taken, as on `main`:** `require_player_access()`, `remote_fetcher::fetch_cached()`, the
-  `iv_provider_responses` cache and the two test files that prove only them. `get_from_url` keeps this branch's
-  ladder (module context with `require_login()` and `:view`, or `:addinstance` in a course or category) and its
-  `oembed_by_url` cache; `get_vdocipher` keeps the activity's-own-video check. Upstream's
-  `videos.sproutvideo.com` is not added to the fetcher's host list: this branch has no `metadata_lookup` to refuse a
-  page answer from it, and only SproutVideo's `getPoster()`, which nothing here calls, would need it.
-- The players here insert the oEmbed answer's markup, so upstream's Bunny Stream autoplay rewrite of that
-  markup is taken as upstream wrote it. Rutube's and SproutVideo's `getPoster()` encode the id and key segments
-  they put into the lookup URL; there is no `parseLink()` or `embedUrl()` on this branch.
+  `iv_provider_responses` cache and the two test files that prove only them. `get_from_url` goes through `main`'s
+  `metadata_lookup` (a viewer gets only the lookups the players build from the activity's own videos, through
+  `local\video_sources`; an author by the staff rule, `coursestaff`);
+  `get_vdocipher` keeps the activity's-own-video check.
+- The players read a provider's answer through `player/embediframe` and build their own iframe, as on `main`, so a
+  sync takes `main`'s version of a player, not upstream's markup insertion. SproutVideo's `getPoster()` also encodes the
+  id segments it puts into the lookup URL.
 - As on `main`: `setRatioProperty()` outside `onLoaded()` (eslint complexity), the watermark box's `min()` in
   custom properties (stylelint length rule), the three watermark strings in `lang/pt_br`.
   `tests/watermark_test.php` keeps upstream's docblock metadata, which this branch needs for 4.5.
@@ -1298,7 +1297,7 @@ Skip Segment **2026121000 / `1.2.1+`**, below `main`'s 2026121001. `main` took t
 2.5.1 sync" section has the full account); the choices are the same wherever the code is, and the differences are:
 
 - `ajax.php`: every conflicted action keeps this branch's row-derived authorisation (`require_login()` on the row's
-  activity and the bare capability there: this branch has no `coursestaff`). Upstream's course-context-plus-`cmid`
+  activity; the staff rule, `coursestaff`, came to it in 2026111106). Upstream's course-context-plus-`cmid`
   remap and `delete_default`'s course check are taken; the remap only changes what `get_all_contenttypes`,
   `format_text`, `get_from_url` and `get_vdocipher` read (no Bunny Stream pair here), and every in-tree caller posting
   a course context sends an interactive video's course module id.

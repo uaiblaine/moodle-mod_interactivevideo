@@ -23,7 +23,7 @@ Example context (json):
     <div id="interactivevideo-{{cm.instance}}"
          class="interactivevideo-card{{^columnlayout}} columnlayout{{/columnlayout}}{{#showposterimageright}} poster-right{{/showposterimageright}}{{#showdescription}}{{#formattedintro}} hasdescription{{/formattedintro}}{{/showdescription}} card-{{size}}{{^cm.uservisible}} iv-invisible no-pointer{{/cm.uservisible}} {{#posterimagesize}}full-width-poster{{/posterimagesize}} {{#aligncenter}}iv-aligncenter{{/aligncenter}} {{#hastracks}}hastracks{{/hastracks}}{{#hasalternative}}hasalternative{{/hasalternative}}"
          data-id="{{cm.id}}"
-         data-title="{{formattedname}}"
+         data-title="{{plainname}}"
          data-contextid="{{cm.context.id}}"
          data-instance="{{cm.instance}}"
          data-courseid="{{cm.course}}"
@@ -32,7 +32,7 @@ Example context (json):
 
         {{^cardonly}}
             <div id="iv-title-{{cm.instance}}" class="visually-hidden">
-                {{formattedname}}
+                {{plainname}}
             </div>
             {{#showdescription}}{{#formattedintro}}
                 <div id="iv-desc-{{cm.instance}}" class="visually-hidden">
@@ -44,7 +44,7 @@ Example context (json):
 
         {{#cardonly}}
             <div id="iv-title-{{cm.instance}}" class="visually-hidden">
-                {{formattedname}}
+                {{plainname}}
             </div>
             {{> mod_interactivevideo/cardonly}}
         {{/cardonly}}

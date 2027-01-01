@@ -21,7 +21,15 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
-define(['jquery', 'core/templates', 'mod_interactivevideo/spreadsheet_export'], function($, Templates, SpreadsheetExport) {
+define([
+    'jquery',
+    'core/templates',
+    'mod_interactivevideo/spreadsheet_export',
+    'mod_interactivevideo/sink_text',
+    'mod_interactivevideo/local/safe_href',
+], function($, Templates, SpreadsheetExport, SinkText, SafeHref) {
+    const {escapeHtml, plainText} = SinkText;
+    const {siteHref, externalHref, imageSrc} = SafeHref;
     const bsAffix = $('body').hasClass('bs-5') ? '-bs' : '';
     window.M.version = $('#iv-m-version').data('value');
 
@@ -130,13 +138,16 @@ define(['jquery', 'core/templates', 'mod_interactivevideo/spreadsheet_export'], 
                     <div class="col-4 mb-1 sectionname">
                         <label class="small text-muted d-block">${M.util.get_string('section', "mod_interactivevideo")}</label>
                         <select class="custom-select custom-select-sm mb-1 w-100" data-col="sectionname" multiple>
-                        ${sectionname.map((section) => `<option value="${section}">${section}</option>`).join('')}
+                        ${sectionname.map((section) => {
+                            const text = escapeHtml(plainText(section));
+                            return `<option value="${text}">${text}</option>`;
+                        }).join('')}
                         </select>
                     </div>
                     <div class="col-4 mb-1 type">
                         <label class="small text-muted d-block">${M.util.get_string('type', "mod_interactivevideo")}</label>
                         <select class="custom-select custom-select-sm mb-1 w-100" data-col="type" multiple>
-                        ${videotype.map((type) => `<option value="${type}">${type}</option>`).join('')}
+                        ${videotype.map((type) => `<option value="${escapeHtml(type)}">${escapeHtml(type)}</option>`).join('')}
                         </select>
                         </div>
                     </div>
@@ -185,7 +196,7 @@ define(['jquery', 'core/templates', 'mod_interactivevideo/spreadsheet_export'], 
                         }
                         if (row.report) {
                             retrn += `<a href="${M.cfg.wwwroot}/mod/interactivevideo/report.php?id=${row.id}" target="_blank"
-                             data-title="${row.title}"
+                             data-title="${escapeHtml(plainText(row.title))}"
                              data-href="${M.cfg.wwwroot}/mod/interactivevideo/report.php?id=${row.id}"
                               data${bsAffix}-toggle="tooltip" data${bsAffix}-placement="right" data${bsAffix}-html="true"
                              title="${M.util.get_string('report', 'mod_interactivevideo')}"
@@ -198,7 +209,7 @@ define(['jquery', 'core/templates', 'mod_interactivevideo/spreadsheet_export'], 
                     data: 'instance',
                     className: 'd-none',
                     render: function(data, type, row) {
-                        return `<a href="${row.editurl}" title="${row.title}">${row.id}</a>`;
+                        return `<a href="${escapeHtml(row.editurl)}" title="${escapeHtml(plainText(row.title))}">${row.id}</a>`;
                     }
                 },
                 {
@@ -209,9 +220,9 @@ define(['jquery', 'core/templates', 'mod_interactivevideo/spreadsheet_export'], 
                             return `<div class="wrapper d-flex flex-row align-items-start">
                                 <div class="cursor-pointer poster-wrapper"
                          data-id="${row.id}" data-instance="${row.instance}">
-                                    <img src="${row.posterimage}"
-                                        alt="${row.title}"
-                                        class="poster-image ${row.squareposter}"
+                                    <img src="${escapeHtml(imageSrc(row.posterimage))}"
+                                        alt="${escapeHtml(plainText(row.title))}"
+                                        class="poster-image ${escapeHtml(row.squareposter)}"
                                         loading="lazy">
                                     <div class="poster-overlay w-100 h-100 position-absolute">
                                         <i class="fa fa-play text-white fa-2x"></i>
@@ -219,17 +230,17 @@ define(['jquery', 'core/templates', 'mod_interactivevideo/spreadsheet_export'], 
                                 </div>
                                 <a href="${M.cfg.wwwroot + '/mod/interactivevideo/view.php?id='
                                 + row.id}" target="_blank" class="title iv-font-weight-bold py-2 px-3"
-                                      title="${row.title}">${row.title}</a>
+                                      title="${escapeHtml(plainText(row.title))}">${escapeHtml(plainText(row.title))}</a>
                                 </div>`;
                         }
-                        return row.title;
+                        return plainText(row.title);
                     }
                 },
                 {
                     data: 'title',
                     className: 'd-none title exportable',
-                    render: function(data) {
-                        return data;
+                    render: function(data, type) {
+                        return type === 'display' ? escapeHtml(plainText(data)) : plainText(data);
                     }
                 },
                 {
@@ -297,12 +308,18 @@ define(['jquery', 'core/templates', 'mod_interactivevideo/spreadsheet_export'], 
             columns.push({
                 data: 'sectionname',
                 className: 'd-none sectionname w-0 exportable',
+                render: function(data, type) {
+                    return type === 'display' ? escapeHtml(plainText(data)) : plainText(data);
+                },
             });
             columns.push({
                 data: 'url',
                 className: 'exportable',
                 render: function(data) {
-                    return `<a href="${data}" target="_blank">${data}</a>`;
+                    const href = externalHref(data);
+                    return href === null
+                        ? escapeHtml(data)
+                        : `<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${escapeHtml(data)}</a>`;
                 }
             });
 
@@ -324,8 +341,7 @@ define(['jquery', 'core/templates', 'mod_interactivevideo/spreadsheet_export'], 
                             format: {
                                 body: function(data) {
                                     // Strip HTML tags to get text only
-                                    const div = document.createElement("div");
-                                    div.innerHTML = data;
+                                    const div = new DOMParser().parseFromString(String(data ?? ''), 'text/html').body;
                                     return (div.textContent || div.innerText || "").trim();
                                 }
                             }
@@ -340,8 +356,7 @@ define(['jquery', 'core/templates', 'mod_interactivevideo/spreadsheet_export'], 
                             format: {
                                 body: function(data) {
                                     // Strip HTML tags to get text only
-                                    const div = document.createElement("div");
-                                    div.innerHTML = data;
+                                    const div = new DOMParser().parseFromString(String(data ?? ''), 'text/html').body;
                                     return (div.textContent || div.innerText || "").trim();
                                 }
                             }
@@ -356,8 +371,7 @@ define(['jquery', 'core/templates', 'mod_interactivevideo/spreadsheet_export'], 
                             format: {
                                 body: function(data) {
                                     // Strip HTML tags to get text only
-                                    const div = document.createElement("div");
-                                    div.innerHTML = data;
+                                    const div = new DOMParser().parseFromString(String(data ?? ''), 'text/html').body;
                                     return (div.textContent || div.innerText || "").trim();
                                 }
                             }
@@ -407,7 +421,8 @@ define(['jquery', 'core/templates', 'mod_interactivevideo/spreadsheet_export'], 
                 },
                 data: JSON.parse(data),
                 rowGroup: {
-                    dataSrc: 'sectionname',
+                    // The group header is written as HTML.
+                    dataSrc: (row) => escapeHtml(plainText(row.sectionname)),
                 },
                 columnDefs: [
                     {
@@ -572,7 +587,10 @@ define(['jquery', 'core/templates', 'mod_interactivevideo/spreadsheet_export'], 
             let ModalFactory;
             $(document).on('click', '.launch-report', async function(e) {
                 e.preventDefault();
-                const href = $(this).data('href');
+                const href = siteHref($(this).attr('data-href'));
+                if (!href) {
+                    return;
+                }
                 let $this = $(this);
                 if (!ModalFactory) {
                     if ((window.M.version && window.M.version >= 403) || $('#iv-m-version').data('value') >= 403) {
@@ -588,7 +606,9 @@ define(['jquery', 'core/templates', 'mod_interactivevideo/spreadsheet_export'], 
                         `<iframe src="${href}&embed=1"
                          class="w-100 position-absolute h-100 border-0"
                          allow="autoplay" style="z-index:1050"></iframe>`,
-                    title: await str.get_string('reportfor', 'mod_interactivevideo', $this.data('title')),
+                    // The attribute decodes the formatted name back to text, and the modal title is HTML.
+                    title: await str.get_string('reportfor', 'mod_interactivevideo', $('<div>').text(String($this.data('title')))
+                        .html()),
                     large: true,
                     show: false,
                     removeOnClose: true,

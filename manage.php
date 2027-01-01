@@ -191,7 +191,7 @@ if ($tab === 'settings' && get_config('mod_interactivevideo', 'enablecoursesetti
                 'title' => format_string($cm->name),
                 'type' => $cm->customdata['type'] == '' ? get_string('html5video', 'mod_interactivevideo')
                     : get_string($cm->customdata['type'], 'mod_interactivevideo'),
-                'url' => $cm->customdata['videourl'],
+                'url' => \mod_interactivevideo\local\external_url::clean($cm->customdata['videourl']),
                 'sectionnum' => $cm->sectionnum,
                 'sectionname' => $cm->sectionnum . '. ' . $format->get_section_name($cm->sectionnum),
                 'view' => $compl,
@@ -260,7 +260,9 @@ if ($tab === 'settings' && get_config('mod_interactivevideo', 'enablecoursesetti
             $list[] = $item;
         }
     }
-    echo '<textarea id="listdata" style="display: none;">' . json_encode($list) . '</textarea>';
+    // The HEX flags of view.php's blocks: a textarea decodes entities before the list parses its JSON.
+    $inlineflags = JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT;
+    echo '<textarea id="listdata" style="display: none;">' . json_encode($list, $inlineflags) . '</textarea>';
     echo '<div id="list">';
     echo $OUTPUT->render_from_template('mod_interactivevideo/managelist', [
         'type' => $activitytypes,

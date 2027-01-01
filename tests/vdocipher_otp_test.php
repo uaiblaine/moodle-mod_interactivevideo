@@ -112,4 +112,61 @@ final class vdocipher_otp_test extends \advanced_testcase {
 
         $this->assertSame('Ada Lovelace {course}', $rendered);
     }
+
+    /**
+     * A value that reads like a placeholder, a date or a quote is written once, as text, and breaks nothing.
+     *
+     * Change that must make it fail: substitute the values and then the dates over the result, or one placeholder
+     * at a time with str_replace().
+     */
+    public function test_a_value_is_not_read_as_a_placeholder(): void {
+        $user = $this->viewer([
+            'firstname' => '{email}',
+            'lastname' => "{date.Y} O'Q\"\n",
+            'email' => 'ada@example.com',
+        ]);
+
+        $rendered = vdocipher_otp::render_annotate("{'text':'{name} {email}'}", $user);
+
+        $this->assertSame("{'text':'{email} {date.Y} O\\'Q\\\" ada@example.com'}", $rendered);
+        $this->assertStringNotContainsString("\n", $rendered, 'a newline reached the statement');
+        $this->assertStringNotContainsString(date('Y'), $rendered, 'a date was resolved inside a value');
+        $other = $this->viewer(['username' => 'ada2', 'email' => 'ada2@example.com']);
+        $this->assertSame(
+            date('Y') . ' ada2@example.com',
+            vdocipher_otp::render_annotate('{date.Y} {email}', $other),
+            'control: the statement\'s own placeholders are resolved'
+        );
+    }
+
+    /**
+     * The VdoCipher API key is a masked setting, so the settings page does not show it.
+     *
+     * Change that must make it fail: declare auth_vdocipher as an admin_setting_configtext again. The list of video
+     * sources is the control: the tree was built with this plugin's settings in it.
+     *
+     * @return void
+     */
+    public function test_the_api_key_is_a_masked_setting(): void {
+        global $CFG;
+        require_once($CFG->libdir . '/adminlib.php');
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        $found = [];
+        $walk = function ($node) use (&$walk, &$found): void {
+            if ($node instanceof \admin_settingpage) {
+                foreach ((array) $node->settings as $setting) {
+                    if (($setting->plugin ?? '') === 'mod_interactivevideo') {
+                        $found[$setting->name] = get_class($setting);
+                    }
+                }
+            }
+            foreach ($node instanceof \admin_category ? $node->get_children() : [] as $child) {
+                $walk($child);
+            }
+        };
+        $walk(admin_get_root(true, true));
+        $this->assertArrayHasKey('videosources', $found, 'control: the settings tree holds this plugin');
+        $this->assertSame(\admin_setting_configpasswordunmask::class, $found['auth_vdocipher'] ?? null);
+    }
 }

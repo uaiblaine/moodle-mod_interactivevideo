@@ -33,7 +33,10 @@ import allowAutoplay from 'mod_interactivevideo/player/checkautoplay';
 let players = {};
 
 const URL_REGEX = /(?:https?:\/\/)?player\.mux\.com\/([A-Za-z0-9]+)(?:[/?#]|$)/i;
-const SDK_SRC = 'https://cdn.jsdelivr.net/npm/@mux/mux-player@3';
+// The SDK URL and its Subresource Integrity hash change together: a new version needs the hash of that exact file
+// (openssl dgst -sha384 -binary <file> | openssl base64 -A), or the browser refuses to run it.
+const SDK_SRC = 'https://cdn.jsdelivr.net/npm/@mux/mux-player@3.14.1/dist/mux-player.min.js';
+const SDK_INTEGRITY = 'sha384-r2hwCX4OrgsoUQFDVcsyWTI6mQGegptQ75LEm7gtApk4wnbLZqS8HFSdkaW3SVlO';
 const RESOLUTIONS = ['720p', '1080p', '1440p', '2160p'];
 
 // Query parameters on the watch URL are Mux Player attribute names, so they can be copied
@@ -112,6 +115,8 @@ const loadSdk = () => new Promise((resolve, reject) => {
     }
     const tag = document.createElement('script');
     tag.src = SDK_SRC;
+    tag.integrity = SDK_INTEGRITY;
+    tag.crossOrigin = 'anonymous';
     tag.async = true;
     tag.setAttribute('data-mux-player', '1');
     tag.onload = () => resolve();

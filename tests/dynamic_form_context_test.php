@@ -262,6 +262,69 @@ final class dynamic_form_context_test extends \advanced_testcase {
     }
 
     /**
+     * The poster address of a quick settings save is stored only as an absolute http(s) address.
+     *
+     * PARAM_URL passes a relative address and an ftp:// one, which the activity page would later use as an image
+     * source. Change that must make it fail: store $fromform->posterimage as it is posted again. The https row is
+     * the control: the same call keeps a good address.
+     *
+     * @param string $posted The posted address.
+     * @param string $stored What the column holds afterwards.
+     * @dataProvider poster_addresses
+     */
+    public function test_quicksettings_stores_only_an_absolute_poster_address(string $posted, string $stored): void {
+        global $DB;
+        $form = new class (null, null, 'post', '', null, true, [
+            'contextid' => \context_module::instance($this->ownvideo->cmid)->id,
+            'cmid' => $this->ownvideo->cmid,
+            'courseid' => $this->owncourse->id,
+            'interaction' => $this->ownvideo->id,
+        ], true) extends \mod_interactivevideo\form\quicksettings_form {
+            /** @var \stdClass Stands in for the submitted values. */
+            public $stubbeddata;
+
+            /**
+             * Return the stubbed submission instead of parsing a real one.
+             *
+             * @return \stdClass The stubbed submitted values.
+             */
+            public function get_data() {
+                return $this->stubbeddata;
+            }
+        };
+        $form->stubbeddata = (object) [
+            'interaction' => $this->ownvideo->id,
+            'name' => 'Poster test',
+            'posterimagefile' => 0,
+            'posterimage' => $posted,
+            'displayinline' => 0,
+            'displayasstartscreen' => 0,
+            'showdescription' => 0,
+            'introeditor' => ['text' => '', 'format' => FORMAT_HTML, 'itemid' => 0],
+            'endscreentext' => ['text' => '', 'format' => FORMAT_HTML, 'itemid' => 0],
+            'origin' => 'view',
+        ];
+
+        $form->process_dynamic_submission();
+
+        $this->assertSame($stored, $DB->get_field('interactivevideo', 'posterimage', ['id' => $this->ownvideo->id]));
+    }
+
+    /**
+     * Posted poster addresses and what is stored.
+     *
+     * @return array[] Posted, stored.
+     */
+    public static function poster_addresses(): array {
+        return [
+            'ftp' => ['ftp://example.com/y.png', ''],
+            'relative with a slash' => ['/pluginfile.php/1/mod_interactivevideo/posterimage/0/a.png', ''],
+            'protocol relative' => ['//example.com/a.png', ''],
+            'https control' => ['https://example.com/a.png', 'https://example.com/a.png'],
+        ];
+    }
+
+    /**
      * bulk_upload_form ignores the contextid it is sent.
      *
      * @return void

@@ -25,6 +25,20 @@ import {dispatchEvent} from 'core/event_dispatcher';
 import $ from 'jquery';
 import allowAutoplay from 'mod_interactivevideo/player/checkautoplay';
 import {fetchThumbnail} from 'mod_interactivevideo/player/poster';
+import {iframeFromHtml, buildIframe} from 'mod_interactivevideo/player/embediframe';
+
+/** The hosts SoundCloud serves its widget from (w.soundcloud.com). */
+const EMBED_HOSTS = ['soundcloud.com'];
+
+/** The widget iframe's attributes, set by the player rather than taken from the answer. */
+const IFRAME_ATTRIBUTES = {
+    width: '100%',
+    height: '100%',
+    scrolling: 'no',
+    frameborder: 'no',
+    allow: 'autoplay; fullscreen;',
+    allowfullscreen: 'true',
+};
 
 var player = {};
 class SoundCloud {
@@ -72,15 +86,12 @@ class SoundCloud {
         self.posterImage = json.thumbnail_url;
         let ready = false;
 
-        let $parent = $(`#${node}`).parent();
-        $(`#${node}`).replaceWith(json.html);
-        $parent.find('iframe').attr({
-            id: node,
-            width: '100%',
-            height: '100%',
-            allow: 'autoplay; fullscreen;',
-            allowfullscreen: 'true',
-        });
+        const embed = iframeFromHtml(json.html, EMBED_HOSTS);
+        if (!embed) {
+            self.sendEvent('iv:playerError', {error: json}, self.node);
+            return undefined;
+        }
+        $(`#${node}`).replaceWith(buildIframe(node, embed.src, IFRAME_ATTRIBUTES));
         return new Promise((resolve) => {
             let SC;
             const callback = function() {
@@ -180,16 +191,12 @@ class SoundCloud {
         self.aspectratio = 16 / 9;
         let ready = false;
 
-        // Find the new iframe through the node's own parent, so several players can share a page.
-        const $parent = $(`#${node}`).parent();
-        $(`#${node}`).replaceWith(json.html);
-        $parent.find('iframe').attr({
-            id: node,
-            width: '100%',
-            height: '100%',
-            allow: 'autoplay; fullscreen;',
-            allowfullscreen: 'true',
-        });
+        const embed = iframeFromHtml(json.html, EMBED_HOSTS);
+        if (!embed) {
+            self.sendEvent('iv:playerError', {error: json}, self.node);
+            return;
+        }
+        $(`#${node}`).replaceWith(buildIframe(node, embed.src, IFRAME_ATTRIBUTES));
         let SC;
         const callback = function() {
             SC = window.SC || SC;

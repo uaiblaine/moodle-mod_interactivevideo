@@ -199,4 +199,48 @@ final class page_guards_test extends \advanced_testcase {
             $this->source('manage.php')
         );
     }
+
+    /**
+     * view.php takes a forced theme only by the name of an installed theme, and only through url_theme.
+     *
+     * Structural: view.php is a page script. Change that must make it fail: read forcetheme as text again.
+     *
+     * @return void
+     */
+    public function test_view_reads_the_forced_theme_as_a_theme_name(): void {
+        $view = $this->source('view.php');
+
+        $this->assertStringContainsString("\$ft = optional_param('forcetheme', '', PARAM_THEME);", $view);
+        $this->assertSame(1, preg_match_all("/optional_param\\('forcetheme'/", $view), 'forcetheme is read once');
+        // Whether the URL may choose the theme at all is url_theme's decision (tests/local/url_theme_test.php).
+        $this->assertStringContainsString('\mod_interactivevideo\local\url_theme::page_theme($ft, ', $view);
+        $this->assertSame(2, preg_match_all('/\$ft\b/', $view), 'the requested theme is assigned once and read only by url_theme');
+        $this->assertSame('', clean_param('../../evil', PARAM_THEME), 'control: a path is not a theme name');
+        $this->assertSame('boost', clean_param('boost', PARAM_THEME), 'control: an installed theme is');
+    }
+
+    /**
+     * The interaction editor and the report force the activity's theme only through url_theme, the editor only after its
+     * capability check.
+     *
+     * Structural: interactions.php is a page script. Change that must make it fail: force the stored name as it is, or
+     * move the editor's force_theme() back above the check.
+     *
+     * @return void
+     */
+    public function test_the_editor_and_the_report_force_only_an_installed_theme(): void {
+        $rule = "\\mod_interactivevideo\\local\\url_theme::page_theme('', ";
+        foreach (['interactions.php', 'classes/report_helper.php'] as $path) {
+            $source = $this->source($path);
+            $this->assertSame(1, substr_count($source, $rule), $path);
+            $this->assertSame(1, substr_count($source, '->force_theme('), $path . ': control, the theme is forced once');
+            $this->assertStringContainsString('->force_theme($theme)', $source, $path);
+        }
+        $editor = $this->source('interactions.php');
+        $this->assertLessThan(
+            strpos($editor, '->force_theme('),
+            strpos($editor, "has_capability('mod/interactivevideo:edit', \$modulecontext)"),
+            'the theme is forced before the visitor is known to be allowed here'
+        );
+    }
 }

@@ -46,6 +46,14 @@ import {interactionSortValue} from 'mod_interactivevideo/report_sort';
 import {init as initExport} from 'mod_interactivevideo/report_tab_export';
 
 /**
+ * Escape text for HTML, for a learner's name or an interaction title placed in a confirmation or a toast.
+ *
+ * @param {*} text
+ * @returns {string}
+ */
+const escapeText = (text) => $('<div>').text(String(text ?? '')).html();
+
+/**
  * Parse annotation prop JSON, accepting a JSON string or an already-decoded object.
  *
  * @param {Object} annotation
@@ -285,15 +293,18 @@ const init = async(cmid, groupid, grademax, itemids, completionpercentage, video
         if ($identitycolumn.length > 0) {
             $identitycolumn.each(function() {
                 let $this = $(this);
+                // A user field is plain text, which the learner may be able to edit; a custom field's
+                // formatted value is HTML the server rendered.
+                const plainText = (data, type) => (type === 'display' ? $.fn.dataTable.render.text().display(data) : data);
                 columns.push({
                     data: $(this).attr('id'),
                     render: function(data, type, row) {
                         if (!row.customfields) {
-                            return data;
+                            return plainText(data, type);
                         }
                         let field = row.customfields.find(x => x.shortname === $this.attr('id').replace('profile_field_', ''));
                         if (!field) {
-                            return data;
+                            return plainText(data, type);
                         }
                         if (type === 'display') {
                             return field.formatted !== undefined ? field.formatted : data;
@@ -540,6 +551,11 @@ const init = async(cmid, groupid, grademax, itemids, completionpercentage, video
                                 return '-';
                             }
                         }
+                        // Some details carry no reportView, such as a game's progress entry. Every renderer
+                        // below, a content type's included, reads it as a string.
+                        if (typeof details.reportView !== 'string') {
+                            details.reportView = '';
+                        }
                         // Convert tooltip bs4 to bs5 for reportView.
                         if (isBS5) {
                             details.reportView = details.reportView.replace(/data-toggle="tooltip"/g, 'data-bs-toggle="tooltip"');
@@ -656,10 +672,10 @@ const init = async(cmid, groupid, grademax, itemids, completionpercentage, video
                 return;
             }
             let userid = $this.closest('tr').attr('id');
-            let userfullname = (tabledata.row($this.closest('tr')).data() || {}).fullname;
+            let userfullname = escapeText((tabledata.row($this.closest('tr')).data() || {}).fullname);
             let recordid = $this.closest('tr').find('td').eq(0).find('button').data('record');
             let cellIndex = $this.index();
-            let title = $this.closest('table').find('th').eq(cellIndex).text();
+            let title = escapeText($this.closest('table').find('th').eq(cellIndex).text());
 
             const deleteCompletionData = async() => {
                 // A confirmed delete runs once, however often the button is pressed while it does.
