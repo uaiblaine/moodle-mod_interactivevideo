@@ -27,6 +27,7 @@ import $ from 'jquery';
 import allowAutoplay from 'mod_interactivevideo/player/checkautoplay';
 import {fetchPageImage} from 'mod_interactivevideo/player/poster';
 import {buildIframe} from 'mod_interactivevideo/player/embediframe';
+import {loadEmbedly} from 'mod_interactivevideo/local/embedly';
 
 /** The player iframe's attributes, set here rather than taken from an answer. */
 const IFRAME_ATTRIBUTES = {
@@ -114,6 +115,14 @@ class Viostream {
             });
         });
 
+        let playerjs;
+        try {
+            playerjs = await loadEmbedly();
+        } catch (error) {
+            this.sendEvent('iv:playerError', {error}, this.node);
+            return undefined;
+        }
+
         let iframe = buildIframe(
             node,
             `https://play.viostream.com/iframe/${encodeURIComponent(videoId)}`,
@@ -123,7 +132,7 @@ class Viostream {
         $(`#${node}`)
             .replaceWith(iframe);
 
-        player[node] = new window.playerjs.Player(document.getElementById(node));
+        player[node] = new playerjs.Player(document.getElementById(node));
 
         return new Promise((resolve) => {
             player[node].on('ready', () => {
@@ -219,6 +228,14 @@ class Viostream {
             });
         }
 
+        let playerjs;
+        try {
+            playerjs = await loadEmbedly();
+        } catch (error) {
+            this.sendEvent('iv:playerError', {error}, this.node);
+            return;
+        }
+
         let iframe = buildIframe(
             node,
             `https://play.viostream.com/iframe/${encodeURIComponent(videoId)}`,
@@ -230,7 +247,7 @@ class Viostream {
             .replaceWith(iframe);
         $parent.removeClass('d-none w-0');
         $('.video-block, #video-block').remove();
-        player[node] = new window.playerjs.Player(document.getElementById(node));
+        player[node] = new playerjs.Player(document.getElementById(node));
 
         player[node].on('ready', () => {
             self.start = start || 0;

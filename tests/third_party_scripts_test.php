@@ -119,7 +119,7 @@ final class third_party_scripts_test extends \basic_testcase {
             preg_match("~const SDK_INTEGRITY = '([^']+)';~", $source, $hash);
             $this->assertStringContainsString($hash[1], (string) file_get_contents($root . '/' . $build), "{$build} not rebuilt");
         }
-        // Mux and Gumlet.
-        $this->assertGreaterThanOrEqual(2, $modules, 'the control: the scan found the known players');
+        // Mux, Gumlet, and the embed.ly bridge of a page that does not print its tag.
+        $this->assertGreaterThanOrEqual(3, $modules, 'the control: the scan found the known players');
     }
 }

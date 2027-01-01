@@ -26,6 +26,7 @@ import $ from 'jquery';
 import allowAutoplay from 'mod_interactivevideo/player/checkautoplay';
 import {fetchThumbnail} from 'mod_interactivevideo/player/poster';
 import {iframeFromHtml, buildIframe} from 'mod_interactivevideo/player/embediframe';
+import {loadEmbedly} from 'mod_interactivevideo/local/embedly';
 
 /** The hosts Bunny serves its embeds from: the player's link pattern and the answer name these two. */
 const EMBED_HOSTS = ['iframe.mediadelivery.net', 'player.mediadelivery.net'];
@@ -128,8 +129,15 @@ class BunnyStream {
             _this.sendEvent('iv:playerError', {error: data}, _this.node);
             return;
         }
+        let playerjs;
+        try {
+            playerjs = await loadEmbedly();
+        } catch (error) {
+            _this.sendEvent('iv:playerError', {error}, _this.node);
+            return;
+        }
         $(`#${node}`).replaceWith(buildIframe(node, playerAddress(embed.src), IFRAME_ATTRIBUTES));
-        player[node] = new window.playerjs.Player(document.getElementById(node));
+        player[node] = new playerjs.Player(document.getElementById(node));
 
         // eslint-disable-next-line consistent-return
         return new Promise((resolve) => {
@@ -214,11 +222,18 @@ class BunnyStream {
             this.sendEvent('iv:playerError', {error: data}, this.node);
             return;
         }
+        let playerjs;
+        try {
+            playerjs = await loadEmbedly();
+        } catch (error) {
+            this.sendEvent('iv:playerError', {error}, this.node);
+            return;
+        }
         let $parent = $(`#${node}`).parent();
         $(`#${node}`).replaceWith(buildIframe(node, playerAddress(embed.src), IFRAME_ATTRIBUTES));
         $parent.removeClass('d-none w-0');
         $('.video-block, #video-block').remove();
-        player[node] = new window.playerjs.Player(document.getElementById(node));
+        player[node] = new playerjs.Player(document.getElementById(node));
         self.rate = 1;
 
         player[node].on('ready', () => {
