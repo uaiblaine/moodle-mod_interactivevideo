@@ -111,7 +111,7 @@ class add_skip extends external_api {
 
         [$cm, $context] = \interactivevideo_util::resolve_instance_context((int) ($submitted['annotationid'] ?? 0));
         self::validate_context($context);
-        require_capability('mod/interactivevideo:edit', $context);
+        \mod_interactivevideo\local\coursestaff::require_staff($context, 'mod/interactivevideo:edit');
 
         /* Written from the resolved course module, never from the payload. type is forced as well:
            this is the skip segment endpoint, and a row claiming another content type would be

@@ -41,7 +41,10 @@ class flexbook_upload extends \core_form\dynamic_form {
      * Checks access for dynamic submission
      */
     protected function check_access_for_dynamic_submission(): void {
-        require_capability('mod/flexbook:addinstance', $this->get_context_for_dynamic_submission());
+        \mod_interactivevideo\local\coursestaff::require_staff(
+            $this->get_context_for_dynamic_submission(),
+            'mod/flexbook:addinstance'
+        );
     }
 
     /**

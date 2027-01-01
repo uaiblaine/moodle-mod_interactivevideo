@@ -218,13 +218,13 @@ final class scope_test extends \advanced_testcase {
         $files = get_file_storage()->get_area_files($context->id, 'mod_interactivevideo', 'content', $record->id, 'id', false);
         $this->assertCount(1, $files);
 
-        /* The teacher cannot import from a course they cannot edit, and nothing is written. Not being enrolled
-           there, they are refused by require_import_source_access()'s course entry before its capability check. */
+        // The teacher cannot import from a course they cannot edit, and nothing is written. Without a role there, they are
+        // refused by the capability, which the staff rule asks first.
         $before = $DB->count_records('interactivevideo_items');
         try {
             \interactivevideo_util::import_annotations(0, 0, 0, 0, 0, [['id' => $hiddenitem->id]], $context->id, 0);
             $this->fail('An interaction was imported from an activity the teacher cannot edit.');
-        } catch (\require_login_exception $e) {
+        } catch (\required_capability_exception $e) {
             $this->assertEquals($before, $DB->count_records('interactivevideo_items'));
         }
     }
