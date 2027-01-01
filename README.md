@@ -173,10 +173,16 @@ re-confirmation of activations. Ad hoc tasks rate outcomes after an interaction'
 changes, bring the gradebook into step after an activity's grade setting changes, and re-confirm an
 activation with the licence server.
 
-**Report fields.** The report shows the user fields chosen in _Report fields_ (username, ID number,
-email, phones, department, institution, city, country and custom profile fields) to everyone who holds
-`mod/interactivevideo:viewreport`, whatever the site's _Show user identity_ setting says. Choose them
-with that in mind.
+**Report fields.** _Report fields_ (username, ID number, email, phones, department, institution, city,
+country and custom profile fields) is a cap on the columns the report and its export may show, not a
+grant: holding `mod/interactivevideo:viewreport` shows a viewer only the chosen fields core would show
+them on its own pages. Username, ID number, email, phones, department and institution appear when the
+site's _Show user identity_ lists them and the viewer holds `moodle/site:viewuseridentity` in the activity.
+City and country appear unless _Hide user fields_ hides them, in which case the viewer needs
+`moodle/course:viewhiddenuserfields`. A custom profile field follows its own visibility: everyone for
+_Visible to everyone_, `moodle/site:viewuseridentity` for _Visible to user, teachers and admins_,
+`moodle/user:viewalldetails` for _Visible to user_ and _Not visible_. A column a viewer may not see is
+left out of their table, its rows, its sorts and filters, and the CSV or Excel export.
 
 ## Settings ##
 
@@ -191,8 +197,9 @@ Site administration > Plugins > Activity modules > Interactive video. Every sett
 - **Appearance:** `defaulttheme`, `allowcustomtheme`, `defaultappearance`, `cardsize`.
 - **Behaviour:** `defaultbehavior` (autoplay, pause on blur, letting learners delete their progress,
   preventing skipping and seeking, interaction clicks).
-- **Report:** `reportfields` (user fields shown in the report), `reportmaxlearners` (the largest
-  population loaded in one request), `reportexportsyncmax` (the largest export built on the server).
+- **Report:** `reportfields` (the user fields the report may show, see _Report fields_ above),
+  `reportmaxlearners` (the largest population loaded in one request), `reportexportsyncmax` (the largest
+  export built on the server).
 - **Provider APIs:** `enableembedly` (load the Embedly library), `auth_vdocipher` (the VdoCipher API
   secret), `vdocipher_annotate` (the VdoCipher watermark statement).
 

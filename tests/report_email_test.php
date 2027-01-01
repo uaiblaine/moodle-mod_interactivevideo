@@ -27,11 +27,12 @@ require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
 /**
  * The report sends a learner's email address only to a viewer who may read it, and searches it only then.
  *
- * The viewer is an editing teacher. Three settings decide: whether email is a report field, whether it is
- * in showuseridentity, and whether the teacher holds moodle/site:viewuseridentity. Each case that hides the
- * address has a control that differs from it by one of the three and shows it, and every case reads both
- * ways the report loads its rows (the whole population for the client-side table, one page through the web
- * service) and the server-side search. The metadata stays in the class docblock because the plugin still
+ * The viewer is an editing teacher. Two settings decide: whether email is in showuseridentity, and whether
+ * the teacher holds moodle/site:viewuseridentity; email as a report field grants nothing on its own
+ * ({@see \mod_interactivevideo\local\report_field_visibility}). Each case that hides the address has a
+ * control that differs from it by one of the two and shows it, and every case reads both ways the report
+ * loads its rows (the whole population for the client-side table, one page through the web service) and the
+ * server-side search. The metadata stays in the class docblock because the plugin still
  * supports 4.5, whose moodle-cs cannot see PHP attributes.
  *
  * @package    mod_interactivevideo
@@ -172,13 +173,18 @@ final class report_email_test extends \advanced_testcase {
     }
 
     /**
-     * A report field is shown and searched even to a teacher who may not see identity fields.
+     * A report field grants nothing: a teacher who may not see identity fields gets no address and no
+     * search on it, though the administrator chose email in the report fields setting.
+     *
+     * The control is the same teacher with the capability.
      *
      * @return void
      */
-    public function test_email_as_a_report_field_is_shown_and_searched(): void {
+    public function test_email_as_a_report_field_grants_nothing(): void {
+        $this->viewer('email', true);
+        $this->assert_shown('control: report field, with identity');
         $this->viewer('email', false);
-        $this->assert_shown('report field');
+        $this->assert_hidden('report field, without identity');
     }
 
     /**
@@ -234,16 +240,15 @@ final class report_email_test extends \advanced_testcase {
     }
 
     /**
-     * The decision itself, for the module context mod_flexbook's client-side report asks it in.
+     * The decision itself, asked in the module context.
      *
      * @return void
      */
     public function test_email_shown_decides_on_the_viewer(): void {
-        $this->viewer('idnumber', false);
-        $this->assertFalse(report_rows::email_shown(['idnumber'], $this->context));
-        $this->assertTrue(report_rows::email_shown(['idnumber', 'email'], $this->context));
+        $this->viewer('email', false);
+        $this->assertFalse(report_rows::email_shown($this->context));
         $this->setAdminUser();
-        $this->assertTrue(report_rows::email_shown(['idnumber'], $this->context), 'control: the admin may see identity');
+        $this->assertTrue(report_rows::email_shown($this->context), 'control: the admin may see identity');
         $page = new report_page($this->cm, $this->context, 0);
         $this->assertSame('dora.dias@example.com', $page->rows(0, 10, 'name', 'asc')[0]->email);
     }

@@ -67,6 +67,8 @@ final class get_report_page_test extends \advanced_testcase {
         $this->resetAfterTest();
         $generator = $this->getDataGenerator();
         set_config('reportfields', 'email,idnumber', 'mod_interactivevideo');
+        // A report field reaches a viewer only as an identity field core shows them (report_field_visibility).
+        set_config('showuseridentity', 'email,idnumber');
 
         $this->course = $generator->create_course(['groupmode' => SEPARATEGROUPS, 'groupmodeforce' => 1]);
         $this->instance = $generator->create_module('interactivevideo', ['course' => $this->course->id]);

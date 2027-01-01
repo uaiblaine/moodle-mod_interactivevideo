@@ -178,13 +178,14 @@ final class client_sinks_test extends \advanced_testcase {
     }
 
     /**
-     * The report's plain identity columns display their value as text.
+     * The report's plain identity columns display their value as text, and hand it escaped to the search.
      *
      * A user field such as idnumber can be edited by the learner when the auth plugin allows it, and the
      * column returned it as the cell's HTML. A custom profile field's formatted value stays HTML: the
-     * server renders it with the field's own display_data().
+     * server renders it with the field's own display_data(). DataTables parses the text it searches as HTML
+     * when it holds an ampersand, in an element outside the page, where an image still loads and its handler runs.
      *
-     * Change that must make it fail: return `data` unescaped from the identity column's renderer.
+     * Change that must make it fail: return `data` or `field.value` unescaped from the identity column's renderer.
      *
      * @return void
      */
@@ -195,12 +196,10 @@ final class client_sinks_test extends \advanced_testcase {
         $this->assertNotFalse($start);
         $this->assertNotFalse($end);
         $block = substr($source, $start, $end - $start);
-        $this->assertDoesNotMatchRegularExpression('/return data;/', $block);
-        $this->assertSame(2, substr_count($block, 'return plainText(data, type);'));
-        $this->assertStringContainsString(
-            "type === 'display' ? \$.fn.dataTable.render.text().display(data) : data",
-            $block
-        );
+        $this->assertDoesNotMatchRegularExpression('/return (data|field\.value);/', $block);
+        $this->assertDoesNotMatchRegularExpression('/: data;/', $block);
+        $this->assertSame(2, substr_count($block, 'return cellText(data, type);'));
+        $this->assertStringContainsString("['display', 'filter'].includes(type) ? escapeHtml(data) : data", $block);
     }
 
     /**

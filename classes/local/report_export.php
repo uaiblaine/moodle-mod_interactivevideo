@@ -124,14 +124,16 @@ class report_export {
      * The identity columns, as the report table's header lists them.
      *
      * Mirrors report_helper::get_identity_fields() for the headers and
-     * {@see \interactivevideo_util::get_report_data_by_group()} for the profile field objects.
+     * {@see \interactivevideo_util::get_report_data_by_group()} for the profile field objects: the report
+     * fields the viewer may see ({@see report_field_visibility}), so the file carries no column the table
+     * would not show them.
      *
      * @return void
      */
     protected function load_identity(): void {
-        global $CFG, $DB;
+        global $CFG;
 
-        $fields = $this->module->report_fields();
+        $fields = report_field_visibility::filter($this->module->report_fields(), $this->context);
         $shortnames = [];
         foreach ($fields as $field) {
             $this->identity[$field] = strpos($field, 'profile_field_') === 0
@@ -144,11 +146,11 @@ class report_export {
         if (!$shortnames) {
             return;
         }
-        [$insql, $params] = $DB->get_in_or_equal(array_values($shortnames), SQL_PARAMS_NAMED, 'pf');
-        $metadata = $DB->get_records_select('user_info_field', "shortname $insql", $params, '', 'id, shortname, datatype');
-        foreach ($metadata as $field) {
-            $name = 'profile_field_' . strtolower($field->shortname);
-            if (!isset($shortnames[$name])) {
+        require_once($CFG->dirroot . '/user/profile/lib.php');
+        foreach ($shortnames as $name => $shortname) {
+            // The setting is lower-cased; the field is found as core finds it, ignoring case.
+            $field = profile_get_custom_field_data_by_shortname($shortname, false);
+            if (!$field) {
                 continue;
             }
             require_once($CFG->dirroot . '/user/profile/field/' . $field->datatype . '/field.class.php');
@@ -342,7 +344,7 @@ class report_export {
             return null;
         }
         $coursecontext = \context_course::instance($this->cm->course);
-        // The identity columns in the activity's module context, as the report table selects them.
+        // The identity columns in the module context load_identity() decided the report fields in.
         $userfields = \core_user\fields::for_userpic()->with_identity($this->context)
             ->including(...array_keys($this->identity));
         $fieldsql = $userfields->get_sql('u', true, '', '', false);

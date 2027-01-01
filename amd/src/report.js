@@ -41,6 +41,7 @@ import quickform from './quickform';
 import ModalEvents from 'core/modal_events';
 import Base from 'mod_interactivevideo/type/base';
 import {sanitiseReportHtml} from 'mod_interactivevideo/report_view';
+import {escapeHtml} from 'mod_interactivevideo/sink_text';
 import {addPictures} from 'mod_interactivevideo/report_picture';
 import {interactionSortValue} from 'mod_interactivevideo/report_sort';
 import {init as initExport} from 'mod_interactivevideo/report_tab_export';
@@ -293,23 +294,24 @@ const init = async(cmid, groupid, grademax, itemids, completionpercentage, video
         if ($identitycolumn.length > 0) {
             $identitycolumn.each(function() {
                 let $this = $(this);
-                // A user field is plain text, which the learner may be able to edit; a custom field's
-                // formatted value is HTML the server rendered.
-                const plainText = (data, type) => (type === 'display' ? $.fn.dataTable.render.text().display(data) : data);
+                // A user field is plain text, which the learner may be able to edit; a custom field's formatted value
+                // is HTML the server rendered. DataTables parses the text it searches as HTML, to decode its entities,
+                // so that is escaped as well as what is displayed.
+                const cellText = (data, type) => (['display', 'filter'].includes(type) ? escapeHtml(data) : data);
                 columns.push({
                     data: $(this).attr('id'),
                     render: function(data, type, row) {
                         if (!row.customfields) {
-                            return plainText(data, type);
+                            return cellText(data, type);
                         }
                         let field = row.customfields.find(x => x.shortname === $this.attr('id').replace('profile_field_', ''));
                         if (!field) {
-                            return plainText(data, type);
+                            return cellText(data, type);
                         }
                         if (type === 'display') {
-                            return field.formatted !== undefined ? field.formatted : data;
+                            return field.formatted !== undefined ? field.formatted : cellText(data, type);
                         }
-                        return field.value; // Raw value for filtering/sorting.
+                        return cellText(field.value, type); // The stored value, for filtering and sorting.
                     },
                 });
             });
