@@ -26,6 +26,16 @@ import {dispatchEvent} from 'core/event_dispatcher';
 import $ from 'jquery';
 import allowAutoplay from 'mod_interactivevideo/player/checkautoplay';
 import {fetchPageImage} from 'mod_interactivevideo/player/poster';
+import {buildIframe} from 'mod_interactivevideo/player/embediframe';
+
+/** The player iframe's attributes, set here rather than taken from an answer. */
+const IFRAME_ATTRIBUTES = {
+    referrerpolicy: 'strict-origin-when-cross-origin',
+    webkitallowfullscreen: '',
+    mozallowfullscreen: '',
+    allowfullscreen: '',
+    frameborder: '0',
+};
 
 var player = {};
 class Viostream {
@@ -104,9 +114,11 @@ class Viostream {
             });
         });
 
-        let iframe = `<iframe src="https://play.viostream.com/iframe/${videoId}" id="${node}"
-        referrerpolicy="strict-origin-when-cross-origin" webkitallowfullscreen mozallowfullscreen allowfullscreen
-         frameborder="0" ></iframe>`;
+        let iframe = buildIframe(
+            node,
+            `https://play.viostream.com/iframe/${encodeURIComponent(videoId)}`,
+            IFRAME_ATTRIBUTES
+        );
 
         $(`#${node}`)
             .replaceWith(iframe);
@@ -207,9 +219,11 @@ class Viostream {
             });
         }
 
-        let iframe = `<iframe src="https://play.viostream.com/iframe/${videoId}" id="${node}"
-        referrerpolicy="strict-origin-when-cross-origin" webkitallowfullscreen mozallowfullscreen allowfullscreen
-         frameborder="0" ></iframe>`;
+        let iframe = buildIframe(
+            node,
+            `https://play.viostream.com/iframe/${encodeURIComponent(videoId)}`,
+            IFRAME_ATTRIBUTES
+        );
 
         let $parent = $(`#${node}`).parent();
         $(`#${node}`)

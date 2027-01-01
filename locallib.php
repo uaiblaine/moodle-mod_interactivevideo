@@ -420,39 +420,19 @@ class interactivevideo_util {
      * rate-limit, and rightly. The answer is public metadata about the video and identical for every
      * viewer, so one entry serves all of them.
      *
-     * The response is only stored when the fetch succeeded: a provider having a bad minute must not
-     * be remembered for an hour.
+     * The fetch, its bounds and its caches are {@see \mod_interactivevideo\local\metadata_lookup::fetch()}:
+     * only an accepted answer is stored for the hour, a failure is remembered for a minute. A server-side
+     * caller, so no per-caller ceiling; ajax.php's get_from_url goes through metadata_lookup::answer() instead.
      *
      * @param string $url The provider URL to fetch, already validated as PARAM_URL by the caller.
      * @return string The response body.
-     * @throws \moodle_exception When the fetch fails, or when the host is not on the site's allow list.
+     * @throws \moodle_exception invalidurl when the lookup is refused or fails.
      */
     public static function fetch_remote_metadata($url) {
-        $cache = \cache::make('mod_interactivevideo', 'oembed_by_url');
-        // Hashed because a URL carries characters a cache key may not, ':' among them.
-        $key = sha1($url);
-        $cached = $cache->get($key);
-        if ($cached !== false) {
-            return $cached;
-        }
-
-        /* Through the plugin's one outbound helper, which applies Moodle's SSRF guard, the site's
-           host allow list and, unlike a bare curl, a total timeout as well as a connect one — a
-           provider that accepts the connection and then stalls would otherwise hold this worker
-           until the web server gives up, since a blocked read does not count towards
-           max_execution_time. A host the site does not allow raises its own exception there, which
-           is deliberately left to propagate rather than being reported as a bad URL. */
-        $response = \mod_interactivevideo\local\remote_fetcher::fetch(
-            $url,
-            \mod_interactivevideo\local\remote_fetcher::get_provider_hosts()
-        );
-        // An empty body means the request failed, so it is a failure here and is never remembered:
-        // a provider having a bad minute must not be cached for an hour.
+        $response = \mod_interactivevideo\local\metadata_lookup::fetch((string) $url);
         if ($response === '') {
             throw new \moodle_exception('invalidurl', 'error');
         }
-
-        $cache->set($key, $response);
         return $response;
     }
 
@@ -2352,6 +2332,14 @@ class interactivevideo_util {
            merge of duplicate rows against the clear's own tombstone (completion_reconciler::merge_rows()). A
            detail without a completion time reads as in progress, so none is added where the browser sent none. */
         unset($detail->deleted, $detail->timedeleted);
+        // A percentage is read back into a style attribute and a progress bar: a number from 0 to 100, or none.
+        if (property_exists($detail, 'percentage')) {
+            if (is_numeric($detail->percentage)) {
+                $detail->percentage = min(max((float) $detail->percentage, 0.0), 100.0);
+            } else {
+                unset($detail->percentage);
+            }
+        }
         if (property_exists($detail, 'timecompleted')) {
             $now = (int) floor(microtime(true) * 1000);
             if (!is_numeric($detail->timecompleted)) {

@@ -25,6 +25,28 @@ import $ from 'jquery';
 import allowAutoplay from 'mod_interactivevideo/player/checkautoplay';
 import fetchOembed from 'mod_interactivevideo/player/oembed';
 import {fetchPage, fetchThumbnail} from 'mod_interactivevideo/player/poster';
+import {iframeFromHtml, buildIframe} from 'mod_interactivevideo/player/embediframe';
+
+/** The hosts SproutVideo serves its embeds from: those of the link pattern (videos.sproutvideo.com, vids.io). */
+const EMBED_HOSTS = ['sproutvideo.com', 'vids.io'];
+
+/** The player iframe's attributes, set by the player rather than taken from the answer. */
+const IFRAME_ATTRIBUTES = {
+    'class': 'sproutvideo-player',
+    frameborder: '0',
+    referrerpolicy: 'no-referrer-when-downgrade',
+    allow: 'autoplay; fullscreen; picture-in-picture; encrypted-media;',
+};
+
+/**
+ * The embed address of a video id taken from the author's link, each path segment encoded.
+ *
+ * An embed link carries the id and a security token as two segments, which stay as they are.
+ *
+ * @param {string} videoId The id, with any segments after it
+ * @return {string}
+ */
+const embedUrl = (videoId) => 'https://videos.sproutvideo.com/embed/' + videoId.split('/').map(encodeURIComponent).join('/');
 
 let player = {};
 
@@ -54,15 +76,15 @@ class SproutVideo {
             return '';
         }
         // An embed URL keeps its security token; a watch URL needs only the id.
-        const segments = url.includes('embed') ? match[1].split('/') : [match[1].split('/')[0]];
+        const videoId = url.includes('embed') ? match[1] : match[1].split('/')[0];
         // Each segment encoded, so what the link carries cannot reach another path or parameter of the lookup.
-        const videoId = segments.map((segment) => encodeURIComponent(segment)).join('/');
-        const poster = await fetchThumbnail(`https://sproutvideo.com/oembed.json?url=https://sproutvideo.com/videos/${videoId}`);
+        const segments = videoId.split('/').map(encodeURIComponent).join('/');
+        const poster = await fetchThumbnail(`https://sproutvideo.com/oembed.json?url=https://sproutvideo.com/videos/${segments}`);
         if (poster || !url.includes('embed')) {
             return poster;
         }
         // A private video has no oEmbed; its embed page still names the poster.
-        const html = await fetchPage(`https://videos.sproutvideo.com/embed/${videoId}`);
+        const html = await fetchPage(embedUrl(videoId));
         const found = /"thumbnailUrl"\s*:\s*"(https:[^"]+)"/.exec(html);
         return found ? found[1].replace(/\\\//g, '/') : '';
     }
@@ -92,8 +114,10 @@ class SproutVideo {
 
         let data = await getData();
         let iframeurl = '';
-        if (data.error) {
-            iframeurl = `https://videos.sproutvideo.com/embed/${videoId}`;
+        // The iframe's address is read from the answer without building its markup.
+        const embed = data.error ? null : iframeFromHtml(data.html, EMBED_HOSTS);
+        if (!embed) {
+            iframeurl = embedUrl(videoId);
             self.title = 'Private Video';
             self.aspectratio = 16 / 9;
             if (!url.includes('embed')) {
@@ -103,16 +127,12 @@ class SproutVideo {
             self.title = data.title;
             self.aspectratio = data.width / data.height;
             self.posterImage = data.thumbnail_url;
-            // Get iframe url from data.html
-            let iframe = $(data.html);
-            iframeurl = iframe.attr('src');
+            iframeurl = embed.src;
         }
 
         iframeurl += '?fullscreenButton=false&volume=0';
 
-        $(`#${node}`).replaceWith(`<iframe id="${node}" class='sproutvideo-player'
-                 src='${iframeurl}' frameborder='0' referrerpolicy="no-referrer-when-downgrade"
-                  allow="autoplay; fullscreen; picture-in-picture; encrypted-media;"></iframe>`);
+        $(`#${node}`).replaceWith(buildIframe(node, iframeurl, IFRAME_ATTRIBUTES));
 
         return new Promise((resolve, reject) => {
             const executeFunction = (playerInstance) => {
@@ -290,8 +310,10 @@ class SproutVideo {
         };
         let data = await getData();
         let iframeurl = '';
-        if (data.error) {
-            iframeurl = `https://videos.sproutvideo.com/embed/${videoId}`;
+        // The iframe's address is read from the answer without building its markup.
+        const embed = data.error ? null : iframeFromHtml(data.html, EMBED_HOSTS);
+        if (!embed) {
+            iframeurl = embedUrl(videoId);
             self.title = 'Private Video';
             self.aspectratio = 16 / 9;
             if (!url.includes('embed')) {
@@ -301,9 +323,7 @@ class SproutVideo {
             self.title = data.title;
             self.aspectratio = data.width / data.height;
             self.posterImage = data.thumbnail_url;
-            // Get iframe url from data.html
-            let iframe = $(data.html);
-            iframeurl = iframe.attr('src');
+            iframeurl = embed.src;
         }
 
         iframeurl += '?fullscreenButton=false&volume=0';
@@ -314,15 +334,14 @@ class SproutVideo {
             iframeurl += `&t=${start}`;
         }
 
-        $.get(iframeurl).catch(() => {
+        // Only whether the address answers matters: as text, jQuery evaluates nothing it is sent back.
+        $.ajax({url: iframeurl, dataType: 'text'}).catch(() => {
             self.sendEvent('iv:playerError', {message: 'Video not found'}, self.node);
         });
 
         $('.video-block').remove();
         $('#annotation-canvas').removeClass('d-none w-0');
-        $(`#${node}`).replaceWith(`<iframe id="${node}" class='sproutvideo-player'
-                 src='${iframeurl}' frameborder='0' referrerpolicy="no-referrer-when-downgrade"
-                  allow="autoplay; fullscreen; picture-in-picture; encrypted-media;"></iframe>`);
+        $(`#${node}`).replaceWith(buildIframe(node, iframeurl, IFRAME_ATTRIBUTES));
 
         // Create a player instance.
         if (!window.SV) {

@@ -3,6 +3,26 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Security (version `2026111107`)
+- **A video provider's answer can no longer run script in the activity.** The embed code the iframe type fetches is cleaned
+  before it is stored, the players build their own frames and take only an address on the provider's own hosts, and caption
+  and quality names are written as text. The PeerTube player built its frame from whatever the instance answered, and the
+  Rutube player accepted messages from any window.
+- **Activity and interaction names stay text** on the course card, the manage table, the sidebar, the report's dialogues,
+  filters and exports, and the data a page hands to its scripts.
+- **Video and poster addresses are kept only when they are absolute http(s) addresses,** in every place that saves them: the
+  activity form, a restore, a dropped list and the quick settings.
+- **The server follows a provider's redirects only to hosts on the list,** refuses answers that are too large or compressed,
+  and asks over https. A viewer gets lookups only for the videos of the activity they are in, a Flexbook's
+  video pages included, with a limit per minute.
+- **Mux, Gumlet and embed.ly scripts load at an exact version with an integrity hash.** The README lists every external
+  script and which ones cannot be pinned.
+- An interactions package above 500 entries or 500 MB, or one that cannot be listed, is refused before it is unpacked. A
+  dropped list takes at most 200 videos.
+- The VdoCipher key is a masked setting, and its watermark writes the viewer's details in one pass.
+- The editor, the report and the player page force only an installed theme, and only after the access checks. Answers of the
+  AJAX scripts are never read as HTML, and a posted percentage is stored as a number from 0 to 100.
+
 ### Security (version `2026111106`)
 - **A teacher whose own enrolment is suspended or has ended is refused at every staff door.** Moodle keeps the role when an
   enrolment lapses, and in a course open to guests without a password it lets that person back in as a guest, so the

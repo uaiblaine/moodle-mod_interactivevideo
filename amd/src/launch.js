@@ -25,6 +25,7 @@ import {getString} from 'core/str';
 import Templates from 'core/templates';
 import ModalEvents from 'core/modal_events';
 import {dispatchEvent} from 'core/event_dispatcher';
+import {siteHref} from 'mod_interactivevideo/local/safe_href';
 
 let playerModal;
 let ModalFactory;
@@ -280,7 +281,7 @@ export default {
                 history.pushState(null, null, M.cfg.wwwroot + '/mod/interactivevideo/view.php?id=' + id);
                 // Update the title of tab to the activity name.
                 if ($card) {
-                    let activitytitle = $card.data('title');
+                    let activitytitle = $card.attr('data-title');
                     document.title = activitytitle;
                 } else {
                     document.title = $('li[data-id="' + id + '"] .activityname').text();
@@ -572,7 +573,11 @@ export default {
 
         $(document).on('click', '.open-external-link', function() {
             playerModal.hide();
-            window.open($(this).data('href'), '_blank');
+            // The template's link carries no data-href and opens through its own href; only a site address is opened here.
+            const href = siteHref($(this).attr('data-href'));
+            if (href) {
+                window.open(href, '_blank');
+            }
         });
 
         $(document).on('click', '.interactivevideo-card .description-toggle', function() {
@@ -603,7 +608,10 @@ export default {
         // Launch report modal.
         $(document).on('click', '.launch-report', async function(e) {
             e.preventDefault();
-            const href = $(this).data('href');
+            const href = siteHref($(this).attr('data-href'));
+            if (!href) {
+                return;
+            }
 
             // If control or command key is pressed, open the modal. Otherwise, follow the link.
             if (!e.ctrlKey && !e.metaKey) {
@@ -617,7 +625,10 @@ export default {
                          class="w-100 position-absolute h-100 border-0"
                          allow="autoplay"
                          style="z-index:1050;"></iframe>`,
-                title: await getString('reportfor', 'mod_interactivevideo', $(this).data('title')),
+                // The attribute holds the name as text (s() keeps a numeric entity, which the attribute then
+                // decodes into a tag), and the modal title is HTML: escape it as manage.js does.
+                title: await getString('reportfor', 'mod_interactivevideo', $('<div>')
+                    .text(String($(this).attr('data-title') ?? '')).html()),
                 large: true,
                 show: false,
                 removeOnClose: true,
@@ -639,9 +650,11 @@ export default {
         $(document).on('click', '.iv_quickform', async function(e) {
             const $this = $(this);
             e.preventDefault();
-            const href = $this.data('href');
             if (!e.ctrlKey && !e.metaKey) {
-                window.location.href = href;
+                const href = siteHref($this.attr('data-href'));
+                if (href) {
+                    window.location.href = href;
+                }
                 return;
             }
 

@@ -575,4 +575,106 @@ final class bulk_upload_import_test extends \advanced_testcase {
         $files = get_file_storage()->get_area_files($contextid, 'user', 'draft', false, 'id', false);
         return array_unique(array_map(fn($file) => (int) $file->get_itemid(), array_values($files)));
     }
+
+    /**
+     * A package listing more entries than the cap is refused before anything is unpacked.
+     *
+     * The same package one entry under the cap is imported, so the refusal is the cap and not the package.
+     *
+     * Change that must make it fail: remove the call to require_package_within_limits() before extraction.
+     *
+     * @return void
+     */
+    public function test_a_package_with_too_many_entries_is_refused_before_unpacking(): void {
+        $context = \context_module::instance($this->instance->cmid);
+        $files = ['annotations.json' => '[]'];
+        for ($i = 0; $i < 500; $i++) {
+            $files["f{$i}.txt"] = 'x';
+        }
+        // 501 entries.
+        try {
+            $this->submit($this->package($files));
+            $this->fail('A package of 501 entries was imported.');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('importpackagetoolarge', $e->errorcode);
+        }
+        $this->assertTrue(get_file_storage()->is_area_empty(
+            $context->id,
+            'mod_interactivevideo',
+            'unpacked',
+            $this->instance->cmid
+        ), 'something was unpacked before the refusal');
+
+        // Control: 500 entries pass the cap and fail only on what they hold, which is nothing readable.
+        array_pop($files);
+        try {
+            $this->submit($this->package($files));
+        } catch (\moodle_exception $e) {
+            $this->assertNotSame('importpackagetoolarge', $e->errorcode);
+        }
+    }
+
+    /**
+     * A package whose entries add up to more bytes than the cap is refused.
+     *
+     * Change that must make it fail: stop adding the entries' sizes.
+     *
+     * @return void
+     */
+    public function test_a_package_with_too_many_bytes_is_refused(): void {
+        require_once(__DIR__ . '/fixtures/byte_limited_upload_form.php');
+        // The form's constructor needs a request; the size rule does not.
+        $form = (new \ReflectionClass(\mod_interactivevideo\form\byte_limited_upload_form::class))
+            ->newInstanceWithoutConstructor();
+        $draftitemid = $this->package(['annotations.json' => str_repeat('x', 11)]);
+        $files = get_file_storage()->get_area_files(
+            \context_user::instance($this->teacher->id)->id,
+            'user',
+            'draft',
+            $draftitemid,
+            'id',
+            false
+        );
+        try {
+            $form->check(reset($files));
+            $this->fail('A package over the byte cap was accepted.');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('importpackagetoolarge', $e->errorcode);
+        }
+    }
+
+    /**
+     * A package whose directory cannot be listed is refused, where it used to count as holding nothing.
+     *
+     * The size rule is asked directly: an import of the same file fails later anyway, so only the rule itself shows
+     * that nothing is unpacked on a directory nobody could read. The valid package is the control.
+     *
+     * Change that must make it fail: iterate `[]` for a listing that is not an array again.
+     *
+     * @return void
+     */
+    public function test_a_package_that_cannot_be_listed_is_refused_before_unpacking(): void {
+        require_once(__DIR__ . '/fixtures/byte_limited_upload_form.php');
+        $form = (new \ReflectionClass(\mod_interactivevideo\form\byte_limited_upload_form::class))
+            ->newInstanceWithoutConstructor();
+        $usercontextid = \context_user::instance($this->teacher->id)->id;
+        $draftitemid = file_get_unused_draft_itemid();
+        $corrupt = get_file_storage()->create_file_from_string([
+            'contextid' => $usercontextid,
+            'component' => 'user',
+            'filearea' => 'draft',
+            'itemid' => $draftitemid,
+            'filepath' => '/',
+            'filename' => 'package.ivz',
+        ], 'this is not a zip archive');
+        $this->assertFalse($corrupt->list_files(get_file_packer('application/zip')), 'precondition: the directory is unreadable');
+        try {
+            $form->check($corrupt);
+            $this->fail('A package that cannot be listed was accepted.');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('importnotapackage', $e->errorcode);
+        }
+        // Core reports the unreadable archive to a developer on some branches, once per reading.
+        $this->resetDebugging();
+    }
 }

@@ -24,6 +24,14 @@
 import $ from 'jquery';
 import {dispatchEvent} from 'core/event_dispatcher';
 import allowAutoplay from 'mod_interactivevideo/player/checkautoplay';
+import {buildIframe} from 'mod_interactivevideo/player/embediframe';
+
+/** The player iframe's attributes, set here rather than taken from an answer. */
+const IFRAME_ATTRIBUTES = {
+    frameborder: '0',
+    allowfullscreen: 'true',
+    allow: 'encrypted-media',
+};
 
 let player = {};
 class VdoCipher {
@@ -102,7 +110,8 @@ class VdoCipher {
         }
         this.otp = data.otp;
         this.playbackInfo = data.playbackInfo;
-        this.iframesrc = `https://player.vdocipher.com/v2/?otp=${this.otp}&playbackInfo=${this.playbackInfo}`;
+        this.iframesrc = `https://player.vdocipher.com/v2/?otp=${encodeURIComponent(this.otp)}`
+            + `&playbackInfo=${encodeURIComponent(this.playbackInfo)}`;
         return true;
     }
     /**
@@ -170,11 +179,7 @@ class VdoCipher {
         var firstScriptTag = document.getElementsByTagName('script')[0];
         firstScriptTag.parentNode.insertBefore(tag, firstScriptTag);
 
-        $(`#${node}`).replaceWith(`
-            <iframe id="${node}"
-            src="${self.iframesrc}`
-            + `&controls=on"
-             frameborder=0 allowFullScreen="true" allow="encrypted-media"></iframe>`);
+        $(`#${node}`).replaceWith(buildIframe(node, `${self.iframesrc}&controls=on`, IFRAME_ATTRIBUTES));
 
         let iframe = document.getElementById(node);
         /**
@@ -251,11 +256,11 @@ class VdoCipher {
         var firstScriptTag = document.getElementsByTagName('script')[0];
         firstScriptTag.parentNode.insertBefore(tag, firstScriptTag);
 
-        $(`#${node}`).replaceWith(`
-            <iframe id="${node}"
-            src="${self.iframesrc}`
-            + `&controls=${showControls ? "on" : "off"}"
-             frameborder=0 allowFullScreen="true" allow="encrypted-media"></iframe>`);
+        $(`#${node}`).replaceWith(buildIframe(
+            node,
+            `${self.iframesrc}&controls=${showControls ? "on" : "off"}`,
+            IFRAME_ATTRIBUTES
+        ));
 
         let iframe = document.getElementById(node);
         /**

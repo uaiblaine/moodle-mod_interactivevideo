@@ -318,11 +318,12 @@ export default class Chapter extends Base {
             let container = self.isEditMode() ? '#timeline' : '#wrapper';
             let placement = 'top';
             let title = annotation.formattedtitle;
-            title = title.replace(/'/g, '&apos;')
+            // The title is already HTML; this escapes it once for the single-quoted attribute, ampersands first.
+            title = title.replace(/&/g, '&amp;')
+                .replace(/'/g, '&apos;')
                 .replace(/"/g, '&quot;')
                 .replace(/</g, '&lt;')
-                .replace(/>/g, '&gt;')
-                .replace(/&/g, '&amp;');
+                .replace(/>/g, '&gt;');
             $("#video-nav ul").append(`<li class="${classes}" data-timestamp="${annotation.timestamp}"
               data-id="${annotation.id}" style="left: calc(${percentage}% - 5px)">
         <div class="item" data${self.isBS5 ? '-bs' : ''}-toggle="tooltip" data${self.isBS5 ? '-bs' : ''}-container="${container}"

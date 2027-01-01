@@ -829,7 +829,10 @@ export default {
 
             // Handle timeline block.
             $videotimeline.css({
-                'background-image': 'url(' + posterimage + ')',
+                // Quoted, with what could end the string encoded: the address is the activity's stored value.
+                'background-image': posterimage
+                    ? 'url("' + String(posterimage).replace(/["\\\n\r]/g, encodeURIComponent) + '")'
+                    : 'none',
                 'background-size': 'contain',
                 'background-repeat': 'no-repeat',
             });
@@ -2293,7 +2296,9 @@ export default {
 
         $(document).on('iv:playerRateChange', function(e) {
             $('.changerate').find('i').removeClass('bi-check');
-            $(`.changerate[data-rate="${e.originalEvent.detail.rate}"]`).find('i').addClass('bi-check');
+            // Compared, not put in a selector: the value comes from the player, a quote in it would throw.
+            const rate = String(e.originalEvent.detail.rate);
+            $('.changerate').filter((_, el) => el.getAttribute('data-rate') === rate).find('i').addClass('bi-check');
         });
 
         // Handle video control:: Quality change
@@ -2306,9 +2311,12 @@ export default {
             }
             let qualities = quality.qualities;
             let qualitiesLabel = quality.qualitiesLabel;
+            // Quality ids and labels come from the video provider, so they are set as attributes and text.
             qualities.forEach((q, i) => {
-                $('#qualitieslist').append(`<a class="dropdown-item changequality px-3" data-quality="${q}"
-                         href="#"><i class="bi ${q == currentQuality ? 'bi-check' : ''} fa-fw"></i>${qualitiesLabel[i]}</a>`);
+                const $item = $('<a class="dropdown-item changequality px-3" href="#"><i class="bi fa-fw"></i></a>');
+                $item.attr('data-quality', String(q)).append(document.createTextNode(qualitiesLabel[i]));
+                $item.find('i').toggleClass('bi-check', q == currentQuality);
+                $('#qualitieslist').append($item);
             });
             $(this).find(`[data${bsAffix}-toggle=dropdown]`).dropdown('update');
         });

@@ -37,6 +37,12 @@ define('READ_ONLY_SESSION', true);
 require_once('../../config.php');
 require_once('locallib.php');
 
+// Core's setup sends a JSON content type for every AJAX_SCRIPT (text/plain when files are posted); nosniff keeps the
+// browser to it, so an answer holding text a caller wrote is never read as HTML.
+if (!headers_sent()) {
+    header('X-Content-Type-Options: nosniff');
+}
+
 $action = required_param('action', PARAM_TEXT);
 $token = optional_param('token', '', PARAM_TEXT);
 $cmid = optional_param('cmid', 0, PARAM_INT);
@@ -122,8 +128,11 @@ switch ($action) {
         break;
     case 'format_text':
         // The caller sends no instance, so the context cannot be derived. Constrain what it may send
-        // instead: the content is rendered with noclean, so a caller who cannot edit in this activity
-        // must not reach it.
+        // instead. The text is rendered with noclean because learners reach this too: annotation, quiz and
+        // content-bank feedback written by authors (whose capability carries RISK_XSS) is formatted here on the
+        // playback path, and cleaning it would strip their embeds. What a caller posts comes back only to that
+        // caller, behind its sesskey, under the JSON content type core sends for an AJAX script, which nosniff above keeps
+        // the browser to, so a learner can only reflect markup into their own session.
         if ($context->contextlevel != CONTEXT_MODULE) {
             throw new moodle_exception('invalidcontext');
         }
@@ -149,9 +158,8 @@ switch ($action) {
         if ($context->contextlevel == CONTEXT_MODULE) {
             // Several providers resolve their oEmbed metadata server-side from inside the player's
             // load(), so this sits on the learner playback path and cannot require an authoring
-            // capability. What stops the SSRF is the allow list behind the helper below, not the
-            // capability level. The module is resolved without naming its type: the players are
-            // shared with mod_flexbook, which posts its own module context.
+            // capability. The module is resolved without naming its type: the players are shared with
+            // mod_flexbook, which posts its own module context.
             $urlcm = get_coursemodule_from_id('', $context->instanceid, 0, false, MUST_EXIST);
             require_login($urlcm->course, false, $urlcm);
             require_capability('mod/interactivevideo:view', $context);
@@ -162,12 +170,18 @@ switch ($action) {
             throw new moodle_exception('invalidcontext');
         }
         $url = required_param('url', PARAM_URL);
-        /* Fetch through Moodle's wrapper so $CFG->curlsecurityblockedhosts and the allowed-port list
-           apply. The previous file_get_contents/ignoresecurity pair let any authenticated user aim
-           the server at internal addresses. The helper adds the cache that keeps a cohort opening
-           the same lecture from becoming that many requests to the provider, and the total timeout
-           the wrapper does not set. */
-        echo interactivevideo_util::fetch_remote_metadata($url);
+        /* metadata_lookup decides which URL this caller may have fetched (a learner only those the players build
+           from the module's own videos), and fetches it through the provider allow list with a bounded, shared
+           cache, a remembered failure and a per-caller ceiling. A refusal answers exactly as a failed fetch always
+           has, the invalidurl error: the players raise their error event on that envelope, while an empty body
+           leaves some of them (soundcloud, rumble, rutube) waiting on a parse that throws.
+           Several players build their embed from an answer's html, so the answer is cleaned on the way out (a fresh
+           one and a cached one alike); only a page, which two players read themselves, passes as it is. */
+        $answer = \mod_interactivevideo\local\metadata_lookup::answer($context, $url);
+        if ($answer === '') {
+            throw new moodle_exception('invalidurl', 'error');
+        }
+        echo \mod_interactivevideo\local\oembed_html::clean_json_body($answer);
         break;
     case 'update_videotime':
         $id = required_param('id', PARAM_INT);

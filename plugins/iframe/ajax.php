@@ -24,6 +24,10 @@
 
 define('AJAX_SCRIPT', true);
 require_once('../../../../config.php');
+// Core's setup sends a JSON content type for every AJAX_SCRIPT; nosniff keeps the browser to it.
+if (!headers_sent()) {
+    header('X-Content-Type-Options: nosniff');
+}
 $action = required_param('action', PARAM_TEXT);
 $contextid = required_param('contextid', PARAM_INT);
 $context = context::instance_by_id($contextid);
@@ -42,12 +46,13 @@ switch ($action) {
         $url = required_param('url', PARAM_URL);
         // Only the oEmbed endpoints named in providers.json may be fetched, through Moodle's curl
         // wrapper, so $CFG->curlsecurityblockedhosts and the allowed-port list apply on top of the
-        // allowlist. The file_get_contents and ignoresecurity pair this replaces let any editing
-        // teacher aim the server at an internal address and read the response back.
-        echo \mod_interactivevideo\local\remote_fetcher::fetch(
+        // allowlist.
+        $response = \mod_interactivevideo\local\remote_fetcher::fetch(
             $url,
             \mod_interactivevideo\local\remote_fetcher::get_oembed_provider_hosts()
         );
+        // The editor stores the answer's html as the interaction's embed code, so what runs script goes here.
+        echo \mod_interactivevideo\local\oembed_html::clean_response($response);
         break;
     case 'getproviders':
         // Absolute path: the relative one resolved against the process working directory, which is
