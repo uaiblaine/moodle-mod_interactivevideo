@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Fixed (version `2026122801`)
+- The notice on an interaction of a type that is not activated now says to ask a site administrator. It told the teacher to
+  activate the type under Content types, a page only an administrator can open.
+- In Brazilian Portuguese the time of an interaction is called "Tempo". The previous label was cut off in the import
+  dialogue's header.
+
 ### Fixed (version `2026122800`)
 - **An interaction of an unavailable type no longer empties the import list.** When the chosen activity held a single
   interaction of a type the site does not enable, the import dialogue listed nothing at all, so the others could not be
