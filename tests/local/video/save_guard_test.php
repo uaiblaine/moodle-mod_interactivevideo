@@ -659,7 +659,7 @@ final class save_guard_test extends \advanced_testcase {
      * A list that fails after an uploaded video became an activity leaves the upload for the next try.
      *
      * Creating the activity empties the draft area it takes the file from, so deleting the activity again would lose
-     * the upload. The second name is longer than its column, which the database refuses.
+     * the upload. The second row's completion is larger than its column, which the database refuses.
      *
      * Change that must make it fail: the handler undoing without a rollback.
      *
@@ -684,13 +684,13 @@ final class save_guard_test extends \advanced_testcase {
         $session = $this->ready_upload($this->teacher, $this->course, 'kept upload');
         $this->setUser($this->teacher);
         $draftitemid = (int) $session->draftitemid;
-        $drop = function (string $second) use ($draftitemid): int {
+        $drop = function (int $completion) use ($draftitemid): int {
             [, , , , $data] = prepare_new_moduleinfo_data($this->course, 'interactivevideo', 0);
             return interactivevideo_dndupload_handle(
                 (object) ['course' => $this->course, 'coursemodule' => add_course_module($data), 'draftitemid' => 0],
                 "videourl,type,name,endtime,completion,completionpercentage,grade,gradepass,showdescription,displayasstartscreen\n"
                     . "https://www.example.com/draftfile.php/5/user/draft/$draftitemid/a.mp4,html5video,Up,60,0,0,0,0,0,0\n"
-                    . "https://example.com/media/b.mp4,html5video,$second,60,0,0,0,0,0,0\n"
+                    . "https://example.com/media/b.mp4,html5video,Second,60,$completion,0,0,0,0,0\n"
             );
         };
         $draft = fn(): array => array_values(get_file_storage()->get_area_files(
@@ -703,16 +703,18 @@ final class save_guard_test extends \advanced_testcase {
         ));
 
         try {
-            $drop(str_repeat('a', 300));
-            $this->fail('A name longer than its column was stored.');
-        } catch (\dml_write_exception $e) {
+            $drop(99999);
+            $this->fail('A completion larger than its column was stored.');
+        } catch (\moodle_exception $e) {
+            $this->assertDebuggingCalled();
+            $this->assertSame('errorcreatingactivity', $e->errorcode);
             $this->assertSame(0, $DB->count_records('interactivevideo'));
         }
         $this->assertCount(1, $draft());
         $this->assertSame('kept upload', $draft()[0]->get_content());
 
         // The control: the same upload, in a list that is accepted, becomes an activity and leaves the draft area.
-        $this->assertGreaterThan(0, $drop('Second'));
+        $this->assertGreaterThan(0, $drop(0));
         $this->assertSame(2, $DB->count_records('interactivevideo'));
         $this->assertSame([], $draft());
     }

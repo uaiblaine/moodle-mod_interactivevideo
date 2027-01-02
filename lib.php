@@ -2047,7 +2047,8 @@ function interactivevideo_dndupload_csv_columns(): array {
  *
  * The caller (core's dndupload_ajax_processor, a course format) creates a course module first and hands it over for
  * the first video. Core undoes that only when this function returns nothing, and then through course_delete_module(),
- * which refuses a module without an instance; so a refusal is undone here, before the exception leaves.
+ * which refuses a module without an instance; so a refusal is undone here, before the exception leaves. What leaves is
+ * {@see interactivevideo_dndupload_reason()}: the refusal itself, or a general error for a fault.
  *
  * @param stdClass $uploadinfo Information about the uploaded file
  * @param string|null $videodata Optional video data in csv format
@@ -2062,14 +2063,15 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
     $transaction = null;
     try {
         $videoinfo = interactivevideo_dndupload_read_list($uploadinfo, $videodata);
-        // Opened after the provider requests, and as core's add_moduleinfo() does around one activity.
+        // Opened once the list is read, which asks the providers for titles and posters. A source another plugin provides is
+        // still asked inside it, as each of its videos is stored.
         $transaction = $DB->start_delegated_transaction();
         $id = interactivevideo_dndupload_create_activities($uploadinfo, $videoinfo, $beforemod);
         $transaction->allow_commit();
         return $id;
     } catch (Throwable $e) {
         interactivevideo_dndupload_undo($uploadinfo, $transaction, $e);
-        throw $e;
+        throw interactivevideo_dndupload_reason($e);
     }
 }
 
@@ -2080,7 +2082,7 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
  *
  * @param stdClass $uploadinfo Information about the uploaded file
  * @param moodle_transaction|null $transaction The transaction of the activities, when it was opened.
- * @param Throwable $reason Why the list was refused; the caller still gets it when the undoing fails.
+ * @param Throwable $reason Why the list was refused. A failure of the undoing never replaces it.
  * @return void
  */
 function interactivevideo_dndupload_undo($uploadinfo, ?moodle_transaction $transaction, Throwable $reason): void {
@@ -2089,16 +2091,29 @@ function interactivevideo_dndupload_undo($uploadinfo, ?moodle_transaction $trans
     try {
         $revision = 0;
         if ($transaction && !$transaction->is_disposed()) {
-            $revision = (int) $DB->get_field('course', 'cacherev', ['id' => $courseid]);
             try {
-                $transaction->rollback($reason);
-            } catch (Throwable $rethrown) {
-                // The rollback ends by throwing the reason it was given.
-                if ($rethrown !== $reason) {
-                    throw $rethrown;
+                $revision = (int) $DB->get_field('course', 'cacherev', ['id' => $courseid]);
+            } finally {
+                try {
+                    $transaction->rollback($reason);
+                } catch (Throwable $rethrown) {
+                    // The rollback ends by throwing the reason it was given.
+                    if ($rethrown !== $reason) {
+                        throw $rethrown;
+                    }
                 }
             }
         }
+
+        // The course structure is cached by revision, and the rollback took the revision back below any copy cached while
+        // the activities existed: it goes past them, or the course would go on showing those activities.
+        $DB->set_field_select(
+            'course',
+            'cacherev',
+            $revision + 1,
+            'id = :id AND cacherev <= :revision',
+            ['id' => $courseid, 'revision' => $revision]
+        );
 
         $made = [
             'id' => (int) $uploadinfo->coursemodule,
@@ -2110,20 +2125,40 @@ function interactivevideo_dndupload_undo($uploadinfo, ?moodle_transaction $trans
             $DB->delete_records('course_modules', $made);
             context_helper::delete_instance(CONTEXT_MODULE, $made['id']);
         }
-
-        // The course structure is cached by revision, and the rollback took the revision back below the copies cached
-        // while the activities existed: it goes past them, or the course would go on showing those activities.
-        $DB->set_field_select(
-            'course',
-            'cacherev',
-            $revision,
-            'id = :id AND cacherev < :revision',
-            ['id' => $courseid, 'revision' => $revision]
-        );
         rebuild_course_cache($courseid, true);
     } catch (Throwable $failure) {
         debugging('A refused list of videos was not undone: ' . $failure->getMessage(), DEBUG_DEVELOPER);
     }
+}
+
+/**
+ * What the caller of interactivevideo_dndupload_handle() is told of a failure.
+ *
+ * The caller may print it whole: a dynamic form answers with the exception as JSON, every public property included. A
+ * refusal written for a person is told by its class, never by its code: a plain moodle_exception, core's two refusals of
+ * a person's access, or a class of a plugin's own (a video source's). Every other class is a fault of the code or of the
+ * database, whose properties hold queries and values: it goes to the developers, and the caller gets a general error.
+ *
+ * @param Throwable $e What was thrown.
+ * @return moodle_exception
+ */
+function interactivevideo_dndupload_reason(Throwable $e): moodle_exception {
+    $plain = (new ReflectionClass(moodle_exception::class))->getName();
+    if (get_class($e) === $plain || $e instanceof require_login_exception || $e instanceof required_capability_exception) {
+        $e->debuginfo = null;
+        return $e;
+    }
+    $component = (string) core_component::get_component_from_classname(get_class($e));
+    if ($e instanceof moodle_exception && $component !== '' && !preg_match('/^core(_|$)/', $component)) {
+        // The sentence alone: a plugin's class may carry public properties of its own.
+        return new moodle_exception($e->errorcode, $e->module, $e->link, $e->a);
+    }
+    debugging(
+        'A list of videos failed: ' . get_class($e) . ': ' . $e->getMessage() . ' ' . ($e->debuginfo ?? ''),
+        DEBUG_DEVELOPER,
+        $e->getTrace()
+    );
+    return new moodle_exception('errorcreatingactivity', 'moodle', '', 'interactivevideo');
 }
 
 /**
@@ -2783,6 +2818,10 @@ function interactivevideo_dndupload_read_list($uploadinfo, ?string $videodata = 
     if (empty($videoinfo)) {
         throw new moodle_exception('novalidvideoinfo', 'mod_interactivevideo');
     }
+    foreach ($videoinfo as $video) {
+        // The column's length: neither a provider's title nor a list has a limit of its own.
+        $video->name = core_text::substr($video->name, 0, 255);
+    }
     // Every uploaded video is decided before the first activity of the list is created, so a refusal leaves none
     // of them behind.
     interactivevideo_dndupload_check_videos($videoinfo, (int) $uploadinfo->course->id);
@@ -2822,12 +2861,12 @@ function interactivevideo_dndupload_create_activities($uploadinfo, array $videoi
         $displayoptions = json_decode($defaultsettings->displayoptions, true);
     }
 
-    // Every activity of the list goes into this one section, so its visibility is read once.
-    $visible = get_fast_modinfo($uploadinfo->course->id)->get_section_info($sectionid)->visible;
+    // What every further activity of the list starts from, read before anything is written.
+    [, , , , $prepared] = prepare_new_moduleinfo_data($uploadinfo->course, 'interactivevideo', $sectionid);
 
     // Prepare moduleinstance data for each video.
     $count = 0;
-    $id = false;
+    $created = [];
 
     foreach ($videoinfo as $video) {
         $data = (array)$video;
@@ -2861,7 +2900,6 @@ function interactivevideo_dndupload_create_activities($uploadinfo, array $videoi
 
         // For the first row, we're using the cm that was created by dndupload. The rest, we're creating new ones.
         if ($count == 0) {
-            $data['first'] = true; // We need to return the id of the first video.
             $cmid = $uploadinfo->coursemodule;
             $data['coursemodule'] = $cmid;
             // If the completion percentage is greater than 0, set the completion to 2 (tracking_automatic).
@@ -2879,11 +2917,7 @@ function interactivevideo_dndupload_create_activities($uploadinfo, array $videoi
                 ]
             );
         } else {
-            [$module, $context, $cw, $cm, $d] = prepare_new_moduleinfo_data(
-                $uploadinfo->course,
-                'interactivevideo',
-                $sectionid
-            );
+            $d = clone $prepared;
 
             // Here we want to add completion to $d so that it is added to the course_modules table.
             if ($data['completionpercentage'] > 0 || !empty($extendedcompletion)) {
@@ -2894,7 +2928,11 @@ function interactivevideo_dndupload_create_activities($uploadinfo, array $videoi
             $d->showdescription = $data['showdescription'];
             $d->completionview = isset($displayoptions['completionview']) ? $displayoptions['completionview'] : 0;
             $d->completiongradeitemnumber = !empty($displayoptions['completionusegrade']) ? 0 : null;
-            $data['coursemodule'] = $cmid = add_course_module($d);
+            // What core's add_course_module() does, but for clearing the course cache, which would keep the course's row locked
+            // until the commit.
+            $d->added = time();
+            unset($d->id);
+            $data['coursemodule'] = $cmid = $DB->insert_record('course_modules', $d);
         }
 
         $count++;
@@ -2969,36 +3007,39 @@ function interactivevideo_dndupload_create_activities($uploadinfo, array $videoi
             throw new moodle_exception('errorcreatingactivity', 'moodle', '', 'interactivevideo');
         }
 
-        if (!empty($data->first)) {
-            $id = $instanceid;
-        }
-        $DB->set_field('course_modules', 'section', $sectionid, ['id' => $cmid]);
         $DB->set_field('course_modules', 'instance', $instanceid, ['id' => $cmid]);
-
-        \course_modinfo::purge_course_module_cache($data->course, $cmid);
-
-        // Clears the course cache itself, so a row costs one rebuild, at the read below.
-        course_add_cm_to_section($uploadinfo->course, $cmid, $sectionid, $beforemod);
-
-        set_coursemodule_visible($cmid, $visible);
-        if (!$visible) {
-            $DB->set_field('course_modules', 'visibleold', 1, ['id' => $cmid]);
-        }
-
-        // Retrieve the final info about this module.
-        $info = get_fast_modinfo($data->course);
-        if (!isset($info->cms[$cmid])) {
-            // The course module has not been properly created in the course.
-            throw new moodle_exception('errorcreatingactivity', 'moodle', '', 'interactivevideo');
-        }
-        $mod = $info->get_cm($cmid);
-
-        // Trigger course module created event.
-        $event = \core\event\course_module_created::create_from_cm($mod);
-        $event->trigger();
+        $created[] = (object) [
+            'id' => $cmid,
+            'course' => $data->course,
+            'modname' => 'interactivevideo',
+            'instance' => $instanceid,
+            'name' => $data->name,
+        ];
     }
 
-    return $id;
+    // What other people read or write too (the section's sequence, the course's revision) is touched only now, so that it is
+    // held for these few queries and not while the activities are made.
+    $visible = $DB->get_field(
+        'course_sections',
+        'visible',
+        ['course' => $uploadinfo->course->id, 'section' => $sectionid],
+        MUST_EXIST
+    );
+    foreach ($created as $cm) {
+        // The course cache is cleared by the next call, which places the activity.
+        set_coursemodule_visible($cm->id, $visible, 1, false);
+        if (!$visible) {
+            $DB->set_field('course_modules', 'visibleold', 1, ['id' => $cm->id]);
+        }
+        course_add_cm_to_section($uploadinfo->course, $cm->id, $sectionid, $beforemod);
+    }
+    // As core's add_moduleinfo() announces it, without reading the course structure: read before the commit, it would be
+    // cached for every node with activities that do not exist yet.
+    foreach ($created as $cm) {
+        \core\event\course_module_created::create_from_cm($cm)->trigger();
+    }
+
+    return $created[0]->instance;
 }
 
 /**

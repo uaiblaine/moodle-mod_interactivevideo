@@ -17,6 +17,7 @@
 namespace mod_interactivevideo;
 
 use mod_interactivevideo\tests\fixtures\lapsed_staff_fixtures;
+use mod_interactivevideo\tests\fixtures\plugin_refusal;
 use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\Attributes\DataProvider;
 
@@ -28,6 +29,7 @@ require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
 require_once($CFG->dirroot . '/course/lib.php');
 require_once($CFG->dirroot . '/course/dnduploadlib.php');
 require_once(__DIR__ . '/fixtures/lapsed_staff_fixtures.php');
+require_once(__DIR__ . '/fixtures/plugin_refusal.php');
 
 /**
  * A dropped list of videos that is refused, or fails half way, leaves the course as it was.
@@ -41,6 +43,7 @@ require_once(__DIR__ . '/fixtures/lapsed_staff_fixtures.php');
  */
 #[CoversFunction('interactivevideo_dndupload_handle')]
 #[CoversFunction('interactivevideo_dndupload_undo')]
+#[CoversFunction('interactivevideo_dndupload_reason')]
 #[CoversFunction('interactivevideo_dndupload_read_list')]
 #[CoversFunction('interactivevideo_dndupload_create_activities')]
 final class dndupload_refusal_test extends \advanced_testcase {
@@ -189,6 +192,21 @@ final class dndupload_refusal_test extends \advanced_testcase {
     }
 
     /**
+     * Assert what a browser can read of an exception, which a dynamic form prints as JSON: the sentence, and nothing else.
+     *
+     * @param string $errorcode The error.
+     * @param \Throwable|null $thrown What was thrown.
+     * @return void
+     */
+    private function assert_told(string $errorcode, ?\Throwable $thrown): void {
+        $this->assertInstanceOf(\moodle_exception::class, $thrown);
+        $this->assertSame($errorcode, $thrown->errorcode);
+        $told = json_decode(json_encode($thrown, JSON_THROW_ON_ERROR), true);
+        $this->assertSame(array_keys(json_decode(json_encode(new \moodle_exception('error')), true)), array_keys($told));
+        $this->assertNull($told['debuginfo'], 'debug data left the handler');
+    }
+
+    /**
      * A lapsed teacher is refused with core's own course entry error, and no module stays.
      *
      * Change that must make it fail: the staff question asked before the handler starts undoing.
@@ -202,6 +220,7 @@ final class dndupload_refusal_test extends \advanced_testcase {
         $thrown = $this->drop(self::HEADER . "\n" . self::ROW);
 
         $this->assertInstanceOf(\require_login_exception::class, $thrown);
+        $this->assert_told('requireloginerror', $thrown);
         $this->assertEquals($before, $this->course_state());
 
         $this->reactivate($teacher, $this->course);
@@ -236,8 +255,7 @@ final class dndupload_refusal_test extends \advanced_testcase {
 
         $thrown = $this->drop($csv);
 
-        $this->assertInstanceOf(\moodle_exception::class, $thrown);
-        $this->assertSame($errorcode, $thrown->errorcode);
+        $this->assert_told($errorcode, $thrown);
         $this->assertEquals($before, $this->course_state());
 
         $this->assert_accepted(self::HEADER . "\n" . self::ROW, 1);
@@ -246,36 +264,35 @@ final class dndupload_refusal_test extends \advanced_testcase {
     /**
      * A list that fails on its second video creates neither, and the course page shows neither.
      *
-     * The second name is longer than its column, so the database refuses it once the first activity is complete. The
-     * course's revision starts ahead of the clock, where each change adds one to it: the rolled back revision is then
-     * below the copies cached while the first activity existed.
+     * The second row's completion is larger than its column, so the database refuses it once the first activity is made.
      *
-     * Changes that must make it fail: no rollback, or a course revision left at or below those copies.
+     * Change that must make it fail: no rollback.
      *
      * @return void
      */
     public function test_a_list_that_fails_half_way_creates_nothing(): void {
         global $DB;
-        $DB->set_field('course', 'cacherev', time() + 1000, ['id' => $this->course->id]);
-        $second = fn(string $name): string => "https://example.com/media/second.mp4,html5video,{$name},60,0,0,0,0,0,0\n";
+        $second = fn(int $completion): string =>
+            "https://example.com/media/second.mp4,html5video,Second,60,{$completion},0,0,0,0,0\n";
         $before = $this->course_state();
 
-        $thrown = $this->drop(self::HEADER . "\n" . self::ROW . $second(str_repeat('a', 300)));
+        $thrown = $this->drop(self::HEADER . "\n" . self::ROW . $second(99999));
 
-        $this->assertInstanceOf(\dml_write_exception::class, $thrown, 'the error of the second video');
+        $this->assertDebuggingCalled();
+        $this->assert_told('errorcreatingactivity', $thrown);
         $this->assertFalse($DB->is_transaction_started());
         $this->assertEquals($before, $this->course_state());
 
-        $this->assert_accepted(self::HEADER . "\n" . self::ROW . $second('Second'), 2);
+        $this->assert_accepted(self::HEADER . "\n" . self::ROW . $second(0), 2);
     }
 
     /**
      * A failure after the course page was read with the new activity on it leaves no copy of that page.
      *
-     * The last thing the handler does for a video is read the page and announce the activity, so a failure there finds
-     * the page cached at the very revision the course has; the same request may go on, as a course format's form does.
+     * The handler does not read the page itself, but whoever hears an activity announced may, and the page is then cached
+     * at the very revision the course has; the same request may go on, as a course format's form does.
      *
-     * Change that must make it fail: the course cache not cleared once the revision is restored.
+     * Changes that must make it fail: the course's revision left at or below those copies, or this request's copy kept.
      *
      * @return void
      */
@@ -297,6 +314,147 @@ final class dndupload_refusal_test extends \advanced_testcase {
 
         $this->assertSame($before['course page'], $page(), 'the same request');
         $this->assertEquals($before, $this->course_state(), 'the next request');
+    }
+
+    /**
+     * The section's sequence and the course's revision are touched after every activity is made, and the course page is
+     * not read before the commit.
+     *
+     * The grade item of each activity and its announcement are where the handler is watched. A page read inside the
+     * transaction would be cached for every node with activities that do not exist yet.
+     *
+     * Changes that must make it fail: an activity placed, or the course cache cleared, while the others are made; the
+     * page read to announce an activity.
+     *
+     * @return void
+     */
+    public function test_what_others_share_is_touched_last(): void {
+        $courseid = (int) $this->course->id;
+        $before = $this->course_state();
+        $seen = [];
+        $watch = function (\core\event\base $event) use (&$seen, $courseid): void {
+            global $DB;
+            $revision = (int) $DB->get_field('course', 'cacherev', ['id' => $courseid]);
+            $seen[] = [
+                'event' => $event->eventname,
+                'revision' => $revision,
+                'sections' => $DB->get_records_menu('course_sections', ['course' => $courseid], 'id', 'id, sequence'),
+                'page cached' => \cache::make('core', 'coursemodinfo')->get_versioned($courseid, $revision) !== false,
+            ];
+        };
+        \core\event\manager::phpunit_replace_observers([
+            ['eventname' => '\core\event\grade_item_created', 'callback' => $watch],
+            ['eventname' => '\core\event\course_module_created', 'callback' => $watch],
+        ]);
+        $row = fn(string $name): string => "https://example.com/media/a.mp4,html5video,{$name},60,0,0,100,0,0,0\n";
+
+        $this->assertNull($this->drop(self::HEADER . "\n" . $row('One') . $row('Two') . $row('Three')));
+
+        $events = array_column($seen, 'event');
+        $this->assertSame(
+            array_merge(
+                array_fill(0, 3, '\core\event\grade_item_created'),
+                array_fill(0, 3, '\core\event\course_module_created')
+            ),
+            $events
+        );
+        $this->assertSame($before['sections'], $seen[2]['sections'], 'an activity was placed before the last was made');
+        $this->assertCount(1, array_unique(array_column(array_slice($seen, 0, 3), 'revision')), 'the course cache was cleared');
+        $this->assertFalse($seen[5]['page cached'], 'the course page was read before the commit');
+
+        $after = $this->course_state();
+        $this->assertSame($after['sections'], $seen[3]['sections'], 'control: all are placed when the first is announced');
+        $this->assertSame(
+            ['One', 'Two', 'Three'],
+            array_slice(array_values(array_map(fn($cm) => $cm->name, get_fast_modinfo($courseid)->get_cms())), -3),
+            'control: in the order of the list'
+        );
+    }
+
+    /**
+     * A failure of the code or the database leaves as a general error, and only the developers read the rest.
+     *
+     * Changes that must make it fail: the failure leaving as it was thrown.
+     *
+     * @param string $row The second row of the list.
+     * @param string $fault What the developers read.
+     * @return void
+     */
+    #[DataProvider('faults')]
+    public function test_a_fault_tells_the_browser_nothing_of_itself(string $row, string $fault): void {
+        $thrown = $this->drop(self::HEADER . "\n" . self::ROW . $row);
+
+        $this->assert_told('errorcreatingactivity', $thrown);
+        $general = new \moodle_exception('errorcreatingactivity', 'moodle', '', 'interactivevideo');
+        $this->assertSame(json_encode($general), json_encode($thrown));
+        $debugging = $this->getDebuggingMessages();
+        $this->assertDebuggingCalled();
+        $this->assertStringContainsString($fault, $debugging[0]->message);
+    }
+
+    /**
+     * Rows that fail inside the handler, in the database and in the code.
+     *
+     * @return array
+     */
+    public static function faults(): array {
+        return [
+            'a number too large for its column' => [
+                "https://example.com/media/b.mp4,html5video,Second,60,99999,0,0,0,0,0\n",
+                'dml_write_exception',
+            ],
+            'an end time that is no number' => [
+                "https://example.com/media/b.mp4,html5video,Second,abc,0,0,0,0,0,0\n",
+                'TypeError',
+            ],
+        ];
+    }
+
+    /**
+     * A refusal of a plugin that has its own exception class keeps its sentence, without what the class adds.
+     *
+     * Changes that must make it fail: the object leaving as it is, or the refusal read as a fault.
+     *
+     * @return void
+     */
+    public function test_a_plugins_own_refusal_keeps_its_sentence(): void {
+        $refusal = new plugin_refusal('invalidcolumn', 'mod_interactivevideo', '', ['field' => 'x'], 'for developers');
+        $this->assertArrayHasKey('internal', json_decode(json_encode($refusal), true), 'control: the class has more to tell');
+
+        $told = interactivevideo_dndupload_reason($refusal);
+
+        $this->assert_told('invalidcolumn', $told);
+        $this->assertSame(get_string('invalidcolumn', 'mod_interactivevideo', ['field' => 'x']), $told->getMessage());
+    }
+
+    /**
+     * A failure core reports under an exception class of its own is a fault, though it is a moodle_exception.
+     *
+     * Change that must make it fail: a class of core's read as a plugin's.
+     *
+     * @return void
+     */
+    public function test_a_core_exception_is_a_fault(): void {
+        $told = interactivevideo_dndupload_reason(new \coding_exception('a hint', 'for developers'));
+
+        $this->assertDebuggingCalled();
+        $this->assert_told('errorcreatingactivity', $told);
+    }
+
+    /**
+     * A name longer than its column is shortened by characters, and the list is accepted.
+     *
+     * Change that must make it fail: the name stored as it came.
+     *
+     * @return void
+     */
+    public function test_a_long_name_is_shortened(): void {
+        global $DB;
+        $name = str_repeat("\u{00e3}", 300);
+
+        $this->assertNull($this->drop(self::HEADER . "\nhttps://example.com/media/a.mp4,html5video,{$name},60,0,0,0,0,0,0\n"));
+
+        $this->assertTrue($DB->record_exists('interactivevideo', ['name' => str_repeat("\u{00e3}", 255)]));
     }
 
     /**

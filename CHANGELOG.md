@@ -5,8 +5,9 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed (version `2027010103`)
 - **A list of videos dropped on a course page creates every activity or none.** A refused list left an empty activity record in the
-  course, and one that failed half way left the first activities behind, with a message about something else. The course now stays
-  as it was, and the teacher reads the real reason. Empty records left by earlier failures are not removed.
+  course, and one that failed half way left the first activities behind. The course now stays as it was: a teacher whose list is
+  refused reads why, and any other failure is a general message. A title longer than 255 characters is shortened. Empty records
+  left by earlier failures are not removed.
 
 ### Security (version `2027010102`)
 - **The report's search no longer reads a learner's text as HTML.** A custom profile field a learner can edit was handed to the
