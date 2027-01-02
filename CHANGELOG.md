@@ -3,6 +3,11 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Fixed (version `2026111112`)
+- **A list of videos dropped on a course page creates every activity or none.** A refused list left an empty activity record in the
+  course, and one that failed half way left the first activities behind, with a message about something else. The course now stays
+  as it was, and the teacher reads the real reason. Empty records left by earlier failures are not removed.
+
 ### Fixed (version `2026111111`)
 - **Restarting a Rutube video from its end screen works.** The player ignored a move to zero, so the video stayed at its last second.
 
