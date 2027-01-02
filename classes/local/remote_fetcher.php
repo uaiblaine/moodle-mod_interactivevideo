@@ -57,7 +57,7 @@ class remote_fetcher {
      *
      * Every entry corresponds to a provider the plugin supports, either through the
      * player modules (ajax.php's get_from_url action) or through the drag and drop
-     * importer in interactivevideo_dndupload_handle(). Entries beginning with '*.' match
+     * importer in interactivevideo_dndupload_read_list(). Entries beginning with '*.' match
      * any subdomain of the remainder; all other entries must match the host exactly.
      *
      * PeerTube is deliberately absent: it is a federated network with no fixed host set,

@@ -115,7 +115,7 @@ final class course_defaults_test extends \advanced_testcase {
         $source = file_get_contents(__DIR__ . '/../lib.php');
         $this->assertNotEmpty($source);
 
-        $start = strpos($source, 'function interactivevideo_dndupload_handle(');
+        $start = strpos($source, 'function interactivevideo_dndupload_create_activities(');
         $this->assertNotFalse($start, 'the dnd handler has been renamed; this test needs updating');
         $end = strpos($source, "\nfunction ", $start);
         $body = $end === false ? substr($source, $start) : substr($source, $start, $end - $start);
