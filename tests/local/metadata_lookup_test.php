@@ -66,7 +66,7 @@ final class metadata_lookup_test extends \advanced_testcase {
         require_once($CFG->libdir . '/filelib.php');
         $this->resetAfterTest();
         $this->clear_mocks();
-        set_config('curlsecurityblockedhosts', "vimeo.com\nrumble.com\nshare.viostream.com\nsoundcloud.com");
+        set_config('curlsecurityblockedhosts', "vimeo.com\nrumble.com\nrutube.ru\nshare.viostream.com\nsoundcloud.com");
 
         $generator = $this->getDataGenerator();
         $this->course = $generator->create_course();
@@ -306,6 +306,50 @@ final class metadata_lookup_test extends \advanced_testcase {
         \curl::mock_response($atcap);
         $this->assertSame($atcap, metadata_lookup::answer($this->context, $url));
         $this->assertSame($atcap, $cache->get(sha1($url)));
+    }
+
+    /**
+     * Rutube's answer, whose statistics alone pass the cap, reaches a learner with what the player reads and no more.
+     *
+     * Changes that must make it fail: judge the answer whole, which refuses it, or relay and cache it whole.
+     *
+     * @return void
+     */
+    public function test_a_rutube_answer_is_cut_to_what_its_player_reads(): void {
+        $video = $this->getDataGenerator()->create_module('interactivevideo', [
+            'course' => $this->course->id,
+            'source' => 'url',
+            'type' => 'rutube',
+            'videourl' => 'https://rutube.ru/video/43937397c694e5ed27681d9b16ce0a32/',
+        ]);
+        // The player keeps the slash the link ends in.
+        $url = 'https://rutube.ru/api/play/options/43937397c694e5ed27681d9b16ce0a32/';
+        $read = [
+            'title' => 'Работа в Moodle',
+            'duration' => 1144170,
+            'thumbnail_url' => 'https://pic.rtbcdn.ru/video/a.jpg',
+            'html' => '<iframe width="720" height="405" src="https://rutube.ru/embed/43937397c694e5ed27681d9b16ce0a32"></iframe>',
+            'captions' => [['sub_id' => 7, 'code' => 'ru', 'langTitle' => 'Русский']],
+        ];
+        $unread = ['stat' => array_fill(0, 2000, 'https://goya.rutube.ru/' . str_repeat('a', 40)), 'advert' => [['name' => 'x']]];
+        $whole = json_encode($read + $unread);
+        $this->assertGreaterThan(metadata_lookup::JSON_MAX_BYTES, strlen($whole), 'the precondition: over the cap');
+
+        $this->setUser($this->student);
+        \curl::mock_response($whole);
+        $answer = metadata_lookup::answer(\context_module::instance($video->cmid), $url);
+        $this->assertSame($read, json_decode($answer, true));
+        $this->assertSame($answer, \cache::make('mod_interactivevideo', 'oembed_by_url')->get(sha1($url)));
+
+        // Control: what the player reads is still held to the cap.
+        $url = 'https://rutube.ru/api/play/options/2';
+        $this->setUser($this->teacher);
+        \curl::mock_response(json_encode(['title' => str_repeat('a', metadata_lookup::JSON_MAX_BYTES)] + $read));
+        $this->assertSame('', metadata_lookup::answer($this->context, $url));
+
+        // Control: a refusal by Rutube reaches the player as it came.
+        \curl::mock_response('{"detail":"gone"}');
+        $this->assertSame('{"detail":"gone"}', metadata_lookup::answer($this->context, 'https://rutube.ru/api/play/options/3'));
     }
 
     /**

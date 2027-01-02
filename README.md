@@ -443,7 +443,7 @@ Site administration > Plugins > Activity modules > Interactive video. Every sett
 - **Report:** `reportfields` (the user fields the report may show, see _Report fields_ above),
   `reportmaxlearners` (the largest population loaded in one request), `reportexportsyncmax` (the largest
   export built on the server).
-- **Provider APIs:** `enableembedly` (load the Embedly library), `auth_vdocipher` (the VdoCipher API
+- **Provider APIs:** `enableembedly` (load the Embedly library with every activity; Bunny Stream and Viostream videos load it by themselves), `auth_vdocipher` (the VdoCipher API
   secret, stored encrypted), `vdocipher_annotate` (the VdoCipher watermark statement).
 - **Uploaded video:** `videomaxbytes` (the largest video an upload may assemble, 1 GB by default; no
   rule mode lifts it), `uploadretentiondays` (days an incomplete upload is kept, 3 by default),

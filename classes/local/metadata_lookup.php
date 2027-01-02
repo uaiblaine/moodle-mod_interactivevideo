@@ -32,7 +32,8 @@ namespace mod_interactivevideo\local;
  *    URL in one fixed order. In a module that lists no videos (no `\mod_<modname>\local\video_sources`), such a
  *    caller gets no lookup at all: nothing that module plays can need one.
  * 2. What is kept. A JSON answer is cached and relayed only when it decodes as an object of at most
- *    {@see self::JSON_MAX_BYTES} bytes. A page (a body whose first character after white space is "<",
+ *    {@see self::JSON_MAX_BYTES} bytes; Rutube's is first cut to what its player reads
+ *    ({@see self::RUTUBE_MEMBERS}). A page (a body whose first character after white space is "<",
  *    {@see oembed_html::is_page_shaped()}) is accepted only from the hosts of the two players that read one,
  *    {@see self::PAGE_TYPES}; from any other host it is a failed lookup. The fetcher's
  *    {@see remote_fetcher::MAX_BYTES} stays the outer limit for both.
@@ -60,6 +61,12 @@ namespace mod_interactivevideo\local;
 final class metadata_lookup {
     /** @var int Largest JSON answer cached and relayed, in bytes; an oEmbed answer is a few kilobytes. */
     const JSON_MAX_BYTES = 65536;
+
+    /**
+     * @var string[] What amd/src/player/rutube.js reads of its answer. The rest, over a hundred kilobytes of viewing
+     *     statistics addresses and advertising, would put every answer over the cap.
+     */
+    const RUTUBE_MEMBERS = ['title', 'duration', 'thumbnail_url', 'html', 'captions'];
 
     /** @var int Seconds a failed lookup is remembered and answered as failed without a new request. */
     const FAILURE_TTL = 60;
@@ -326,6 +333,26 @@ final class metadata_lookup {
     }
 
     /**
+     * A Rutube answer with only the members its player reads; any other body as it is.
+     *
+     * @param string $url The URL asked for.
+     * @param string $body The body the fetcher returned.
+     * @return string The body to judge, cache and relay.
+     */
+    private static function cut_to_player(string $url, string $body): string {
+        if (strtolower((string) parse_url($url, PHP_URL_HOST)) !== 'rutube.ru') {
+            return $body;
+        }
+        $answer = json_decode($body);
+        // A refusal by Rutube carries none of them: it goes on as it came, for the player to report.
+        if (!is_object($answer) || !isset($answer->html)) {
+            return $body;
+        }
+        $cut = array_intersect_key(get_object_vars($answer), array_flip(self::RUTUBE_MEMBERS));
+        return (string) json_encode($cut, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    }
+
+    /**
      * The bounded, cached fetch: a cached success, a remembered failure, or one request under the caller's ceiling.
      *
      * @param string $url The URL to fetch.
@@ -360,6 +387,7 @@ final class metadata_lookup {
         } catch (\moodle_exception $e) {
             $body = '';
         }
+        $body = self::cut_to_player($url, $body);
         if (!self::body_accepted($url, $body)) {
             $failures->set($key, time());
             return '';
