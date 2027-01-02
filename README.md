@@ -273,6 +273,9 @@ public Bunny Stream player, which plays a link to a video anyone can open. Witho
 stores a link to a video of the library plays through that public player, and an activity saved with the library's
 upload destination offers this plugin's own upload panel.
 
+**A list of videos dropped on a course page** creates every activity or none. Each library video the course does not use yet costs
+two reads of the library, and `local_bunnystream` allows a person 30 a minute, so drop such videos in lists of up to 15.
+
 The player class the module exports is described in `docs/player-interface.md` of the repository.
 
 With no plugin providing a source, nothing in this section applies and no page changes.

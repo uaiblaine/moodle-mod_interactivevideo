@@ -28,7 +28,7 @@ require_once($CFG->dirroot . '/mod/interactivevideo/lib.php');
  * A direct media URL resolves to html5video however the link is dressed.
  *
  * Two things used to break this. The accepted-extension list here carried leading dots on its
- * last two entries ('.mpd', '.m3u8') while the copy in interactivevideo_dndupload_handle() did
+ * last two entries ('.mpd', '.m3u8') while the copy in interactivevideo_dndupload_read_list() did
  * not, so no HLS or DASH link ever matched. And both copies read the extension off the whole
  * URL, so pathinfo() returned "mp4?token=x" for any signed or tokenised link.
  *
@@ -126,7 +126,7 @@ final class url_video_type_test extends \basic_testcase {
     /**
      * Both copies of the accepted-extension list must stay identical.
      *
-     * lib.php holds the list twice — once in interactivevideo_dndupload_handle() and once in
+     * lib.php holds the list twice — once in interactivevideo_dndupload_read_list() and once in
      * interactivevideo_get_type_from_url(). They drifted once already; this pins them together
      * and rejects the leading-dot form that caused the drift.
      */

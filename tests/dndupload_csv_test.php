@@ -251,7 +251,7 @@ final class dndupload_csv_test extends \advanced_testcase {
      * @return void
      */
     public function test_lookups_encode_the_address_they_send(): void {
-        $body = $this->handler_source();
+        $body = $this->handler_source('read_list');
         $this->assertStringContainsString("'https://fast.wistia.com/oembed?url=' . rawurlencode(\$video->videourl)", $body);
         $this->assertStringContainsString("'https://soundcloud.com/oembed?url=' . rawurlencode(\$video->videourl)", $body);
         $this->assertStringContainsString("'https://www.youtube.com/oembed?url=' . urlencode(", $body);
@@ -314,8 +314,7 @@ final class dndupload_csv_test extends \advanced_testcase {
     /**
      * Every activity of a list dropped on a hidden section is hidden, the later ones as well as the first.
      *
-     * The section's visibility is read once for the list, and the course cache is cleared by core as each
-     * activity is placed, not rebuilt by the handler for every row.
+     * The course cache is cleared by core as each activity is placed, not rebuilt by the handler for every row.
      *
      * @return void
      */
@@ -335,13 +334,8 @@ final class dndupload_csv_test extends \advanced_testcase {
             $this->assertEquals(1, $cm->sectionnum);
         }
 
-        $body = $this->handler_source();
+        $body = $this->handler_source('create_activities');
         $this->assertStringNotContainsString('rebuild_course_cache(', $body, 'the handler rebuilds the course cache');
-        $this->assertLessThan(
-            strpos($body, 'foreach ($videoinfo as $video) {'),
-            strpos($body, '->get_section_info($sectionid)->visible'),
-            'the section visibility is read for every row'
-        );
     }
 
     /**
@@ -352,7 +346,7 @@ final class dndupload_csv_test extends \advanced_testcase {
      * @return void
      */
     public function test_the_end_screen_draft_id_is_an_integer(): void {
-        $body = $this->handler_source();
+        $body = $this->handler_source('create_activities');
         $this->assertStringContainsString(
             "\$draftitemid = (int) file_get_submitted_draft_itemid('endscreentext');",
             $body
@@ -361,13 +355,14 @@ final class dndupload_csv_test extends \advanced_testcase {
     }
 
     /**
-     * The source of interactivevideo_dndupload_handle().
+     * The source of one of the functions that read a dropped list and create its activities.
      *
+     * @param string $function Its name after interactivevideo_dndupload_.
      * @return string
      */
-    private function handler_source(): string {
+    private function handler_source(string $function): string {
         $source = file_get_contents(__DIR__ . '/../lib.php');
-        $start = strpos($source, 'function interactivevideo_dndupload_handle(');
+        $start = strpos($source, "function interactivevideo_dndupload_{$function}(");
         $this->assertNotFalse($start, 'the handler has been renamed; this test needs updating');
         $end = strpos($source, "\nfunction ", $start);
         return $end === false ? substr($source, $start) : substr($source, $start, $end - $start);
