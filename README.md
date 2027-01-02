@@ -200,7 +200,7 @@ Site administration > Plugins > Activity modules > Interactive video. Every sett
 - **Report:** `reportfields` (the user fields the report may show, see _Report fields_ above),
   `reportmaxlearners` (the largest population loaded in one request), `reportexportsyncmax` (the largest
   export built on the server).
-- **Provider APIs:** `enableembedly` (load the Embedly library), `auth_vdocipher` (the VdoCipher API
+- **Provider APIs:** `enableembedly` (load the Embedly library with every activity; Bunny Stream and Viostream load it themselves), `auth_vdocipher` (the VdoCipher API
   secret), `vdocipher_annotate` (the VdoCipher watermark statement).
 
 Each paid content type adds its own `purchaseemail` setting, stored under that content type's name.

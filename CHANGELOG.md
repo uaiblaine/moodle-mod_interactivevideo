@@ -3,6 +3,13 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Fixed (version `2026111110`)
+- **A Rutube video keeps its poster, title, duration and subtitles.** Version `2026111107` limited the size of a provider's
+  answer, and Rutube's is larger than the limit, so it was refused to everybody. Only what the player reads of it is kept now.
+- **A Bunny Stream or Viostream video in a flexbook is controlled by the page.** The video showed, but the page did not know
+  when it started or ended: its player needs a library only Interactive Video's own pages loaded. The player now loads it
+  where it is missing.
+
 ### Security (version `2026111109`)
 - **The "Report fields" setting limits the report and no longer grants anything.** Choosing email or another identity field
   used to show it to every teacher who opens the report. Each person now sees a chosen field only when Moodle shows it to
