@@ -3,6 +3,9 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Fixed (version `2026111111`)
+- **Restarting a Rutube video from its end screen works.** The player ignored a move to zero, so the video stayed at its last second.
+
 ### Fixed (version `2026111110`)
 - **A Rutube video keeps its poster, title, duration and subtitles.** Version `2026111107` limited the size of a provider's
   answer, and Rutube's is larger than the limit, so it was refused to everybody. Only what the player reads of it is kept now.
