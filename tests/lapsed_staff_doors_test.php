@@ -51,6 +51,7 @@ require_once(__DIR__ . '/fixtures/video_upload_fixtures.php');
 #[CoversMethod(\interactivevideo_util::class, 'require_import_source_access')]
 #[CoversClass(\mod_interactivevideo\external\upload_service::class)]
 #[CoversFunction('interactivevideo_output_fragment_upload_panel')]
+#[CoversFunction('interactivevideo_dndupload_handle')]
 final class lapsed_staff_doors_test extends \advanced_testcase {
     use video_upload_fixtures;
 
@@ -138,6 +139,55 @@ final class lapsed_staff_doors_test extends \advanced_testcase {
         } catch (\moodle_exception $e) {
             return $e->errorcode;
         }
+    }
+
+    /**
+     * A list of videos dropped on the course creates no activity for a lapsed teacher.
+     *
+     * Core's drop script enters the course as any page does, then asks its own course capability, which the lapsed
+     * role still answers. Changes that must make it fail: the handler trusting that entry.
+     *
+     * @return void
+     */
+    public function test_a_dropped_list_refuses_a_lapsed_teacher(): void {
+        global $CFG, $DB;
+        require_once($CFG->dirroot . '/course/modlib.php');
+        $this->resetAfterTest();
+        $course = $this->getDataGenerator()->create_course();
+        set_config('enablecoursesettings', 1, 'mod_interactivevideo');
+        $DB->insert_record('interactivevideo_settings', (object) [
+            'courseid' => $course->id,
+            'timecreated' => time(),
+            'timemodified' => time(),
+            'endscreentext' => '',
+            'displayasstartscreen' => 0,
+            'completion' => 0,
+            'completionpercentage' => 0,
+            'extendedcompletion' => '',
+            'displayoptions' => json_encode(['usecustomposterimage' => 0]),
+        ]);
+        $teacher = $this->lapsed_teacher($course, 'mod/interactivevideo:addinstance');
+        $this->assertTrue(
+            has_capability('moodle/course:manageactivities', \context_course::instance($course->id)),
+            'what core asks before it calls the handler'
+        );
+        $csv = "videourl,type,name,endtime,completion,completionpercentage,grade,gradepass,showdescription,displayasstartscreen\n"
+            . "https://example.com/media/lesson.mp4,html5video,Lesson one,60,0,0,0,0,0,0\n";
+        $drop = function () use ($course, $csv) {
+            [, , , , $data] = prepare_new_moduleinfo_data($course, 'interactivevideo', 0);
+            $data->coursemodule = $data->id = add_course_module($data);
+            interactivevideo_dndupload_handle(
+                (object) ['course' => $course, 'coursemodule' => $data->coursemodule, 'draftitemid' => 0],
+                $csv
+            );
+        };
+
+        $this->assertSame('requireloginerror', $this->answer($drop));
+        $this->assertSame(0, $DB->count_records('interactivevideo', ['course' => $course->id]));
+
+        $this->reactivate($teacher, $course);
+        $this->assertSame('allowed', $this->answer($drop));
+        $this->assertSame(1, $DB->count_records('interactivevideo', ['course' => $course->id]));
     }
 
     /**

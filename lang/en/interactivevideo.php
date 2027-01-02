@@ -427,6 +427,7 @@ $string['nocontentfound'] = 'No contents found.';
 $string['nodefaultssaved'] = 'No interaction defaults have been saved for this course.';
 $string['nofound'] = 'Not found';
 $string['nonzero'] = 'Cannot be zero';
+$string['nopermission'] = 'You may not do this in this activity.';
 $string['nopermissiontoaddinteractions'] = "You don't have permissions to add interactions.";
 $string['nopermissiontoview'] = 'You don\'t have permissions to view the interactive video';
 $string['notstarted'] = 'Not started';

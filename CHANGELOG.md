@@ -3,6 +3,19 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Security (version `2027010102`)
+- **The report's search no longer reads a learner's text as HTML.** A custom profile field a learner can edit was handed to the
+  search as written.
+- **A list of videos dropped on a course page is refused to a teacher whose own enrolment is suspended or has ended,** as every
+  other staff action already was.
+
+### Fixed (version `2027010102`)
+- **Restarting a Rutube video from its end screen works.** The player ignored a move to zero, so the video stayed at its last second.
+- A visitor sees the poster of an activity on the front page when the site asks for no login there.
+- A section name with `&` is shown as written on the activity's card. It read `&amp;`.
+- A refused action, such as clearing a completion the interaction does not let a learner clear, says so in a sentence. It showed
+  `error/nopermission`.
+
 ### Fixed (version `2027010101`)
 - **A Rutube video gets its poster, its title, its duration and its subtitles again.** Rutube's answer grew past the size
   accepted from a provider, so it was refused to everybody. Only what the player reads of it is kept now.

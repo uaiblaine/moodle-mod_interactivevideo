@@ -593,7 +593,7 @@ an over-eager escape shows up as a visible entity rather than as an error.
   classmate could read them. The areas are now split by what their item id means, and there is an
   allowlist. **Neither `public` nor `posterimage` is readable without a session any more** (since
   2026120403): the poster follows the course page's rule (`interactivevideo_require_poster_access()`, the card
-  draws it for an activity shown with its restrictions), and `public` opens without a login only through a link
+  draws it for an activity shown with its restrictions; on the front page a visitor the site lets in gets it too), and `public` opens without a login only through a link
   signed by `\mod_interactivevideo\local\public_link`, which `local_ivofficeviewer` hands the external viewers and
   `mod_flexbook` verifies with its own component.
 - **Four authorisation gaps of the same shape**, where the server established something and then acted

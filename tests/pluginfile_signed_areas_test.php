@@ -306,6 +306,29 @@ final class pluginfile_signed_areas_test extends \advanced_testcase {
     }
 
     /**
+     * A visitor without a login gets the poster of a front page activity, whose card the front page shows them, until the
+     * site asks everybody to log in. An activity of any other course stays closed to them.
+     *
+     * @return void
+     */
+    public function test_the_front_page_poster_is_served_to_a_visitor_the_site_lets_in(): void {
+        set_config('forcelogin', 0);
+        $instance = $this->create_activity(['course' => SITEID]);
+        $this->store($instance, 'posterimage', 0, 'poster.png');
+        $this->store($instance, 'content', 3);
+        $elsewhere = $this->create_activity();
+        $this->store($elsewhere, 'posterimage', 0, 'poster.png');
+
+        $this->setUser(null);
+        $this->assertSame('served', $this->serve($instance, 'posterimage', 0, 'poster.png'));
+        $this->assert_login_refused($this->serve($instance, 'content', 3), 'The content of a front page activity.');
+        $this->assert_login_refused($this->serve($elsewhere, 'posterimage', 0, 'poster.png'), 'Another course\'s poster.');
+
+        set_config('forcelogin', 1);
+        $this->assert_login_refused($this->serve($instance, 'posterimage', 0, 'poster.png'), 'A site that asks a login.');
+    }
+
+    /**
      * Without a signature the public copy needs a session and the view capability like any area.
      *
      * @return void

@@ -180,4 +180,35 @@ final class attribute_sinks_test extends \advanced_testcase {
         );
         $this->assertSame($name, $xpath->query('//*[contains(@class, "subsection-tag")]')->item(0)->textContent);
     }
+
+    /**
+     * A section name a course format hands over already formatted reads as the name, not as its entities.
+     *
+     * @return void
+     */
+    public function test_the_card_shows_a_formatted_section_name_once_escaped(): void {
+        global $DB;
+        $this->resetAfterTest();
+        $this->setAdminUser();
+
+        $course = $this->getDataGenerator()->create_course();
+        $instance = $this->getDataGenerator()->get_plugin_generator('mod_interactivevideo')->create_instance([
+            'course' => $course->id,
+            'name' => 'Lesson',
+            'displayinline' => 1,
+            'cardsize' => 'large',
+        ]);
+        $options = json_decode($DB->get_field('interactivevideo', 'displayoptions', ['id' => $instance->id]));
+        $options->sectionname = format_string('Health & care');
+        $options->sectionid = 1;
+        $options->subsection = 'Plain & simple';
+        $DB->set_field('interactivevideo', 'displayoptions', json_encode($options), ['id' => $instance->id]);
+        rebuild_course_cache($course->id, true);
+
+        $this->assertSame('Health &amp; care', $options->sectionname, 'precondition: core formats the ampersand');
+        $html = interactivevideo_displayinline(get_fast_modinfo($course)->get_cm($instance->cmid));
+
+        $this->assertStringContainsString('#Health &amp; care</div>', $html);
+        $this->assertStringContainsString('>Plain &amp; simple</div>', $html, 'control: a plain name is escaped once too');
+    }
 }

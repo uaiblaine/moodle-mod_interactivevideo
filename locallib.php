@@ -800,10 +800,10 @@ class interactivevideo_util {
         try {
             [$item] = static::resolve_item_context($itemid);
         } catch (\dml_missing_record_exception $e) {
-            throw new \moodle_exception('nopermission', 'error');
+            throw new \moodle_exception('nopermission', 'mod_interactivevideo');
         }
         if ((int) $item->annotationid !== $instanceid) {
-            throw new \moodle_exception('nopermission', 'error');
+            throw new \moodle_exception('nopermission', 'mod_interactivevideo');
         }
         static::require_client_writable_type((string) $item->type);
         return $item;
@@ -846,10 +846,10 @@ class interactivevideo_util {
         }
         $settings = self::read_own_withdrawal_settings((int) $item->id, $cm);
         if (!$settings) {
-            throw new \moodle_exception('nopermission', 'error');
+            throw new \moodle_exception('nopermission', 'mod_interactivevideo');
         }
         if (empty($settings->hascompletion) || in_array($settings->completiontracking, ['manual', 'none'], true)) {
-            throw new \moodle_exception('nopermission', 'error');
+            throw new \moodle_exception('nopermission', 'mod_interactivevideo');
         }
 
         // Asked only of an incomplete activity whose interaction sets deleteaftercomplete alone.
@@ -874,7 +874,7 @@ class interactivevideo_util {
             return false;
         };
         if (!self::own_withdrawal_offered((string) $settings->advanced, $cm, $userid, $counted)) {
-            throw new \moodle_exception('nopermission', 'error');
+            throw new \moodle_exception('nopermission', 'mod_interactivevideo');
         }
     }
 
@@ -901,7 +901,7 @@ class interactivevideo_util {
     private static function require_own_unmark_allowed(int $itemid, $cm, int $userid): void {
         $settings = self::read_own_withdrawal_settings($itemid, $cm);
         if (!$settings) {
-            throw new \moodle_exception('nopermission', 'error');
+            throw new \moodle_exception('nopermission', 'mod_interactivevideo');
         }
         if ($settings->completiontracking === 'manual') {
             return;
@@ -911,7 +911,7 @@ class interactivevideo_util {
             return true;
         };
         if (!self::own_withdrawal_offered((string) $settings->advanced, $cm, $userid, $counted)) {
-            throw new \moodle_exception('nopermission', 'error');
+            throw new \moodle_exception('nopermission', 'mod_interactivevideo');
         }
     }
 
@@ -1809,7 +1809,7 @@ class interactivevideo_util {
             return (int) $requesteduserid;
         }
 
-        throw new \moodle_exception('nopermission', 'error');
+        throw new \moodle_exception('nopermission', 'mod_interactivevideo');
     }
 
     /**
@@ -2038,7 +2038,7 @@ class interactivevideo_util {
         global $DB;
 
         if (is_guest($context) || !isloggedin()) {
-            throw new \moodle_exception('nopermission', 'error');
+            throw new \moodle_exception('nopermission', 'mod_interactivevideo');
         }
 
         if ($context->contextlevel != CONTEXT_MODULE) {
@@ -2050,7 +2050,7 @@ class interactivevideo_util {
         $options = json_decode((string) $displayoptions, true);
 
         if (empty($options['allowdeleteprogress'])) {
-            throw new \moodle_exception('nopermission', 'error');
+            throw new \moodle_exception('nopermission', 'mod_interactivevideo');
         }
     }
 
@@ -2078,7 +2078,7 @@ class interactivevideo_util {
         $cm = self::validate_module_instance($context, $record->cmid);
 
         if ($requireuserid !== null && (int) $record->userid !== (int) $requireuserid) {
-            throw new \moodle_exception('nopermission', 'error');
+            throw new \moodle_exception('nopermission', 'mod_interactivevideo');
         }
         self::require_user_in_visible_group($context, (int) $record->userid);
 
@@ -4714,7 +4714,7 @@ class interactivevideo_util {
         /* The record decides the activity, so the interaction has to be one of its own: a log row is
            keyed by interaction id, and an id of another activity would reach that activity's logs. */
         if (!$DB->record_exists('interactivevideo_items', ['id' => $itemid, 'annotationid' => $completion->cmid])) {
-            throw new \moodle_exception('nopermission', 'error');
+            throw new \moodle_exception('nopermission', 'mod_interactivevideo');
         }
 
         // What the percentage, the completion instant and the grade are computed against, read before the

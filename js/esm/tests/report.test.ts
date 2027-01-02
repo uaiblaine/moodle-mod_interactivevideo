@@ -35,7 +35,8 @@ const BODY = `<span id="iv-m-version" data-value="503"></span>
     <textarea id="itemsdata">${JSON.stringify([ITEM])}</textarea>
     <div id="reporttable"><div id="background-loading"></div>
     <table id="completiontable"><thead><tr><th id="participant">Participant</th>
-        <th class="rotate" data-item="11" data-type="fixture"><a role="button" tabindex="0">Quiz</a></th></tr></thead>
+        <th class="rotate" data-item="11" data-type="fixture"><a role="button" tabindex="0">Quiz</a></th>
+        <th class="profilefield" id="city">City</th><th class="profilefield" id="profile_field_motto">Motto</th></tr></thead>
         <tbody><tr id="4"><td class="learner"></td><td class="data-cell" data-item="11" data-type="fixture"></td></tr>
         </tbody></table></div>`;
 
@@ -194,4 +195,16 @@ test('the selection box carries the learner\'s name and the paging buttons their
     });
     expect(options.buttons.map((button: any) => button.titleAttr)).toEqual([
         '[copy, mod_interactivevideo]', '[reportcolumns, mod_interactivevideo]']);
+});
+
+test('what a learner wrote is text in the search as in the cell, and is sorted as written', async() => {
+    const {options} = await open();
+    const written = '<img src="x" onerror="alert(1)"> & co';
+    const text = '&lt;img src=&quot;x&quot; onerror=&quot;alert(1)&quot;&gt; &amp; co';
+    const row = {city: written, customfields: [{shortname: 'motto', value: written, formatted: '<p>Shown</p>'}]};
+    const cell = (id: string, type: string) => options.columns.find((column: any) => column.data === id)
+        .render((row as any)[id], type, row);
+    const types = ['display', 'filter', 'sort'];
+    expect(types.map((type) => cell('city', type))).toEqual([text, text, written]);
+    expect(types.map((type) => cell('profile_field_motto', type))).toEqual(['<p>Shown</p>', text, written]);
 });
