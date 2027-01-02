@@ -2014,7 +2014,7 @@ function interactivevideo_dndupload_register() {
 /**
  * The columns a drag-and-dropped list of videos may set.
  *
- * The ones interactivevideo_dndupload_handle() reads, and the display options, which it lets a row set over
+ * The ones interactivevideo_dndupload_read_list() reads, and the display options, which it lets a row set over
  * the course defaults; the completion appearance and behaviour lists are arrays a CSV cell cannot hold. Any
  * other column would reach the activity record as written, the video, poster and end screen among them.
  *
@@ -2043,17 +2043,101 @@ function interactivevideo_dndupload_csv_columns(): array {
 }
 
 /**
- * Handle a file that has been uploaded
+ * Create the activities of a list of videos dropped on a course page: every one of them, or none.
+ *
+ * The caller (core's dndupload_ajax_processor, a course format) creates a course module first and hands it over for
+ * the first video. Core undoes that only when this function returns nothing, and then through course_delete_module(),
+ * which refuses a module without an instance; so a refusal is undone here, before the exception leaves.
+ *
  * @param stdClass $uploadinfo Information about the uploaded file
  * @param string|null $videodata Optional video data in csv format
  * @param int|null $beforemod Optional course module id to insert before
- * @return array containing information about the created interactive video(s)
+ * @return int The instance id of the first activity created.
  * @throws required_capability_exception Without mod/interactivevideo:addinstance in the course.
  * @throws require_login_exception When the reader does not enter the course as staff.
  * @throws moodle_exception
  */
 function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = null, ?int $beforemod = null) {
-    global $USER, $DB, $CFG;
+    global $DB;
+    $transaction = null;
+    try {
+        $videoinfo = interactivevideo_dndupload_read_list($uploadinfo, $videodata);
+        // Opened after the provider requests, and as core's add_moduleinfo() does around one activity.
+        $transaction = $DB->start_delegated_transaction();
+        $id = interactivevideo_dndupload_create_activities($uploadinfo, $videoinfo, $beforemod);
+        $transaction->allow_commit();
+        return $id;
+    } catch (Throwable $e) {
+        interactivevideo_dndupload_undo($uploadinfo, $transaction, $e);
+        throw $e;
+    }
+}
+
+/**
+ * Leave the course as it was before the caller of interactivevideo_dndupload_handle() made its course module.
+ *
+ * The module is removed only while it is what that caller made: this plugin's, in this course, with no instance.
+ *
+ * @param stdClass $uploadinfo Information about the uploaded file
+ * @param moodle_transaction|null $transaction The transaction of the activities, when it was opened.
+ * @param Throwable $reason Why the list was refused; the caller still gets it when the undoing fails.
+ * @return void
+ */
+function interactivevideo_dndupload_undo($uploadinfo, ?moodle_transaction $transaction, Throwable $reason): void {
+    global $DB;
+    $courseid = (int) $uploadinfo->course->id;
+    try {
+        $revision = 0;
+        if ($transaction && !$transaction->is_disposed()) {
+            $revision = (int) $DB->get_field('course', 'cacherev', ['id' => $courseid]);
+            try {
+                $transaction->rollback($reason);
+            } catch (Throwable $rethrown) {
+                // The rollback ends by throwing the reason it was given.
+                if ($rethrown !== $reason) {
+                    throw $rethrown;
+                }
+            }
+        }
+
+        $made = [
+            'id' => (int) $uploadinfo->coursemodule,
+            'course' => $courseid,
+            'module' => $DB->get_field('modules', 'id', ['name' => 'interactivevideo'], MUST_EXIST),
+            'instance' => 0,
+        ];
+        if ($DB->record_exists('course_modules', $made)) {
+            $DB->delete_records('course_modules', $made);
+            context_helper::delete_instance(CONTEXT_MODULE, $made['id']);
+        }
+
+        // The course structure is cached by revision, and the rollback took the revision back below the copies cached
+        // while the activities existed: it goes past them, or the course would go on showing those activities.
+        $DB->set_field_select(
+            'course',
+            'cacherev',
+            $revision,
+            'id = :id AND cacherev < :revision',
+            ['id' => $courseid, 'revision' => $revision]
+        );
+        rebuild_course_cache($courseid, true);
+    } catch (Throwable $failure) {
+        debugging('A refused list of videos was not undone: ' . $failure->getMessage(), DEBUG_DEVELOPER);
+    }
+}
+
+/**
+ * Read a list of videos, as staff of the course, without creating anything.
+ *
+ * @param stdClass $uploadinfo Information about the uploaded file
+ * @param string|null $videodata Optional video data in csv format
+ * @return array The videos, each a stdClass.
+ * @throws required_capability_exception Without mod/interactivevideo:addinstance in the course.
+ * @throws require_login_exception When the reader does not enter the course as staff.
+ * @throws moodle_exception
+ */
+function interactivevideo_dndupload_read_list($uploadinfo, ?string $videodata = null): array {
+    global $USER, $CFG;
     // As staff, before the list is read: the course's require_login() in core's drop script admits a teacher whose own
     // enrolment lapsed as a temporary guest wherever guest access needs no password.
     \mod_interactivevideo\local\coursestaff::require_staff(
@@ -2703,6 +2787,22 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
     // of them behind.
     interactivevideo_dndupload_check_videos($videoinfo, (int) $uploadinfo->course->id);
 
+    return $videoinfo;
+}
+
+/**
+ * Create an activity for each video of a list, the first on the course module its caller made.
+ *
+ * Undoes nothing when it throws: {@see interactivevideo_dndupload_handle()} runs it in a transaction.
+ *
+ * @param stdClass $uploadinfo Information about the uploaded file
+ * @param array $videoinfo The videos, as interactivevideo_dndupload_read_list() returns them.
+ * @param int|null $beforemod Optional course module id to insert before
+ * @return int The instance id of the first activity created.
+ * @throws moodle_exception
+ */
+function interactivevideo_dndupload_create_activities($uploadinfo, array $videoinfo, ?int $beforemod = null) {
+    global $DB, $CFG;
     require_once($CFG->dirroot . '/course/modlib.php');
     // Get section number from course_modules table.
     $sectionid = $DB->get_field('course_modules', 'section', ['id' => $uploadinfo->coursemodule]);
@@ -2864,47 +2964,38 @@ function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = nul
 
         $data = (object)$data;
 
-        try {
-            $instanceid = interactivevideo_add_instance($data, null, true);
-            if (!$instanceid) {
-                // Something has gone wrong - undo everything we can.
-                course_delete_module($cmid);
-                throw new moodle_exception('errorcreatingactivity', 'moodle', '', 'interactivevideo');
-            }
-
-            if (!empty($data->first)) {
-                $id = $instanceid;
-            }
-            $DB->set_field('course_modules', 'section', $sectionid, ['id' => $cmid]);
-            $DB->set_field('course_modules', 'instance', $instanceid, ['id' => $cmid]);
-
-            \course_modinfo::purge_course_module_cache($data->course, $cmid);
-
-            // Clears the course cache itself, so a row costs one rebuild, at the read below.
-            course_add_cm_to_section($uploadinfo->course, $cmid, $sectionid, $beforemod);
-
-            set_coursemodule_visible($cmid, $visible);
-            if (!$visible) {
-                $DB->set_field('course_modules', 'visibleold', 1, ['id' => $cmid]);
-            }
-
-            // Retrieve the final info about this module.
-            $info = get_fast_modinfo($data->course);
-            if (!isset($info->cms[$cmid])) {
-                // The course module has not been properly created in the course - undo everything.
-                course_delete_module($cmid);
-                throw new moodle_exception('errorcreatingactivity', 'moodle', '', 'interactivevideo');
-            }
-            $mod = $info->get_cm($cmid);
-
-            // Trigger course module created event.
-            $event = \core\event\course_module_created::create_from_cm($mod);
-            $event->trigger();
-        } catch (Exception $e) {
-            // Something has gone wrong - undo everything we can.
-            course_delete_module($cmid);
+        $instanceid = interactivevideo_add_instance($data, null, true);
+        if (!$instanceid) {
             throw new moodle_exception('errorcreatingactivity', 'moodle', '', 'interactivevideo');
         }
+
+        if (!empty($data->first)) {
+            $id = $instanceid;
+        }
+        $DB->set_field('course_modules', 'section', $sectionid, ['id' => $cmid]);
+        $DB->set_field('course_modules', 'instance', $instanceid, ['id' => $cmid]);
+
+        \course_modinfo::purge_course_module_cache($data->course, $cmid);
+
+        // Clears the course cache itself, so a row costs one rebuild, at the read below.
+        course_add_cm_to_section($uploadinfo->course, $cmid, $sectionid, $beforemod);
+
+        set_coursemodule_visible($cmid, $visible);
+        if (!$visible) {
+            $DB->set_field('course_modules', 'visibleold', 1, ['id' => $cmid]);
+        }
+
+        // Retrieve the final info about this module.
+        $info = get_fast_modinfo($data->course);
+        if (!isset($info->cms[$cmid])) {
+            // The course module has not been properly created in the course.
+            throw new moodle_exception('errorcreatingactivity', 'moodle', '', 'interactivevideo');
+        }
+        $mod = $info->get_cm($cmid);
+
+        // Trigger course module created event.
+        $event = \core\event\course_module_created::create_from_cm($mod);
+        $event->trigger();
     }
 
     return $id;
@@ -3708,7 +3799,7 @@ function interactivevideo_get_type_from_url($url) {
         return '';
     }
 
-    // Must stay in step with the list in interactivevideo_dndupload_handle().
+    // Must stay in step with the list in interactivevideo_dndupload_read_list().
     $acceptedextensions = ['mp4', 'webm', 'ogg', 'mp3', 'wav', 'm4a', 'flac', 'aac', 'wma', 'aiff', 'alac', 'mpd', 'm3u8'];
     if (in_array($fileextension, $acceptedextensions)) {
         return 'html5video';

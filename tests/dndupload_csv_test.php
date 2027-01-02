@@ -361,13 +361,13 @@ final class dndupload_csv_test extends \advanced_testcase {
     }
 
     /**
-     * The source of interactivevideo_dndupload_handle().
+     * The source of interactivevideo_dndupload_read_list().
      *
      * @return string
      */
     private function handler_source(): string {
         $source = file_get_contents(__DIR__ . '/../lib.php');
-        $start = strpos($source, 'function interactivevideo_dndupload_handle(');
+        $start = strpos($source, 'function interactivevideo_dndupload_read_list(');
         $this->assertNotFalse($start, 'the handler has been renamed; this test needs updating');
         $end = strpos($source, "\nfunction ", $start);
         return $end === false ? substr($source, $start) : substr($source, $start, $end - $start);
