@@ -3,6 +3,13 @@
 All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
+### Fixed (version `2027010101`)
+- **A Rutube video gets its poster, its title, its duration and its subtitles again.** Rutube's answer grew past the size
+  accepted from a provider, so it was refused to everybody. Only what the player reads of it is kept now.
+- **A Bunny Stream or Viostream video played outside an activity of its own type is controlled again.** In a flexbook the video
+  showed, but the page did not know when it started or ended: its player needs a library only Interactive Video's own pages
+  loaded. The player now loads it where it is missing.
+
 ### Fixed (version `2027010100`)
 - On a phone the import dialogue's list shows each interaction on two lines, so its title and time can be read. They were
   cut off, and two similar titles looked the same. A title that still does not fit ends in an ellipsis.
