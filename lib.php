@@ -2819,8 +2819,8 @@ function interactivevideo_dndupload_read_list($uploadinfo, ?string $videodata = 
         throw new moodle_exception('novalidvideoinfo', 'mod_interactivevideo');
     }
     foreach ($videoinfo as $video) {
-        // The column's length: neither a provider's title nor a list has a limit of its own.
-        $video->name = core_text::substr($video->name, 0, 255);
+        // A provider may answer without a title. The column's length: neither a provider's title nor a list has a limit.
+        $video->name = core_text::substr(trim((string) ($video->name ?? '')) ?: 'Untitled', 0, 255);
     }
     // Every uploaded video is decided before the first activity of the list is created, so a refusal leaves none
     // of them behind.
