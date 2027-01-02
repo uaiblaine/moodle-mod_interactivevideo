@@ -389,7 +389,9 @@ class Rutube {
      * @returns {Promise<number>} A promise that resolves to the time in seconds to which the video was seeked.
      */
     seek(time) {
-        if (!time || isNaN(time)) {
+        time = parseFloat(time);
+        // Zero is a position: a replay goes back to it.
+        if (!Number.isFinite(time)) {
             return;
         }
         if (time < 0) {
@@ -398,6 +400,8 @@ class Rutube {
         let currentTime = this.getCurrentTime();
         this.sendEvent('iv:playerSeekStart', {time: currentTime}, this.node);
         this.ended = false;
+        // Kept now: the player may report "playing" before its new time, and the old one could be past the end.
+        this.currentTime = time;
         this.doCommand({type: 'player:setCurrentTime', data: {time}});
         this.sendEvent('iv:playerSeek', {time: time}, this.node);
         return time;
