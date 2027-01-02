@@ -701,11 +701,11 @@ function interactivevideo_embedded_captions_file($context, array $args): ?stored
  *
  * The course page draws the poster on the activity's card, and draws that card for an activity the viewer cannot open
  * yet (an access restriction shown with its conditions) as well as for one they can; core serves an activity's intro
- * files on that rule (file_pluginfile(), the intro area), without asking the section. A visitor without a login, a
- * learner of another course, a learner kept out of a hidden activity and a role without mod/interactivevideo:view are
- * refused: cm_info hides the activity from the course page for each of them. So is a viewer who may not open the
- * activity's section, for whom the page draws no card at all: cm_info answers for the activity alone, so the section is
- * asked beside it.
+ * files on that rule (file_pluginfile(), the intro area), without asking the section. A visitor without a login (but
+ * on the front page, whose card they see), a learner of another course, a learner kept out of a hidden activity and a
+ * role without mod/interactivevideo:view are refused: cm_info hides the activity from the course page for each of
+ * them. So is a viewer who may not open the activity's section, for whom the page draws no card at all: cm_info
+ * answers for the activity alone, so the section is asked beside it.
  *
  * @param stdClass $course The course object.
  * @param stdClass $cm The course module object.
@@ -715,12 +715,13 @@ function interactivevideo_embedded_captions_file($context, array $args): ?stored
  * @throws required_capability_exception Without mod/interactivevideo:view.
  */
 function interactivevideo_require_poster_access($course, $cm, $context): void {
-    require_login($course, true);
+    // The site course lets a visitor in when the site asks no login, as its page does; any other course is require_login().
+    require_course_login($course, true, null, false);
     $cminfo = cm_info::create($cm);
     $shown = $cminfo->is_visible_on_course_page() && $cminfo->get_section_info()->uservisible;
     if (!$cminfo->uservisible && !$shown) {
         // Never returns: the activity is neither available nor shown, so this is require_login()'s own refusal.
-        require_login($course, true, $cminfo);
+        require_login($course, true, $cminfo, false);
     }
     require_capability('mod/interactivevideo:view', $context);
 }
@@ -1271,6 +1272,13 @@ function interactivevideo_displayinline(cm_info $cm) {
     $duration = (int)$interactivevideo->endtime - (int)$interactivevideo->starttime;
     // Convert to hh:mm:ss format.
     $duration = gmdate($duration >= 3600 ? 'H:i:s' : 'i:s', (int) $duration);
+
+    // A course format hands both over already formatted, and the card prints them as text.
+    foreach (['sectionname', 'subsection'] as $namefield) {
+        if (isset($displayoptions->$namefield) && is_string($displayoptions->$namefield)) {
+            $displayoptions->$namefield = \mod_interactivevideo\local\sink_text::plain_name($displayoptions->$namefield);
+        }
+    }
 
     // Format the intro: keep text only and truncate it.
     $datafortemplate = [
@@ -2040,10 +2048,18 @@ function interactivevideo_dndupload_csv_columns(): array {
  * @param string|null $videodata Optional video data in csv format
  * @param int|null $beforemod Optional course module id to insert before
  * @return array containing information about the created interactive video(s)
+ * @throws required_capability_exception Without mod/interactivevideo:addinstance in the course.
+ * @throws require_login_exception When the reader does not enter the course as staff.
  * @throws moodle_exception
  */
 function interactivevideo_dndupload_handle($uploadinfo, ?string $videodata = null, ?int $beforemod = null) {
     global $USER, $DB, $CFG;
+    // As staff, before the list is read: the course's require_login() in core's drop script admits a teacher whose own
+    // enrolment lapsed as a temporary guest wherever guest access needs no password.
+    \mod_interactivevideo\local\coursestaff::require_staff(
+        context_course::instance((int) $uploadinfo->course->id),
+        'mod/interactivevideo:addinstance'
+    );
     if (!$videodata) {
         // First get the file content.
         $usercontextid = context_user::instance($USER->id)->id;

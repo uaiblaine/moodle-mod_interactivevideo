@@ -198,11 +198,8 @@ final class client_sinks_test extends \advanced_testcase {
         $this->assertNotFalse($end);
         $block = substr($source, $start, $end - $start);
         $this->assertDoesNotMatchRegularExpression('/return data;/', $block);
-        $this->assertSame(2, substr_count($block, 'return plainText(data, type);'));
-        $this->assertStringContainsString(
-            "type === 'display' ? \$.fn.dataTable.render.text().display(data) : data",
-            $block
-        );
+        $this->assertSame(2, substr_count($block, 'return cellText(data, type);'));
+        $this->assertStringContainsString("['display', 'filter'].includes(type) ? escapeHtml(data) : data", $block);
     }
 
     /**
